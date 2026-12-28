@@ -1,3 +1,6 @@
+import 'support/wallet_context_fixture.dart';
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
@@ -5,7 +8,6 @@ import 'package:vizor_vault/features/address_check/native/address_check_client.d
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
-import 'package:vizor_vault/features/recovery/native/phrase_view_client.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -13,7 +15,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   final id = 'ab' * 32, handle = 'cd' * 32;
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
 
   test(
     'address custody errors retain only admitted typed diagnostics',
@@ -34,7 +36,7 @@ void main() {
         },
         null,
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: 'vault_custody_missing',
             details: details,
@@ -43,7 +45,8 @@ void main() {
         });
         final admitted = NativeSupportDiagnostic.tryParse(details);
         await expectLater(
-          PlatformAddressCheckClient().verify(id, handle),
+          PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+              .verify(id, handle),
           throwsA(
             isA<CustodyFault>()
                 .having((fault) => fault.code, 'code', 'vault_custody_missing')
@@ -65,9 +68,13 @@ void main() {
 
   List<Future<Object?> Function()> protectedActions() {
     return [
-      () => PlatformAccountClient().reveal(id),
-      () => PlatformPhraseViewClient().launch(id),
-      () => PlatformAddressCheckClient().verify(id, handle),
+      () => PlatformAccountClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: const TerminalCredentialRunner(),
+      ).reveal(id),
+      () =>
+          PlatformAddressCheckClient(selectedContext: fixtureWalletContext)
+              .verify(id, handle),
     ];
   }
 
@@ -78,7 +85,7 @@ void main() {
         ('vault_custody_missing', CustodyFaultKind.missing),
         ('vault_custody_corrupt', CustodyFaultKind.corrupt),
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: code,
             message: 'provider-private-detail',
@@ -108,7 +115,7 @@ void main() {
         'vault_custody_missing\n',
         'private-provider-code',
       ]) {
-        messenger.setMockMethodCallHandler(channel, (_) async {
+        mockCredentialMethods(messenger, channel, (_) async {
           throw PlatformException(
             code: code,
             message: 'provider-private-detail',

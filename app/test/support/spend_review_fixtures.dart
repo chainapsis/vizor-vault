@@ -1,14 +1,15 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:vizor_vault/core/review/native_signing_round_review.dart'
+    show MemberReviewAmounts;
 import 'package:vizor_vault/core/review/spend_review.dart';
 
-/// A distinct public Testnet recipient from the typed one-time review fixture.
+import 'independent_native_review_fixtures.dart';
+
+/// A distinct public Testnet recipient from the generated one-time review.
 ({String address, String receiverHex}) publicAlternateShieldedRecipient() {
-  final fixture = jsonDecode(
-    File('../fixtures/app/signing_round_one_time_mixed_review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
+  final fixture = independentNativeReview('mixed.json').review;
   final member = (fixture['content']['members'] as List).single;
   final output = (member['review']['outputs'] as List).firstWhere(
     (output) => output['role'] == 'external_payment',
@@ -118,6 +119,20 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       output(910000, 8, role: 'owned_internal'),
     ];
   }
+  if (scenario == 'recipients-50') {
+    // One transaction of a payment split into several: 50 recipients and
+    // four change outputs, all Ironwood, funded by one Ironwood note. A Vizor
+    // Wallet Gift Card group is one such payment.
+    inputs = [input(10010000, 0)];
+    outputs = [
+      for (var index = 0; index < 50; index++)
+        output(100000, index)
+          ..['memo'] = [0xf6, ...List<int>.filled(511, 0)]
+          ..['memo_kind'] = 'empty',
+      for (var index = 50; index < 54; index++)
+        output(1250000, index, role: 'owned_internal'),
+    ];
+  }
   if (scenario == 'three-mixed-recipients' ||
       scenario == 'fidelity-distinct-mixed-recipients') {
     outputs = [
@@ -165,6 +180,43 @@ Map<String, dynamic> spendReviewFields(String scenario) {
       ..['memo'] = memo('Invoice 2041')
       ..['memo_kind'] = 'text';
     outputs[2]['address'] = transparentReview['recipient']['address'];
+  }
+  if (scenario.startsWith('post-quantum')) {
+    // A version 7 payment: Ironwood funds pay another wallet's post-quantum
+    // address and this vault's own one, which only signing can prove. The
+    // -external and -own variants pay only one of them.
+    Map<String, dynamic> postQuantum(
+      int value,
+      int index,
+      String role,
+      int receiver,
+    ) => {
+      'pool': 'transparent',
+      'action_index': index,
+      'role': role,
+      'address_kind': 'quantum_safe',
+      'receiver_kind': 'quantum_safe',
+      'address': 'utest1SyntheticQuantumSafePresentationAddress$index',
+      'receiver': List<int>.filled(32, receiver),
+      'amount_zat': value,
+      'memo': null,
+      'memo_kind': 'none',
+    };
+    outputs = switch (scenario) {
+      'post-quantum-external' => [
+        postQuantum(300000, 0, 'external_payment', 5),
+        output(690000, 0, role: 'owned_internal'),
+      ],
+      'post-quantum-own' => [
+        postQuantum(300000, 0, 'claimed_own_payment', 6),
+        output(690000, 0, role: 'owned_internal'),
+      ],
+      _ => [
+        postQuantum(300000, 0, 'external_payment', 5),
+        postQuantum(200000, 1, 'claimed_own_payment', 6),
+        output(490000, 0, role: 'owned_internal'),
+      ],
+    };
   }
   if (scenario == 'mixed-pools') {
     inputs = [input(500000, 0, pool: 'orchard'), input(500000, 0)];
@@ -241,7 +293,8 @@ Map<String, dynamic> spendReviewFields(String scenario) {
   }
   for (final item in outputs) {
     if (item['role'] != 'owned_internal') payment += item['amount_zat'] as int;
-    if (item['role'] == 'external_payment') {
+    if (item['role'] == 'external_payment' ||
+        item['role'] == 'claimed_own_payment') {
       nonOwnedPayment += item['amount_zat'] as int;
     }
   }
@@ -272,7 +325,7 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'request_digest': bytes(2),
     'network': 'testnet',
     'account_commitment': bytes(3),
-    'transaction_version': 6,
+    'transaction_version': scenario.startsWith('post-quantum') ? 7 : 6,
     'consensus_branch_id': 0x37a5165b,
     'expiry_height': 10000050,
     'scope': scenario == 'dependent'
@@ -319,7 +372,8 @@ Map<String, dynamic> spendReviewFields(String scenario) {
     'action_counts': actions,
     'resource_usage': {
       'signer_pczt_bytes': 1024 + 800 * outputs.length + 256 * inputs.length,
-      'review_cbor_bytes': 1024 + 800 * outputs.length + 256 * inputs.length,
+      'review_protobuf_bytes':
+          1024 + 800 * outputs.length + 256 * inputs.length,
       'total_actions': actions.fold<int>(
         0,
         (sum, item) => sum + (item['actions'] as int),
@@ -331,3 +385,35 @@ Map<String, dynamic> spendReviewFields(String scenario) {
 
 SpendReview spendReviewFixture(String scenario) =>
     SpendReview.fromVerifiedFacts(spendReviewFields(scenario));
+
+/// Amounts for a hand-built review that never passed through Rust.
+///
+/// Production reads Rust's `amounts` from the native round review
+/// (`member_amounts` in crates/vizor-vault-mobile/src/spend_api/presentation.rs);
+/// the review display fixtures pin that value. This oracle mirrors it only so
+/// synthetic widget fixtures can supply the same number.
+MemberReviewAmounts? syntheticMemberAmounts(SpendReview? review) {
+  if (review == null) return null;
+  int sum(Iterable<SpendOutput> outputs) =>
+      outputs.fold(0, (total, output) => total + output.amountZat);
+  final move = review.isShieldedSaplingMove;
+  final destinations = review.paymentDestinations;
+  final paying = destinations.where((output) => output.role.paysRecipient);
+  final change = sum(
+    review.outputs.where(
+      (output) => output.role == SpendOutputRole.ownedInternal,
+    ),
+  );
+  final shown = move
+      ? review.outputs.any((output) => output.amountZat > 0)
+      : destinations.isNotEmpty;
+  return MemberReviewAmounts(
+    destinationZat: paying.isNotEmpty
+        ? sum(paying)
+        : move || destinations.isEmpty
+        ? sum(review.outputs)
+        : sum(destinations),
+    changeZat: change,
+    unlistedChangeZat: shown && !move ? change : 0,
+  );
+}

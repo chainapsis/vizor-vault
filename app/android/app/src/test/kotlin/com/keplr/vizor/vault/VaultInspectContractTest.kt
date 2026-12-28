@@ -119,4 +119,6 @@ class VaultInspectContractTest {
         assertEquals("vault_wallet_full", androidVaultChannelCode(VaultFailureCode.WALLET_FULL))
         assertEquals("vault_resource_limit", androidVaultChannelCode(VaultFailureCode.RESOURCE_LIMIT))
     }
+
+
 }

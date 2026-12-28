@@ -6,8 +6,9 @@ enum ReviewMemoKind { empty, text, arbitrary }
 
 /// Immutable, presentation-only view of one native 512-byte memo.
 ///
-/// This verifies that the supplied presentation kind agrees with the bytes.
-/// It does not establish native ownership or authorize signing.
+/// Rust classifies the kind from these bytes and rereads both; this view
+/// only decodes text for display. It does not establish native ownership or
+/// authorize signing.
 final class ReviewMemo {
   factory ReviewMemo({required List<int> bytes, required ReviewMemoKind kind}) {
     if (bytes.length != 512 || bytes.any((byte) => byte < 0 || byte > 255)) {
@@ -15,11 +16,6 @@ final class ReviewMemo {
     }
 
     final copied = List<int>.unmodifiable(bytes);
-    final actualKind = _classify(copied);
-    if (kind != actualKind) {
-      throw const FormatException('Invalid review memo kind');
-    }
-
     final decodedText = kind == ReviewMemoKind.text
         ? _decodeText(copied)
         : null;
@@ -45,13 +41,6 @@ final class ReviewMemo {
   final List<int> bytes;
   final String? decodedText;
   final String hex;
-
-  static ReviewMemoKind _classify(List<int> bytes) {
-    if (bytes.first == 0xf6 && bytes.skip(1).every((byte) => byte == 0)) {
-      return ReviewMemoKind.empty;
-    }
-    return bytes.first <= 0xf4 ? ReviewMemoKind.text : ReviewMemoKind.arbitrary;
-  }
 
   static String _decodeText(List<int> bytes) {
     var end = bytes.length;

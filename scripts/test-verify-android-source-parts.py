@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Host-only contract tests for the Android source-part boundary verifier."""
 
-import copy
 import hashlib
 import json
 from pathlib import Path
 import runpy
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 
 
@@ -15,22 +15,54 @@ ROOT = Path(__file__).resolve().parents[1]
 API = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 
 
-def carrier(name, parts, data_bytes):
-    frames = [f"ur:bytes/{name}/{index:04d}" for index in range(parts)]
-    value = {
-        "schema": "seal.source-part-carrier.v1", "syntheticOnly": True,
-        "frames": frames, "primarySourceParts": parts, "fragmentDataBytes": data_bytes,
-    }
-    return json.dumps(value, indent=2).encode()
-
-
 class AndroidSourcePartTests(unittest.TestCase):
+    def test_wrong_callback_cannot_claim_camera_delivery(self):
+        value = self.evidence()
+        value["callbackKind"] = "direct_intake"
+        with self.assertRaises(RuntimeError):
+            API["verify_evidence"](value)
+
+    def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
+        root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
+        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
+        manifest, files = API["verify_fixture"](root)
+        self.assertEqual(set(files), {
+            "manifest.json", "request.pb", "expected-review-oracle.json",
+            "at-source-limit/frames.json", "over-source-limit/frames.json", "recovery-request/frames.json",
+        })
+        hashes = API["source_identity"]()
+        for name, data in files.items():
+            self.assertEqual(hashes[str((root / name).relative_to(ROOT))], hashlib.sha256(data).hexdigest())
+        self.assertEqual(hashes[str(account.relative_to(ROOT))], manifest["sourceAccountExportSha256"])
+        self.assertEqual(manifest["kinds"], {
+            "account": 1, "roundRequest": 4, "roundResponse": 5,
+        })
+        self.assertEqual(len(files["request.pb"]), 65963)
+        self.assertEqual(json.loads(files["expected-review-oracle.json"])["profile"], "signing_request")
+        for case, count in zip(manifest["cases"], (256, 257, 83)):
+            carrier = json.loads(files[case["frames"]])
+            self.assertEqual(carrier["kind"], manifest["kinds"]["roundRequest"])
+            self.assertEqual(len(carrier["frames"]), count)
+
+    def test_account_and_each_capture_digest_are_mandatory(self):
+        root = API["CAPTURE"]
+        verify = API["verify_fixture"]
+        for target in [API["ACCOUNT_EXPORT"], *(p for p in root.rglob("*") if p.is_file())]:
+            def changed(path, maximum):
+                data = API["read_regular"](path, maximum)
+                return data + b" " if path == target else data
+
+            with self.subTest(file=target.relative_to(ROOT)), \
+                    mock.patch.dict(verify.__globals__, read_regular=changed), \
+                    self.assertRaises(RuntimeError):
+                verify(root)
+
     def evidence(self):
         cases = []
         for index, (identifier, parts, delivered, accepted) in enumerate((
-            ("at_source_limit", 180, 180, True),
-            ("over_source_limit", 181, 1, False),
-            ("recovery_request", 88, 88, True),
+            ("at_source_limit", 256, 256, True),
+            ("over_source_limit", 257, 1, False),
+            ("recovery_request", 83, 83, True),
         )):
             cases.append({
                 "id": identifier,
@@ -44,7 +76,7 @@ class AndroidSourcePartTests(unittest.TestCase):
                 "requestOwnersAfter": 0, "cameraOwnersAfter": 0,
                 "cameraStarts": 1, "cameraStops": 1,
                 "reviewProtectedReads": 0,
-                "reviewNativeCalls": 0,
+                "reviewNativeCalls": 1 if accepted else 0,
                 "signProtectedReads": 0, "finishCalls": 0, "renderCalls": 0,
                 "responseRetained": False, "frameRetained": False, "cleanupFault": False,
             })
@@ -52,7 +84,7 @@ class AndroidSourcePartTests(unittest.TestCase):
             "schema": "vault.android-source-part-boundary.v1",
             "syntheticCustodyOnly": True, "decodedFramesInjected": True,
             "fixtureSchema": "seal.source-part-boundary-fixtures.v2",
-            "sourceBuilder": "public-testnet-paired-orchard-transparent-signing-round-v1",
+            "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
             "accountCommitment": API["ACCOUNT_COMMITMENT"], "requestSha256": API["REQUEST_SHA256"],
             "reviewOracleSha256": API["REVIEW_ORACLE_SHA256"],
             "sameCanonicalRequestForEveryCarrier": True,
@@ -62,9 +94,22 @@ class AndroidSourcePartTests(unittest.TestCase):
     def test_exact_app_evidence_contract_passes(self):
         self.assertEqual(API["verify_evidence"](self.evidence()), self.evidence())
 
+    def test_native_review_count_matches_admission(self):
+        for index, wrong_count in ((0, 0), (1, 1), (2, 0), (0, 2), (2, True)):
+            with self.subTest(index=index, count=wrong_count):
+                evidence = self.evidence()
+                evidence["cases"][index]["reviewNativeCalls"] = wrong_count
+                with self.assertRaisesRegex(RuntimeError, "native path"):
+                    API["verify_evidence"](evidence)
+
     def test_first_frame_rejection_and_cleanup_are_mandatory(self):
         for mutate in (
-            lambda value: value["cases"][1].__setitem__("deliveredFrames", 181),
+            lambda value: value.__setitem__("sourceBuilder", "public-testnet-paired-orchard-transparent-signing-round-v1"),
+            lambda value: value.__setitem__("accountCommitment", "0" * 64),
+            lambda value: value.__setitem__("requestSha256", "0" * 64),
+            lambda value: value.__setitem__("reviewOracleSha256", "0" * 64),
+            lambda value: value["cases"][2].update(sourceParts=88, deliveredFrames=88),
+            lambda value: value["cases"][1].__setitem__("deliveredFrames", 257),
             lambda value: value["cases"][1].__setitem__("resourceLimitError", False),
             lambda value: value["cases"][1].__setitem__("resourceLimitCopy", False),
             lambda value: value["cases"][1].__setitem__("reviewProtectedReads", 1),
@@ -81,13 +126,16 @@ class AndroidSourcePartTests(unittest.TestCase):
                 API["verify_evidence"](evidence)
 
     def test_transport_material_is_forbidden_from_evidence(self):
+        for carrier in ([8, 1, 16, 4, 0, 255], "VQ:08011004secret", "vq:08011004secret"):
+            with self.assertRaisesRegex(RuntimeError, "carrier"):
+                API["reject_sensitive"]({"nested": [carrier]})
         evidence = self.evidence()
-        evidence["cases"][0]["frames"] = ["ur:bytes/secret"]
+        evidence["cases"][0]["frames"] = ["VQ:08011004secret"]
         with self.assertRaisesRegex(RuntimeError, "shape|transport"):
             API["verify_evidence"](evidence)
 
     def test_apk_must_contain_only_exact_generated_fixture_files(self):
-        files = {"manifest.json": b"manifest", "request.cbor": b"request"}
+        _, files = API["verify_fixture"](API["CAPTURE"])
         with tempfile.TemporaryDirectory() as temporary:
             apk = Path(temporary) / "app.apk"
             with zipfile.ZipFile(apk, "w") as archive:
@@ -105,7 +153,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         scan = lane.split('stage = "source-part boundary ${scenario.wireName} scan"', 1)[1]
         rejection = scan.split("if (scenario == SourcePartBoundaryScenario.OVER_SOURCE_LIMIT) {", 1)[1].split("} else {", 1)[0]
         self.assertIn(
-            '"This request exceeds the supported limits. Return to your wallet app to prepare a new request."',
+            '"This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request."',
             rejection,
         )
         self.assertIn("awaitAppFaultRetired(activity)", rejection)
@@ -158,7 +206,7 @@ class AndroidSourcePartTests(unittest.TestCase):
         conditional = gradle.split("if (sourcePartBoundaryE2e.get()) {", 1)[1]
         self.assertIn("addGeneratedSourceDirectory", conditional)
         self.assertIn('"source-part-boundary-fixtures"', gradle)
-        self.assertIn("CameraFramePolicy.nativePayload", view)
+        self.assertIn("E2ECameraFixturePolicy.nativePayload", view)
         self.assertIn("activity.dispatchCameraFrame(consumer, payload)", view)
         self.assertNotIn("NativeBridge.call(payload)", view)
         self.assertNotIn("boundaryErrorCaptured", view)
@@ -167,18 +215,22 @@ class AndroidSourcePartTests(unittest.TestCase):
         error_path = view.split("private fun receiveResponse", 1)[1].split("val sharedFinal", 1)[0]
         self.assertEqual(error_path.count("recordResponse(response, true)"), 1)
         self.assertIn("captureRecord.noteFailure(reason)", error_path)
-        self.assertIn("activity.cancelCaptureConsumer(captureRecord, consumer, reason)", error_path)
+        self.assertIn("activity.scanSession.cancelCaptureConsumer(captureRecord, consumer, reason)", error_path)
         self.assertIn("captureRecord.close", error_path)
         self.assertIn("if (activity.intakeBudgetInput == null && activity.byteBoundaryInput == null", view)
         self.assertIn("check(activity.intakeBudgetInput == null && activity.byteBoundaryInput == null)", view)
         self.assertIn("fun sourcePartsSnapshot()", view)
+        self.assertIn(
+            "private val readSelected: (Long, String, String) -> Map<String, Any?> = E2ESelectedMailbox::read",
+            view,
+        )
         rebound = view.split("private fun sourcePartRebound", 1)[1].split("fun sourcePartFrameResult", 1)[0]
         self.assertIn("check(record === activeRecord)", rebound)
-        self.assertIn("record.selectedMailbox).read(binding", rebound)
+        self.assertIn("val snapshot = readSelected(ticket, source.id, consumer.handle)", rebound)
         self.assertIn('snapshot["revision"] == 1', rebound)
         self.assertIn('progress["uniqueFragments"] == 1', rebound)
-        self.assertIn("binding.captureGeneration == record.source.admission.generation", rebound)
-        self.assertIn("binding.consumerEpoch == record.consumerEpoch", rebound)
+        self.assertIn("consumer.generation == source.admission.generation", rebound)
+        self.assertIn("record.consumerEpoch == consumer.generation", rebound)
         self.assertIn("activity.unifiedCaptures.sourcePartFrameResult(captureRecord, ordinal, bytes)", view)
         release = view.split("private fun sourcePartReleased", 1)[1].split("fun viewCreated", 1)[0]
         self.assertIn('checkNotNull(record.failure).name.lowercase(Locale.ROOT)', release)
@@ -212,10 +264,10 @@ class AndroidSourcePartTests(unittest.TestCase):
         self.assertIn('check(!unified.getBoolean("ownerPresent"))', boundary)
         self.assertIn('runtime.getInt("cameraOwnersAfter") == 0', boundary)
         self.assertIn('expectedClosure.forEachIndexed', boundary)
-        self.assertIn('Return to your wallet app to prepare a new request.', boundary)
+        self.assertIn('Return to Vizor Wallet to prepare a new request.', boundary)
         self.assertIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review transactions")', boundary)
         self.assertIn("activity::signingRoundReviewSnapshot", boundary)
-        self.assertIn('runtime.getInt("reviewNativeCalls") == 0', boundary)
+        self.assertIn('runtime.getInt("reviewNativeCalls") == if (accepted) 1 else 0', boundary)
         self.assertNotIn('awaitFlutterScreenText(FlutterScreenId.REVIEW, "Review migration")', boundary)
         self.assertNotIn('awaitFlutter("Review transactions")', boundary)
         self.assertNotIn('awaitFlutter("Review migration")', boundary)

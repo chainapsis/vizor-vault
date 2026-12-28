@@ -16,6 +16,8 @@ enum ControllerMessageCode {
   cameraAccessReturnAndRetry,
   protectedVaultAccessFailed,
   requestClosed,
+  requestCaptureActive,
+  approvalTimedOut,
   requestExpired,
   requestCleanupUnconfirmed,
   requestOpenFailed,
@@ -29,15 +31,19 @@ enum ControllerMessageCode {
   requestResourceLimit,
   requestMalformed,
   requestAccountMismatch,
+  requestMixedPurpose,
   requestSigningFailed,
+  postQuantumNotOwned,
   unsupportedRequest,
   unsupportedRequestVersion,
   roundContinuationUnavailable,
   saplingUnsupported,
+  unreviewableMemo,
   externalSaplingRecipient,
   orchardInflow,
   saplingNewFunds,
   consensusBranchExpiry,
+  expiryOutOfRange,
   cameraAccessRetry,
   unconfirmedSigningResponse,
   unconfirmedVotingSignature,
@@ -67,12 +73,11 @@ enum ControllerMessageCode {
   scanStopped,
   scanNotApproved,
   scanStorageUnavailable,
-  qrSettingUnconfirmed,
-  qrSettingUnchecked,
-  qrSettingCheckBeforeContinuing,
   experimentalSettingUnchecked,
   experimentalSettingSaveFailed,
   oneTimeAddressVerificationDisabled,
+  connectionCleared,
+  connectionClearedWithLocation,
   connectionSettingsOpenFailed,
   applicationSettingsOpenFailed,
 }
@@ -95,6 +100,9 @@ final class ControllerMessage {
       ControllerMessageCode.biometricPolicyChangedBiometrics,
   });
   const ControllerMessage(this.code) : network = null;
+
+  const ControllerMessage.requestNetworkMismatch(this.network)
+    : code = ControllerMessageCode.unifiedScanNetworkMismatch;
 
   const ControllerMessage.addressTooLongWrongNetwork(this.network)
     : code = ControllerMessageCode.addressTooLongWrongNetwork;

@@ -4,6 +4,97 @@ import XCTest
 @testable import Runner
 
 final class PrivacyCoverAppearanceTests: XCTestCase {
+  func testActualUIKitRemovalAnswersForHiddenReplacedAndUnsafeWindows() throws {
+    for scenario in ["visible", "hidden-before", "hidden-during", "no-scene",
+                     "no-cover", "replaced", "detached", "unsafe-before", "unsafe-during"] {
+      let replied = expectation(description: "actual UIKit removal settles: \(scenario)")
+      var window: UIWindow!, previous: UIWindow?, result: Bool?, replies = 0
+      var safe = scenario != "unsafe-before"
+      try onMain {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+          .first { $0.activationState == .foregroundActive })
+        previous = scene.windows.first { $0.isKeyWindow }
+        window = scenario == "no-scene"
+          ? UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+          : UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        if scenario != "hidden-before" && scenario != "no-scene" { window.makeKeyAndVisible() }
+        if scenario != "no-cover" { IOSScanPreviewHost.installPrivacyCover(in: window) }
+        IOSScanPreviewHost.removePrivacyCoverIfSafe(in: window,
+          captureSafe: true, cleanupRequiresCover: false, stillSafe: { safe }) { removed in
+            result = removed
+            replies += 1
+            replied.fulfill()
+          }
+        switch scenario {
+        case "hidden-during": window.isHidden = true
+        case "replaced": IOSScanPreviewHost.installPrivacyCover(in: window)
+        case "detached": window.viewWithTag(self.tag)?.removeFromSuperview()
+        case "unsafe-during": safe = false
+        default: break
+        }
+      }
+      wait(for: [replied], timeout: 3)
+      onMain {
+        XCTAssertEqual(replies, 1, scenario)
+        let cover = window.viewWithTag(self.tag)
+        if ["visible", "hidden-before", "hidden-during", "no-cover"].contains(scenario) {
+          XCTAssertEqual(result, true, scenario)
+          XCTAssertNil(cover, scenario)
+        } else {
+          XCTAssertEqual(result, false, scenario)
+          if scenario != "detached" {
+            XCTAssertNotNil(cover, scenario)
+            XCTAssertEqual(cover?.alpha, 1, scenario)
+          }
+        }
+        window.isHidden = true
+        window.rootViewController = nil
+        previous?.makeKey()
+      }
+    }
+  }
+
+  func testRemovalAcknowledgesOnlyDetachmentAndCancelledFadeStaysCovered() throws {
+    try onMain {
+      let rig = Rig(), window = window()
+      rig.appearance.install(in: window, tag: tag)
+      var removed: Bool?
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: true, cleanupRequiresCover: false) { removed = $0 }
+      XCTAssertNil(removed)
+      XCTAssertNotNil(window.viewWithTag(tag))
+      try XCTUnwrap(rig.animators.last).complete()
+      XCTAssertEqual(removed, true)
+      XCTAssertNil(window.viewWithTag(tag))
+
+      rig.appearance.install(in: window, tag: tag)
+      removed = nil
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: true, cleanupRequiresCover: false) { removed = $0 }
+      let stale = try XCTUnwrap(rig.animators.last)
+      rig.appearance.install(in: window, tag: tag)
+      XCTAssertEqual(removed, false)
+      stale.complete()
+      XCTAssertEqual(window.viewWithTag(tag)?.alpha, 1)
+      XCTAssertNotNil(window.viewWithTag(tag))
+    }
+  }
+
+  func testFreshUnsafeStateAtFadeCompletionRestoresOpaqueCover() throws {
+    try onMain {
+      let rig = Rig(), window = window()
+      rig.appearance.install(in: window, tag: tag)
+      var safe = true, removed: Bool?
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: true, cleanupRequiresCover: false, stillSafe: { safe },
+        completion: { removed = $0 })
+      safe = false
+      try XCTUnwrap(rig.animators.last).complete()
+      XCTAssertEqual(removed, false)
+      XCTAssertEqual(window.viewWithTag(tag)?.alpha, 1)
+    }
+  }
   private final class ControlledAnimator: IOSPrivacyCoverAnimating {
     let animations: () -> Void
     private var completions: [(UIViewAnimatingPosition) -> Void] = []
@@ -54,6 +145,32 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
 
   private func window() -> UIWindow {
     UIWindow(frame: CGRect(x: 0, y: 0, width: 375, height: 812))
+  }
+
+  func testCoverKeepsTheCenteredAppTileWithoutChangingProtection() throws {
+    try onMain {
+      let rig = Rig(), window = window()
+      rig.appearance.install(in: window, tag: tag)
+      window.layoutIfNeeded()
+      let cover = try XCTUnwrap(window.viewWithTag(tag))
+      cover.layoutIfNeeded()
+      let mark = try XCTUnwrap(cover.subviews.first as? UIImageView)
+      XCTAssertNotNil(mark.image?.cgImage)
+      XCTAssertEqual(cover.subviews.count, 1)
+      XCTAssertEqual(mark.frame.size, CGSize(width: 88, height: 88))
+      XCTAssertEqual(mark.frame.midX, cover.bounds.midX, accuracy: 0.5)
+      XCTAssertEqual(mark.frame.midY, cover.bounds.midY, accuracy: 0.5)
+      XCTAssertEqual(mark.layer.cornerRadius, 20)
+      XCTAssertFalse(mark.isAccessibilityElement)
+      XCTAssertTrue(cover.isOpaque)
+      XCTAssertEqual(cover.alpha, 1)
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: false,
+        captureSafe: true, cleanupRequiresCover: false)
+      XCTAssertTrue(window.viewWithTag(tag) === cover)
+      rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
+        captureSafe: false, cleanupRequiresCover: false)
+      XCTAssertTrue(window.viewWithTag(tag) === cover)
+    }
   }
 
   func testInstallUsesVaultGroundAndIsSynchronouslyOpaqueAndTopmost() throws {
@@ -198,66 +315,9 @@ final class PrivacyCoverAppearanceTests: XCTestCase {
     }
   }
 
-  func testWalletLockGuidanceStaysOpaqueReadableAndUniqueUntilSafeRemoval() throws {
-    try onMain {
-      for style in [UIUserInterfaceStyle.light, .dark] {
-        let rig = Rig()
-        let window = window()
-        window.overrideUserInterfaceStyle = style
-        rig.appearance.install(in: window, tag: tag)
-        let cover = try XCTUnwrap(window.viewWithTag(tag))
-        rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
-          captureSafe: true, cleanupRequiresCover: false)
-        let staleFade = try XCTUnwrap(rig.animators.first)
 
-        rig.appearance.setWalletLockFailureGuidance(true, in: window, tag: tag)
-        rig.appearance.install(in: window, tag: tag)
-        rig.appearance.setWalletLockFailureGuidance(true, in: window, tag: tag)
-        staleFade.complete()
 
-        let labels = cover.subviews.compactMap { $0 as? UILabel }
-        XCTAssertEqual(labels.count, 1)
-        let guidance = try XCTUnwrap(labels.first)
-        XCTAssertEqual(guidance.text, "Close and reopen this app before another protected action.")
-        XCTAssertEqual(guidance.textColor?.resolvedColor(with: window.traitCollection),
-          IOSRecoveryStyle.heading.resolvedColor(with: window.traitCollection))
-        XCTAssertTrue(guidance.isAccessibilityElement)
-        XCTAssertFalse(cover.accessibilityElementsHidden)
-        XCTAssertTrue(cover.accessibilityViewIsModal)
-        XCTAssertTrue(window.viewWithTag(tag) === cover)
-        XCTAssertEqual(cover.alpha, 1)
-        XCTAssertTrue(cover.isOpaque)
-        XCTAssertEqual(staleFade.stoppedWithoutFinishing, true)
 
-        rig.appearance.removeIfSafe(in: window, tag: tag, foregroundActive: true,
-          captureSafe: true, cleanupRequiresCover: true)
-        XCTAssertEqual(rig.animators.count, 1)
-        XCTAssertTrue(window.viewWithTag(tag) === cover)
-      }
-    }
-  }
-
-  func testClearingWalletLockGuidanceRestoresTheCoveredDecorationAndAccessibility() throws {
-    try onMain {
-      let rig = Rig()
-      let window = window()
-      rig.appearance.install(in: window, tag: tag)
-      let cover = try XCTUnwrap(window.viewWithTag(tag))
-      let decoration = UIImageView()
-      cover.addSubview(decoration)
-      rig.appearance.setWalletLockFailureGuidance(true, in: window, tag: tag)
-      XCTAssertTrue(decoration.isHidden)
-
-      rig.appearance.setWalletLockFailureGuidance(false, in: window, tag: tag)
-
-      XCTAssertTrue(cover.subviews.compactMap { $0 as? UILabel }.isEmpty)
-      XCTAssertFalse(decoration.isHidden)
-      XCTAssertTrue(cover.accessibilityElementsHidden)
-      XCTAssertFalse(cover.accessibilityViewIsModal)
-      XCTAssertEqual(cover.alpha, 1)
-      XCTAssertTrue(window.viewWithTag(tag) === cover)
-    }
-  }
 
   func testReduceMotionRemovesImmediatelyOnlyAfterSameSafeGate() throws {
     try onMain {

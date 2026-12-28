@@ -12,16 +12,16 @@ internal class E2EIntakeBudgetInput private constructor(
     val recovery: Boolean,
     val expected: JSONObject,
     val sourceParts: Int?,
-    private val fragments: List<String>,
+    private val fragments: List<ByteArray>,
     private val schedule: List<Int>,
 ) {
     val attempts get() = schedule.size
-    val nativeLengthProbe get() = !recovery && failureId == "decoded-ascii-limit"
-    fun frame(index: Int): String = fragments[schedule[index]]
+    val nativeLengthProbe get() = !recovery && failureId == "decoded-frame-limit"
+    fun frame(index: Int): ByteArray = fragments[schedule[index]]
 
     companion object {
         val failureIds = listOf(
-            "ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit",
+            "ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-frame-limit",
         )
 
         fun parse(assets: AssetManager, id: String): E2EIntakeBudgetInput {
@@ -32,7 +32,7 @@ internal class E2EIntakeBudgetInput private constructor(
             check(manifest.getString("schema") == "seal.intake-budget-fixtures.v1")
             check(manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("requestSha256") == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500")
+            check(manifest.getString("requestSha256") == "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a")
             val cases = manifest.getJSONArray("failureCases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == failureIds)
             val expected = if (recovery) manifest.getJSONObject("recovery") else
@@ -45,26 +45,27 @@ internal class E2EIntakeBudgetInput private constructor(
             check(carrier.getString("schema") == "seal.intake-budget-carrier.v1")
             check(carrier.getBoolean("syntheticOnly") && carrier.getString("id") == name)
             val seeds = carrier.getJSONArray("fragments")
-            check(seeds.length() in 1..257)
+            check(seeds.length() in 1..(ResponseLimits.requestUniqueFragments + 1))
             val fragments = List(seeds.length()) { index ->
-                seeds.getString(index).also { frame ->
-                    check(frame.isNotEmpty() && frame.all { it.code < 128 })
-                    if (!recovery && failureId == "decoded-ascii-limit") {
-                        val prefix = "ur:vv-sign-request/"
-                        check(frame == prefix + "x".repeat(4097 - prefix.length))
-                    } else check(frame.length <= 4096 && CameraFramePolicy.fragmentError(frame) == null)
+                val probe = !recovery && failureId == "decoded-frame-limit"
+                val maximum = VaultLimits.QR_FRAME_BYTES + if (probe) 1 else 0
+                seeds.frameBytes(index, maximum).also { frame ->
+                    if (probe) {
+                        check(frame.size == maximum && frame.take(4) == listOf<Byte>(8, 1, 16, 4) &&
+                            frame.drop(4).all { it == (-1).toByte() })
+                    } else check(E2ECameraFixturePolicy.fragmentError(frame) == null)
                 }
             }
             val indexes = carrier.getJSONArray("schedule")
-            check(indexes.length() in 1..513)
+            check(indexes.length() in 1..1025)
             val schedule = List(indexes.length()) { index ->
                 indexes.getInt(index).also { check(it in fragments.indices) }
             }
-            val expectedAttempts = if (recovery) 104 else expected.getInt("deliveredAttempts")
+            val expectedAttempts = if (recovery) expected.getInt("sourceParts") else expected.getInt("deliveredAttempts")
             check(schedule.size == expectedAttempts)
-            check(schedule.zipWithNext().all { (a, b) -> fragments[a] != fragments[b] })
+            check(schedule.zipWithNext().all { (a, b) -> !fragments[a].contentEquals(fragments[b]) })
             val sourceParts = if (carrier.isNull("sourceParts")) null else carrier.getInt("sourceParts")
-            check(sourceParts == if (recovery) 104 else if (expected.isNull("sourceParts")) null else expected.getInt("sourceParts"))
+            check(sourceParts == if (expected.isNull("sourceParts")) null else expected.getInt("sourceParts"))
             return E2EIntakeBudgetInput(id, failureId, recovery, expected, sourceParts, fragments, schedule)
         }
 
@@ -82,7 +83,7 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
     private var handle: String? = null
     private var responses = 0
     private var accepted = 0
-    private var acceptedBytes = 0
+    private var acceptedCost = 0
     private var unique = 0
     private var terminal: String? = null
 
@@ -98,25 +99,26 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
         val index = responses++
         val last = responses == input.attempts
         if (!input.recovery && last) {
-            check(!value.getBoolean("ok") && value.getString("error") == "resource_limit")
+            val error = if (input.failureId == "conflicting-shard") "native" else "resource_limit"
+            check(!value.getBoolean("ok") && value.getString("error") == error)
             check(value.keys().asSequence().toSet() == setOf("ok", "handle", "error"))
             check(accepted == input.expected.getInt("acceptedAttempts"))
-            check(acceptedBytes == input.expected.getInt("acceptedCumulativeBytes"))
-            check(input.frame(index).length == input.expected.getInt("rejectedFrameBytes"))
+            check(acceptedCost == input.expected.getInt("acceptedCumulativeCost"))
+            check(input.frame(index).size == input.expected.getInt("rejectedFrameBytes"))
             check(unique == input.expected.getInt("uniqueBeforeRejection"))
-            terminal = "resource_limit"
+            terminal = error
             return
         }
         check(value.getBoolean("ok"))
         accepted++
-        acceptedBytes += input.frame(index).length
+        acceptedCost += input.frame(index).frameCost()
         if (input.recovery && last) {
             check(value.getString("status") == "preflightComplete")
             check(value.getInt("uniqueFragments") == 0 && value.getInt("expectedFragments") == 0)
             terminal = "preflightComplete"
         } else {
             check(value.getString("status") == "incomplete")
-            unique = if (input.recovery || input.failureId == "unique-fragment-limit") accepted else minOf(accepted, 2)
+            unique = if (input.recovery) accepted else minOf(accepted, 2)
             check(value.getInt("uniqueFragments") == unique)
             check(value.getInt("expectedFragments") == input.sourceParts)
         }
@@ -126,7 +128,7 @@ internal class E2EIntakeBudgetCapture(private val input: E2EIntakeBudgetInput) {
         check(responses == input.attempts && terminal != null)
         return JSONObject().put("id", input.id).put("ownerHandle", handle)
             .put("nativeResponses", responses).put("acceptedAttempts", accepted)
-            .put("acceptedCumulativeBytes", acceptedBytes).put("uniqueBeforeTerminal", unique)
+            .put("acceptedCumulativeCost", acceptedCost).put("uniqueBeforeTerminal", unique)
             .put("nativeTerminal", terminal).put("nativeResponsesValidated", true)
             .put("nativeLengthProbe", input.nativeLengthProbe)
     }

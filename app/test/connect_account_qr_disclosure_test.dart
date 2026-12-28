@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/features/account/screens/account_screen.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -13,6 +12,9 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart' show Dock;
+
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart' show ProductShell;
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
@@ -32,6 +34,42 @@ void main() {
     await verifyNativeSignerNetwork();
     messenger.setMockMethodCallHandler(channel, null);
   });
+  testWidgets(
+    'only the public Connect guide survives a transient interruption',
+    (tester) async {
+      final rig = RetirementRig();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await rig.dispose();
+      });
+      final app = rig.app;
+      await app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      app.openAccountReveal();
+      await tester.pumpAndSettle();
+      final show = vaultControl(VaultSemanticIds.accountExportApprove);
+      expect(show.hitTestable(), findsOneWidget);
+      app.onLifecycle(AppLifecycleState.inactive);
+      await tester.pump(const Duration(milliseconds: 500));
+      app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.accountReveal);
+      expect(show.hitTestable(), findsOneWidget);
+      expect(rig.account.reveals, isEmpty);
+      app.onLifecycle(AppLifecycleState.inactive);
+      app.onLifecycle(AppLifecycleState.hidden);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(app.stage, AppStage.shell);
+      expect(show, findsNothing);
+    },
+  );
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final brightness in Brightness.values) {
       for (final (size, scale, profile) in [
@@ -77,7 +115,7 @@ void main() {
             final title = find.text('Connect Vizor Wallet');
             final dock = find.byType(Dock);
             final notice = find.text(
-              'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
+              'The account could not be revealed. Try again while this app is active.',
             );
             expect(notice, findsOneWidget);
             expect(
@@ -91,7 +129,7 @@ void main() {
             );
             final show = vaultControl(VaultSemanticIds.accountExportApprove);
             expect(show.hitTestable(), findsOneWidget);
-            expect(tester.getSemantics(show).label, 'Show account QR');
+            expect(tester.getSemantics(show).label, 'Show QR');
             await tester.ensureVisible(notice);
             await tester.pumpAndSettle();
             expect(rig.app.accountMessage, same(message));
@@ -101,7 +139,7 @@ void main() {
               boundaryKey: boundary,
               scenario: 'connect-failure-large-text',
               viewport: viewport,
-              primaryControls: const ['Show account QR'],
+              primaryControls: const ['Show QR'],
               evidence: const {
                 'fixture': 'public account reveal unavailable reply',
                 'nativeAuthenticationExecuted': false,
@@ -114,66 +152,54 @@ void main() {
       }
     }
   }
-  for (final kind in VaultWalletStartKind.values) {
-    testWidgets(
-      'Connect leaves wallet-start values to the validated QR: $kind',
-      (tester) async {
-        tester.view.physicalSize = const Size(393, 852);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final rig = RetirementRig();
-        addTearDown(rig.dispose);
-        await rig.app.refreshInventory();
-        rig.app.setupMetadata = VaultSetupMetadata(
-          origin: VaultSetupOrigin.restored,
-          month: '2026-11',
-          startKind: kind,
-          startValue: kind == VaultWalletStartKind.month
-              ? 202205
-              : kind == VaultWalletStartKind.height
-              ? 419200
-              : null,
-        );
-        rig.app.setupMetadataKnown = true;
-        rig.app.openAccountReveal();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            home: AccountScreen(controller: rig.app),
-          ),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('Connect Vizor Wallet'), findsOneWidget);
-        expect(
-          find.text('Go to Import account › Connect Vizor Vault.'),
-          findsOneWidget,
-        );
-        final show = find.text('Tap Show account QR below.');
-        final start = find.text(
-          'Scan the QR, then pick when the wallet started.',
-        );
-        expect(
-          tester.getTopLeft(show).dy,
-          lessThan(tester.getTopLeft(start).dy),
-        );
-        expect(find.textContaining('May 2022'), findsNothing);
-        expect(find.textContaining('419200'), findsNothing);
-        expect(
-          vaultControl(VaultSemanticIds.accountExportApprove).hitTestable(),
-          findsOneWidget,
-        );
-        expect(find.byType(SlideToApprove), findsNothing);
-        expect(
-          find.text(
-            "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
-          ),
-          findsOneWidget,
-        );
-        expect(rig.account.reveals, isEmpty);
-        expect(tester.takeException(), isNull);
-      },
+  testWidgets('Connect ends with the scan and shows no vault date', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(393, 852);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    rig.app.openAccountReveal();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: AccountScreen(controller: rig.app),
+      ),
     );
-  }
+    await tester.pumpAndSettle();
+    expect(find.text('Connect Vizor Wallet'), findsOneWidget);
+    expect(
+      find.text('Go to Import account › Connect Vizor Vault.'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .getTopLeft(
+            find.text(
+              'Choose what to include in the QR. Tap Show QR, then confirm.',
+            ),
+          )
+          .dy,
+      lessThan(tester.getTopLeft(find.text('Scan the QR.')).dy),
+    );
+    expect(find.textContaining('November 2026'), findsNothing);
+    expect(find.textContaining('wallet started'), findsNothing);
+    expect(
+      vaultControl(VaultSemanticIds.accountExportApprove).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.byType(SlideToApprove), findsNothing);
+    expect(
+      find.text(
+        "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+      ),
+      findsOneWidget,
+    );
+    expect(rig.account.reveals, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets(
     'the button preserves admission and prevents duplicate native disclosure',
     (tester) async {
@@ -193,12 +219,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final show = vaultControl(VaultSemanticIds.accountExportApprove);
+      final show = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
       final button = vaultControlAncestor<VaultButton>(
         VaultSemanticIds.accountExportApprove,
       );
       await tester.ensureVisible(show);
       await tester.tap(show);
+      await tester.pumpAndSettle();
+      expect(rig.account.reveals, isEmpty);
+      await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await tester.pump();
       expect(rig.account.reveals, hasLength(1));
       expect(tester.widget<VaultButton>(button).onPressed, isNull);

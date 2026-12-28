@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/vault-protocol", "crates/vault-core", "crates/vault-store", "crates/vault-test-host", "crates/vault-mobile"]
-default-members = ["crates/vault-protocol", "crates/vault-core"]
+members = ["crates/vizor-vault-protocol", "crates/vizor-vault-core", "crates/vizor-vault-store", "crates/vizor-vault-test-host", "crates/vizor-vault-mobile", "crates/vizor-vault-simulator"]
+default-members = ["crates/vizor-vault-protocol", "crates/vizor-vault-core"]
 # Guarded assemblies under the ignored artifacts directory keep their own workspace.
 exclude = ["artifacts"]
 resolver = "2"
@@ -12,13 +12,85 @@ rust-version = "1.97"
 publish = false
 license = "MIT OR Apache-2.0"
 
+# The only place to set a Zakura or Zcash crate version. Members inherit with
+# `workspace = true`, state why they need the crate and add their own features.
+# Features stay out of this table: inheritance is additive and would widen the
+# signer's graph. To bump Zakura, change the versions here and the expected
+# family in scripts/check-zakura-dependencies.py and its test. Mirror pins in
+# examples/wasm/Cargo.toml and refresh both lockfiles.
+[workspace.dependencies]
+# zakura-core/common.
+orchard = { package = "zakura-orchard", version = "=7.0.1-rc.3", default-features = false }
+pasta_curves = { package = "zakura-pasta-curves", version = "=7.0.1-rc.3", default-features = false }
+poseidon = { package = "zakura-halo2-poseidon", version = "=7.0.1-rc.3", default-features = false }
+sapling = { package = "zakura-sapling-crypto", version = "=7.0.1-rc.3", default-features = false }
+sinsemilla = { package = "zakura-sinsemilla", version = "=7.0.1-rc.3", default-features = false }
+transparent = { package = "zakura-transparent", version = "=7.0.1-rc.3", default-features = false }
+zcash_address = { package = "zakura-address", version = "=7.0.1-rc.3", default-features = false }
+zcash_keys = { package = "zakura-keys", version = "=7.0.1-rc.3", default-features = false }
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.1-rc.3", default-features = false }
+zcash_primitives = { package = "zakura-primitives", version = "=7.0.1-rc.3", default-features = false }
+zcash_proofs = { package = "zakura-proofs", version = "=7.0.1-rc.3", default-features = false }
+zcash_protocol = { package = "zakura-protocol", version = "=7.0.1-rc.3", default-features = false }
+# zakura-core/wallet-libraries and the Zakura script fork.
+one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.7" }
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.9", default-features = false }
+zakura-pq-keys = { version = "=0.2.0-rc.11", default-features = false }
+zcash_client_backend = { package = "zakura-client-backend", version = "=0.2.0-rc.14", default-features = false }
+zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.2.0-rc.14", default-features = false }
+zcash_script = { package = "zakura-zcash-script", version = "=0.0.4", default-features = false }
+# Other Zcash crates.
+incrementalmerkletree = "0.8"
+shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }
+zcash_spec = { version = "=0.2.1", default-features = false }
+zip32 = { version = "=0.2.1", default-features = false }
+
 # Real cryptographic fixture runs need optimized dependencies. Host and signer
 # are built separately; selecting the whole workspace can unify prover features.
-[profile.dev]
+[profile.dev.package."*"]
 opt-level = 2
 
 [profile.test]
+opt-level = 1
+
+[profile.test.package."*"]
 opt-level = 2
 
 [profile.release]
 overflow-checks = true
+# Native entry points contain panics with catch_unwind.
+panic = "unwind"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+opt-level = "s"
+
+# Preserve throughput for custody, signature generation and QR rendering.
+[profile.release.package.argon2]
+opt-level = 3
+[profile.release.package.blake2]
+opt-level = 3
+[profile.release.package.blake2b_simd]
+opt-level = 3
+[profile.release.package.blake2s_simd]
+opt-level = 3
+[profile.release.package.chacha20]
+opt-level = 3
+[profile.release.package.chacha20poly1305]
+opt-level = 3
+[profile.release.package.secp256k1]
+opt-level = 3
+[profile.release.package.zakura-orchard]
+opt-level = 3
+[profile.release.package.zakura-pasta-curves]
+opt-level = 3
+[profile.release.package.zakura-sapling-crypto]
+opt-level = 3
+[profile.release.package.zakura-pq-keys]
+opt-level = 3
+[profile.release.package.zakura-transparent]
+opt-level = 3
+[profile.release.package.zpq-blake2-160]
+opt-level = 3
+[profile.release.package.qrcode]
+opt-level = 3

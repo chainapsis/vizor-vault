@@ -1,74 +1,61 @@
 {
-  "accountCommitment": "e0fa0aee95862008cae120da03cdfdc660ebea5e3423e16a54d910dfa5865ed4",
+  "accountCommitment": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
   "case": "base-owned-transparent-two-round",
-  "edges": [
-    {
-      "childInputIndex": 0,
-      "childOrdinal": 1,
-      "childPool": "transparent",
-      "parentOrdinal": 0,
-      "parentOutputIndex": 0,
-      "parentPool": "transparent"
-    }
-  ],
   "identityProfile": "base",
   "limits": {
     "facts": 4096,
     "members": 64,
-    "prefixBytes": 8388608,
     "responseItems": 64,
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "6e7763478239c65f63def54ab81c631db48e6438113a0afcf29af834c3f94a53",
   "memberCount": 2,
   "members": [
     {
-      "effectHash": "94265eab9c09fb5ecd84802d5362e9609210ebd053bb830222ffc86ff8c7136b",
+      "effectHash": "17047f99d69a6b2948d26cc1e170b477d6b7577bf5a551ce87fc0bad61cf9c62",
       "ordinal": 0,
-      "originalBytes": 4904,
-      "originalSha256": "21fdcb8869d400768c9dbe2e149a13bc0e379707340137caf42026549427b3ac",
+      "originalBytes": 4798,
+      "originalSha256": "de5d551049925790688534f19f2d138c133663cc9eda3488658a054175b4852d",
       "requiredSignatures": [
         {
-          "actionIndex": 1,
-          "pool": "ironwood"
+          "actionIndex": 0,
+          "pool": "orchard"
         }
       ],
-      "shieldedSighash": "94265eab9c09fb5ecd84802d5362e9609210ebd053bb830222ffc86ff8c7136b",
-      "signerBytes": 1353,
-      "signerSha256": "61de23e69a9f7468c0d538e340b60b744f5401f3012fa2782936e53668dca118"
+      "shieldedSighash": "17047f99d69a6b2948d26cc1e170b477d6b7577bf5a551ce87fc0bad61cf9c62",
+      "signerBytes": 1935,
+      "signerSha256": "69cead01f58a38200fa658780e26f03d0d2d95da2134b2f75084a6f27dc7602e"
     },
     {
-      "effectHash": "efd77a0cff957cec0b33cb278cd0990cc03490086528ecb1e5b8d93f6f95f156",
-      "ordinal": 1,
-      "originalBytes": 398,
-      "originalSha256": "4d25ec964394c89f10e8159ccaf9032dbf858dfac5a83b8bc4345e82f0c07200",
+      "effectHash": "880aca20f5bb685f733910f43044b8ac7216152dc37b4f265271fc12b3ce68d5",
+      "ordinal": 0,
+      "originalBytes": 309,
+      "originalSha256": "4a8edc5c3fb8d6dff12cbe80dcc661a39763991093557190eaaf8a00df134669",
       "requiredSignatures": [
         {
           "actionIndex": 0,
           "pool": "transparent"
         }
       ],
-      "shieldedSighash": "56fde67dda246c7d40d1d23a446eed585eecf608eb5381d878dbb9102fe8809a",
-      "signerBytes": 271,
-      "signerSha256": "f50513c5d0a36fe3b6aa6a3a14005664ac31e6eb0bee54e57830061c12913b12"
+      "shieldedSighash": "4c69708ce98b43e48f32710ba571f619795792ae2a1143a55d5f1f1d6590fc19",
+      "signerBytes": 272,
+      "signerSha256": "c772066405434c90d6acb483014e3fb9d1f43bf74e45a99de72662bf83dce39f"
     }
   ],
   "network": "testnet",
-  "operationId": "c04e4c534c279f49da29813e10fef63a1a6468a385332b825af599c0e7a3a97f",
   "originalAndSignerLabelsPreserved": true,
-  "producer": "build_owned_round_tex_fixture_for_seed_and_network",
+  "producer": "build_separate_round_fixture",
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "abeed6470eb2793f65403b66d1193f6888ef66d2d8e43a86f0df19e71ee32fb8",
-      "requestDigest": "e2400786b858deb374b31e7b8b499cfddd41634a1b1bf15b8d2c801de58e2b0c",
-      "roundIndex": 0
+      "operationId": "c04e4c534c279f49da29813e10fef63a1a6468a385332b825af599c0e7a3a97f",
+      "requestDigest": "b5e13cd666b6cbe7bcda7e4c3c2a3859609c6a742c8cf9f22fddad5ebb342bf2",
+      "requestIndex": 0
     },
     {
-      "prefixDigest": "52b74ceb805864fef5f735f13aee436eda05bb5c063521d685fc680a9f71af34",
-      "requestDigest": "b434afee538762447cafb6624e4079129af30b3b9a56bb3f12569ca21c648563",
-      "roundIndex": 1
+      "operationId": "a270b71cab9a29fac5ba26673d919b580ab1416e32c8d824be65a7f6a1d74844",
+      "requestDigest": "3a00d7de65aa8e1c5fea1110780e48624ad78c7dfbaa411e6546338637d8a27f",
+      "requestIndex": 1
     }
   ],
   "schema": "vizor-signing-round-verification-case-v1",

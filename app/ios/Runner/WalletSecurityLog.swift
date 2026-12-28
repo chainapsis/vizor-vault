@@ -1,53 +1,50 @@
-import CryptoKit
-import Darwin
 import Foundation
 
-/// Fixed local activity kinds, never request-derived text or hidden-vault events.
-enum IOSSecurityEventKind: UInt8, CaseIterable {
-  case created = 1, restored, signed, wifi, bluetooth, cellular, network, ignored, settings
-}
+/// One log row: local calendar day (days since 1970-01-01) and how many times it happened in a row.
 struct IOSSecurityLogEvent: Equatable {
   let kind: IOSSecurityEventKind
-  let timestamp: Int64
-  var channelValue: [String: Any] { ["kind": Int(kind.rawValue), "timestamp": timestamp] }
+  let day: Int
+  let count: Int
+  var channelValue: [String: Any] { ["kind": Int(kind.rawValue), "day": day, "count": count] }
 }
 
-/// Credential-bound encrypted activity metadata, not a complete or tamper-proof audit trail.
+/// Thin serial-worker relay for Rust's security log owner (`VAULT_STORAGE_AREA_SECURITY_LOG`).
+/// Rust owns selection, capture tickets, queue ordering, waiting cleared failures, delete
+/// retirement and sealed file I/O. Swift keeps only the worker, local calendar day,
+/// request parsing and plaintext row decoding.
 final class IOSWalletSecurityLog {
-  static let capacity = 20
-  static let shared = IOSWalletSecurityLog(directory: FileManager.default.urls(
-    for: .applicationSupportDirectory, in: .userDomainMask)[0]
-    .appendingPathComponent("security-log-v1", isDirectory: true), verify: { path, directory in
-      #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-      if let verify = testProtectionVerification { try verify(path, directory); return }
-      #endif
-      try verifyProtection(path, directory: directory)
-    })
-  #if DEBUG && VAULT_APP_E2E && targetEnvironment(simulator)
-  static var testProtectionVerification: ((URL, Bool) throws -> Void)?
-  #endif
-  private static let maximumTime: Int64 = 8_640_000_000_000_000
+  typealias Read = (Data, UInt32, UInt32) -> (status: UInt32, plain: Data)
+  static let shared = IOSWalletSecurityLog()
+  static var defaultDirectory: URL {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSVaultNamespace.directory(support, name: "security-log")
+  }
   private static let worker = DispatchQueue(label: "com.keplr.vizor.vault.security-events", qos: .utility)
   private static let pendingGate = NSLock()
   private static var pending = 0
   private let directory: URL
-  private let now: () -> Int64
+  private let today: () -> UInt32
   private let schedule: (@escaping () -> Void) throws -> Void
-  private let protect: (URL, Bool) throws -> Void
-  private let crypt: (String, Data, Data, Bool) throws -> Data
-  private let verify: (URL, Bool) throws -> Void
-  private let fileGate = NSLock()
-  private let revisionGate = NSLock()
-  private var revision: UInt64 = 0
-  private var retired = Set<String>()
+  private let installStorage: (URL) -> UInt32
+  private let flushNative: () -> UInt32
+  private let readNative: Read
+  private let installLock = NSLock()
+  private var installed = false
 
-  init(directory: URL, now: @escaping () -> Int64 = { Int64(Date().timeIntervalSince1970 * 1000) },
+  init(directory: URL? = nil,
+       today: @escaping () -> UInt32 = { IOSWalletSecurityLog.localEpochDayU32() },
        schedule: @escaping (@escaping () -> Void) throws -> Void = IOSWalletSecurityLog.enqueue,
-       protect: @escaping (URL, Bool) throws -> Void = IOSWalletSecurityLog.protectFile,
-       verify: @escaping (URL, Bool) throws -> Void = IOSWalletSecurityLog.verifyProtection,
-       crypt: @escaping (String, Data, Data, Bool) throws -> Data = IOSWalletSecurityLog.nativeCrypt) {
-    self.directory = directory; self.now = now; self.schedule = schedule; self.protect = protect; self.verify = verify; self.crypt = crypt
+       installStorage: ((URL) -> UInt32)? = nil,
+       flushNative: (() -> UInt32)? = nil,
+       readNative: Read? = nil) {
+    self.directory = directory ?? Self.defaultDirectory
+    self.today = today
+    self.schedule = schedule
+    self.installStorage = installStorage ?? Self.install
+    self.flushNative = flushNative ?? { vault_security_log_flush() }
+    self.readNative = readNative ?? Self.nativeRead
   }
+
   private static func enqueue(_ work: @escaping () -> Void) throws {
     pendingGate.lock()
     guard pending < 64 else { pendingGate.unlock(); throw IOSVaultFailure.busy }
@@ -57,197 +54,127 @@ final class IOSWalletSecurityLog {
       work()
     }
   }
-  private static func protectFile(_ path: URL, directory: Bool) throws {
-    try FileManager.default.setAttributes([
-      .posixPermissions: directory ? 0o700 : 0o600,
-      .protectionKey: FileProtectionType.complete,
-    ], ofItemAtPath: path.path)
-    var value = path; var resources = URLResourceValues(); resources.isExcludedFromBackup = true
-    try value.setResourceValues(resources)
-  }
-  private static func verifyProtection(_ path: URL, directory: Bool) throws {
-    let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
-    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
-      ?? (attributes[.protectionKey] as? String)
-    var checked = path; checked.removeAllCachedResourceValues()
-    guard protection == FileProtectionType.complete.rawValue,
-          (attributes[.posixPermissions] as? NSNumber)?.intValue == (directory ? 0o700 : 0o600),
-          try checked.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true else {
-      throw IOSVaultFailure.storage
-    }
-  }
-  private func key(_ walletID: Data) throws -> String {
-    guard walletID.count == 16 else { throw IOSVaultFailure.invalidInput }
-    var input = Data("vizor-vault-security-log-v1".utf8); input.append(walletID)
-    return SHA256.hash(data: input).map { String(format: "%02x", $0) }.joined()
-  }
-  private func generation() -> UInt64 { revisionGate.lock(); defer { revisionGate.unlock() }; return revision }
 
-  /// Admission and enqueue do not wait for disk or delay the signing result.
-  func record(walletID: Data, kind: IOSSecurityEventKind, session: String, current: @escaping () -> Bool) {
-    guard let key = try? key(walletID) else { return }
-    let expected = generation(), timestamp = now()
-    guard (0...Self.maximumTime).contains(timestamp) else { return }
-    try? schedule { [self] in
-      fileGate.lock(); defer { fileGate.unlock() }
-      guard generation() == expected, !retired.contains(key), current() else { return }
-      do {
-        let events = Array(([IOSSecurityLogEvent(kind: kind, timestamp: timestamp)] + (try readKey(key, walletID: walletID, session: session))).prefix(Self.capacity))
-        try replace(key, walletID: walletID, session: session, events: events)
-      } catch { /* Activity recording never changes a protected action's outcome. */ }
-    }
-  }
-  func read(walletID: Data, session: String, current: @escaping () -> Bool = { true }, completion: @escaping (Result<[IOSSecurityLogEvent], Error>) -> Void) {
-    do {
-      let key = try key(walletID)
-      try schedule { [self] in
-        fileGate.lock(); defer { fileGate.unlock() }
-        completion(Result {
-          guard current() else { throw IOSVaultFailure.cancelled }
-          let events = try readKey(key, walletID: walletID, session: session)
-          guard current() else { throw IOSVaultFailure.cancelled }
-          return events
-        })
+  private static func install(_ directory: URL) -> UInt32 {
+    var path = Array(directory.path.utf8)
+    var protection = VaultStorageProtection(
+      context: nil, apply: iosPolicyProtectionApply, verify: iosPolicyProtectionVerify)
+    return path.withUnsafeBufferPointer { buffer in
+      withUnsafePointer(to: &protection) {
+        vault_storage_install(VAULT_STORAGE_AREA_SECURITY_LOG, buffer.baseAddress, buffer.count, $0)
       }
-    } catch { completion(.failure(error)) }
-  }
-  /// Authenticated removal clears its log before changing the custody document.
-  func retire(walletID: Data) throws {
-    let key = try key(walletID)
-    revisionGate.lock(); revision &+= 1; revisionGate.unlock()
-    fileGate.lock(); defer { fileGate.unlock() }
-    retired.insert(key)
-    guard FileManager.default.fileExists(atPath: directory.path) else { return }
-    try requireOwned(directory, directory: true)
-    for name in [key, ".\(key).tmp"] {
-      if unlink(directory.appendingPathComponent(name).path) != 0, errno != ENOENT { throw IOSVaultFailure.storage }
-    }
-    try sync(directory)
-  }
-  /// Release only after the existing exact unchanged-document cancellation proof.
-  func releaseRetirement(walletID: Data) {
-    guard let key = try? key(walletID) else { return }
-    revisionGate.lock(); revision &+= 1; revisionGate.unlock()
-    fileGate.lock(); retired.remove(key); fileGate.unlock()
-  }
-  private func requireOwned(_ path: URL, directory: Bool) throws {
-    var value = stat()
-    guard lstat(path.path, &value) == 0, value.st_uid == getuid(),
-          value.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG),
-          directory || value.st_nlink == 1 else { throw IOSVaultFailure.storage }
-  }
-  private func readKey(_ key: String, walletID: Data, session: String) throws -> [IOSSecurityLogEvent] {
-    guard !retired.contains(key) else { throw IOSVaultFailure.cancelled }
-    guard FileManager.default.fileExists(atPath: directory.path) else { return [] }
-    try requireOwned(directory, directory: true)
-    let path = directory.appendingPathComponent(key)
-    // An empty directory has no activity metadata to read. The first write
-    // applies and verifies its protection before creating any ciphertext.
-    guard FileManager.default.fileExists(atPath: path.path) else { return [] }
-    try verify(directory, true)
-    try requireOwned(path, directory: false)
-    try verify(path, false)
-    let attributes = try FileManager.default.attributesOfItem(atPath: path.path)
-    guard let size = attributes[.size] as? NSNumber, size.intValue == 211 else { throw IOSVaultFailure.storage }
-    let encrypted = try Data(contentsOf: path)
-    guard encrypted.count == 211 else { throw IOSVaultFailure.storage }
-    var bytes = try crypt(session, walletID, encrypted, false)
-    defer { bytes.resetBytes(in: 0..<bytes.count) }
-    guard bytes.count >= 2, bytes[0] == 1, Int(bytes[1]) <= Self.capacity,
-          bytes.count == 2 + Int(bytes[1]) * 9 else { throw IOSVaultFailure.storage }
-    return try (0..<Int(bytes[1])).map { index in
-      let offset = 2 + index * 9
-      guard let kind = IOSSecurityEventKind(rawValue: bytes[offset]) else { throw IOSVaultFailure.storage }
-      let time = bytes[(offset+1)..<(offset+9)].reduce(UInt64(0)) { ($0 << 8) | UInt64($1) }
-      guard time <= UInt64(Self.maximumTime) else { throw IOSVaultFailure.storage }
-      return IOSSecurityLogEvent(kind: kind, timestamp: Int64(time))
     }
   }
-  private func replace(_ key: String, walletID: Data, session: String, events: [IOSSecurityLogEvent]) throws {
-    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
-      attributes: [.posixPermissions: 0o700, .protectionKey: FileProtectionType.complete])
-    try requireOwned(directory, directory: true); try protect(directory, true); try verify(directory, true)
-    var bytes = Data([1, UInt8(events.count)])
-    for event in events {
-      bytes.append(event.kind.rawValue)
-      for shift in stride(from: 56, through: 0, by: -8) { bytes.append(UInt8((UInt64(event.timestamp) >> shift) & 255)) }
+
+  private static func nativeRead(session: Data, day: UInt32, facts: UInt32) -> (status: UInt32, plain: Data) {
+    let result = session.withUnsafeBytes { raw -> VaultNativeFinishResult in
+      vault_security_log_read(
+        raw.bindMemory(to: UInt8.self).baseAddress, session.count, day, facts)
     }
-    defer { bytes.resetBytes(in: 0..<bytes.count) }
-    var sealed = try crypt(session, walletID, bytes, true)
-    defer { sealed.resetBytes(in: 0..<sealed.count) }
-    guard sealed.count == 211 else { throw IOSVaultFailure.storage }
-    let temporary = directory.appendingPathComponent(".\(key).tmp")
-    if unlink(temporary.path) != 0, errno != ENOENT { throw IOSVaultFailure.storage }
-    defer { _ = unlink(temporary.path) }
-    try sealed.write(to: temporary, options: [.withoutOverwriting, .completeFileProtection])
-    try protect(temporary, false); try verify(temporary, false); try sync(temporary)
-    let destination = directory.appendingPathComponent(key)
-    guard rename(temporary.path, destination.path) == 0 else { throw IOSVaultFailure.storage }
-    try protect(destination, false); try verify(destination, false)
-    try sync(directory)
-  }
-  static func isCurrent(session: String, walletID: Data) -> Bool {
-    (try? nativeOperation(session, walletID: walletID, bytes: Data(), command: 25).isEmpty) == true
-  }
-  private static func nativeCrypt(_ session: String, walletID: Data, bytes: Data, seal: Bool) throws -> Data {
-    try nativeOperation(session, walletID: walletID, bytes: bytes, command: seal ? 23 : 24)
-  }
-  private static func nativeOperation(_ session: String, walletID: Data, bytes: Data, command: UInt32) throws -> Data {
-    guard let selection = IOSWalletSelectionSession(wire: session) else { throw IOSVaultFailure.invalidInput }
-    let reply = try bytes.withUnsafeBytes {
-      try IOSWalletNative.call(command, material: $0.bindMemory(to: UInt8.self), token: selection.bytes, kind: walletID)
+    let plain: Data
+    if let data = result.response.data, result.response.len > 0 {
+      plain = Data(bytes: data, count: result.response.len)
+    } else {
+      plain = Data()
     }
-    guard reply.outcome == 0 else { throw IOSVaultFailure.cancelled }
-    return try reply.withExtra { Data($0) }
+    var response = result.response
+    vault_mobile_free(response)
+    response = VaultMobileBuffer(data: nil, len: 0)
+    return (result.status, plain)
   }
-  private func sync(_ path: URL) throws {
-    let fd = open(path.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
-    guard fd >= 0 else { throw IOSVaultFailure.storage }
-    defer { close(fd) }
-    guard fsync(fd) == 0 else { throw IOSVaultFailure.storage }
+
+  func currentDay() -> UInt32 { today() }
+
+  func ensureInstalled() -> Bool {
+    installLock.lock(); defer { installLock.unlock() }
+    if installed { return true }
+    guard !Thread.isMainThread else { return false }
+    let status = installStorage(directory)
+    installed = status == 0 || status == UInt32(VAULT_STATUS_PENDING)
+    return installed
+  }
+
+  /// Schedules a non-blocking drain of queued Rust writes on the dedicated log worker.
+  func scheduleFlush() {
+    try? schedule { [self] in
+      guard ensureInstalled() else { return }
+      _ = flushNative()
+    }
+  }
+
+  /// Reads visible rows on the dedicated log worker. Delivers success or
+  /// failure(IOSVaultFailure.cancelled | .unavailable).
+  func read(session: Data, facts: UInt32,
+            completion: @escaping (Result<[IOSSecurityLogEvent], Error>) -> Void) {
+    guard session.count == 8 else {
+      completion(.failure(IOSVaultFailure.invalidInput)); return
+    }
+    let sessionCopy = session
+    do {
+      try schedule { [self] in
+        let outcome: Result<[IOSSecurityLogEvent], Error>
+        if !ensureInstalled() {
+          outcome = .failure(IOSVaultFailure.unavailable)
+        } else {
+          let outcomeValue = readNative(sessionCopy, today(), facts)
+          let status = outcomeValue.status
+          var plain = outcomeValue.plain
+          if status == 0 {
+            do {
+              outcome = .success(try Self.decode(&plain))
+            } catch {
+              plain.resetBytes(in: 0..<plain.count)
+              outcome = .failure(IOSVaultFailure.unavailable)
+            }
+          } else if status == UInt32(VAULT_STATUS_VIEWING_STALE) {
+            outcome = .failure(IOSVaultFailure.cancelled)
+          } else {
+            outcome = .failure(IOSVaultFailure.unavailable)
+          }
+        }
+        completion(outcome)
+      }
+    } catch {
+      completion(.failure(error))
+    }
+  }
+
+  /// The device's local calendar date, counted in days from 1970-01-01.
+  /// Only the preferred calendar's time zone is used; the date is always Gregorian.
+  static func localEpochDay(at now: Date = Date(), calendar: Calendar = .current) -> Int {
+    var local = Calendar(identifier: .gregorian)
+    local.timeZone = calendar.timeZone
+    let components = local.dateComponents([.year, .month, .day], from: now)
+    var utc = Calendar(identifier: .gregorian)
+    utc.timeZone = TimeZone(identifier: "UTC")!
+    guard let midnight = utc.date(from: components) else { return -1 }
+    return Int((midnight.timeIntervalSince1970 / 86_400).rounded(.down))
+  }
+
+  static func localEpochDayU32(at now: Date = Date(), calendar: Calendar = .current) -> UInt32 {
+    let day = localEpochDay(at: now, calendar: calendar)
+    return (0...Int(VAULT_LIMIT_SECURITY_LOG_MAX_DAY)).contains(day) ? UInt32(day) : UInt32.max
+  }
+
+  /// Plaintext from Rust: `[1][rows]` then `[kind][day u32 BE][count]` per row, newest first.
+  /// Parses in place and erases the caller's buffer, valid or not.
+  static func decode(_ plain: inout Data) throws -> [IOSSecurityLogEvent] {
+    defer { plain.resetBytes(in: 0..<plain.count) }
+    return try plain.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+      guard raw.count >= 2, raw[0] == 1, raw.count == 2 + Int(raw[1]) * 6 else {
+        throw IOSVaultFailure.storage
+      }
+      return try (0..<Int(raw[1])).map { index in
+        let offset = 2 + index * 6
+        guard let kind = IOSSecurityEventKind(rawValue: raw[offset]) else { throw IOSVaultFailure.storage }
+        let day = (1...4).reduce(0) { ($0 << 8) | Int(raw[offset + $1]) }
+        return IOSSecurityLogEvent(kind: kind, day: day, count: Int(raw[offset + 5]))
+      }
+    }
   }
 }
 
-struct IOSSecurityLogTicket {
-  let walletID: Data
-  let session: String
-}
 enum IOSSecurityLogSource {
-  static let methods: Set<String> = ["finishSharedSpend", "vaultPresentationWrite", "vaultAvatarWrite",
-    "qrAutoCloseSet", "oneTimeAddressVerificationSet", "launchVaultPasscodeChange", "configureVaultBiometrics"]
-  static func event(method: String, arguments: Any?, response: Any?, previousEnabled: Bool? = nil, metadataChanged: Bool = true, eligibleAtStart: Bool = true) -> IOSSecurityEventKind? {
-    guard eligibleAtStart else { return nil }
-    guard let value = response as? [String: Any] else { return nil }
-    let args = arguments as? [String: Any]
-    switch method {
-    case "finishSharedSpend": return value["phase"] as? String == "response" ? .signed : nil
-    case "vaultPresentationWrite", "vaultAvatarWrite": return metadataChanged && value["version"] as? Int == 2 && value["session"] is String ? .settings : nil
-    case "launchVaultPasscodeChange": return value["status"] as? String == "changed" ? .settings : nil
-    case "configureVaultBiometrics": return value["status"] as? String == "configured" ? .settings : nil
-    case "qrAutoCloseSet":
-      guard let enabled = value["enabled"] as? Bool, enabled == args?["enabled"] as? Bool else { return nil }
-      return value["outcome"] as? String == "committed" && value["retryRequired"] as? Bool == false ? .settings : nil
-    case "oneTimeAddressVerificationSet":
-      guard let previousEnabled, let enabled = value["enabled"] as? Bool,
-            enabled == args?["enabled"] as? Bool, previousEnabled != enabled else { return nil }
-      return .settings
-    default: return nil
-    }
-  }
-  /// The mutation's one known successor, never a replacement unlock session.
-  static func completionSession(method: String, initial: String?, response: Any?) -> String? {
-    guard let initial else { return nil }
-    guard ["vaultPresentationWrite", "vaultAvatarWrite", "launchVaultPasscodeChange"].contains(method) else { return initial }
-    guard initial.count == 16 else { return nil }
-    let pairs = stride(from: 0, to: 16, by: 2).map { offset -> String in
-      let start = initial.index(initial.startIndex, offsetBy: offset)
-      return String(initial[start..<initial.index(start, offsetBy: 2)])
-    }
-    guard let epoch = UInt64(pairs.reversed().joined(), radix: 16), epoch < UInt64.max else { return nil }
-    let next = (0..<8).map { String(format: "%02x", ((epoch + 1) >> ($0 * 8)) & 255) }.joined()
-    if method != "launchVaultPasscodeChange", (response as? [String: Any])?["session"] as? String != next { return nil }
-    return next
-  }
   static func request(_ arguments: Any?, signal: Bool) -> (String, IOSSecurityEventKind?)? {
     guard let value = arguments as? [String: Any],
           Set(value.keys) == (signal ? ["version", "session", "kind"] : ["version", "session"]),
@@ -259,7 +186,7 @@ enum IOSSecurityLogSource {
     if !signal { return (session, nil) }
     guard let raw = value["kind"] as? NSNumber, CFGetTypeID(raw) != CFBooleanGetTypeID(),
           ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: raw.objCType)),
-          raw.doubleValue == Double(raw.intValue), (4...8).contains(raw.intValue),
+          raw.doubleValue == Double(raw.intValue), (4...5).contains(raw.intValue),
           let kind = IOSSecurityEventKind(rawValue: UInt8(raw.intValue)) else { return nil }
     return (session, kind)
   }

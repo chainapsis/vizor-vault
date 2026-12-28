@@ -6,17 +6,19 @@ String formatBlockHeight(int height) => height.toString().replaceAllMapped(
   (_) => ',',
 );
 
-String formatZat(int amount) {
+String formatZat(int amount, {String? denomination}) =>
+    '${formatZatNumber(amount)} ${denomination ?? reviewAmountUnit}';
+
+String formatZatNumber(int amount) {
   if (amount < 0) throw const FormatException('Negative amount');
   final whole = amount ~/ 100000000;
   final remainder = amount % 100000000;
-  final unit = reviewAmountUnit;
-  if (remainder == 0) return '$whole $unit';
+  if (remainder == 0) return '$whole';
   final fraction = remainder
       .toString()
       .padLeft(8, '0')
       .replaceFirst(RegExp(r'0+$'), '');
-  return '$whole.$fraction $unit';
+  return '$whole.$fraction';
 }
 
 String get reviewAmountUnit => kSignerNetwork == 'testnet' ? 'TAZ' : 'ZEC';

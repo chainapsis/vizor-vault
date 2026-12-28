@@ -1,28 +1,27 @@
 {
-  "aggregateReviewBinding": "1f4d23c5ccd06b360e2bad3f0f72684e71d429052bc2f6afc8091e2d60f80db7",
+  "aggregateReviewBinding": "e94a939dbb1f3cdc635a38542855f4c1dc6813dddc800bf4f8c0131f4b995862",
   "feeZat": 10000,
-  "finalRound": true,
   "memberReviewHashes": [
     {
-      "ordinal": 1,
-      "reviewHash": "23a6c56a83f4e84c3ee558806fd117f94232e6f55e686fdb43bd66f1956bffd2"
+      "ordinal": 0,
+      "reviewHash": "64c954f3c2e269cec0766a367f93473d3f8b110782fdf262056d5e041223a65d"
     }
   ],
   "members": [
     {
-      "effectHash": "4219686abb644d26360488ddd270369fb01be04b745e53acb4dd1015d1c3a1f5",
-      "ordinal": 1,
-      "originalBytes": 395,
-      "originalSha256": "07c2f16b9441465fed79513c8f07170bf038db36a8ecb58573be47faa055828b",
+      "effectHash": "235a0c45f942b4017a5b8d6d7a23db7d3ec37f1a9eabc723b74c02113aa3764f",
+      "ordinal": 0,
+      "originalBytes": 306,
+      "originalSha256": "621d2ae277436239d9f7bd13cb99bc1279951858f0356ae2d6420d4a918dba8c",
       "requiredSignatures": [
         {
           "actionIndex": 0,
           "pool": "transparent"
         }
       ],
-      "shieldedSighash": "77a3ab62e4f0950ba88393b0afed26e7ab8f1b610e74a606204dedfb22c77e97",
-      "signerBytes": 268,
-      "signerSha256": "cdcb6af8f7103a3c589e668f45a2ba312f3c3ced0e8b6bc272121f0e290f60c5"
+      "shieldedSighash": "11684f6bc8ba74ec7aeb04a91b07e668c6fd53489eb03f9effa4454ba597023e",
+      "signerBytes": 269,
+      "signerSha256": "c81d7148eff257513610a24c330fa40f7d9877b6614852b476937737bda3e91f"
     }
   ],
   "pools": [
@@ -48,16 +47,7 @@
       "pool": "ironwood"
     }
   ],
-  "projectedPrefixDigest": "4cdacbe4c024a89f4d134c7b5e71347530fd7e7e59f7bec2ecd6d926b0166e10",
-  "roundDigest": "93a833f22303130a424448ff6f69b4865a8025d5d6b8031a3d33b2326600973a",
-  "roundIndex": 1,
+  "requestDigest": "9980bcccb9e87518258578acdf4838e87ca39f6067063017001907f662f5b2a6",
   "totalLeavingZat": 85000,
-  "verifiedIntermediates": [
-    {
-      "actionIndex": 0,
-      "parentOrdinal": 0,
-      "pool": "transparent",
-      "valueZat": 85000
-    }
-  ]
+  "verifiedIntermediates": []
 }

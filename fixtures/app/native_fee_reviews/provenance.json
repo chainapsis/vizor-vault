@@ -10,9 +10,9 @@
     "network": "Mainnet",
     "original_pczt_signatures_verified": true,
     "proof_generation": "not needed for compact signer view; no proof/finalization claim",
-    "round_review_sha256": "04bef974d4449ffa7b196b200e780cc75a740185f7735e3def3c8924db1b8c90",
+    "round_review_sha256": "3e8495e836d5d827ddf84517e13d717cb721eff5c4e0d56e75a54e691418fbdc",
     "signer_pczt_sha256": "cf40fe5c0a258bf36ba17fb94ea84a23ac9ec1a8465cb6ebb5d4d810d7822610",
-    "spend_review_sha256": "01a83d5a9f4746e1c2328f3ba644cb4f5b8b5160463ac31ed273294e4389cec2",
+    "spend_review_sha256": "d5b33552a47541dd7ca87b7c8463b6f6793b835d15fe305287ac6fec2d22569a",
     "target_height": 3428163
   },
   {
@@ -26,9 +26,9 @@
     "network": "Mainnet",
     "original_pczt_signatures_verified": true,
     "proof_generation": "not needed for compact signer view; no proof/finalization claim",
-    "round_review_sha256": "8e4a0f43629db72042066f08a4781a9041e4221a1fd9026c523cc0a3ad8183c5",
+    "round_review_sha256": "706a3b72380771b0ef7db6d2be614fdba432df1755ac68e261c6fb9cf7ba0970",
     "signer_pczt_sha256": "5bf435f1705f719dad406213c92e62510eb0a0c07d45bcea61b8098cd658d19e",
-    "spend_review_sha256": "358a186258b936f3dae9c747fb62bd540d1fd1a06e2f046d69876dbcfab80f2e",
+    "spend_review_sha256": "e507908a8c219d345871cc363c53cb7b5913e5b76489b2de0f8d5e9633b5c1e0",
     "target_height": 3428163
   },
   {
@@ -42,9 +42,9 @@
     "network": "Mainnet",
     "original_pczt_signatures_verified": true,
     "proof_generation": "not needed for compact signer view; no proof/finalization claim",
-    "round_review_sha256": "9eaac2ad743788c6d89312c7a7fe4878344865c1cd2d8bb05ca5664c36dcb3c2",
+    "round_review_sha256": "da08806bcbd8b872b60b93f4a634571aa1a023a44ae2615262d35ecc6df027db",
     "signer_pczt_sha256": "78063713d6364b08876badb3f89dfe913b8d0ca50043a0de87d324673d576d2d",
-    "spend_review_sha256": "d942455688664d001e2c8b8e196909a122938072ea18a53fe64d6025c73d287d",
+    "spend_review_sha256": "77334c82264fbebe2756fa498ff9091d0f8ac0f36fbb9349719bb41f8f41f908",
     "target_height": 3428163
   },
   {
@@ -58,9 +58,9 @@
     "network": "Mainnet",
     "original_pczt_signatures_verified": true,
     "proof_generation": "not needed for compact signer view; no proof/finalization claim",
-    "round_review_sha256": "ea4633f4d7857864e6ad97ffc3ced27937203541a5540bacea4f271a66ff0e1f",
+    "round_review_sha256": "f581687d8520d2b81e7741e7d6e942e071fe6bc1a952cd17e444904efcd1d00e",
     "signer_pczt_sha256": "6db699296796b413038a14607b35500f8fc121949b3b8cc94bed76b6136694d8",
-    "spend_review_sha256": "2ee39746b4e8ef2f7d58a985a39e0b6f8ffce5911063f9b0b0a3a9e739a65f17",
+    "spend_review_sha256": "58552f9a022b0da3c2da634c871b2e7c143fcfb1d0f3fdcc131d5de5bf76c1d5",
     "target_height": 3543425
   },
   {
@@ -74,9 +74,9 @@
     "network": "Mainnet",
     "original_pczt_signatures_verified": true,
     "proof_generation": "not needed for compact signer view; no proof/finalization claim",
-    "round_review_sha256": "2c751bbf1c505a9cb05bbf767d3cb12a5716bc0b6b24bff068c7c71638c6f181",
+    "round_review_sha256": "a0d73611affb4b608196d15ed85292b987651bb5d1223965140c09565c23cea8",
     "signer_pczt_sha256": "009c78c61d04b98ef33996c4670b7e4cced3a3d4ea688118e99c76d62506efa5",
-    "spend_review_sha256": "eef4f7ea34feaa6c8e1cffc347b6105f9b9292f692ce3ca7a498b033ffd2f4e2",
+    "spend_review_sha256": "1ef8bdfe325c099f0017a73580e304c485134f86e8a8c570bbb9613d621282ae",
     "target_height": 3543425
   },
   {
@@ -90,9 +90,9 @@
     "network": "Mainnet",
     "original_pczt_signatures_verified": true,
     "proof_generation": "not needed for compact signer view; no proof/finalization claim",
-    "round_review_sha256": "7b258c28617a8224f054b364cb0298eabb5d860d20499b88ae5921aeec67fa6d",
+    "round_review_sha256": "cf1b69dadb3b71ee69d50ed8c1a8d19826d57beecfc2768830cf9447dee1a2a3",
     "signer_pczt_sha256": "cdcfbc11e097e32c782475d295d45f7a8f3da93e39e8a2ddd388b86a7162ecbf",
-    "spend_review_sha256": "667468d21219ff5d59ad7c54ab478a3d9330a9d284eb6c54db7cad29e269feec",
+    "spend_review_sha256": "ba3b4231b55d11775b474ea69b09e335e66cd055ab94c0b899317bc68f872d3a",
     "target_height": 3543425
   }
 ]

@@ -23,10 +23,10 @@ internal class PublicPresentationCapture(
     private val window = activity.window
     private val secure = WindowManager.LayoutParams.FLAG_SECURE
     private val authCount = activity.testAuth.snapshot().length()
-    private data class Current(val selected: String, val request: Long, val mutation: Long, val storage: Long, val rust: Long)
+    private data class Current(val selected: String, val request: Long, val privacy: AppPrivacyTuple, val storage: Long, val rust: Long)
 
     init {
-        check(activity.packageName == "com.keplr.vizor.vault.e2e" && activity.multiWalletStoreMode)
+        check(activity.packageName == "com.keplr.vizor.vault.e2e")
         check(activity.intent.getStringExtra("vaultE2ERootNamespace")?.matches(Regex("public-presentation-[a-f0-9-]{36}")) == true)
         check(profile in setOf("light", "dark"))
     }
@@ -40,21 +40,24 @@ internal class PublicPresentationCapture(
         val gate = AndroidVaultStorageGate.process
         if (activity.isDestroyed || activity.window !== window || !activity.hasWindowFocus() ||
             field("isForeground") != true || field("nativeScope") != null || field("walletFlow") != null ||
-            field("walletEntryWaiting") != null || field("accountRevealId") != null || field("accountDisplayId") != null ||
+            field("accountRevealId") != null || field("accountDisplayId") != null ||
             activity.pairingContextExport != null || activity.nativeVault.isBusy || activity.nativeVault.hasCleanupFault ||
             gate.hasForeignOwner(null) || gate.removalPending || gate.hasCleanupFault ||
-            flag("getCustodyBusy") || flag("getCustodyFault") || activity.testAuth.snapshot().length() != authCount ||
+            activity.admissionRefusal(Admit.START) != null || flag("getCustodyFault") || activity.testAuth.snapshot().length() != authCount ||
             activity.nativeVault.passphraseContextKind() != AndroidPassphraseContextKind.BASE ||
             AppAppearance.isDark(activity) != profile.endsWith("dark") ||
             window.decorView.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
-        if (descendants(window.decorView).any { it is WalletCredentialOverlay || it is NativeSecretWordCell ||
-                it is AndroidRecoveryOverlay || it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay ||
-                it is WalletEntryWaitingPlate }) return null
+        if (WordDisplayUi(actor).isVisible() || PassphraseAccountUi(actor, activity).isVisible() ||
+            (field("wordDisplay") as? WordDisplayOwner)?.borrowed == true ||
+            CredentialUi(actor).isVisible() || RecoveryInputUi(actor, activity).isVisible() || field("setupFlow") != null) return null
+        val privacy = (field("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
+        if (privacy.held || (field("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork == true) return null
+        val tuple = EntryWaitingCapture.field(EntryWaitingCapture.field(privacy, "gate")!!, "current") as AppPrivacyTuple
         val ticket = gate.observationTicket() ?: return null
         if (!gate.isObservationCurrent(ticket)) return null
         // Existing opaque selection-session identity only; never copied into images, metrics or logs.
         val selected = WalletPresentation.read().session
-        return Current(selected, field("vaultInspectEpoch") as Long, field("walletEntryMutationGeneration") as Long,
+        return Current(selected, field("vaultInspectEpoch") as Long, tuple,
             gate.presentationGeneration(), (field("rustAdmission") as AndroidRustAdmission).ticket())
     }
 

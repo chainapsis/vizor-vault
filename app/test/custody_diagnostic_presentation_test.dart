@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -43,14 +44,15 @@ void main() {
         final problem = VaultProblem.custody(fault.kind, custodyFault: fault);
         await tester.pumpWidget(
           MaterialApp(
+            theme: buildAppTheme(Brightness.light),
             home: Scaffold(body: VaultProblemDetails(problem: problem)),
           ),
         );
-        expect(find.text('Code: vault_custody_corrupt'), findsNothing);
+        expect(find.text('vault_custody_corrupt'), findsNothing);
         expect(find.text(expectedStatus), findsNothing);
         await tester.tap(find.text('Details for support'));
         await tester.pumpAndSettle();
-        expect(find.text('Code: vault_custody_corrupt'), findsOneWidget);
+        expect(find.text('vault_custody_corrupt'), findsOneWidget);
         expect(
           find.text('Diagnostic: ${diagnostic.phase} / ${diagnostic.reason}'),
           findsOneWidget,
@@ -80,15 +82,16 @@ void main() {
     const problem = VaultProblem.custody(
       CustodyFaultKind.corrupt,
       custodyFault: fault,
-      primaryPhraseCode: 'vault_custody_corrupt',
+      entryInspectionCode: 'vault_custody_corrupt',
     );
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildAppTheme(Brightness.light),
         home: Scaffold(body: VaultProblemDetails(problem: problem)),
       ),
     );
     await tester.tap(find.text('Details for support'));
     await tester.pumpAndSettle();
-    expect(find.text('Code: vault_custody_corrupt'), findsOneWidget);
+    expect(find.text('vault_custody_corrupt'), findsOneWidget);
   });
 }

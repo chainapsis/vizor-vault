@@ -1,3 +1,5 @@
+import 'package:vizor_vault/features/home/widgets/padlock_preload.dart';
+
 import 'package:vizor_vault/features/scanning/widgets/shared_scan_layout.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
@@ -9,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
-import 'package:vizor_vault/core/design/widgets/action_dock.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
     as foundation;
 import 'package:vizor_vault/app/app_controller.dart';
@@ -46,15 +47,14 @@ void main() {
       brightness: Brightness.light,
     ),
   ]) {
-    for (final (scenario, label, compactLabel) in const [
-      ('account', 'Show account QR', null),
-      ('phrase', 'Slide to view secret passphrase', 'View secret passphrase'),
-      ('address', 'Close', null),
-      ('request', 'Cancel scan', null),
-      ('preparation', 'Check this phone', null),
-      ('protection', 'Continue', null),
-      ('removal', 'Slide to remove', 'Remove vault'),
-      ('storage', 'Check again', null),
+    for (final (scenario, label) in const [
+      ('account', 'Show QR'),
+      ('address', 'Close'),
+      ('request', 'Cancel scan'),
+      ('preparation', 'Check this phone'),
+      ('protection', 'Continue'),
+      ('removal', 'Slide to remove'),
+      ('storage', 'Check again'),
     ]) {
       testWidgets('$scenario keeps its primary reachable at ${viewport.name}', (
         tester,
@@ -95,8 +95,6 @@ void main() {
         switch (scenario) {
           case 'account':
             app.openAccountReveal();
-          case 'phrase':
-            app.openPhraseView();
           case 'address':
             app.openAddressCheck();
           case 'request':
@@ -136,7 +134,7 @@ void main() {
             }.contains(scenario);
         final primary = scenario == 'account'
             ? vaultControl(VaultSemanticIds.accountExportApprove)
-            : const {'phrase', 'removal'}.contains(scenario)
+            : scenario == 'removal'
             ? find.byType(SlideToApprove)
             : scenario == 'address'
             ? vaultControl(VaultSemanticIds.actionPageClose)
@@ -161,9 +159,7 @@ void main() {
           await tester.pump();
         }
         expect(primary.hitTestable(), findsOneWidget);
-        final dock = usesFoundationDock
-            ? find.byType(foundation.Dock)
-            : find.byType(VaultActionDock);
+        final dock = find.byType(foundation.Dock);
         expect(
           find.ancestor(of: primary, matching: dock),
           scenario == 'request' ? findsNothing : findsOneWidget,
@@ -189,27 +185,57 @@ void main() {
           expect(
             tester.getRect(dock).center.dy,
             greaterThan(viewport.size.height * .75),
-            reason:
-                'The full dock includes the separate dense-layout cancel row.',
           );
           expect(
             viewport.size.height - before.bottom,
             greaterThanOrEqualTo(24),
           );
-          final lowerAction = scenario == 'storage'
-              ? vaultControl(VaultSemanticIds.recoverySteps)
-              : find.byKey(const ValueKey('review-cancel-request'));
+          final lowerAction = switch (scenario) {
+            'account' => vaultControl(
+              VaultSemanticIds.accountExportShieldedOnly,
+            ),
+            'storage' => vaultControl(VaultSemanticIds.recoverySteps),
+            _ => primary,
+          };
+          if (scenario == 'account') {
+            // Reveal only what is needed for the whole action to be tappable.
+            await Scrollable.ensureVisible(
+              tester.element(lowerAction),
+              alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            );
+            await tester.pumpAndSettle();
+            expect(lowerAction.hitTestable(), findsOneWidget);
+            expect(
+              tester.getRect(lowerAction).bottom,
+              lessThanOrEqualTo(viewport.size.height - 24),
+            );
+          }
+          // Both rectangles must describe the same scroll position.
+          final current = tester.getRect(primary);
           final lowerActionRect = lowerAction.evaluate().isEmpty
               ? null
               : tester.getRect(lowerAction);
           final lowest =
-              lowerActionRect != null && lowerActionRect.bottom > before.bottom
+              lowerActionRect != null && lowerActionRect.bottom > current.bottom
               ? lowerActionRect
-              : before;
-          if (lowest != before) {
-            expect(lowest.top, greaterThanOrEqualTo(before.bottom));
+              : current;
+          if (lowest != current) {
+            expect(lowest.top, greaterThanOrEqualTo(current.bottom));
           }
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
+          if (scenario == 'account') {
+            final caption = find.text('You can add post-quantum keys later.');
+            expect(
+              tester.getRect(lowerAction).contains(tester.getCenter(caption)),
+              isTrue,
+            );
+            expect(
+              tester.getRect(lowerAction).bottom,
+              lessThanOrEqualTo(current.top),
+            );
+            await tester.ensureVisible(primary);
+            await tester.pumpAndSettle();
+          }
         }
         if (scenario == 'request') {
           expect(
@@ -239,33 +265,30 @@ void main() {
         }
         expect(tester.getRect(primary), before);
         expect(primary.hitTestable(), findsOneWidget);
-        if (scenario == 'account' || scenario == 'phrase') {
-          expect(find.byType(CheckboxListTile), findsNothing);
-          if (scenario == 'phrase') {
-            expect(tester.widget<SlideToApprove>(primary).enabled, isTrue);
-          } else {
-            expect(
-              tester
-                  .widget<foundation_button.VaultButton>(
-                    vaultControlAncestor<foundation_button.VaultButton>(
-                      VaultSemanticIds.accountExportApprove,
-                    ),
-                  )
-                  .onPressed,
-              isNotNull,
-            );
-          }
+        if (scenario == 'account') {
+          expect(tester.getSemantics(primary).label, label);
+          expect(
+            tester
+                .widget<foundation_button.VaultButton>(
+                  vaultControlAncestor<foundation_button.VaultButton>(
+                    VaultSemanticIds.accountExportApprove,
+                  ),
+                )
+                .onPressed,
+            isNotNull,
+          );
           expect(accounts.reveals, isEmpty);
         }
-        if (compactLabel != null) {
+        if (scenario == 'removal') {
           final slide = tester.widget<SlideToApprove>(primary);
           expect(slide.label, label);
-          expect(slide.compactLabel, compactLabel);
           expect(find.bySemanticsLabel(label).hitTestable(), findsOneWidget);
           expect(find.text(label).hitTestable(), findsOneWidget);
         }
         expect(tester.takeException(), isNull);
         if (scenario == 'request') await app.closeRequestReview();
+        await tester.pumpWidget(const SizedBox.shrink());
+        PadlockPreload.debugReset();
       });
     }
   }

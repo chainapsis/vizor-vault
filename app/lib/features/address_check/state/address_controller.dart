@@ -7,7 +7,6 @@ import '../../../core/native/private_operation.dart';
 import '../native/address_check_client.dart';
 import '../../scanning/native/camera_permission_client.dart';
 import '../../../core/native/native_client.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../../core/native/custody_fault.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/copy/controller_messages.dart';
@@ -24,13 +23,8 @@ enum AddressPhase {
 }
 
 class _AddressOperation {
-  _AddressOperation(this.id, this.openedAt);
+  _AddressOperation(this.id);
   final String id;
-  final Duration openedAt;
-  QrLifetime? lifetime;
-  Duration? deadline;
-  bool expired(Duration now) =>
-      lifetime is TimedQrLifetime && deadline != null && now >= deadline!;
   AddressScanSession? session;
   Future<void> Function()? confirmPresentation;
   Future<void>? presentationConfirmation;
@@ -49,14 +43,8 @@ final class AddressAdoption {
 }
 
 final class AddressAdoptionCommit {
-  const AddressAdoptionCommit._(this._adoption, this._deadline);
+  const AddressAdoptionCommit._(this._adoption);
   final AddressAdoption _adoption;
-  final Duration? _deadline;
-}
-
-Duration Function() _clock() {
-  final watch = Stopwatch()..start();
-  return () => watch.elapsed;
 }
 
 class AddressController extends ChangeNotifier {
@@ -64,10 +52,8 @@ class AddressController extends ChangeNotifier {
     this._service, {
     required Future<void> Function() waitForHiddenFrame,
     CameraPermissionClient? camera,
-    Duration Function()? now,
   }) : _hiddenFrame = waitForHiddenFrame,
-       _camera = camera ?? PlatformCameraPermissionClient(),
-       _now = now ?? _clock() {
+       _camera = camera ?? PlatformCameraPermissionClient() {
     _privacy = _service.privacyRevocations.listen((id) {
       final current = _operation;
       if (current?.id == id) {
@@ -81,9 +67,7 @@ class AddressController extends ChangeNotifier {
   final AddressCheckClient _service;
   final CameraPermissionClient _camera;
   final Future<void> Function() _hiddenFrame;
-  final Duration Function() _now;
   late final StreamSubscription<String> _privacy;
-  static const lifetime = Duration(seconds: 120);
   static const addressCheckClosedMessage = ControllerMessage(
     ControllerMessageCode.addressCheckClosed,
   );
@@ -94,7 +78,6 @@ class AddressController extends ChangeNotifier {
     ControllerMessageCode.addressCleanupUnconfirmed,
   );
   _AddressOperation? _operation;
-  Timer? _timeout;
   Completer<void>? _resume;
   int _generation = 0;
   bool _active = true, _disposed = false, _cleanupFault = false;
@@ -152,22 +135,18 @@ class AddressController extends ChangeNotifier {
       throw const NativeFailure('invalid_address_session');
     }
     ++_generation;
-    final current = _AddressOperation(session.id, _now())
+    final current = _AddressOperation(session.id)
       ..session = session
       ..presentationPending = true
       ..selectedPresentation = true
-      ..confirmPresentation = confirmPresentation
-      ..lifetime = session.lifetime;
-    if (session.lifetime case TimedQrLifetime(:final remaining)) {
-      current.deadline = _now() + remaining;
-    }
+      ..confirmPresentation = confirmPresentation;
+
     _operation = current;
     return AddressAdoption._(current);
   }
 
   AddressAdoptionCommit prepareUnifiedSelectionCommit(
     AddressAdoption adoption,
-    QrLifetime maximumLifetime,
   ) {
     final current = adoption._operation;
     if (_disposed ||
@@ -177,20 +156,7 @@ class AddressController extends ChangeNotifier {
         phase != AddressPhase.idle) {
       throw const NativeFailure('invalid_address_session');
     }
-    final selected = current.lifetime;
-    Duration? deadline;
-    if (selected is UntimedQrLifetime && maximumLifetime is UntimedQrLifetime) {
-      deadline = null;
-    } else if (selected is TimedQrLifetime &&
-        maximumLifetime is TimedQrLifetime &&
-        current.deadline != null) {
-      final candidate = _now() + maximumLifetime.remaining;
-      deadline = candidate < current.deadline! ? candidate : current.deadline;
-      if (_now() >= deadline!) throw const NativeFailure('expired');
-    } else {
-      throw const NativeFailure('invalid_address_session');
-    }
-    return AddressAdoptionCommit._(adoption, deadline);
+    return AddressAdoptionCommit._(adoption);
   }
 
   void commitUnifiedSelection(AddressAdoptionCommit prepared) {
@@ -202,7 +168,6 @@ class AddressController extends ChangeNotifier {
         phase != AddressPhase.idle) {
       throw const NativeFailure('invalid_address_session');
     }
-    current.deadline = prepared._deadline;
     _settledOutcome = null;
     message = null;
     phase = AddressPhase.verifying;
@@ -291,7 +256,7 @@ class AddressController extends ChangeNotifier {
       }
       return;
     }
-    final current = _AddressOperation(newPrivateOperationId(), _now());
+    final current = _AddressOperation(newPrivateOperationId());
     _operation = current;
     phase = AddressPhase.starting;
     _notify();
@@ -301,26 +266,12 @@ class AddressController extends ChangeNotifier {
         await current.cleanup;
         return;
       }
-      if (!_active || current.expired(_now())) {
+      if (!_active) {
         await close(message: expiredMessage);
         return;
       }
       if (session.id != current.id) {
         throw const NativeFailure('invalid_address_session');
-      }
-      current.lifetime = session.lifetime;
-      if (session.lifetime case TimedQrLifetime(:final remaining)) {
-        final candidate = _now() + remaining;
-        final original = current.openedAt + lifetime;
-        current.deadline = candidate < original ? candidate : original;
-        if (current.expired(_now())) {
-          await close(message: expiredMessage);
-          return;
-        }
-        _timeout = Timer(
-          current.deadline! - _now(),
-          () => unawaited(close(message: expiredMessage)),
-        );
       }
       current.session = session;
       phase = AddressPhase.scanning;
@@ -339,14 +290,12 @@ class AddressController extends ChangeNotifier {
     if (_disposed ||
         !_active ||
         phase != AddressPhase.scanning ||
-        current?.id != id ||
-        current?.session?.handle != handle) {
+        current == null ||
+        current.id != id ||
+        current.session?.handle != handle) {
       return;
     }
-    if (current!.expired(_now())) {
-      unawaited(close(message: expiredMessage));
-      return;
-    }
+
     if (result.length != 3 ||
         !result.keys.every(const {'ok', 'handle', 'status'}.contains) ||
         result['ok'] != true ||
@@ -383,7 +332,7 @@ class AddressController extends ChangeNotifier {
       // Remove the platform view before checking the native viewing context.
       await _hiddenFrame();
       if (!_current(current)) return;
-      if (!_active || current.expired(_now())) {
+      if (!_active) {
         await close(message: expiredMessage);
         return;
       }
@@ -400,7 +349,7 @@ class AddressController extends ChangeNotifier {
         value.close();
         return;
       }
-      if (current.expired(_now()) || value.isClosed) {
+      if (value.isClosed) {
         await close(message: expiredMessage);
         return;
       }
@@ -436,6 +385,11 @@ class AddressController extends ChangeNotifier {
   }
 
   ControllerMessage _failureMessage(Object failure) => switch (failure) {
+    NativeFailure(code: 'vault_camera_permission' || 'camera_permission') =>
+      const ControllerMessage(ControllerMessageCode.cameraPermissionRequired),
+    NativeFailure(code: 'vault_busy' || 'busy') => const ControllerMessage(
+      ControllerMessageCode.scannerResourceBusy,
+    ),
     NativeFailure(code: 'vault_expired' || 'expired') => expiredMessage,
     NativeFailure(code: 'vault_cancelled' || 'cancelled') =>
       const ControllerMessage(ControllerMessageCode.addressCheckClosed),
@@ -461,8 +415,6 @@ class AddressController extends ChangeNotifier {
     if (current?.cleanup case final pending?) return pending;
     if (current != null || phase == AddressPhase.permission) ++_generation;
     _wake();
-    _timeout?.cancel();
-    _timeout = null;
     verification?.close();
     verification = null;
     current?.pending?.close();
@@ -551,12 +503,7 @@ class AddressController extends ChangeNotifier {
     _active = state == AppLifecycleState.resumed;
     if (_active) {
       _wake();
-      if (_operation case final current?) {
-        if (current.expired(_now())) {
-          unawaited(close(message: expiredMessage));
-          return;
-        }
-      }
+
       _notify();
     } else if ((state == AppLifecycleState.inactive ||
             (preservePermissionPrompt &&

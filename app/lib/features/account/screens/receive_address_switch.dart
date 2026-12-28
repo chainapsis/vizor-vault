@@ -1,0 +1,292 @@
+part of 'receive_address_screen.dart';
+
+/// Swipe anywhere in the body. Both QR plates stay mounted as they slide
+/// above the stationary owner and address.
+class _AddressPages extends StatefulWidget {
+  const _AddressPages({
+    required this.page,
+    required this.postQuantum,
+    required this.onChanged,
+    required this.onSettle,
+    required this.shielded,
+    required this.postQuantumPlate,
+    required this.details,
+    required this.availableHeight,
+    required this.maxSide,
+  });
+
+  final AnimationController page;
+  final bool postQuantum;
+
+  /// Null while the choice cannot change.
+  final ValueChanged<bool>? onChanged;
+
+  /// The finger left. The screen moves [page] to the chosen side.
+  final VoidCallback onSettle;
+  final Widget shielded, postQuantumPlate, details;
+  final double availableHeight, maxSide;
+
+  @override
+  State<_AddressPages> createState() => _AddressPagesState();
+}
+
+class _AddressPagesState extends State<_AddressPages> {
+  static const _recede = .06;
+  static const _flingVelocity = 365.0;
+  double _travel = 1;
+
+  /// The finger's own position. Under Reduce Motion the pages do not follow it.
+  double? _finger;
+
+  void _start(DragStartDetails _) {
+    if (widget.onChanged == null) return;
+    widget.page.stop();
+    _finger = widget.page.value;
+  }
+
+  void _update(DragUpdateDetails details) {
+    final finger = _finger;
+    if (finger == null || widget.onChanged == null) return;
+    _finger = (finger - (details.primaryDelta ?? 0) / _travel).clamp(0.0, 1.0);
+    if (VaultMotion.reduced(context)) return;
+    widget.page.value = _finger!;
+    _choose(_finger! >= .5);
+  }
+
+  void _end(DragEndDetails details) {
+    final finger = _finger;
+    if (finger == null) return;
+    _finger = null;
+    final velocity = details.primaryVelocity ?? 0;
+    _choose(velocity.abs() >= _flingVelocity ? velocity < 0 : finger >= .5);
+    widget.onSettle();
+  }
+
+  void _cancel() {
+    if (_finger == null) return;
+    _finger = null;
+    widget.onSettle();
+  }
+
+  void _choose(bool postQuantum) {
+    if (postQuantum != widget.postQuantum) widget.onChanged?.call(postQuantum);
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      _travel = box.maxWidth + 24;
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        excludeFromSemantics: true,
+        // Keep taps out of the drag recognizer while the sliding plates
+        // ignore input. A zero-distance drag could reselect the old page.
+        onTap: () {},
+        onHorizontalDragStart: _start,
+        onHorizontalDragUpdate: _update,
+        onHorizontalDragEnd: _end,
+        onHorizontalDragCancel: _cancel,
+        child: _ReceiveAddressLayout(
+          availableHeight: widget.availableHeight,
+          maxSide: widget.maxSide,
+          details: widget.details,
+          qr: AnimatedBuilder(
+            animation: widget.page,
+            builder: (context, _) {
+              final page = widget.page.value;
+              Widget place(Widget child, double offset, bool chosen) {
+                final distance = offset.abs().clamp(0.0, 1.0);
+                return Offstage(
+                  offstage: distance == 1,
+                  child: ExcludeSemantics(
+                    excluding: !chosen,
+                    child: IgnorePointer(
+                      ignoring: !chosen,
+                      child: Transform.translate(
+                        offset: Offset(offset * _travel, 0),
+                        child: Transform.scale(
+                          scale: 1 - _recede * distance,
+                          child: Opacity(
+                            opacity: 1 - .5 * distance,
+                            child: child,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }
+
+              return Stack(
+                fit: StackFit.expand,
+                clipBehavior: Clip.none,
+                children: [
+                  place(
+                    widget.shielded,
+                    -page,
+                    !widget.postQuantum && page == 0,
+                  ),
+                  place(
+                    widget.postQuantumPlate,
+                    1 - page,
+                    widget.postQuantum && page == 1,
+                  ),
+                ],
+              );
+            },
+          ),
+        ),
+      );
+    },
+  );
+}
+
+/// Two equal choices; the selected one sits on the raised surface. When a
+/// label cannot fit on one line beside the other, the choices stack instead.
+class _AddressKindSwitch extends StatelessWidget {
+  const _AddressKindSwitch({
+    required this.postQuantum,
+    required this.onChanged,
+  });
+
+  final bool postQuantum;
+  final ValueChanged<bool>? onChanged;
+
+  static const _labels = [
+    ScreenCopy.shieldedAddressKind,
+    ScreenCopy.postQuantumAddressKind,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    TextStyle styleFor(bool selected) => context.type.callout.copyWith(
+      color: selected ? colors.ink : colors.inkSecondary,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+    );
+    Widget option(bool value, String identifier, {bool sliding = false}) {
+      final selected = value == postQuantum;
+      final label = _labels[value ? 1 : 0];
+      return Pressable(
+        identifier: identifier,
+        semanticLabel: label,
+        selected: selected,
+        onPressed: onChanged == null || selected
+            ? null
+            : () => onChanged!(value),
+        child: AnimatedContainer(
+          duration: VaultMotion.reduced(context)
+              ? Duration.zero
+              : VaultMotion.base,
+          curve: VaultMotion.easeOut,
+          constraints: const BoxConstraints(minHeight: 40),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          // In a row one shared thumb slides under the choices instead.
+          decoration: BoxDecoration(
+            color: selected && !sliding ? colors.surface : null,
+            borderRadius: BorderRadius.circular(10),
+            border: selected && !sliding
+                ? Border.all(color: colors.hairline)
+                : null,
+          ),
+          child: AnimatedDefaultTextStyle(
+            duration: VaultMotion.reduced(context)
+                ? Duration.zero
+                : VaultMotion.shortFade,
+            curve: Curves.easeOut,
+            style: styleFor(selected),
+            child: Text(label, textAlign: TextAlign.center),
+          ),
+        ),
+      );
+    }
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surfaceSunken,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final scaler = MediaQuery.textScalerOf(context);
+            final widest = _labels
+                .map((label) {
+                  final painter = TextPainter(
+                    text: TextSpan(text: label, style: styleFor(true)),
+                    textScaler: scaler,
+                    textDirection: Directionality.of(context),
+                    maxLines: 1,
+                  )..layout();
+                  final width = painter.width;
+                  painter.dispose();
+                  return width;
+                })
+                .reduce(math.max);
+            final side = (constraints.maxWidth - 4) / 2;
+            final shielded = option(
+              false,
+              VaultSemanticIds.receiveAddressShielded,
+            );
+            final postQuantumOption = option(
+              true,
+              VaultSemanticIds.receiveAddressPostQuantum,
+            );
+            if (widest + 24 > side) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  shielded,
+                  const SizedBox(height: 4),
+                  postQuantumOption,
+                ],
+              );
+            }
+            return Stack(
+              children: [
+                AnimatedPositioned(
+                  duration: VaultMotion.reduced(context)
+                      ? Duration.zero
+                      : VaultMotion.shortFade,
+                  curve: Curves.easeOut,
+                  top: 0,
+                  bottom: 0,
+                  left: postQuantum ? side + 4 : 0,
+                  width: side,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surface,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: colors.hairline),
+                    ),
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: option(
+                        false,
+                        VaultSemanticIds.receiveAddressShielded,
+                        sliding: true,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Expanded(
+                      child: option(
+                        true,
+                        VaultSemanticIds.receiveAddressPostQuantum,
+                        sliding: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

@@ -1,3 +1,7 @@
+import '../../../core/native/credential_operation_client.dart';
+import '../../../core/native/credential_operation_contract.dart';
+import '../../../core/native/credential_operation_start.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
@@ -25,7 +29,10 @@ enum RecoveryOutcome {
 enum SetupFlowPhase {
   lockChoice,
   nativeFlow,
+  restoreInput,
   backupIntroduction,
+  wordsReady,
+  quizReady,
   backupExhausted,
   backupConfirmed,
   saving,
@@ -41,11 +48,19 @@ enum SetupFlowPhase {
   };
 }
 
-enum SetupBiometricNotice { none, later }
+enum SetupQuizEnd {
+  cancelled,
+  interrupted,
+  capture,
+  exposure,
+  expired,
+  unavailable,
+}
 
 enum SetupBackupAction {
   revealWords(SetupFlowPhase.backupIntroduction),
   showWordsAgain(SetupFlowPhase.backupExhausted),
+  beginQuiz(SetupFlowPhase.wordsReady),
   save(SetupFlowPhase.backupConfirmed);
 
   const SetupBackupAction(this.phase);
@@ -68,6 +83,7 @@ const setupFailureCodes = {
   'vault_wallet_full',
   'vault_recovery_interrupted',
   'vault_screen_capture_active',
+  'vault_screenshot_taken',
   'vault_recovery_screenshot_exposure',
 };
 
@@ -82,8 +98,11 @@ final class SetupFlowSnapshot {
     this.useBiometrics,
     this.biometricName,
     this.biometricAvailability,
-    this.biometricNotice,
     this.code,
+    this.round,
+    this.triesLeft,
+    this.quizEnd,
+    this.quizCleanupUncertain,
   });
 
   final String id;
@@ -94,8 +113,10 @@ final class SetupFlowSnapshot {
   final bool? useBiometrics;
   final String? biometricName;
   final SetupBiometricAvailability? biometricAvailability;
-  final SetupBiometricNotice? biometricNotice;
   final String? code;
+  final int? round, triesLeft;
+  final SetupQuizEnd? quizEnd;
+  final bool? quizCleanupUncertain;
 
   static SetupFlowSnapshot parse(Object? value, String id, {int? generation}) {
     Never invalid() => throw const NativeFailure('invalid_recovery_result');
@@ -115,11 +136,15 @@ final class SetupFlowSnapshot {
     final keys = <String>{'version', 'id', 'generation', 'phase'};
     if (phase != SetupFlowPhase.absent) {
       keys.add('revision');
-      if (!_positiveInteger(value['revision'])) invalid();
+      if (!_positiveInteger(value['revision']) &&
+          !(phase == SetupFlowPhase.failed &&
+              value['revision'] is int &&
+              value['revision'] == 0)) {
+        invalid();
+      }
     }
     SetupCredentialMethod? method;
     SetupBiometricAvailability? availability;
-    SetupBiometricNotice? notice;
     if (phase == SetupFlowPhase.lockChoice) {
       keys.addAll({
         'method',
@@ -147,15 +172,43 @@ final class SetupFlowSnapshot {
               availability != SetupBiometricAvailability.available)) {
         invalid();
       }
-    } else if (phase == SetupFlowPhase.backupIntroduction) {
-      keys.add('biometricNotice');
-      notice = SetupBiometricNotice.values
-          .where((n) => n.name == value['biometricNotice'])
-          .firstOrNull;
-      if (notice == null) invalid();
+    } else if (phase == SetupFlowPhase.quizReady) {
+      keys.addAll({'round', 'triesLeft'});
+      if (value['round'] is! int ||
+          (value['round'] as int) < 1 ||
+          (value['round'] as int) > 24 ||
+          value['triesLeft'] is! int ||
+          (value['triesLeft'] as int) < 1 ||
+          (value['triesLeft'] as int) > 3) {
+        invalid();
+      }
     } else if (phase == SetupFlowPhase.failed) {
       keys.add('code');
       if (!setupFailureCodes.contains(value['code'])) invalid();
+    }
+    SetupQuizEnd? quizEnd;
+    bool? quizCleanupUncertain;
+    if (value.containsKey('quizEnd') || value.containsKey('cleanup')) {
+      keys.addAll({'quizEnd', 'cleanup'});
+      quizEnd = SetupQuizEnd.values
+          .where((e) => e.name == value['quizEnd'])
+          .firstOrNull;
+      if (!const {
+            SetupFlowPhase.failed,
+            SetupFlowPhase.cancelled,
+          }.contains(phase) ||
+          quizEnd == null ||
+          !const {'settled', 'uncertain'}.contains(value['cleanup'])) {
+        invalid();
+      }
+      if (phase == SetupFlowPhase.failed &&
+          ((quizEnd == SetupQuizEnd.capture &&
+                  value['code'] != 'vault_screen_capture_active') ||
+              (quizEnd == SetupQuizEnd.exposure &&
+                  value['code'] != 'vault_recovery_screenshot_exposure'))) {
+        invalid();
+      }
+      quizCleanupUncertain = value['cleanup'] == 'uncertain';
     }
     if (value.length != keys.length || !value.keys.every(keys.contains)) {
       invalid();
@@ -169,8 +222,11 @@ final class SetupFlowSnapshot {
       useBiometrics: value['useBiometrics'] as bool?,
       biometricName: value['biometricName'] as String?,
       biometricAvailability: availability,
-      biometricNotice: notice,
       code: value['code'] as String?,
+      round: value['round'] as int?,
+      triesLeft: value['triesLeft'] as int?,
+      quizEnd: quizEnd,
+      quizCleanupUncertain: quizCleanupUncertain,
     );
   }
 }
@@ -193,15 +249,40 @@ abstract interface class RecoveryClient {
     SetupFlowSnapshot frame,
     SetupBackupAction action,
   );
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended);
   Future<SetupFlowSnapshot> awaitCompletion(SetupFlowSnapshot saving);
   Future<SetupFlowSnapshot> awaitTermination(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner);
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner);
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame);
 }
 
 /// The bounded native setup seam; no credential, words or native token crosses it.
 class PlatformRecoveryClient implements RecoveryClient {
+  PlatformRecoveryClient({this.credentialOperations});
+  final CredentialOperationRunner? credentialOperations;
+  ({String parent, int generation, String operation})? _child;
+
+  Future<void> _joinChild(SetupFlowSnapshot terminal) async {
+    if (!terminal.phase.terminal && terminal.phase != SetupFlowPhase.absent) {
+      return;
+    }
+    final child = _child;
+    if (child == null ||
+        child.parent != terminal.id ||
+        child.generation != terminal.generation) {
+      return;
+    }
+    try {
+      await credentialOperations!.revoke(child.operation);
+    } catch (_) {
+      throw const NativeFailure('vault_storage');
+    }
+  }
+
+  RecoveryMode? _mode;
+  CredentialFlow get _credentialFlow => _mode == RecoveryMode.restore
+      ? CredentialFlow.setupRestore
+      : CredentialFlow.setupCreate;
   static const _channel = PlatformCapabilityClient.channel;
 
   Map<String, Object> _owner(SetupFlowSnapshot frame) => {
@@ -210,9 +291,14 @@ class PlatformRecoveryClient implements RecoveryClient {
     'generation': frame.generation,
   };
 
-  Future<Object?> _invoke(String command, Map<String, Object> arguments) async {
+  Future<Object?> _invoke(String command, Map<String, Object> arguments) =>
+      _withSetupFailures(
+        () => _channel.invokeMethod<Object?>(command, arguments),
+      );
+
+  Future<T> _withSetupFailures<T>(Future<T> Function() invoke) async {
     try {
-      return await _channel.invokeMethod<Object?>(command, arguments);
+      return await invoke();
     } on PlatformException catch (error) {
       throw NativeFailure(
         setupFailureCodes.contains(error.code)
@@ -235,6 +321,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     if (!isPrivateOperationId(id)) {
       throw const NativeFailure('invalid_argument');
     }
+    _mode = mode;
     final frame = SetupFlowSnapshot.parse(
       await _invoke('beginSetupFlow', {
         'version': 1,
@@ -250,6 +337,60 @@ class PlatformRecoveryClient implements RecoveryClient {
     return frame;
   }
 
+  Future<Map<String, dynamic>?> _credentialAdvance(
+    SetupFlowSnapshot frame,
+    Map<String, Object> choices,
+  ) => _withSetupFailures(() async {
+    String? operation;
+    try {
+      var revision = frame.revision!;
+      while (true) {
+        final receipt = await runCredentialOperation(
+          credentialOperations,
+          _credentialFlow,
+          'continueSetupFlow',
+          {..._owner(frame), 'revision': revision, ...choices},
+          onOperation: (id) {
+            operation = id;
+            _child = (
+              parent: frame.id,
+              generation: frame.generation,
+              operation: id,
+            );
+          },
+        );
+        final value = credentialPurposeValue(receipt);
+        if (const {
+              'restoreInput',
+              'wordsReady',
+              'quizReady',
+              'backupConfirmed',
+              'backupExhausted',
+            }.contains(value?['phase']) &&
+            receipt.outcome != CredentialOutcome.completed) {
+          throw const NativeFailure('invalid_recovery_result');
+        }
+        if (value == null || value['status'] != 'rewound') return value;
+        final nextRevision = value['revision'];
+        if (receipt.outcome != CredentialOutcome.cancelled ||
+            value.length != 5 ||
+            value['version'] is! int ||
+            value['version'] != 1 ||
+            value['id'] != frame.id ||
+            value['generation'] is! int ||
+            value['generation'] != frame.generation ||
+            nextRevision is! int ||
+            nextRevision <= revision ||
+            nextRevision > 0x7fffffffffffffff) {
+          throw const NativeFailure('invalid_recovery_result');
+        }
+        revision = nextRevision;
+      }
+    } finally {
+      if (_child?.operation == operation) _child = null;
+    }
+  });
+
   @override
   Future<SetupFlowSnapshot> continueFlow(
     SetupFlowSnapshot frame,
@@ -257,9 +398,7 @@ class PlatformRecoveryClient implements RecoveryClient {
     bool useBiometrics,
   ) async {
     final result = SetupFlowSnapshot.parse(
-      await _invoke('continueSetupFlow', {
-        ..._owner(frame),
-        'revision': frame.revision!,
+      await _credentialAdvance(frame, {
         'method': method.name,
         'useBiometrics': useBiometrics,
       }),
@@ -270,6 +409,7 @@ class PlatformRecoveryClient implements RecoveryClient {
         result.revision! < frame.revision! + 2 ||
         !(result.phase.terminal ||
             result.phase == SetupFlowPhase.lockChoice ||
+            result.phase == SetupFlowPhase.restoreInput ||
             result.phase == SetupFlowPhase.backupIntroduction)) {
       throw const NativeFailure('invalid_recovery_result');
     }
@@ -285,33 +425,59 @@ class PlatformRecoveryClient implements RecoveryClient {
       throw const NativeFailure('invalid_argument');
     }
     final result = SetupFlowSnapshot.parse(
-      await _invoke('continueSetupFlow', {
-        ..._owner(frame),
-        'revision': frame.revision!,
-        'action': action.name,
-      }),
+      await _credentialAdvance(frame, {'action': action.name}),
       frame.id,
       generation: frame.generation,
     );
-    final validPhase = action == SetupBackupAction.save
-        ? result.phase.terminal || result.phase == SetupFlowPhase.saving
-        : result.phase.terminal ||
-              const {
-                SetupFlowPhase.lockChoice,
-                SetupFlowPhase.backupIntroduction,
-                SetupFlowPhase.backupExhausted,
-                SetupFlowPhase.backupConfirmed,
-              }.contains(result.phase);
-    final minimumRevision =
-        frame.revision! + (action == SetupBackupAction.save ? 1 : 2);
+    final validPhase =
+        result.phase.terminal ||
+        switch (action) {
+          SetupBackupAction.save => result.phase == SetupFlowPhase.saving,
+          SetupBackupAction.revealWords || SetupBackupAction.showWordsAgain =>
+            result.phase == SetupFlowPhase.wordsReady,
+          SetupBackupAction.beginQuiz =>
+            result.phase == SetupFlowPhase.quizReady,
+        };
+    final minimumRevision = frame.revision! + 1;
     if (!validPhase ||
         result.revision == null ||
-        result.revision! < minimumRevision ||
-        (result.phase == SetupFlowPhase.saving &&
-            result.revision != frame.revision! + 1)) {
+        result.revision! < minimumRevision) {
       throw const NativeFailure('invalid_recovery_result');
     }
     return result;
+  }
+
+  @override
+  Future<SetupFlowSnapshot> resumeDisplay(SetupFlowSnapshot suspended) async {
+    if (!const {
+      SetupFlowPhase.wordsReady,
+      SetupFlowPhase.quizReady,
+    }.contains(suspended.phase)) {
+      throw const NativeFailure('invalid_argument');
+    }
+    final next = SetupFlowSnapshot.parse(
+      await _credentialAdvance(suspended, {'action': 'resumeDisplay'}),
+      suspended.id,
+      generation: suspended.generation,
+    );
+    final phaseAllowed =
+        next.phase.terminal ||
+        next.phase == suspended.phase ||
+        (suspended.phase == SetupFlowPhase.quizReady &&
+            const {
+              SetupFlowPhase.backupConfirmed,
+              SetupFlowPhase.backupExhausted,
+            }.contains(next.phase));
+    if (!phaseAllowed ||
+        next.revision == null ||
+        next.revision! <= suspended.revision! ||
+        (next.phase == SetupFlowPhase.quizReady &&
+            (next.round! < suspended.round! ||
+                next.round! > suspended.round! + 1 ||
+                next.triesLeft! > suspended.triesLeft!))) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return next;
   }
 
   @override
@@ -331,6 +497,7 @@ class PlatformRecoveryClient implements RecoveryClient {
         (!result.phase.terminal || result.revision! <= saving.revision!)) {
       throw const NativeFailure('invalid_recovery_result');
     }
+    await _joinChild(result);
     return result;
   }
 
@@ -341,9 +508,12 @@ class PlatformRecoveryClient implements RecoveryClient {
       owner.id,
       generation: owner.generation,
     );
-    if (!result.phase.terminal || result.revision! <= owner.revision!) {
+    if (!result.phase.terminal ||
+        result.revision! < owner.revision! ||
+        (result.revision == owner.revision && owner.phase != result.phase)) {
       throw const NativeFailure('invalid_recovery_result');
     }
+    await _joinChild(result);
     return result;
   }
 
@@ -359,12 +529,21 @@ class PlatformRecoveryClient implements RecoveryClient {
     if (result.revision != null && result.revision! < owner.revision!) {
       throw const NativeFailure('invalid_recovery_result');
     }
+    await _joinChild(result);
     return result;
   }
 
   @override
-  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) =>
-      _observe('readSetupFlow', owner);
+  Future<SetupFlowSnapshot> read(SetupFlowSnapshot owner) async {
+    final frame = await _observe('readSetupFlow', owner);
+    if (const {
+      SetupFlowPhase.backupConfirmed,
+      SetupFlowPhase.backupExhausted,
+    }.contains(frame.phase)) {
+      throw const NativeFailure('invalid_recovery_result');
+    }
+    return frame;
+  }
 
   @override
   Future<SetupFlowSnapshot> cancel(SetupFlowSnapshot owner) async {
@@ -373,34 +552,5 @@ class PlatformRecoveryClient implements RecoveryClient {
       throw const NativeFailure('invalid_recovery_result');
     }
     return result;
-  }
-
-  @override
-  Future<void> acknowledgeFrame(SetupFlowSnapshot frame) async {
-    final result = await _invoke('acknowledgeSetupFrame', {
-      ..._owner(frame),
-      'revision': frame.revision!,
-    });
-    if (result is! Map ||
-        result.length != 5 ||
-        !result.keys.every(
-          const {
-            'version',
-            'id',
-            'generation',
-            'revision',
-            'acknowledged',
-          }.contains,
-        ) ||
-        result['version'] is! int ||
-        result['version'] != 1 ||
-        result['id'] != frame.id ||
-        result['generation'] is! int ||
-        result['generation'] != frame.generation ||
-        result['revision'] is! int ||
-        result['revision'] != frame.revision ||
-        result['acknowledged'] != true) {
-      throw const NativeFailure('invalid_recovery_result');
-    }
   }
 }

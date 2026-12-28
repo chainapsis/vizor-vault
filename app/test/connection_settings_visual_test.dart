@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
-import 'package:vizor_vault/core/wallet/setup_metadata_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -16,6 +15,7 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/account_avatar_fakes.dart';
+import 'support/account_display_native_fake.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
@@ -35,10 +35,10 @@ Future<void> _capture(GlobalKey key, String name) async {
   final boundary =
       key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   final image = await boundary.toImage();
+  const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+  if (captureDirectory.isEmpty) return image.dispose();
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
-  const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
-  if (captureDirectory.isEmpty) return;
   final output = File('$captureDirectory/$name.png');
   await output.parent.create(recursive: true);
   await output.writeAsBytes(bytes!.buffer.asUint8List());
@@ -52,9 +52,7 @@ void main() {
       ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-Medium.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await Future.wait([geist.load(), icons.load()]);
+    await geist.load();
   });
 
   const variants =
@@ -78,40 +76,11 @@ void main() {
           brightness: Brightness.light,
         ),
       ];
-  const homeStates =
-      <
-        ({
-          String name,
-          bool pending,
-          VaultSetupMetadata? metadata,
-          String heading,
-        })
-      >[
-        (
-          name: 'created',
-          pending: true,
-          metadata: VaultSetupMetadata(
-            origin: VaultSetupOrigin.created,
-            month: '2026-10',
-          ),
-          heading: 'Wallet',
-        ),
-        (
-          name: 'restored',
-          pending: true,
-          metadata: VaultSetupMetadata(
-            origin: VaultSetupOrigin.restored,
-            month: '2026-10',
-          ),
-          heading: 'Wallet',
-        ),
-        (
-          name: 'established',
-          pending: false,
-          metadata: null,
-          heading: 'Wallet',
-        ),
-      ];
+  const homeStates = <({String name, bool pending, String heading})>[
+    (name: 'created', pending: true, heading: defaultAccountDisplayName),
+    (name: 'restored', pending: true, heading: defaultAccountDisplayName),
+    (name: 'established', pending: false, heading: defaultAccountDisplayName),
+  ];
 
   for (final variant in variants) {
     for (final homeState in homeStates) {
@@ -141,9 +110,7 @@ void main() {
           signer.dispose();
         });
         await controller.refreshInventory();
-        controller
-          ..connectionIntroductionPending = homeState.pending
-          ..setupMetadata = homeState.metadata;
+        controller.connectionIntroductionPending = homeState.pending;
         final boundary = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(
@@ -177,24 +144,11 @@ void main() {
             vaultControl(VaultSemanticIds.homeConnectWallet),
             findsOneWidget,
           );
-          expect(find.text('Ready to sign'), findsNothing);
-          expect(
-            find.textContaining('scan this phone’s account QR'),
-            findsNothing,
-          );
-          expect(
-            find.textContaining('scan a request right away'),
-            findsNothing,
-          );
         } else {
           expect(find.text('Scan request'), findsOneWidget);
           expect(
             vaultControl(VaultSemanticIds.actionScanRequest),
             findsOneWidget,
-          );
-          expect(
-            find.byKey(const ValueKey('home-guidance-introduction')),
-            findsNothing,
           );
         }
         expect(tester.takeException(), isNull);
@@ -223,7 +177,15 @@ void main() {
         if (homeState.name == 'established') {
           controller.selectSection(AppSection.settings);
           await tester.pumpAndSettle();
-          expect(find.text('Name and picture'), findsOneWidget);
+          final profile = vaultControl(VaultSemanticIds.settingsName);
+          expect(
+            find.descendant(of: profile, matching: find.text('ABCD EF01')),
+            findsOneWidget,
+          );
+          expect(
+            tester.widget<Semantics>(profile).properties.label,
+            contains('Name and picture'),
+          );
           expect(tester.takeException(), isNull);
           await tester.runAsync(
             () => _capture(boundary, 'settings-${variant.name}'),

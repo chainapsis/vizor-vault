@@ -1,0 +1,55 @@
+{
+  "accountCommitment": "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672",
+  "cases": [
+    {
+      "appAdmission": "review",
+      "case": "at-source-limit",
+      "firstFrameRejects": false,
+      "fragmentDataBytes": 258,
+      "frames": "at-source-limit/frames.json",
+      "framesSha256": "d358c6a3a413cdb0e0be60bd5bc4a50b2fd11e4627b732065b6acc133da99a4d",
+      "primarySourceParts": 256
+    },
+    {
+      "appAdmission": "transport_limit",
+      "case": "over-source-limit",
+      "firstFrameRejects": true,
+      "fragmentDataBytes": 258,
+      "frames": "over-source-limit/frames.json",
+      "framesSha256": "e1c3c60e4dedc916294132564649c57afbdda2450499b94cb140e4e977f6a737",
+      "primarySourceParts": 257
+    },
+    {
+      "appAdmission": "review",
+      "case": "recovery-request",
+      "firstFrameRejects": false,
+      "fragmentDataBytes": 800,
+      "frames": "recovery-request/frames.json",
+      "framesSha256": "cdea987b4f9efaa3e10d662d16001709ce1ad9fbf231e4f83e93dd2bcac4bb56",
+      "primarySourceParts": 83
+    }
+  ],
+  "kinds": {
+    "account": 1,
+    "roundRequest": 4,
+    "roundResponse": 5
+  },
+  "memberCount": 39,
+  "notEstablished": [
+    "maximum-byte PCZT or envelope",
+    "phone camera throughput",
+    "physical device support"
+  ],
+  "referenceWallet": "testnet-bip39-zero256-empty-passphrase-account-0",
+  "requestBytes": 65963,
+  "requestSha256": "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6",
+  "requiredSignatures": 94,
+  "reviewOracleSha256": "afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363",
+  "sameCanonicalRequestForEveryCarrier": true,
+  "schema": "seal.source-part-boundary-fixtures.v2",
+  "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
+  "sourceAccountExportSha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da",
+  "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
+  "sourcePartLimit": 256,
+  "syntheticOnly": true
+}

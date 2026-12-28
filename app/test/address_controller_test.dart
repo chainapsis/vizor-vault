@@ -4,9 +4,9 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/address_check/native/address_check_client.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/address_check/state/address_controller.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
+import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/native/private_operation.dart';
 
 import 'support/address_fakes.dart';
@@ -18,21 +18,20 @@ void main() {
   late RecordingAddressService service;
   late RequestCamera camera;
   late AddressController controller;
-  late Duration now;
+
   Completer<void>? hidden;
   Future<void> Function()? hiddenWait;
   var disposed = false;
   setUp(() {
     service = RecordingAddressService();
     camera = RequestCamera();
-    now = Duration.zero;
+
     hidden = null;
     hiddenWait = null;
     disposed = false;
     controller = AddressController(
       service,
       camera: camera,
-      now: () => now,
       waitForHiddenFrame: () =>
           hiddenWait?.call() ?? hidden?.future ?? Future<void>.value(),
     );
@@ -62,7 +61,6 @@ void main() {
           'version': 1,
           'id': '1' * 64,
           'handle': '2' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, '1' * 64),
         confirmPresentation: () async {},
       );
@@ -73,11 +71,7 @@ void main() {
       expect(service.starts, isEmpty);
       expect(service.verifications, isEmpty);
 
-      now = const Duration(minutes: 3);
-      final prepared = controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const UntimedQrLifetime(),
-      );
+      final prepared = controller.prepareUnifiedSelectionCommit(adoption);
       controller.commitUnifiedSelection(prepared);
       await settle();
       expect(notifications, greaterThan(0));
@@ -96,7 +90,6 @@ void main() {
         'version': 1,
         'id': '1' * 64,
         'handle': '2' * 64,
-        'lifetime': {'kind': 'untimed'},
       }, '1' * 64),
       confirmPresentation: () {
         calls++;
@@ -104,10 +97,7 @@ void main() {
       },
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const UntimedQrLifetime(),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await settle();
     final value = controller.verification!;
@@ -133,7 +123,6 @@ void main() {
         'version': 1,
         'id': '1' * 64,
         'handle': '2' * 64,
-        'lifetime': {'kind': 'untimed'},
       }, '1' * 64),
       confirmPresentation: () {
         calls++;
@@ -141,10 +130,7 @@ void main() {
       },
     );
     controller.commitUnifiedSelection(
-      controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const UntimedQrLifetime(),
-      ),
+      controller.prepareUnifiedSelectionCommit(adoption),
     );
     await settle();
     final showing = controller.acknowledgeRenderedResult(
@@ -174,7 +160,6 @@ void main() {
         'version': 1,
         'id': '3' * 64,
         'handle': '4' * 64,
-        'lifetime': {'kind': 'untimed'},
       }, '3' * 64),
       confirmPresentation: () async => trace.add('presentation-ack'),
     );
@@ -206,7 +191,6 @@ void main() {
         'version': 1,
         'id': '5' * 64,
         'handle': '6' * 64,
-        'lifetime': {'kind': 'untimed'},
       }, '5' * 64),
       confirmPresentation: () async => successorConfirmations++,
     );
@@ -224,15 +208,11 @@ void main() {
           'version': 1,
           'id': '7' * 64,
           'handle': '8' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, '7' * 64),
         confirmPresentation: () async => confirmations++,
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const UntimedQrLifetime(),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await settle();
       await controller.acknowledgeRenderedResult(controller.verification!);
@@ -258,7 +238,6 @@ void main() {
           'version': 1,
           'id': '9' * 64,
           'handle': 'a' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, '9' * 64),
         confirmPresentation: () {
           confirmations++;
@@ -266,10 +245,7 @@ void main() {
         },
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const UntimedQrLifetime(),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await settle();
       final rendered = controller.acknowledgeRenderedResult(
@@ -307,15 +283,11 @@ void main() {
           'version': 1,
           'id': 'b' * 64,
           'handle': 'c' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, 'b' * 64),
         confirmPresentation: () async => confirmations++,
       );
       controller.commitUnifiedSelection(
-        controller.prepareUnifiedSelectionCommit(
-          adoption,
-          const UntimedQrLifetime(),
-        ),
+        controller.prepareUnifiedSelectionCommit(adoption),
       );
       await settle();
 
@@ -353,7 +325,6 @@ void main() {
           'version': 1,
           'id': 'd' * 64,
           'handle': 'e' * 64,
-          'lifetime': {'kind': 'untimed'},
         }, 'd' * 64),
         confirmPresentation: () async => confirmations++,
       );
@@ -374,7 +345,6 @@ void main() {
             'version': 1,
             'id': 'f' * 64,
             'handle': '0' * 64,
-            'lifetime': {'kind': 'untimed'},
           }, 'f' * 64),
           confirmPresentation: () async {},
         ),
@@ -383,33 +353,26 @@ void main() {
     },
   );
 
-  test(
-    'unified address commit preserves the prepared absolute deadline',
-    () async {
-      hidden = Completer<void>();
-      final adoption = controller.prepareUnifiedSelection(
-        AddressScanSession.fromReply({
-          'version': 1,
-          'id': '3' * 64,
-          'handle': '4' * 64,
-          'lifetime': {'kind': 'timed', 'remainingMs': 120000},
-        }, '3' * 64),
-        confirmPresentation: () async {},
-      );
-      now = const Duration(seconds: 30);
-      final prepared = controller.prepareUnifiedSelectionCommit(
-        adoption,
-        const TimedQrLifetime(Duration(seconds: 100)),
-      );
-      controller.commitUnifiedSelection(prepared);
-      now = const Duration(seconds: 121);
-      hidden!.complete();
-      await settle();
-      await settle();
-      expect(service.verifications, isEmpty);
-      expect(controller.message, AddressController.expiredMessage);
-    },
-  );
+  test('unified address commit retains its prepared owner across former display deadlines', () async {
+    hidden = Completer<void>();
+    final adoption = controller.prepareUnifiedSelection(
+      AddressScanSession.fromReply({
+        'version': 1,
+        'id': '3' * 64,
+        'handle': '4' * 64,
+      }, '3' * 64),
+      confirmPresentation: () async {},
+    );
+
+    final prepared = controller.prepareUnifiedSelectionCommit(adoption);
+    controller.commitUnifiedSelection(prepared);
+
+    hidden!.complete();
+    await settle();
+    await settle();
+    expect(service.verifications, ['3' * 64]);
+    expect(controller.verification, isNotNull);
+  });
 
   test(
     'permission denial cannot reserve a native owner or retrieve a key',
@@ -452,7 +415,7 @@ void main() {
     expect(controller.phase, AddressPhase.scanning);
     expect(
       controllerMessageText(controller.message!),
-      'This address may use a different network or unsupported format. Check the network in your wallet app, then scan another receiving address.',
+      'This address may use a different network or unsupported format. Check the network in Vizor Wallet, then scan another receiving address.',
     );
     expect(service.verifications, isEmpty);
     accept();
@@ -577,20 +540,33 @@ void main() {
     expect(service.cancellations, [id]);
     expect(service.acknowledgements, [id]);
   });
-  test('original deadline rejects a completed verification and never renews for authentication', () async {
-    final pending = Completer<AddressVerification>();
-    service.onVerify = (_, _) => pending.future;
+  for (final (code, expected) in [
+    ('camera_permission', ControllerMessageCode.cameraPermissionRequired),
+    ('vault_busy', ControllerMessageCode.scannerResourceBusy),
+  ]) {
+    test('verification explains $code', () async {
+      service.onVerify = (_, _) => Future.error(NativeFailure(code));
+      await controller.start();
+      accept();
+      await settle();
+      await settle();
+      expect(controller.message?.code, expected);
+      expect(controller.hasOwner, isFalse);
+    });
+  }
+
+  test('native protected-work expiry rejects verification without publishing a result', () async {
+    service.onVerify = (_, _) =>
+        Future.error(const NativeFailure('vault_expired'));
     await controller.start();
-    final id = controller.operationId!, handle = controller.scanHandle!;
+    final id = controller.operationId!;
     accept();
     await settle();
-    now = AddressController.lifetime;
-    final value = addressResult(id, handle);
-    pending.complete(value);
     await settle();
-    expect(value.isClosed, isTrue);
+    expect(service.verifications, [id]);
     expect(controller.verification, isNull);
     expect(controller.message, AddressController.expiredMessage);
+    expect(controller.hasOwner, isFalse);
   });
   test('hide precedes synchronous revocation and exact hidden ACK waits for the frame', () async {
     await controller.start();

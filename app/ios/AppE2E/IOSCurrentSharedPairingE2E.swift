@@ -51,7 +51,7 @@ enum IOSCanonicalPairedE2E {
                       authenticationEvents: authenticationEvents)
   }
   static func prepare() { context?.prepare() }
-  static func loadRequest(completion: @escaping (Result<[String], InputError>) -> Void) {
+  static func loadRequest(completion: @escaping (Result<[[UInt8]], InputError>) -> Void) {
     guard let context else { completion(.failure(.code("not_canonical_paired"))); return }
     context.loadRequest(completion: completion)
   }
@@ -66,9 +66,9 @@ enum IOSCanonicalPairedE2E {
       context?.recordRefusal("native_adoption_status")
     }
   }
-  static func recordHiddenAcknowledgement(status: UInt32, outcome: UInt32, remainingMs: UInt32) {
+  static func recordHiddenAcknowledgement(status: UInt32, outcome: UInt32) {
     guard let context, status == UInt32(VAULT_STATUS_EXTERNAL_SAPLING_RECIPIENT) else { return }
-    precondition(outcome == 0 && remainingMs == 0)
+    precondition(outcome == 0)
     context.recordRefusal("native_hidden_acknowledgement_status")
   }
   static func recordReview(_ result: VaultRoundReviewResult) { context?.recordReview(result) }
@@ -93,19 +93,19 @@ enum IOSCanonicalPairedE2E {
                                     subdirectory: directory),
           let data = try? Data(contentsOf: url),
           let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let frames = value["frames"] as? [String], Context.validCycle(frames, family: VAULT_UR_ROUND_REQUEST.rawValue), frames.count > 1
+          let frames = value["frames"] as? [[UInt8]], Context.validCycle(frames, family: VaultMessageKind.roundRequest.rawValue), frames.count > 1
     else { preconditionFailure("Canonical paired bundled request cycle is invalid") }
-    precondition(!Context.validCycle(frames, family: VAULT_UR_ROUND_RESPONSE.rawValue))
-    var extraSlash = frames
-    extraSlash[0] += "/extra"
-    precondition(!Context.validCycle(extraSlash, family: VAULT_UR_ROUND_REQUEST.rawValue))
+    precondition(!Context.validCycle(frames, family: VaultMessageKind.roundResponse.rawValue))
+    var trailingByte = frames
+    trailingByte[0].append(0)
+    precondition(!Context.validCycle(trailingByte, family: VaultMessageKind.roundRequest.rawValue))
     var misordered = frames
     misordered.swapAt(0, 1)
-    precondition(!Context.validCycle(misordered, family: VAULT_UR_ROUND_REQUEST.rawValue))
+    precondition(!Context.validCycle(misordered, family: VaultMessageKind.roundRequest.rawValue))
   }
 
   private struct Request {
-    let frames: [String]
+    let frames: [[UInt8]]
     let runId: String
     let logicalOperationId: String
     let requestSha256: String
@@ -217,11 +217,13 @@ enum IOSCanonicalPairedE2E {
     }
 
     func recordPairingRender(_ result: VaultNativeDisplayResult) {
-      let frames = Self.displayFrames(result.display)
+      guard result.status == 0, let count = Self.accountFrameCount(result.display) else {
+        preconditionFailure("Malformed pairing display packet")
+      }
       lock.lock(); defer { lock.unlock() }
-      precondition(result.status == 0 && !pairing.isEmpty && !frames.isEmpty)
-      pairingFrameCount = frames.count
-      Self.writeExclusive(pairing, to: root.appendingPathComponent("pairing.cbor"))
+      precondition(!pairing.isEmpty)
+      pairingFrameCount = count
+      Self.writeExclusive(pairing, to: root.appendingPathComponent("pairing.pb"))
       var value = sourceJSON("vault.canonical-paired-ios-pairing-ready.v2")
       value["runId"] = expectedRunId
       value["pairingSha256"] = Self.sha256(pairing)
@@ -232,7 +234,7 @@ enum IOSCanonicalPairedE2E {
       post("pairing-ready")
     }
 
-    func loadRequest(completion: @escaping (Result<[String], InputError>) -> Void) {
+    func loadRequest(completion: @escaping (Result<[[UInt8]], InputError>) -> Void) {
       DispatchQueue.global(qos: .userInitiated).async {
         do {
           self.lock.lock(); let pairingAccepted = self.pairingAccepted; self.lock.unlock()
@@ -450,7 +452,7 @@ enum IOSCanonicalPairedE2E {
         !snapshot.vaultBusy && !snapshot.storageCleanupFault && !snapshot.canonicalCleanupFault &&
         !snapshot.unifiedCleanupFault)
       precondition(!bridge.appE2ERetainsSigningRoundResponse(
-        nativeOperationId: request.logicalOperationId, roundIndex: 0))
+        nativeOperationId: request.logicalOperationId))
     }
 
     private func publishComplete() {
@@ -532,12 +534,12 @@ enum IOSCanonicalPairedE2E {
             Self.integer(value["roundIndex"]) == 0,
             Self.isDigest(value["requestTransportReceiptSha256"]),
             let hash = value["requestSha256"] as? String, Self.isDigest(hash),
-            let frames = value["frames"] as? [String],
-            Self.validCycle(frames, family: VAULT_UR_ROUND_REQUEST.rawValue),
+            let frames = value["frames"] as? [[UInt8]],
+            Self.validCycle(frames, family: VaultMessageKind.roundRequest.rawValue),
             Self.integer(value["requestFrameCount"]) == frames.count else {
         throw InputError.code("invalid_request")
       }
-      let raw = try Self.readRegular(root.appendingPathComponent("request.cbor"),
+      let raw = try Self.readRegular(root.appendingPathComponent("request.pb"),
                                      maximum: 64 * 1024, minimumDate: pairingPublishedAt)
       guard Self.integer(value["requestBytes"]) == raw.count, Self.sha256(raw) == hash else {
         throw InputError.code("wrong_request_bytes")
@@ -583,8 +585,8 @@ enum IOSCanonicalPairedE2E {
             value["logicalOperationId"] as? String == request.logicalOperationId,
             Self.integer(value["roundIndex"]) == 0,
             value["requestSha256"] as? String == request.requestSha256,
-            let frames = value["frames"] as? [String],
-            Self.validCycle(frames, family: VAULT_UR_ROUND_RESPONSE.rawValue),
+            let frames = value["frames"] as? [[UInt8]],
+            Self.validCycle(frames, family: VaultMessageKind.roundResponse.rawValue),
             frames.count == responseMatrices.count,
             Self.integer(value["responseFrameCount"]) == frames.count,
             value["responseFramesSha256"] as? String == Self.frameCycleSha256(frames),
@@ -596,21 +598,21 @@ enum IOSCanonicalPairedE2E {
             !attempts.isEmpty && attempts.count <= 128,
             let observed = pixel["frames"] as? [[String: Any]], observed.count == frames.count,
             observed.enumerated().allSatisfy({ index, item in
-              Set(item.keys) == ["index", "total", "displayedPngSha256", "decodedUrSha256",
-                                 "nativeMatrixSha256", "nativeMatrixUrSha256", "sandboxPngPath",
+              Set(item.keys) == ["index", "total", "displayedPngSha256", "decodedFrameSha256",
+                                 "nativeMatrixSha256", "nativeMatrixFrameSha256", "sandboxPngPath",
                                  "ordinalStable", "matchesNativeMatrixFragment"]
                 && Self.integer(item["index"]) == index && Self.integer(item["total"]) == frames.count
                 && item["ordinalStable"] as? Bool == true
                 && item["matchesNativeMatrixFragment"] as? Bool == true
                 && item["displayedPngSha256"] as? String == capture.pngSha256[index]
-                && item["decodedUrSha256"] as? String == Self.sha256(Data(frames[index].utf8))
+                && item["decodedFrameSha256"] as? String == Self.sha256(Data(frames[index]))
                 && item["nativeMatrixSha256"] as? String
                   == self.responseMatrices[index]["modulesSha256"] as? String
-                && item["nativeMatrixUrSha256"] as? String == Self.sha256(Data(frames[index].utf8))
+                && item["nativeMatrixFrameSha256"] as? String == Self.sha256(Data(frames[index]))
                 && self.isCapturePath(item["sandboxPngPath"] as? String,
                                       phase: "response", index: index)
             }) else { throw InputError.code("invalid_response_observation") }
-      let raw = try Self.readRegular(root.appendingPathComponent("response.cbor"),
+      let raw = try Self.readRegular(root.appendingPathComponent("response.pb"),
                                      maximum: 64 * 1024, minimumDate: responseRenderedAt)
       guard Self.integer(value["responseBytes"]) == raw.count,
             value["responseSha256"] as? String == Self.sha256(raw) else {
@@ -745,63 +747,104 @@ enum IOSCanonicalPairedE2E {
               start: pointer, count: result.metadata_json.len)) else { return [] }
       defer { metadata.close() }
       var frames: [[String: Any]] = []
-      for index in 0..<metadata.count {
+      for index in 0..<metadata.identity.frameCount {
         let frame = vault_round_response_frame(response, UInt32(index))
         defer { vault_mobile_free(frame.modules) }
         guard frame.status == 0, frame.index == UInt32(index),
-              frame.frame_count == UInt32(metadata.count),
+              frame.frame_count == UInt32(metadata.identity.frameCount),
               (21...117).contains(frame.side), frame.side % 4 == 1,
               frame.side <= UInt32(metadata.identity.maxSide),
-              frame.modules.len == Int(frame.side * frame.side),
+              frame.modules.len == (Int(frame.side * frame.side) + 7) / 8,
               let bytes = frame.modules.data else { return [] }
-        let modules = Data(bytes: bytes, count: frame.modules.len)
-        guard modules.allSatisfy({ $0 == 48 || $0 == 49 }),
-              let text = String(data: modules, encoding: .ascii) else { return [] }
+        guard bytes[frame.modules.len - 1] & 0x7f == 0 else { return [] }
+        // Only the synthetic pixel oracle needs the unpacked reference text.
+        var modules = Data(capacity: Int(frame.side * frame.side))
+        for bit in 0..<Int(frame.side * frame.side) {
+          let mask = UInt8(0x80) >> (bit % 8)
+          modules.append(bytes[bit / 8] & mask == 0 ? 48 : 49)
+        }
+        let text = String(decoding: modules, as: UTF8.self)
         frames.append(["index": index, "size": Int(frame.side), "modules": text,
                        "modulesSha256": sha256(modules)])
       }
       return frames
     }
 
-    private static func displayFrames(_ buffer: VaultMobileBuffer) -> [[String: Any]] {
-      guard let data = data(buffer), data.count <= 192 * 1024,
-            let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let frames = value["frames"] as? [[String: Any]],
-            !frames.isEmpty && frames.count <= 12,
-            frames.allSatisfy({ frame in
-              guard Set(frame.keys) == ["size", "modules"],
-                    let size = integer(frame["size"]), (21...117).contains(size), size % 4 == 1,
-                    let modules = frame["modules"] as? String else { return false }
-              return modules.utf8.count == size * size && modules.utf8.allSatisfy { $0 == 48 || $0 == 49 }
-            }) else { return [] }
-      return frames.enumerated().map { index, frame in
-        var copy = frame
-        copy["index"] = index
-        copy["modulesSha256"] = sha256(Data((frame["modules"] as! String).utf8))
-        return copy
+    private static func accountFrameCount(_ buffer: VaultMobileBuffer) -> Int? {
+      guard let pointer = buffer.data, (5...96 * 1024).contains(buffer.len) else { return nil }
+      let packet = UnsafeBufferPointer(start: pointer, count: buffer.len)
+      let length = packet.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+      guard (1...1024).contains(length), 4 + length < packet.count,
+            let metadata = try? JSONSerialization.jsonObject(with: Data(packet[4..<(4 + length)]))
+              as? [String: Any], metadata["kind"] as? String == "account",
+            metadata["ok"] as? Bool == true,
+            let primary = metadata["frameSizes"] as? [Int], primary.count == 2,
+            let coarse = metadata["coarserFrameSizes"] as? [[Int]], coarse.map(\.count) == [4, 8]
+      else { return nil }
+      var offset = 4 + length
+      for side in primary + coarse.flatMap({ $0 }) {
+        guard (21...117).contains(side), side % 4 == 1 else { return nil }
+        offset += (side * side + 7) / 8
+        guard offset <= packet.count, packet[offset - 1] & 0x7f == 0 else { return nil }
       }
+      return offset == packet.count ? primary.count : nil
     }
-    fileprivate static func validCycle(_ frames: [String], family: UInt32) -> Bool {
-      guard let first = frames.first else { return false }
-      func messageType(_ frame: String) -> UInt32 {
-        Array(frame.utf8).withUnsafeBufferPointer {
-          vault_ur_message_type($0.baseAddress, $0.count)
-        }
-      }
-      let limit = family == VAULT_UR_ROUND_REQUEST.rawValue ? 180 : 32
-      guard messageType(first) == family, (1...limit).contains(frames.count),
-            Set(frames).count == frames.count else { return false }
+    fileprivate static func validCycle(_ frames: [[UInt8]], family: UInt32) -> Bool {
+      let limit = family == VaultMessageKind.roundRequest.rawValue
+        ? IOSSigningRoundLimits.requestSourceParts : IOSSigningRoundLimits.maximumFrames
+      guard (1...limit).contains(frames.count), Set(frames).count == frames.count else { return false }
       return frames.enumerated().allSatisfy { index, frame in
-        guard IOSQrFrameValidator.isValidFragment(frame), messageType(frame) == family else { return false }
-        let pieces = frame.split(separator: "/", omittingEmptySubsequences: false)
-        if pieces.count == 2 { return frames.count == 1 && !pieces[1].isEmpty }
-        guard pieces.count == 3, !pieces[2].isEmpty else { return false }
-        let sequence = pieces[1].split(separator: "-")
-        return sequence.count == 2 && Int(sequence[0]) == index + 1 && Int(sequence[1]) == frames.count
+        IOSQrFrameValidator.isValidFragment(frame) &&
+          frame.withUnsafeBufferPointer { vault_qr_frame_kind($0.baseAddress, $0.count) } == family &&
+          isSourceFrame(frame, family: family, index: index, total: frames.count)
       }
     }
-    private static func frameCycleSha256(_ frames: [String]) -> String {
-      sha256(Data((frames.joined(separator: "\n") + "\n").utf8))
+
+    // Validate the systematic pass (including packed shards) before handing
+    // excluded paired fixture data to Rust for full validation.
+    private static func isSourceFrame(_ frame: [UInt8], family: UInt32, index: Int, total: Int) -> Bool {
+      var pos = 0
+      func byte() -> Int {
+        guard pos < frame.count else { return -1 }
+        defer { pos += 1 }
+        return Int(frame[pos])
+      }
+      func integer(_ tag: Int) -> Int {
+        guard byte() == tag else { return -1 }
+        var value = 0
+        for shift in stride(from: 0, through: 14, by: 7) {
+          let next = byte()
+          guard next >= 0 else { return -1 }
+          value |= (next & 127) << shift
+          if next < 128 { return next == 0 && shift != 0 ? -1 : value }
+        }
+        return -1
+      }
+      guard integer(8) == 1, integer(16) == Int(family) else { return false }
+      let length = integer(24)
+      guard length > 0, byte() == 37 else { return false }
+      pos += 4
+      let shards = integer(40), first = integer(48), size = integer(58)
+      guard (1...256).contains(shards), shards % total == 0, size > 0 else { return false }
+      let packed = shards / total, shardBytes = 2 * ((length + 2 * shards - 1) / (2 * shards))
+      guard first == index * packed, size == packed * shardBytes else { return false }
+      pos += size
+      guard pos == frame.count - 5, byte() == 69 else { return false }
+      var crc: UInt32 = .max
+      for octet in frame.dropLast(5) {
+        crc ^= UInt32(octet)
+        for _ in 0..<8 { crc = (crc >> 1) ^ (crc & 1 == 1 ? 0xedb88320 : 0) }
+      }
+      return stride(from: 0, through: 24, by: 8).allSatisfy { byte() == Int((~crc >> $0) & 255) }
+    }
+
+    private static func frameCycleSha256(_ frames: [[UInt8]]) -> String {
+      var input = Data()
+      for frame in frames {
+        withUnsafeBytes(of: UInt32(frame.count).bigEndian) { input.append(contentsOf: $0) }
+        input.append(contentsOf: frame)
+      }
+      return sha256(input)
     }
     private static func integer(_ value: Any?) -> Int? {
       guard let value = value as? NSNumber, CFGetTypeID(value) != CFBooleanGetTypeID() else { return nil }

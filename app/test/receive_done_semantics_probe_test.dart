@@ -8,13 +8,13 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
-import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/account/screens/receive_address_screen.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
+
+import 'support/receive_address_fixture.dart';
 
 class _Presentation implements QrPresentationClient {
   @override
@@ -38,15 +38,17 @@ void main() {
         final rig = RetirementRig();
         final presentation = _Presentation();
         try {
-          rig.account.onReceiveAddressReveal = () async =>
-              AccountDisplay.fromReceiveAddress({
-                'ok': true,
-                'kind': 'receiveAddress',
-                'network': kSignerNetwork,
-                'address':
-                    '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
-                'frame': {'size': 21, 'modules': '1' * 441},
-              }, lifetime: const UntimedQrLifetime());
+          rig
+              .account
+              .onReceiveAddressReveal = () async => receiveDisplayFixture({
+            'ok': true,
+            'kind': 'receiveAddress',
+            'quantumSafe': postQuantumHalfFixture(),
+            'network': kSignerNetwork,
+            'address':
+                '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',
+            'frameSize': 21,
+          });
           await rig.app.refreshInventory();
           rig.app.openReceiveAddress();
           await tester.pumpWidget(

@@ -3,7 +3,10 @@ package com.keplr.vizor.vault
 import android.app.Activity
 import android.hardware.biometrics.BiometricPrompt
 import android.security.keystore.UserNotAuthenticatedException
+import com.keplr.vizor.vault.AndroidVaultBiometrics.Outcome
 import java.nio.file.Files
+import java.security.KeyStore
+import javax.crypto.SecretKey
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -15,6 +18,17 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.android.controller.ActivityController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+
+// Substitute only the hardware key. Keep the real credential and removal prompt callbacks.
+@Implements(AndroidVaultBiometrics::class, isInAndroidSdk = false)
+class BiometricKeyFixture {
+    @Implementation fun keyStore(): KeyStore =
+        object : KeyStore(FaultingMetadataKeyStoreSpi(), null, "AndroidKeyStore") {}.apply { load(null) }
+
+    @Implementation fun verifyBiometricKey(key: SecretKey, testProvider: Boolean) = Unit
+}
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35])
@@ -33,25 +47,55 @@ class WalletBiometricsTest {
         walletId.fill(0)
     }
 
-    @Test fun setupCapabilityKeepsUnavailableCausesSeparateWithoutAuthorizing() {
-        assertEquals(AndroidVaultBiometrics.Availability.AVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS))
-        assertEquals(AndroidVaultBiometrics.Availability.NOT_ENROLLED,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED))
-        assertEquals(AndroidVaultBiometrics.Availability.NO_HARDWARE,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE))
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT))
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(android.hardware.biometrics.BiometricManager.BIOMETRIC_ERROR_HW_UNAVAILABLE))
-        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT, BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)) {
-            assertEquals(AndroidVaultBiometrics.Availability.LOCKED_OUT,
-                AndroidVaultBiometrics.classifySetupPromptError(code))
+    @Test
+    @Config(shadows = [BiometricKeyFixture::class])
+    fun credentialPromptDistinguishesLockoutsFromRemovalFallback() {
+        val path = activity.noBackupFilesDir.toPath().resolve("vault-biometric-v1")
+            .resolve(walletId.joinToString("") { "%02x".format(it.toInt() and 0xff) })
+        Files.createDirectories(path.parent)
+        val record = byteArrayOf(3, WalletSigningPolicy.CREDENTIAL.wire) + ByteArray(16 + 12 + 48) { 1 }
+        Files.write(path, record)
+        val previousPresence = FaultingMetadataKeyStoreSpi.present
+        val previousReads = FaultingMetadataKeyStoreSpi.reads
+        FaultingMetadataKeyStoreSpi.present = true
+        try {
+            WalletCredentialBinding(WalletCredentialMethod.PIN, walletId.copyOf()).use { binding ->
+                fun prompt(code: Int, removal: Boolean): Outcome {
+                    val results = mutableListOf<Outcome>()
+                    val signal = if (removal) {
+                        AndroidVaultBiometrics.authenticateForRemoval(activity, binding) { results += it }
+                    } else {
+                        AndroidVaultBiometrics.authenticateCredential(activity, binding) { results += it }
+                    }
+                    checkNotNull(signal) { "Prompt did not start: $results" }
+                    org.robolectric.shadows.ShadowBiometricPrompt.authenticateCurrentSessionWithError(code, "Public fixture")
+                    org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+                    return results.single()
+                }
+                val expected = mapOf(
+                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT to Outcome.LOCKED_OUT,
+                    BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT to Outcome.LOCKED_OUT,
+                    BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT to Outcome.CANCELLED,
+                    BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS to Outcome.CANCELLED,
+                    BiometricPrompt.BIOMETRIC_ERROR_CANCELED to Outcome.CANCELLED,
+                    BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED to Outcome.CANCELLED,
+                    BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE to Outcome.UNAVAILABLE,
+                    BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT to Outcome.UNAVAILABLE,
+                    BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS to Outcome.UNAVAILABLE,
+                    BiometricPrompt.BIOMETRIC_ERROR_VENDOR to Outcome.STORAGE,
+                )
+                assertEquals(expected, expected.keys.associateWith { prompt(it, removal = false) })
+                for ((code, outcome) in expected) {
+                    assertEquals(if (outcome == Outcome.LOCKED_OUT) Outcome.UNAVAILABLE else outcome,
+                        prompt(code, removal = true))
+                }
+                assertTrue(Files.readAllBytes(path).contentEquals(record))
+            }
+        } finally {
+            FaultingMetadataKeyStoreSpi.present = previousPresence
+            FaultingMetadataKeyStoreSpi.reads = previousReads
+            Files.deleteIfExists(path)
         }
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupPromptError(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE))
-        assertEquals(AndroidVaultBiometrics.Availability.UNAVAILABLE,
-            AndroidVaultBiometrics.classifySetupAvailability(Int.MAX_VALUE))
     }
 
     @Test fun removalFallbackAcceptsOnlyUnavailableEnrollmentOrLockoutErrors() {
@@ -89,7 +133,7 @@ class WalletBiometricsTest {
                 prompt.invoke(AndroidVaultBiometrics, activity, cipher, "Public fixture", observer, completed)
                 org.robolectric.shadows.ShadowBiometricPrompt.authenticateCurrentSessionWithError(code, "Public fixture")
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                assertEquals(AndroidVaultBiometrics.Outcome.UNAVAILABLE, result)
+                assertEquals(AndroidVaultBiometrics.Outcome.LOCKED_OUT, result)
                 assertEquals(if (observing) listOf("observer", "completed") else listOf("completed"), calls)
             }
         }
@@ -100,10 +144,12 @@ class WalletBiometricsTest {
             AndroidVaultBiometrics.providerFailure(UserNotAuthenticatedException()))
         for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE,
                 BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS,
-                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT,
-                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
-                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)) {
+                BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT)) {
             assertEquals(AndroidVaultBiometrics.Outcome.UNAVAILABLE, AndroidVaultBiometrics.promptFailure(code))
+        }
+        for (code in listOf(BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT,
+                BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT)) {
+            assertEquals(AndroidVaultBiometrics.Outcome.LOCKED_OUT, AndroidVaultBiometrics.promptFailure(code))
         }
         assertEquals(AndroidVaultBiometrics.Outcome.CANCELLED,
             AndroidVaultBiometrics.promptFailure(BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED))

@@ -1,143 +1,83 @@
-# Architecture guidance
+# Vizor Vault Architecture
 
-Unreleased. Software checks do not establish physical custody, release or
-paired-Vizor acceptance. Working rules are in [AGENTS.md](../AGENTS.md);
-Rust navigation and tests are in [crates/AGENTS.md](../crates/AGENTS.md).
+Boundary contracts between Flutter UI, Android/iOS native hosts, and Rust crates (`vizor-vault-protocol`, `vizor-vault-core`, `vizor-vault-store`, `vizor-vault-mobile`). Implementation details live in source and tests.
 
 ## Responsibility boundaries
 
-| Layer | Responsibility |
-| --- | --- |
-| Vizor / online test host | Sync, note selection, proposal/PCZT, proofs, original-PCZT signature verification, finalization and broadcast |
-| Flutter | Routes, verified review, visible session state and private presentation leases |
-| `vault-core` | Ownership/policy validation, immutable requests/reviews and response verification; no custody dependency |
-| `vault-store` | Custody, storage, native session authority and secret signing; depends on core |
-| `vault-protocol` | Bounded QR framing, schemas and request/response binding |
-| Android / iOS native | Custody, credential/biometric and recovery-word UI, camera, QR publication and lifecycle cleanup |
-| JNI / C ABI | Direct native secret access and shared Rust owners; Flutter receives opaque handles and non-secret results |
+- **Vizor Wallet (untrusted online host)**: syncs chain state, builds PCZTs, generates proofs, and broadcasts signed transactions.
+- **Vizor Vault (offline signer)**: owns custody, parses and validates requests, renders authoritative reviews, and signs approved immutable requests via QR only.
+- **Rust (`vizor-vault-protocol`, `vizor-vault-core`, `vizor-vault-store`, `vizor-vault-mobile`)**: owns wire codecs, transaction validation, review derivation, secret custody, session/auto-lock state, and C/JNI ABI.
+- **Native hosts (`app/android`, `app/ios`)**: own OS keystore/Keychain root protection, biometrics, camera/QR framing, privacy cover, and direct native ABI calls to Rust.
+- **Flutter (`app/lib`)**: renders UI from opaque native handles and verified review DTOs; never holds seeds/spending keys or recomputes admission/signing authority.
 
-Both platforms use Flutter; Android and iOS/iPadOS remain product targets.
-Keep host proving/network dependencies out of mobile builds and verify their
-feature graphs independently. Pinned versions live in manifests and Cargo.lock.
-Vizor uses protocol/core only; mobile uses store/core, and the fixture host
-enables store test authorization.
+### File size and ownership
+
+Place new responsibilities in separate files by ownership boundary. When modifying an already large file, either extract a cohesive subsystem or justify in review why the change belongs to the existing owner.
 
 ## Coordination ownership
 
-```mermaid
-flowchart TD
-  Scan[Native bounded scan] --> Hidden[Capture stopped and rendered-hidden ACK]
-  Hidden --> Review[Verified immutable request and review]
-  Review --> Approve[Deliberate approval]
-  Approve --> Auth[Native credential, optional biometrics and one-use read grant]
-  Auth --> Sign[Fresh identity check and signing]
-  Sign --> Response[Native response publication fence]
-  Response --> Retained[Retained response and accepted prefix]
-  Retained -->|continuation or verified replay| Scan
-  Retained -->|Done or terminal exit| Retire[Revoke, hide, acknowledge and drain]
-  Lifecycle[Background, Lock or selection replacement] --> Retire
-```
+### Native owner relays
 
-- Flutter's presentation lease follows opening, native ownership, closing and
-  exact child cleanup. Unknown cleanup blocks replacement. A retained response
-  settles presentation while its native session remains owned.
-- Native camera and response owners require actual capture stop, publication
-  fences and rendered-hidden acknowledgements; see [QR transport](QR_TRANSPORT.md).
-- `ViewingOwner` owns selected identity and continuation authority;
-  process-wide `SessionOwner` excludes concurrent signing, phrase, address,
-  export and scan operations. Rust lock/drain rules are in `crates/AGENTS.md`.
-- The native authorization presenter owns credential presentation and revoked
-  pending-grant cleanup. Custody retrieval and read-grant consumption remain
-  separate operations under [security authorization](SECURITY.md#wallet-custody-and-authorization).
-- Security log observers are bounded, best-effort observers. They cannot
-  authorize or delay signing; see [local security activity](SECURITY.md#local-security-activity).
+Rust owns the phase of the one round currently active for signing. In `crates/vizor-vault-mobile/src/round_api/mod.rs`, `ActiveRoundPhase` tracks preparation, review, approval, authorization and signing. A published request has separate retirement and terminal cancellation tokens.
 
-Storage observation is triggered by cold entry, protected-storage return,
-actual foreground return or explicit retry. Cold entry retains the launch
-surface until a verified public route or opaque native entry presentation is
-available. Credential completion releases authentication/storage ownership
-normally while retaining only wiped public waiting chrome. A separate native
-epoch event and matching final rendered Home/failure reply release that visual
-lease; they never grant native open or inventory authority. Later checks retain
-the last verified surface while pending and block on real faults.
-Busy/inactive checks wait for owner-settled or lifecycle events, without
-polling or replaying protected actions. Keyless scan cancellation and unused
-consent exit schedule no observation; authentication-only inactivity is not a
-foreground return.
+For credential, settings, setup, switch and reveal operations, `RustOwnerRelay.kt` and `RustOwnerRelay.swift` drain notifications by reading the matching Rust ticket again. Native hosts perform OS work and report the claimed revision. Rust supplies the retry delay and decides when cleanup has released the owner. A terminal acknowledgement must wait for release, including when a reveal is closed before its first read. A confirmed storage or cleanup fault blocks further custody use even if cancellation follows.
+
+### Operation-scoped credential boundary
+
+Every sensitive action opens a native operation-scoped credential ticket. Flutter submits credentials once per step via `verify` or `commit`; no per-key secret channel calls are allowed. Stale tokens are rejected and retries require a fresh token.
+
+### Exact operation wire
+
+`packet_schema.rs` generates fixed JNI framing for Rust and `VaultNativePackets.kt`, with C header layout checks and cross-language vectors in `packet-sentinels.json`. Run `python3 scripts/check-dependency-pins.py` to verify dependency pins.
+Native admission and refusal codes are owned by Rust (`vault_native_status.dart` generated from Rust, checked by `scripts/check-native-status-table.py` and `scripts/check-native-refusal-names.py`):
+
+| Group | Codes |
+| --- | --- |
+| Shared admission/storage | `vault_native_status`, `vault_busy`, `vault_inactive`, `vault_cancelled`, `vault_denied`, `vault_expired`, `vault_unavailable`, `vault_storage`, `vault_custody_missing`, `vault_custody_corrupt`, `vault_network_mismatch`, `invalid_argument`, `invalid_vault_inventory`, `vault_native`, `vault_already_exists`, `vault_missing`, `vault_corrupt`, `vault_not_empty`, `vault_wallet_full` |
+| Presentation | `vault_phrase_interrupted`, `vault_screen_capture_active`, `vault_screenshot_taken`, `vault_recovery_screenshot_exposure`, `vault_recovery_interrupted` |
+| Biometric policy | All exact entries of `biometricPolicyChangeCodes` in `biometric_policy_change.dart` |
+| Signing | `vault_invalid_input`, `vault_binding_mismatch`, `vault_signing_failed`, `vault_camera_permission`, `vault_resource_limit`, `vault_unsupported_request`, `vault_unsupported_version`, `vault_round_continuation_unavailable`, `vault_unsupported_address`, `vault_external_sapling_recipient`, `vault_orchard_inflow`, `vault_sapling_new_funds`, `vault_one_time_address_verification_disabled`, `vault_consensus_branch_expiry`, `vault_expiry_out_of_range`, `vault_unreviewable_memo`, `unsupported_request`, `unsupported_version`, `one_time_address_verification_disabled` |
+
+### Network switch reservation order
+
+On Android, switch reservation precedes the OS root borrow; on iOS, `VaultStore.swift` reserves `storageGate.reserveOwner()` and binds the base cache before starting `protectedRelay.beginSwitch`. Specifically, Android (`AndroidWalletSession.kt`) begins the credential work ticket and calls `relay.admitBound` before reserving `ScopeKind.NETWORK`, whereas iOS (`VaultStore.swift`) reserves `storageGate.reserveOwner()` first, binds the current base cache via `vault_network_bind_current` on its worker queue, and then begins the credential work ticket and calls `protectedRelay.beginSwitch`.
+
+### One global privacy host
+
+A single native privacy host arbitrates the privacy cover, screenshot/capture detection, and Ready-protocol release across Flutter and native secret screens.
+
+### Recovery-word display boundary
+
+Recovery-word display runs under an authorized native session with capture shielding; words are delivered individually on demand and revoked immediately on lock, background, or screenshot.
+
+### Backup quiz boundary
+
+Setup delivers individual backup words under a generation and revision bound to the live draft. Rust verifies quiz answers. No post-setup word export exists in the mobile ABI, JNI or platform channels.
+
+### Signing cleanup notice
+
+Cancelling, locking, or completing a signing round immediately retires native signing state and notifies Flutter to drop transient review views.
 
 ## Validation and signing
 
-Validate the same immutable request that is reviewed and signed. Fresh native
-authorization and an intent-bound one-use grant precede protected retrieval;
-store derives a fresh context from that material and compares it with the
-current authorization identity. Plain completion APIs are fixture-only.
-Cancellation, Lock, background, expiry and replacement invalidate approval.
-
-| Boundary | Required checks |
-| --- | --- |
-| Structure/policy | Bounded parsing; supported pool, branch, version, flags and action set; opaque metadata only under the protocol policy |
-| Real spends | Required note fields, nullifier/rk verification with the local FVK and actual ownership |
-| Values/outputs | Value and note commitments, cross-address restrictions, checked totals/fee/value balance |
-| Review | Actual receiver and amount, derived change ownership, ordinary memo bound to signed ciphertext; auxiliary UA only after receiver match |
-| Dummy/padding | Verify zero value and version-specific dummy rules before excluding actions; no host dummy flag or ordinary-output verification bypass |
-
-Follow the pinned upstream rules for dummy signing principals and zero-value
-random ciphertext; do not reject valid padding solely because it cannot be
-decrypted. Refuse formats whose ordinary memo cannot be verified/displayed.
-Signing API success alone is not semantic validation.
-
-Admission selects exactly NU6.3 or NU7 from bounded PCZT data. Unknown or mixed
-round branches fail closed. Governance also binds the selected network's
-snapshot-height branch. Nonzero NU7 expiry before that network's activation is
-invalid; zero keeps its consensus no-expiry meaning. Signer-side NU7 support
-does not establish support in the pinned online voting producer.
-
-Reference-vector shape does not limit the current validator to one input,
-recipient or change output. Ordinary self/Max and multiple-owned-output cases,
-Immediate migration and ordered rounds have explicit local policies. Preserve
-the baseline ordinary flow and the [protocol pool policy](../crates/vault-protocol/PROTOCOL.md#pool-policy).
-
-Each vault currently derives account 0; five vault slots hold different seeds.
-Do not add dormant account selection. A future account policy must change
-derivation, identity/generation, authorization, continuation and disclosure
-together, retiring old grants/requests/responses before replacement. Account QR
-name metadata at key 21 remains deferred.
+`vizor-vault-core` validates PCZTs and signing rounds against the selected account and network, enforces pool policy and PQ ownership rules, derives immutable review structures, and signs only the exact approved request digest. Post-quantum account export obeys the single-key restriction (`ACCOUNT_QR_PQ_KEYS = 1`, index 0 only); `MAX_PQ_KEYS = 10` remains the protocol decoder bound.
 
 ## QR messages
 
-Use the canonical [message schemas](../crates/vault-protocol/PROTOCOL.md#message-schemas)
-and [hash definitions](../crates/vault-protocol/PROTOCOL.md#hash-definitions).
-Do not redeclare preimages or invent compatibility formats here. Mobile signing
-intake admits only `vv-round-request`; TEX dependencies travel inside rounds.
-Account export uses `vv-account`. Plain address verification has its own native
-purpose and preserves complete receiver coverage.
+Vault exchanges three typed Protobuf messages in binary QR frames (account, signing request, signing response) defined in [PROTOCOL.md](../crates/vizor-vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vizor-vault-protocol/PROTOCOL.md#account) in every account QR.
 
-Response action indices are untrusted selectors: the host matches its original
-PCZT and verifies each required signature against the actual rk/sighash.
-Request IDs, fingerprints, vendor metadata and transport/review hashes do not
-authenticate a peer or replace consensus signature verification. UFVK disclosure
-grants viewing capability; account pairing does not authenticate either app.
+## Auto-lock lifecycle
 
-Account QR and paired-context hashes have no feature words or capability
-negotiation. Unsupported wire/review schemas fail closed. Same-account reconnect
-replaces invalid pairing data without losing account history/funds; no legacy
-decoder, migration or feature default is provided.
+Rust owns auto-lock deadlines, hidden-context closure, managed Lock, and retirement epochs (verified by `crates/vizor-vault-mobile/tests/session_contract/`). Native hosts supply OS lifecycle/presence facts and execute the returned Lock/close effects.
 
-## Offline verification limits
+## Vault keyboard and PIN keypad preferences
 
-Vault checks local key ownership, commitments, policy and request/response
-binding. It cannot establish current balances, note existence/unspent state,
-chain tip, anchor freshness, mined/confirmed state, release freshness or peer
-identity. Completion means Signed, not Sent or Confirmed. Ordinary economic
-shape does not reveal whether the host will use it in a swap.
+Vault keyboard (`vaultKeyboardRead` / `vaultKeyboardWrite`) and PIN keypad shuffle (`pinShuffleRead` / `pinShuffleWrite` / `pinShuffleSetupRead` / `pinShuffleSetupComplete`) are non-secret, app-wide presentation preferences routed over `com.keplr.vizor.vault/app_appearance`. They control only the credential-entry input surface and never alter custody, attempt budgets, or validation semantics, and store no wallet, credential, or secret data.
 
-Receive verification uses the selected viewing account, supports exact scoped
-Orchard/Sapling and bounded P2PKH/TEX public-child membership, and preserves
-partial, unsupported, mixed, inconclusive and network outcomes. Unknown UA,
-Sprout and P2SH coverage cannot become whole-address ownership. The native
-candidate, cancellation/drain and hidden-frame rules are in [QR transport](QR_TRANSPORT.md#plain-receive-address-scan).
+## App appearance
 
-Limits and camera/display contracts are in [QR transport](QR_TRANSPORT.md#bounds).
-Custody, privacy, offline-device and distribution requirements are in the
-[security baseline](SECURITY.md). Synthetic fixture/proof success does not prove
-physical QR exchange, actual OS protection, paired-app acceptance or safe funds.
+Appearance supports `system`, `light`, and `dark` modes across Flutter (`ThemeMode`) and native hosts (`overrideUserInterfaceStyle` on iOS, `AppAppearance` on Android) via `com.keplr.vizor.vault/app_appearance` (`appAppearanceRead`, `appAppearanceWrite`, `bootstrapPublicState`), gated by Rust appearance tickets (`vault_appearance_begin` / `vault_appearance_finish`). iOS draws its launch screen in the system appearance, so the first window reads the stored theme before its first frame, waits at most `launchReadBudget`, and otherwise starts in `system` until the channel read. Native hosts persist only non-secret presentation preferences (`Application Support/vault-presentation-v1/` on iOS with `FileProtectionType.complete` and backup exclusion; app-private `SharedPreferences("vizor_app_appearance")` on Android excluded from backup and device transfer), preserving zero secret or wallet-identity persistence outside native custody.
+
+## Private work cleanup registry
+
+Native operations register private-work tickets in Rust so managed Lock and retirement epochs can drain active work and retain sticky cleanup faults until exact acknowledgement.

@@ -1,34 +1,36 @@
+import '../../../core/design/widgets/review_currency.dart';
+import '../../../core/design/motion/vault_motion.dart';
+
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 
 import '../../wallet/state/account_display_name_controller.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/qr/qr_frame_source.dart';
+import '../../../core/qr/response_limits.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/native/presentation_preferences_client.dart';
 import '../native/signing_round_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/review/spend_review.dart';
-import '../../../core/review/review_memo.dart';
-import '../../../core/design/widgets/action_dock.dart';
-import '../../../core/design/theme/app_theme.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/design/theme/design_tokens.dart';
-import '../../../core/design/widgets/disclosure_row.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/vault_icons.dart';
-import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
-import '../../../core/design/widgets/result_scaffold.dart';
-import '../../../core/design/widgets/result_badge.dart';
-import '../../../core/design/widgets/vault_button.dart' as foundation;
+import '../../../core/design/widgets/vault_result.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
+import '../../../core/design/widgets/vault_button.dart';
 import '../../../app/storage/vault_problem_details.dart'
     show VaultSupportEnvironmentDetails;
 import '../../../core/design/widgets/vault_components.dart';
 import '../../../core/qr/widgets/lazy_qr_frame_player.dart';
+import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../review/payment_details_screen.dart';
 import '../review/round_details_screen.dart';
 import '../review/payment_collection_review.dart';
@@ -37,23 +39,23 @@ import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../state/request_phase.dart' show RequestPhase;
 import 'request_refusal_presentation.dart';
 import '../review/review_presentation.dart';
-import '../review/review_route.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
 import '../../scanning/widgets/shared_scan_layout.dart';
 import '../../../core/native/widgets/scan_presentation_commit.dart';
 import '../../scanning/widgets/scan_completion_motion.dart';
 import '../state/shared_request_controller.dart';
 import '../../../core/design/widgets/slide_to_approve.dart';
-import '../review/spend_review_body.dart';
 import '../review/special_request_review.dart';
-import '../review/spend_review_details.dart';
 import '../review/signing_intent_review.dart';
+import '../review/owned_move_presentation.dart';
 import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
-import '../../../core/design/accessibility/vault_identified_semantics.dart';
-import '../../../core/design/widgets/vault_sheet.dart' show VaultSheetScope;
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/balanced_text.dart';
+
+part 'response_qr_content.dart';
+part 'request_status_presentation.dart';
+part 'review_phase_semantics.dart';
 
 /// The single native-owned signing flow. QR callbacks never supply a review.
 class SharedRequestScreen extends StatefulWidget {
@@ -61,6 +63,7 @@ class SharedRequestScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onExit,
+    this.onRetry,
     this.onResponseDone,
     this.responsePlateKey,
     this.accountName = AccountDisplayName.defaultAccount0,
@@ -70,16 +73,18 @@ class SharedRequestScreen extends StatefulWidget {
     this.cameraBuilder,
     this.presentationService,
     this.onOpenVaultSettings,
-    this.onLockWallet,
     this.connectionWarning,
+    this.connectionStatus,
     this.onOpenApplicationSettings,
   });
 
   final SharedRequestController controller;
   final Future<void> Function() onExit;
+  final Future<void> Function()? onRetry;
   final Future<void> Function()? onResponseDone;
   final Key? responsePlateKey;
   final Widget? connectionWarning;
+  final String? connectionStatus;
   final AccountDisplayName accountName;
   final String? walletName;
   final Widget? accountAvatar;
@@ -87,7 +92,6 @@ class SharedRequestScreen extends StatefulWidget {
   final CameraBuilder? cameraBuilder;
   final QrPresentationClient? presentationService;
   final Future<void> Function()? onOpenVaultSettings;
-  final Future<void> Function()? onLockWallet;
   final Future<void> Function()? onOpenApplicationSettings;
 
   @override
@@ -97,20 +101,47 @@ class SharedRequestScreen extends StatefulWidget {
 /// Noninteractive response chrome for the exit. The QR and its playback state
 /// cannot be rebuilt here, even while the native owner is still draining.
 class ResponseExitSurface extends StatelessWidget {
-  const ResponseExitSurface({super.key, required this.plateBounds});
+  const ResponseExitSurface({
+    super.key,
+    required this.plateBounds,
+    this.cleanupDelayed = false,
+  });
 
   final Rect? plateBounds;
+  final bool cleanupDelayed;
 
   @override
-  Widget build(BuildContext context) => ExcludeSemantics(
+  Widget build(BuildContext context) {
+    if (!cleanupDelayed) return _exitChrome(context);
+
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(VaultSpace.lg),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                ScreenCopy.closingTakingLonger,
+                style: context.type.body,
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _exitChrome(BuildContext context) => ExcludeSemantics(
     child: IgnorePointer(
       child: Stack(
         fit: StackFit.expand,
         children: [
           Scaffold(
             appBar: vaultAppBar(context, title: const SizedBox.shrink()),
-            bottomNavigationBar: const VaultActionDock(
-              child: VaultButton(label: ScreenCopy.done, onPressed: null),
+            bottomNavigationBar: const Dock(
+              children: [VaultButton(label: ScreenCopy.done, onPressed: null)],
             ),
           ),
           if (plateBounds case final bounds?)
@@ -131,27 +162,21 @@ class ResponseExitSurface extends StatelessWidget {
 class _SharedRequestScreenState extends State<SharedRequestScreen>
     with WidgetsBindingObserver {
   final _scroll = ScrollController();
-  final _approvalProgress = ValueNotifier<double>(0);
   final _platformPresentation = PlatformQrPresentationClient();
-  final _lastMinuteAnnouncements = <String>{};
-  final _backgroundedTimedRequests = <String>{};
   String? _contentIdentity;
-  late AppLifecycleState _lifecycleState;
+  String? _responseHelpDisplayId;
   final _scanCompletion = GlobalKey<RequestScanCompletionState>();
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _lifecycleState =
-        WidgetsBinding.instance.lifecycleState ?? AppLifecycleState.resumed;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _scroll.dispose();
-    _approvalProgress.dispose();
     super.dispose();
   }
 
@@ -163,27 +188,20 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   Future<void> _openPaymentDetails(
     SharedReviewReady frozen,
-    SpendReview review,
-    Widget contents, {
+    NativeSigningRoundReview round, {
     int? moveZat,
     String? kindLabel,
   }) async {
     await _openBoundReviewPage(
       frozen,
       (onBack) => PaymentDetailsScreen(
-        review: review,
+        review: round.members.single.review.review,
+        coinFunding: round.members.single.coinFunding,
+        round: round,
         account: _reviewWalletName,
+        isPassphraseWallet: widget.isPassphraseWallet,
         moveZat: moveZat,
         kindLabel: kindLabel,
-        moreDetails: VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSupportDetails,
-          child: VaultDisclosureRow(
-            label: ScreenCopy.detailsForSupport,
-            children: [
-              VaultSheetScope(child: VaultInlineDetails(child: contents)),
-            ],
-          ),
-        ),
         onBack: onBack,
       ),
     );
@@ -195,26 +213,14 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     SpecialRequestKind kind,
   ) {
     if (round.voting == null && round.members.length == 1) {
-      final review = round.members.single.review.review;
       return _openPaymentDetails(
         frozen,
-        review,
-        SpendReviewDetails(
-          review: review,
-          isPassphraseWallet: widget.isPassphraseWallet,
-          walletName: _reviewWalletName,
-          outputs: verifiedSpendOutputs(
-            review,
-            widget.accountName,
-            walletName: _reviewWalletName,
-            includeZeroValueOutputs: kind.isSaplingMove,
-          ),
-        ),
-        moveZat: kind == SpecialRequestKind.shielding
-            ? round.shieldedValueIncreaseZat
-            : round.internalOutputZat,
+        round,
+        moveZat: round.presentation.headlineZat,
         kindLabel: kind == SpecialRequestKind.shielding
             ? 'Shielding'
+            : kind == SpecialRequestKind.saplingConsolidation
+            ? ScreenCopy.move
             : 'Migration',
       );
     }
@@ -224,13 +230,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         round: round,
         walletName: _reviewWalletName,
         isPassphraseWallet: widget.isPassphraseWallet,
-        technicalDetails: SigningRoundReviewBody(
-          isPassphraseWallet: widget.isPassphraseWallet,
-          review: round,
-          accountName: widget.accountName,
-          walletName: _reviewWalletName,
-          showSigningAccount: true,
-        ),
         onBack: back,
       ),
     );
@@ -250,14 +249,20 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (!current()) return;
 
     final navigator = Navigator.of(context);
-    final route = PageRouteBuilder<void>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      pageBuilder: (context, _, _) => ListenableBuilder(
-        listenable: owner,
-        builder: (context, _) => current()
-            ? page(() => Navigator.of(context).pop())
-            : const Scaffold(),
+    // The vault identity sits below the navigator, so a pushed page needs it.
+    final themes = InheritedTheme.capture(from: context, to: navigator.context);
+    final route = VaultBackPageRoute(
+      pageBuilder: (context, _, _) => themes.wrap(
+        ListenableBuilder(
+          listenable: owner,
+          builder: (context, _) => current()
+              ? VaultPageTransition(
+                  identity: owner,
+                  animateInitial: true,
+                  child: page(() => Navigator.of(context).pop()),
+                )
+              : const Scaffold(),
+        ),
       ),
     );
     void retire() {
@@ -279,32 +284,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _lifecycleState = state;
-    final controller = widget.controller;
-    final operationId = controller.operationId;
-    if (operationId != null && controller.hasTimedBudget) {
-      if (state == AppLifecycleState.resumed) {
-        if (_backgroundedTimedRequests.remove(operationId) &&
-            controller.remaining > Duration.zero &&
-            controller.remaining <= const Duration(minutes: 1)) {
-          _lastMinuteAnnouncements.add(operationId);
-        }
-      } else {
-        _backgroundedTimedRequests.add(operationId);
-      }
-    }
     if (mounted) setState(() {});
-  }
-
-  bool _claimLastMinuteAnnouncement(SharedRequestController controller) {
-    final operationId = controller.operationId;
-    return _lifecycleState == AppLifecycleState.resumed &&
-        operationId != null &&
-        controller.phase == RequestPhase.reviewing &&
-        controller.hasTimedBudget &&
-        controller.remaining > Duration.zero &&
-        controller.remaining <= const Duration(minutes: 1) &&
-        _lastMinuteAnnouncements.add(operationId);
   }
 
   void _approve(String operationId, SharedReviewReady frozen) {
@@ -337,30 +317,19 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     );
   }
 
-  Widget? _remainingRoundClose(
-    SharedRequestController controller, {
-    String label = ScreenCopy.closeRequest,
-  }) => controller.remainingRoundExitFence == null
-      ? null
-      : VaultCloseButton(
-          padding: const EdgeInsets.only(right: 16),
-          label: label,
-          identifier: VaultSemanticIds.actionClose,
-          onPressed: () => unawaited(widget.onExit()),
-        );
-
   Widget _scanPage(
     SharedRequestController controller,
     String? id,
     String? handle, {
     ScanCompletionVisual? visual,
   }) {
+    final retry = widget.onRetry ?? controller.start;
     final receiving = handle != null && id != null;
     final nativeVerifying = controller.phase == RequestPhase.verifying;
     final completing = visual?.received ?? false;
     final verifying = visual?.verifyingOverlay ?? nativeVerifying;
-    final roundLabel = _visibleRoundLabel(controller);
-    final pending = controller.busy || receiving || completing;
+    final pending =
+        controller.busy || controller.cleanupDelayed || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
     final experimentalFeatureOff =
@@ -372,11 +341,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     if (!pending &&
         cameraNotice != null &&
         isScanPermissionNotice(cameraNotice.code)) {
-      final roundClose = controller.remainingRoundExitFence != null;
       return _ReviewPhaseSemantics(
         phase: controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
+          connectionStatus: widget.connectionStatus,
           permissionRequired: true,
           requestViewfinder: true,
           cameraDenied: cameraSettings,
@@ -384,12 +353,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           message: controllerMessageText(cameraNotice),
           camera: const SizedBox.shrink(),
           onCancel: widget.onExit,
-          cancelLabel: roundClose || controller.phase == RequestPhase.scanning
+          cancelLabel: controller.phase == RequestPhase.scanning
               ? ScreenCopy.cancelScan
               : ScreenCopy.cancelRequest,
-          cancelIdentifier: roundClose
-              ? VaultSemanticIds.actionClose
-              : VaultSemanticIds.requestCancel,
+          cancelIdentifier: VaultSemanticIds.requestCancel,
           bottomNavigationBar: cameraSettings
               ? widget.onOpenApplicationSettings == null
                     ? null
@@ -402,7 +369,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ? ScanPermissionAction(
                   label: ScreenCopy.tryAgain,
                   identifier: VaultSemanticIds.actionRetry,
-                  onPressed: controller.start,
+                  onPressed: retry,
                 )
               : null,
         ),
@@ -410,11 +377,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     }
     final estimate = controller.expectedFragments == 0
         ? null
-        : (controller.uniqueFragments / controller.expectedFragments).clamp(
-            0.0,
-            0.95,
-          );
-    final scanMessage = verifying
+        : (controller.uniqueFragments / controller.expectedFragments);
+    final scanMessage = controller.cleanupDelayed
+        ? ScreenCopy.closingTakingLonger
+        : verifying
         ? ScreenCopy.checkingRequest
         : completing || nativeVerifying
         ? ScreenCopy.receivingRequest(100)
@@ -428,7 +394,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         phase: completing ? RequestPhase.verifying : controller.phase,
         ownsScreenIdentifier: false,
         child: SharedScanPresentation(
+          connectionStatus: widget.connectionStatus,
           requestViewfinder: true,
+          viewfinderNotice: controller.cleanupDelayed,
           permissionPending: controller.phase == RequestPhase.permission,
           key: ValueKey(visual?.owner ?? id),
           camera: receiving && !nativeVerifying && !completing
@@ -436,7 +404,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               : const ColoredBox(color: Colors.black),
           completionVisual: visual,
           message: scanMessage,
-          contextLabel: roundLabel,
           progress: completing || nativeVerifying ? 1 : estimate,
           fragmentCounts: estimate == null
               ? null
@@ -465,9 +432,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           cancelLabel: controller.phase == RequestPhase.reviewing
               ? ScreenCopy.cancelRequest
               : ScreenCopy.cancelScan,
-          cancelIdentifier: controller.remainingRoundExitFence != null
-              ? VaultSemanticIds.actionClose
-              : VaultSemanticIds.requestCancel,
+          cancelIdentifier: VaultSemanticIds.requestCancel,
           onCancel: widget.onExit,
         ),
       );
@@ -476,9 +441,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final beforeApproval =
         controller.phase == RequestPhase.idle &&
         controller.approvalAttempt == 0 &&
-        (controller.visibleRoundIndex ?? 0) == 0 &&
         !controller.hasUnconfirmedResponse &&
-        !controller.signedResponseExpired;
+        !(controller.hasRetainedResponse &&
+            controller.message == SharedRequestController.mixedPurposeMessage);
     final refusalPresentation = beforeApproval
         ? requestRefusalPresentation(
             controller.message,
@@ -489,24 +454,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         : null;
     if (refusalPresentation != null) {
       final action = switch (refusalPresentation.action) {
-        RefusalAction.lock => widget.onLockWallet,
         RefusalAction.settings => widget.onOpenVaultSettings,
         RefusalAction.scanAgain
             when controller.canStart && !_needsNewPreparation(controller) =>
-          controller.start,
+          retry,
         _ => null,
       };
       return _ReviewPhaseSemantics(
         phase: controller.phase,
         child: RequestRefusalPage(
           presentation: refusalPresentation,
+          hasRetainedResponse: controller.hasRetainedResponse,
           detail:
               refusalPresentation.detail ?? _requestStatusMessage(controller),
           close: widget.onExit,
+          exitIdentifier: VaultSemanticIds.actionCloseRequest,
           closeIdentifier: VaultSemanticIds.requestCancel,
-          homeIdentifier: VaultSemanticIds.actionCloseRequest,
           shellHandlesBack: true,
-          support: _supportDetails(controller),
           onPrimary: action,
         ),
       );
@@ -516,22 +480,25 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final support = _requestStatusShowsSupport(controller)
           ? _supportDetails(controller)
           : null;
-      final tone = _requestStatusTone(controller);
-      return _ReviewPhaseSemantics(
-        phase: controller.phase,
-        child: ResultScaffold(
-          hero: ResultBadge(
-            tone: tone,
-            icon: tone == ResultTone.neutral ? VaultIcons.close : null,
-          ),
-          title: status.title,
-          detail: _requestStatusMessage(controller) ?? '',
-          onClose: () => unawaited(widget.onExit()),
-          handlesSystemBack: false,
-          actions: [
-            if (support != null) ResultSupportAction(support: support),
-            if (controller.canStart && !_needsNewPreparation(controller))
-              ResultAction(
+      final canRetry = controller.canStart && !_needsNewPreparation(controller);
+      final close = VaultResultAction(
+        label: ScreenCopy.close,
+        identifier: VaultSemanticIds.actionCloseRequest,
+        onPressed: widget.onExit,
+      );
+      final result = VaultResult(
+        variant: controller.hasCleanupFault
+            ? VaultResultVariant.recoveryBlocked
+            : canRetry
+            ? VaultResultVariant.retry
+            : VaultResultVariant.closeOnly,
+        title: status.title,
+        detail: _requestStatusMessage(controller) ?? '',
+        onClose: () => unawaited(widget.onExit()),
+        handlesSystemBack: false,
+        supportDetails: support,
+        primaryAction: canRetry
+            ? VaultResultAction(
                 label:
                     controller.message == SharedRequestController.expiredMessage
                     ? ScreenCopy.scanNewRequest
@@ -540,14 +507,24 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     controller.message == SharedRequestController.expiredMessage
                     ? VaultSemanticIds.actionScanNewRequest
                     : VaultSemanticIds.actionRetry,
-                onPressed: controller.start,
-              ),
-            foundation.VaultButton.secondary(
-              label: ScreenCopy.close,
-              identifier: VaultSemanticIds.actionCloseRequest,
-              onPressed: widget.onExit,
-            ),
-          ],
+                onPressed: retry,
+              )
+            : close,
+        secondaryActions: [if (canRetry) close],
+      );
+      return _ReviewPhaseSemantics(
+        phase: controller.phase,
+        child: VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          // Keep the bar, action dock and a line of guidance visible.
+          minimum: VaultTaskMinimum.withContent(
+            context,
+            22,
+            fixedHeight:
+                VaultTaskMinimum.barAndDock +
+                (canRetry ? VaultTaskMinimum.extraAction : 0),
+          ),
+          child: result,
         ),
       );
     }
@@ -560,30 +537,26 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           leadingWidth: 68,
           leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
           title: const Text(ScreenCopy.scanRequest),
-          trailing:
-              _remainingRoundClose(controller, label: ScreenCopy.cancelScan) ??
-              VaultCloseButton(
-                padding: const EdgeInsets.only(right: 16),
-                label: controller.phase == RequestPhase.scanning
-                    ? ScreenCopy.cancelScan
-                    : ScreenCopy.cancelRequest,
-                identifier: VaultSemanticIds.requestCancel,
-                onPressed: () => unawaited(widget.onExit()),
-              ),
+          trailing: VaultCloseButton(
+            padding: const EdgeInsets.only(right: 16),
+            label: controller.phase == RequestPhase.scanning
+                ? ScreenCopy.cancelScan
+                : ScreenCopy.cancelRequest,
+            identifier: VaultSemanticIds.requestCancel,
+            onPressed: () => unawaited(widget.onExit()),
+          ),
         ),
         body: SafeArea(
           child: VaultPage(
             horizontalInset: 16,
-            child: VaultStatusPanel(
+            child: VaultResult.embedded(
               icon: status.icon,
               title: status.title,
               message: _requestStatusMessage(controller),
-              centerContent: true,
-              primary: const SizedBox.shrink(),
               supportDetails: _supportDetails(controller),
               supplement: experimentalFeatureOff
                   ? const VaultSurface(
-                      child: VaultRequestFactRow(
+                      child: VaultFactRow.request(
                         label: ScreenCopy.verificationSetting,
                         value: ScreenCopy.settingOff,
                       ),
@@ -592,49 +565,80 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             ),
           ),
         ),
-        bottomNavigationBar: VaultActionDock(
-          child: Column(
-            spacing: VaultSpacing.xs,
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
-                VaultButton(
-                  label: ScreenCopy.openVaultSettings,
-                  semanticsIdentifier: VaultSemanticIds.settingsEntry,
-                  onPressed: widget.onOpenVaultSettings,
-                ),
-              if (controller.canStart && !_needsNewPreparation(controller))
-                VaultButton(
-                  label:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? ScreenCopy.scanNewRequest
-                      : ScreenCopy.tryAgain,
-                  onPressed: controller.start,
-                  semanticsIdentifier:
-                      controller.message ==
-                          SharedRequestController.expiredMessage
-                      ? VaultSemanticIds.actionScanNewRequest
-                      : VaultSemanticIds.actionRetry,
-                ),
+        bottomNavigationBar: Dock(
+          children: [
+            if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
               VaultButton(
-                label: ScreenCopy.closeRequest,
-                semanticsIdentifier: VaultSemanticIds.actionCloseRequest,
-                kind:
-                    _needsNewPreparation(controller) &&
-                        !(experimentalFeatureOff &&
-                            widget.onOpenVaultSettings != null)
-                    ? VaultButtonKind.primary
-                    : VaultButtonKind.secondary,
-                onPressed: widget.onExit,
+                label: ScreenCopy.openVaultSettings,
+                identifier: VaultSemanticIds.settingsEntry,
+                onPressed: widget.onOpenVaultSettings,
               ),
-            ],
-          ),
+            if (controller.canStart && !_needsNewPreparation(controller))
+              VaultButton(
+                label:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? ScreenCopy.scanNewRequest
+                    : ScreenCopy.tryAgain,
+                onPressed: retry,
+                identifier:
+                    controller.message == SharedRequestController.expiredMessage
+                    ? VaultSemanticIds.actionScanNewRequest
+                    : VaultSemanticIds.actionRetry,
+              ),
+            VaultButton(
+              label: ScreenCopy.closeRequest,
+              identifier: VaultSemanticIds.actionCloseRequest,
+              kind:
+                  _needsNewPreparation(controller) &&
+                      !(experimentalFeatureOff &&
+                          widget.onOpenVaultSettings != null)
+                  ? VaultButtonKind.primary
+                  : VaultButtonKind.secondary,
+              onPressed: widget.onExit,
+            ),
+          ],
         ),
       ),
     );
   }
+
+  /// The signed response's QR player. Its preparing placeholder and its
+  /// playback share these settings, so the placeholder cannot drift from the
+  /// player that replaces it.
+  static const _responseFrameInterval = Duration(milliseconds: 167);
+
+  Widget _responsePlayer(
+    SharedSpendResponse response,
+    QrFrameSource source, {
+    required double maxSide,
+    required bool helpOpen,
+    required VoidCallback onHelp,
+    Key? plateKey,
+    bool preparing = false,
+  }) => LazyQrFramePlayer(
+    helpOpen: helpOpen,
+    onHelp: onHelp,
+    plateKey: plateKey,
+    source: source,
+    label: ScreenCopy.signedResponseQr,
+    maximumFrameCount: ResponseLimits.maximumPlaybackFrames,
+    frameInterval: _responseFrameInterval,
+    maxSide: maxSide,
+    platePadding: 16,
+    preparing: preparing,
+    semanticsIdentifierForPosition: VaultSemanticIds.qrResponseFrame,
+    onUnavailable: (failure) {
+      // Density changes keep the display ID. A retired player can still
+      // report its closed source before Flutter rebuilds the next player.
+      if (!identical(widget.controller.responseSource, source)) return;
+      _qrUnavailable(
+        response.id,
+        response.displayId,
+        ResponseFailureBoundary.responseFrame,
+        failure,
+      );
+    },
+  );
 
   void _qrUnavailable(
     String operationId,
@@ -657,7 +661,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) =>
+      PopScope(canPop: false, child: _buildRequest(context));
+
+  Widget _buildRequest(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
       final controller = widget.controller;
@@ -670,138 +677,102 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
+      final payment = roundReview?.isPayment == true
+          ? roundReview!.presentation
+          : null;
+      final coinPayment = payment?.coinFunding != null;
       final singleRoundReview = switch (roundReview) {
         final value? when value.isPayment && value.members.length == 1 =>
           value.members.single.review.review,
         _ => null,
       };
-      final singleSendRoundDetails =
-          roundReview != null && isSingleSendRoundDetailsReview(roundReview);
-      final fidelitySinglePayment =
-          singleSendRoundDetails &&
-          singleRoundReview!.paymentDestinations.length == 1 &&
-          (singleRoundReview.paymentDestinations.single.role ==
-                  SpendOutputRole.externalPayment ||
-              (singleRoundReview.hasSaplingSpends &&
-                  singleRoundReview.paymentDestinations.single.pool ==
-                      SpendPool.transparent));
-      final collection = CollectionReviewKind.fromRound(roundReview);
-      final specialReview = SpecialRequestKind.fromRound(roundReview);
-      final fidelityReview =
-          fidelitySinglePayment || collection != null || specialReview != null;
-      final designedReview =
-          specialReview != null ||
-          (fidelitySinglePayment &&
-              !singleRoundReview.paymentDestinations.any(
-                (output) => output.memo?.kind == ReviewMemoKind.arbitrary,
-              )) ||
-          collection != null;
-      final isOneTimePayment =
-          fidelitySinglePayment &&
-          singleRoundReview.inputs.any(
-            (input) =>
-                input.authorization == SpendInputAuthorization.required &&
-                input.addressSource == SpendInputAddressSource.oneTime,
-          );
+      final collection =
+          (coinPayment && singleRoundReview != null) ||
+              roundReview?.isPayment == true &&
+                  reviewProvesOwnedDestinations(
+                    roundReview!.members.map((member) => member.review.review),
+                  )
+          ? null
+          : CollectionReviewKind.fromRound(roundReview);
+      final specialReview = coinPayment
+          ? null
+          : SpecialRequestKind.fromRound(roundReview);
       final response = controller.response;
       final source = controller.responseSource;
       final id = controller.operationId;
       final handle = controller.scanHandle;
       final showingResponse = response != null && source != null;
-      final addedReviewDesign =
-          !showingResponse &&
-          specialReview == null &&
-          roundReview?.isPayment == true;
-      final familyReview = fidelityReview || addedReviewDesign;
-      final currentPresentation =
-          !showingResponse && !(designedReview || addedReviewDesign);
-      final responseTimeLeft = controller.hasTimedResponseDeadline
-          ? controller.responseRemaining
-          : null;
+      if (!showingResponse) {
+        _responseHelpDisplayId = null;
+      }
+      final responseHelpOpen =
+          response != null && _responseHelpDisplayId == response.displayId;
+      void openResponseHelp() {
+        if (response == null || _responseHelpDisplayId == response.displayId) {
+          return;
+        }
+        setState(() => _responseHelpDisplayId = response.displayId);
+        controller.advanceResponseQrDensity();
+      }
+
       final showingReview = frozen != null && response == null;
-      final roundLabel = _visibleRoundLabel(controller);
       final presentationReview = singleRoundReview;
       final migrationOutput = presentationReview?.orchardToIronwoodOutput;
-      final roundShielding = roundReview?.allMembersShielding ?? false;
-      final shielding = roundShielding;
+      final shielding = roundReview?.allMembersShielding ?? false;
+      // A single transaction that pays no one else is a move, even when Rust
+      // projects its owned destination as a payment.
+      final internalMove =
+          (roundReview?.allMembersInternalMove ?? false) ||
+          (singleRoundReview != null && !roundReview!.hasExternalPayment);
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
-      final internalMove = roundReview?.allMembersInternalMove ?? false;
-      final linkedInternalMove =
-          roundReview?.isPayment == true &&
-          roundReview!.intermediates.isNotEmpty &&
-          roundReview.members.every(
-            (member) => member.review.review.paymentDestinations.every(
-              (output) => roundReview.isIntermediateOutput(
-                member.globalOrdinal,
-                output,
-              ),
-            ),
-          );
-      final privateRoundTransfer =
-          roundReview != null &&
-          roundReview.roundCount > 1 &&
-          (migrationOutput != null || internalMove);
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
-          votingRound?.delegatedAmountZat ??
-          (roundReview?.isPayment == true
-              ? roundShielding
-                    ? roundReview!.shieldedValueIncreaseZat
-                    : internalMove || linkedInternalMove
-                    ? roundReview!.internalOutputZat
-                    : roundReview!.paymentOutputZat
-              : null) ??
-          0;
+          votingRound?.delegatedAmountZat ?? payment?.headlineZat ?? 0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
+      final unit = roundReview == null ? null : reviewUnit(roundReview.network);
       final approvalAction = votingRound != null
-          ? ScreenCopy.delegateAmountVerb(approvalAmount)
+          ? ScreenCopy.delegateAmountVerb(approvalAmount, unit: unit)
           : shielding
-          ? ScreenCopy.protectAmountVerb(approvalAmount)
-          : privateRoundTransfer
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
+          ? ScreenCopy.protectAmountVerb(approvalAmount, unit: unit)
           : migrationOutput != null
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
+          ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
           : batchRound && !roundReview.hasPaymentRecipient
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
+          ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
           : internalMove ||
                 (presentationReview != null &&
                     presentationReview.paymentDestinations.isEmpty)
-          ? ScreenCopy.moveAmountVerb(approvalAmount)
-          : ScreenCopy.sendAmountVerb(approvalAmount);
+          ? ScreenCopy.moveAmountVerb(approvalAmount, unit: unit)
+          : ScreenCopy.sendAmountVerb(approvalAmount, unit: unit);
       final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
               ScreenCopy.votingPower.toLowerCase(),
               approvalAmount,
+              unit: unit,
             )
-          : shielding ||
-                privateRoundTransfer ||
-                migrationOutput != null ||
-                internalMove
+          : shielding || migrationOutput != null || internalMove
           ? ScreenCopy.approvingAmount(
               shielding ? ScreenCopy.shieldVerb : ScreenCopy.moveFundsVerb,
               approvalAmount,
+              unit: unit,
             )
           : batchRound && !roundReview.hasPaymentRecipient
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
-              (batchRound
-                  ? roundReview.members.fold<int>(
-                      0,
-                      (sum, member) =>
-                          sum + member.review.review.paymentDestinations.length,
-                    )
-                  : presentationReview?.paymentDestinations.length ?? 1),
+              payment?.recipientCount ?? 1,
+              unit: unit,
             );
       final contentIdentity = showingReview
           ? 'review:${frozen.binding.reviewHash}'
           : '${controller.phase.name}:${response?.displayId ?? handle ?? ''}';
 
       Widget responseInstructionLabel() => BalancedText(
-        ScreenCopy.responseInstruction,
+        roundReview?.disclosesSaplingViewing == true
+            ? ScreenCopy.saplingResponseWarning
+            : ScreenCopy.responseInstruction,
         textAlign: TextAlign.center,
-        style: context.type.body.copyWith(color: context.secondaryText),
+        style: context.type.body.copyWith(color: context.colors.inkSecondary),
       );
 
       Widget transition(Widget Function(bool) contentBuilder) =>
@@ -822,24 +793,38 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
+                : coinPayment
+                ? switch (payment!.action) {
+                    PaymentAction.texPayment ||
+                    PaymentAction.send => switch (payment.coinFunding!) {
+                      CoinFunding.mixed => ScreenCopy.sendFromMixedFunds,
+                      CoinFunding.transparent =>
+                        ScreenCopy.sendFromTransparentFunds,
+                      CoinFunding.quantumSafe =>
+                        ScreenCopy.sendFromPostQuantumFunds,
+                    },
+                    PaymentAction.moveIn => ScreenCopy.moveToPostQuantumFunds,
+                    PaymentAction.shielding
+                        when payment.coinFunding == CoinFunding.transparent =>
+                      ScreenCopy.reviewShielding,
+                    PaymentAction.moveOut || PaymentAction.shielding =>
+                      payment.coinFunding == CoinFunding.mixed
+                          ? ScreenCopy.withdrawFromMixedFunds
+                          : ScreenCopy.withdrawFromPostQuantumFunds,
+                    PaymentAction.move => ScreenCopy.reviewInternalMove,
+                  }
                 : collection != null
                 ? collection.title(roundReview!)
                 : votingRound != null
-                ? (roundReview!.roundIndex > 0
-                      ? ScreenCopy.continueVotingDelegation
-                      : ScreenCopy.delegateVotingPower)
+                ? ScreenCopy.delegateVotingPower
                 : shielding
                 ? ScreenCopy.reviewShielding
                 : batchRound
                 ? ScreenCopy.reviewTransactions
-                : privateRoundTransfer
-                ? ScreenCopy.reviewTransfer
                 : internalMove && migrationOutput == null
                 ? ScreenCopy.reviewInternalMove
                 : (migrationOutput == null
-                      ? isOneTimePayment
-                            ? ScreenCopy.reviewOneTimePayment
-                            : ScreenCopy.reviewPayment
+                      ? ScreenCopy.reviewPayment
                       : ScreenCopy.reviewMigration)
           : ScreenCopy.scanRequest;
       return transition((presentationReady) {
@@ -850,7 +835,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           });
         }
 
-        return ScanPresentationCommit(
+        final page = ScanPresentationCommit(
           binding:
               showingReview &&
                   presentationReady &&
@@ -858,394 +843,271 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ? frozen
               : null,
           onRendered: () => controller.acknowledgeRenderedReview(frozen!),
-          child: ReviewMotion(
-            progress: _approvalProgress,
-            child: Scaffold(
-              appBar: vaultAppBar(
-                context,
-                leadingWidth: currentPresentation ? 68 : 58,
-                leadingPadding: currentPresentation
-                    ? const EdgeInsets.symmetric(horizontal: 10)
-                    : const EdgeInsets.only(left: 10),
-                title: currentPresentation && (showingResponse || familyReview)
-                    ? const SizedBox.shrink()
-                    : Text(
-                        showingResponse ? ScreenCopy.scanResponse : pageTitle,
-                      ),
-                leading: showingReview && familyReview
-                    ? VaultCloseButton(
-                        padding: EdgeInsets.zero,
-                        label: ScreenCopy.cancelRequest,
-                        identifier: VaultSemanticIds.requestCancel,
-                        onPressed: () => unawaited(widget.onExit()),
-                      )
-                    : null,
-                trailing: showingResponse || familyReview
-                    ? null
-                    : VaultCloseButton(
-                        padding: EdgeInsets.only(
-                          right: currentPresentation ? 16 : 10,
-                        ),
-                        label: ScreenCopy.cancelRequest,
-                        identifier: VaultSemanticIds.requestCancel,
-                        onPressed: () => unawaited(widget.onExit()),
-                      ),
+          child: Scaffold(
+            appBar: vaultAppBar(
+              context,
+              leadingWidth: 58,
+              leadingPadding: const EdgeInsets.only(left: 10),
+              title: Text(
+                showingResponse ? ScreenCopy.scanResponse : pageTitle,
               ),
-              body: AnimatedOpacity(
-                duration: showingReview && !VaultMotion.reduced(context)
-                    ? VaultMotion.feedback
-                    : Duration.zero,
-                opacity: authorizing ? .55 : 1,
-                child: AbsorbPointer(
-                  absorbing: controller.presentationPending,
-                  child: _ReviewPhaseSemantics(
-                    phase: controller.phase,
-                    child: SafeArea(
-                      child: LayoutBuilder(
-                        builder: (context, bounds) {
-                          final inset = currentPresentation
-                              ? 16.0
-                              : VaultSpacing.pageInset(
-                                  MediaQuery.sizeOf(context).width,
-                                );
-                          final contentPadding = EdgeInsets.fromLTRB(
-                            inset,
-                            showingResponse
-                                ? 16
-                                : showingReview && familyReview
-                                ? currentPresentation
-                                      ? 6
-                                      : 16
-                                : 20,
-                            inset,
-                            showingResponse
-                                ? 16
-                                : showingReview
-                                ? 40
-                                : 20,
+              leading: showingReview
+                  ? VaultCloseButton(
+                      padding: EdgeInsets.zero,
+                      label: ScreenCopy.cancelRequest,
+                      identifier: VaultSemanticIds.requestCancel,
+                      onPressed: () => unawaited(widget.onExit()),
+                    )
+                  : null,
+            ),
+            body: AnimatedOpacity(
+              duration: showingReview && !VaultMotion.reduced(context)
+                  ? VaultMotion.feedback
+                  : Duration.zero,
+              opacity: authorizing ? .55 : 1,
+              child: AbsorbPointer(
+                absorbing: controller.presentationPending,
+                child: _ReviewPhaseSemantics(
+                  phase: controller.phase,
+                  child: SafeArea(
+                    child: LayoutBuilder(
+                      builder: (context, bounds) {
+                        const inset = VaultSpace.page;
+                        final contentPadding = EdgeInsets.fromLTRB(
+                          inset,
+                          showingResponse ? 8 : 16,
+                          inset,
+                          showingResponse ? 8 : 40,
+                        );
+                        const responseMaxSide = 327.0;
+                        Widget? responseHeading;
+                        if (showingResponse) {
+                          const responseLabel = ScreenCopy.signed;
+                          final labelStyle = context.type.headline.copyWith(
+                            fontWeight: MediaQuery.boldTextOf(context)
+                                ? FontWeight.bold
+                                : FontWeight.w600,
+                            color: context.colors.ok,
                           );
-                          final qrFirst =
-                              MediaQuery.textScalerOf(context).scale(16) > 20 ||
-                              bounds.maxHeight < 440;
-                          final responseMaxSide = qrFirst
-                              ? (bounds.maxHeight - contentPadding.vertical)
-                                    .clamp(0.0, VaultQrPlate.responseSide)
-                                    .toDouble()
-                              : VaultQrPlate.responseSide;
-                          final responseHeading = showingResponse
-                              ? Column(
-                                  children: [
-                                    BalancedText(
-                                      votingRound != null && roundReview != null
-                                          ? ScreenCopy.voteResponseStep(
-                                              roundReview.roundIndex + 1,
-                                              roundReview.roundCount,
-                                            )
-                                          : roundLabel ??
-                                                ScreenCopy.stepTwoOfTwo,
+                          responseHeading = Column(
+                            children: [
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  ExcludeSemantics(
+                                    child: Icon(
+                                      VaultIcons.okFill,
+                                      size: 24,
+                                      color: context.colors.ok,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Flexible(
+                                    child: BalancedText(
+                                      responseLabel,
                                       textAlign: TextAlign.center,
-                                      style: context.type.footnote.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: context.secondaryText,
-                                      ),
+                                      style: labelStyle,
                                     ),
-                                    SizedBox(height: qrFirst ? 20 : 34),
-                                  ],
-                                )
-                              : null;
-                          return Center(
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxWidth:
-                                    !currentPresentation &&
-                                        (familyReview || showingResponse)
-                                    ? double.infinity
-                                    : VaultSizing.contentWidth,
+                                  ),
+                                ],
                               ),
-                              child: ScrollAffordance(
-                                controller: _scroll,
-                                fadeEnabled: showingReview,
-                                builder: (scroll) => SingleChildScrollView(
-                                  key: const ValueKey('shared-request-scroll'),
-                                  controller: scroll,
-                                  padding: contentPadding,
-                                  child: Container(
-                                    alignment: showingResponse
-                                        ? Alignment.topCenter
-                                        : null,
-                                    constraints: BoxConstraints(
-                                      minHeight:
-                                          (bounds.maxHeight -
-                                                  contentPadding.vertical)
-                                              .clamp(0.0, double.infinity),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      mainAxisAlignment:
-                                          MainAxisAlignment.start,
-                                      children: [
-                                        if (showingResponse) ...[
-                                          if (!qrFirst) responseHeading!,
-                                          QrPresentationSurface(
-                                            boostBrightness: true,
-                                            key: ValueKey(response.displayId),
-                                            service:
-                                                widget.presentationService ??
-                                                _platformPresentation,
-                                            id: response.displayId,
-                                            onUnavailable: (failure) =>
-                                                _qrUnavailable(
-                                                  response.id,
-                                                  response.displayId,
-                                                  ResponseFailureBoundary
-                                                      .presentationLease,
-                                                  failure,
-                                                ),
-                                            preparing: LazyQrFramePlayer(
-                                              source: source,
-                                              playbackLayoutCount: response
-                                                  .coarserFrameCounts
-                                                  .lastOrNull,
-                                              label:
-                                                  ScreenCopy.signedResponseQr,
-                                              maximumFrameCount:
-                                                  response.isSigningRound
-                                                  ? 128
-                                                  : 12,
-                                              frameInterval: Duration(
-                                                milliseconds:
-                                                    response.isSigningRound
-                                                    ? 250
-                                                    : 500,
-                                              ),
-                                              maxSide: responseMaxSide,
-                                              platePadding: 20,
-                                              preparing: true,
-                                              semanticsIdentifierForPosition:
-                                                  VaultSemanticIds
-                                                      .qrResponseFrame,
-                                              timeLeft: responseTimeLeft,
-                                              onUnavailable: (failure) =>
-                                                  _qrUnavailable(
-                                                    response.id,
-                                                    response.displayId,
-                                                    ResponseFailureBoundary
-                                                        .responseFrame,
-                                                    failure,
-                                                  ),
+                              const SizedBox(height: 12),
+                            ],
+                          );
+                        }
+                        return Center(
+                          child: ScrollAffordance(
+                            controller: _scroll,
+                            fadeEnabled: showingReview,
+                            builder: (scroll) => SingleChildScrollView(
+                              key: const ValueKey('shared-request-scroll'),
+                              controller: scroll,
+                              padding: contentPadding,
+                              child: Container(
+                                alignment: showingResponse
+                                    ? Alignment.topCenter
+                                    : null,
+                                constraints: BoxConstraints(
+                                  minHeight:
+                                      (bounds.maxHeight -
+                                              contentPadding.vertical)
+                                          .clamp(0.0, double.infinity),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  mainAxisAlignment: MainAxisAlignment.start,
+                                  children: [
+                                    if (showingResponse)
+                                      _ResponseQrContent(
+                                        availableHeight:
+                                            bounds.maxHeight -
+                                            contentPadding.vertical,
+                                        controlsHeight:
+                                            QrHelpPlayback.extentFor(
+                                              context,
+                                              bounds.maxWidth - inset * 2,
                                             ),
-                                            child: LazyQrFramePlayer(
-                                              plateKey: widget.responsePlateKey,
-                                              source: source,
-                                              playbackLayoutCount: response
-                                                  .coarserFrameCounts
-                                                  .lastOrNull,
-                                              maxSide: responseMaxSide,
-                                              platePadding: 20,
-                                              label:
-                                                  ScreenCopy.signedResponseQr,
-                                              maximumFrameCount:
-                                                  response.isSigningRound
-                                                  ? 128
-                                                  : 12,
-                                              frameInterval: Duration(
-                                                milliseconds:
-                                                    response.isSigningRound
-                                                    ? 250
-                                                    : 500,
+                                        heading: responseHeading!,
+                                        qr: QrPresentationSurface(
+                                          boostBrightness: true,
+                                          key: ValueKey(response.displayId),
+                                          service:
+                                              widget.presentationService ??
+                                              _platformPresentation,
+                                          id: response.displayId,
+                                          onUnavailable: (failure) =>
+                                              _qrUnavailable(
+                                                response.id,
+                                                response.displayId,
+                                                ResponseFailureBoundary
+                                                    .presentationLease,
+                                                failure,
                                               ),
-                                              semanticsIdentifierForPosition:
-                                                  VaultSemanticIds
-                                                      .qrResponseFrame,
-                                              timeLeft: responseTimeLeft,
-                                              onUnavailable: (failure) =>
-                                                  _qrUnavailable(
-                                                    response.id,
-                                                    response.displayId,
-                                                    ResponseFailureBoundary
-                                                        .responseFrame,
-                                                    failure,
-                                                  ),
+                                          preparing: _responsePlayer(
+                                            response,
+                                            source,
+                                            maxSide: responseMaxSide,
+                                            helpOpen: responseHelpOpen,
+                                            onHelp: openResponseHelp,
+                                            preparing: true,
+                                          ),
+                                          child: _responsePlayer(
+                                            response,
+                                            source,
+                                            maxSide: responseMaxSide,
+                                            helpOpen: responseHelpOpen,
+                                            onHelp: openResponseHelp,
+                                            plateKey: widget.responsePlateKey,
+                                          ),
+                                        ),
+                                        details: Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 8,
+                                          ),
+                                          child: responseInstructionLabel(),
+                                        ),
+                                      )
+                                    else if (showingReview) ...[
+                                      if (votingRound != null &&
+                                          roundReview != null) ...[
+                                        BalancedText(
+                                          ScreenCopy.votingPower,
+                                          textAlign: TextAlign.center,
+                                          style: context.type.footnote.copyWith(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 8),
+                                      ],
+                                      if (specialReview != null)
+                                        SpecialRequestReview(
+                                          isPassphraseWallet:
+                                              widget.isPassphraseWallet,
+                                          connectionWarning:
+                                              widget.connectionWarning,
+                                          kind: specialReview,
+                                          round: roundReview!,
+                                          walletName: _reviewWalletName,
+                                          accountAvatar: widget.accountAvatar,
+                                          openDetails: () => unawaited(
+                                            _openSpecialReviewDetails(
+                                              frozen,
+                                              roundReview,
+                                              specialReview,
                                             ),
                                           ),
-                                          const SizedBox(height: 20),
-                                          if (qrFirst) responseHeading!,
-                                          responseInstructionLabel(),
-                                          if (roundReview
-                                                  ?.disclosesSaplingViewing ==
-                                              true) ...[
-                                            const SizedBox(height: 12),
-                                            const Note(
-                                              ScreenCopy
-                                                  .saplingResponseViewingWarning,
-                                              tone: NoteTone.warn,
-                                            ),
-                                          ],
-                                          if (response
-                                              .coarserFrameCounts
-                                              .isNotEmpty)
-                                            Visibility(
-                                              visible: source.canAdvanceDensity,
-                                              maintainState: true,
-                                              maintainAnimation: true,
-                                              maintainSize: true,
-                                              child: Center(
-                                                child: TextButton(
-                                                  onPressed: controller
-                                                      .advanceResponseQrDensity,
-                                                  child: const Text(
-                                                    ScreenCopy.scanNotWorking,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                        ] else if (showingReview) ...[
-                                          if (currentPresentation &&
-                                              familyReview) ...[
-                                            Semantics(
-                                              header: true,
-                                              child: Text(
-                                                pageTitle,
-                                                textAlign: TextAlign.center,
-                                                style: context.type.title,
-                                              ),
-                                            ),
-                                            const SizedBox(height: 12),
-                                          ],
-                                          if (votingRound != null &&
-                                              roundReview != null) ...[
-                                            BalancedText(
-                                              'Voting power · Round ${roundReview.roundIndex + 1} of ${roundReview.roundCount}',
-                                              textAlign: TextAlign.center,
-                                              style: context.type.footnote
-                                                  .copyWith(
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                            ),
-                                            const SizedBox(height: 8),
-                                          ],
-                                          if (roundLabel != null &&
-                                              votingRound == null) ...[
-                                            BalancedText(
-                                              roundLabel,
-                                              key: const ValueKey(
-                                                'review-request-subtitle',
-                                              ),
-                                              textAlign: TextAlign.center,
-                                              style: context.type.footnote
-                                                  .copyWith(
-                                                    fontWeight: FontWeight.w600,
-                                                  ),
-                                            ),
-                                            const SizedBox(height: 8),
-                                          ],
-                                          ?widget.connectionWarning,
-                                          if (roundReview?.isPayment == true &&
-                                              roundReview!
-                                                  .intermediates
-                                                  .isNotEmpty) ...[
-                                            Column(
-                                              key: const ValueKey(
-                                                'review-request-context',
-                                              ),
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                Text(
-                                                  ScreenCopy.linkedSequence,
-                                                  style: Theme.of(context)
-                                                      .textTheme
-                                                      .bodySmall
-                                                      ?.copyWith(
-                                                        color: context
-                                                            .secondaryText,
-                                                        fontSize: 16,
-                                                        height: 21 / 16,
-                                                      ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 16),
-                                          ],
-                                          if (controller.hasTimedBudget &&
-                                              controller.remaining <=
-                                                  const Duration(
-                                                    minutes: 1,
-                                                  )) ...[
-                                            if (_claimLastMinuteAnnouncement(
-                                              controller,
-                                            ))
-                                              Semantics(
-                                                key: ValueKey(
-                                                  'review-last-minute-${controller.operationId}',
-                                                ),
-                                                container: true,
-                                                liveRegion: true,
-                                                label: ScreenCopy
-                                                    .reviewOneMinuteAnnouncement,
-                                                child: const SizedBox.shrink(),
-                                              ),
-                                            _PhaseTime(
-                                              label: ScreenCopy.reviewClosesIn,
-                                              remaining: controller.remaining,
-                                            ),
-                                            SizedBox(
-                                              height: fidelitySinglePayment
-                                                  ? 8
-                                                  : 16,
-                                            ),
-                                          ],
-                                          if (specialReview != null)
-                                            SpecialRequestReview(
-                                              kind: specialReview,
-                                              round: roundReview!,
-                                              walletName: _reviewWalletName,
-                                              accountAvatar:
-                                                  widget.accountAvatar,
-                                              openDetails: () => unawaited(
-                                                _openSpecialReviewDetails(
+                                        )
+                                      else if (collection != null)
+                                        PaymentCollectionReview(
+                                          accountName: widget.accountName,
+                                          walletName: _reviewWalletName,
+                                          isPassphraseWallet:
+                                              widget.isPassphraseWallet,
+                                          connectionWarning:
+                                              widget.connectionWarning,
+                                          round: roundReview!,
+                                          kind: collection,
+                                          openPage: (page) => unawaited(
+                                            _openBoundReviewPage(frozen, page),
+                                          ),
+                                          openDetails: () {
+                                            if (collection ==
+                                                CollectionReviewKind.payments) {
+                                              unawaited(
+                                                _openPaymentDetails(
                                                   frozen,
                                                   roundReview,
-                                                  specialReview,
                                                 ),
-                                              ),
-                                            )
-                                          else if (collection != null)
-                                            PaymentCollectionReview(
-                                              round: roundReview!,
-                                              kind: collection,
-                                              openPage: (page) => unawaited(
+                                              );
+                                            } else {
+                                              unawaited(
                                                 _openBoundReviewPage(
                                                   frozen,
-                                                  page,
+                                                  (back) => RoundDetailsScreen(
+                                                    round: roundReview,
+                                                    walletName:
+                                                        _reviewWalletName,
+                                                    isPassphraseWallet: widget
+                                                        .isPassphraseWallet,
+                                                    fromBatchSummary: true,
+                                                    onBack: back,
+                                                  ),
                                                 ),
-                                              ),
-                                              openDetails: () {
-                                                final details =
-                                                    SigningRoundReviewBody(
-                                                      isPassphraseWallet: widget
-                                                          .isPassphraseWallet,
-                                                      review: roundReview,
-                                                      accountName:
-                                                          widget.accountName,
-                                                      walletName:
-                                                          _reviewWalletName,
-                                                      showSigningAccount: true,
-                                                    );
-                                                if (collection ==
-                                                    CollectionReviewKind
-                                                        .payments) {
-                                                  unawaited(
-                                                    _openPaymentDetails(
+                                              );
+                                            }
+                                          },
+                                        )
+                                      else
+                                        KeyedSubtree(
+                                          key: const ValueKey(
+                                            'shared-bound-review',
+                                          ),
+                                          child: SigningIntentReview(
+                                            connectionWarning:
+                                                widget.connectionWarning,
+                                            key: ValueKey(contentIdentity),
+                                            isPassphraseWallet:
+                                                widget.isPassphraseWallet,
+                                            amountZat: responseAmount,
+                                            action: votingRound != null
+                                                ? ScreenCopy.youDelegate
+                                                : shielding
+                                                ? ScreenCopy.youShield
+                                                : (internalMove ||
+                                                      migrationOutput != null ||
+                                                      (batchRound &&
+                                                          !roundReview
+                                                              .hasPaymentRecipient))
+                                                ? ScreenCopy.youMove
+                                                : ScreenCopy.youSend,
+                                            accountName: widget.accountName,
+                                            roundReview: roundReview!,
+                                            walletName:
+                                                widget.walletName ??
+                                                widget.accountName.signingLabel,
+                                            onOpenDetails: () => unawaited(
+                                              roundReview.members.length == 1 &&
+                                                      roundReview
+                                                          .intermediates
+                                                          .isEmpty
+                                                  ? _openPaymentDetails(
                                                       frozen,
-                                                      singleRoundReview!,
-                                                      details,
-                                                    ),
-                                                  );
-                                                } else {
-                                                  unawaited(
-                                                    _openBoundReviewPage(
+                                                      roundReview,
+                                                      moveZat:
+                                                          roundReview
+                                                              .allMembersInternalMove
+                                                          ? roundReview
+                                                                .presentation
+                                                                .headlineZat
+                                                          : null,
+                                                      kindLabel:
+                                                          roundReview
+                                                              .allMembersInternalMove
+                                                          ? ScreenCopy.move
+                                                          : null,
+                                                    )
+                                                  : _openBoundReviewPage(
                                                       frozen,
                                                       (
                                                         back,
@@ -1255,503 +1117,86 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                             _reviewWalletName,
                                                         isPassphraseWallet: widget
                                                             .isPassphraseWallet,
-                                                        fromBatchSummary: true,
-                                                        technicalDetails:
-                                                            details,
                                                         onBack: back,
                                                       ),
                                                     ),
-                                                  );
-                                                }
-                                              },
-                                            )
-                                          else
-                                            KeyedSubtree(
-                                              key: const ValueKey(
-                                                'shared-bound-review',
-                                              ),
-                                              child: SigningIntentReview(
-                                                key: ValueKey(contentIdentity),
-                                                isPassphraseWallet:
-                                                    widget.isPassphraseWallet,
-                                                amountZat: responseAmount,
-                                                action: votingRound != null
-                                                    ? ScreenCopy.youDelegate
-                                                    : shielding
-                                                    ? ScreenCopy.youShield
-                                                    : (internalMove ||
-                                                          migrationOutput !=
-                                                              null ||
-                                                          privateRoundTransfer ||
-                                                          (batchRound &&
-                                                              !roundReview
-                                                                  .hasPaymentRecipient))
-                                                    ? ScreenCopy.youMove
-                                                    : ScreenCopy.youSend,
-                                                accountName: widget.accountName,
-                                                roundReview: roundReview,
-                                                detailsIncludeAccount: false,
-                                                walletName:
-                                                    widget.walletName ??
-                                                    widget
-                                                        .accountName
-                                                        .signingLabel,
-                                                onOpenDetails: (contents) => unawaited(
-                                                  roundReview.members.length ==
-                                                              1 &&
-                                                          roundReview
-                                                              .intermediates
-                                                              .isEmpty
-                                                      ? _openPaymentDetails(
-                                                          frozen,
-                                                          roundReview
-                                                              .members
-                                                              .single
-                                                              .review
-                                                              .review,
-                                                          contents,
-                                                          moveZat:
-                                                              roundReview
-                                                                  .allMembersInternalMove
-                                                              ? roundReview
-                                                                    .internalOutputZat
-                                                              : null,
-                                                          kindLabel:
-                                                              roundReview
-                                                                  .allMembersInternalMove
-                                                              ? ScreenCopy.move
-                                                              : null,
-                                                        )
-                                                      : _openBoundReviewPage(
-                                                          frozen,
-                                                          (
-                                                            back,
-                                                          ) => RoundDetailsScreen(
-                                                            round: roundReview,
-                                                            walletName:
-                                                                _reviewWalletName,
-                                                            isPassphraseWallet:
-                                                                widget
-                                                                    .isPassphraseWallet,
-                                                            technicalDetails:
-                                                                contents,
-                                                            onBack: back,
-                                                          ),
-                                                        ),
-                                                ),
-                                                detailsContent:
-                                                    singleSendRoundDetails
-                                                    ? SpendReviewDetails(
-                                                        changeIndexUnusualOverride:
-                                                            roundReview
-                                                                .changeIndexUnusual,
-                                                        isPassphraseWallet: widget
-                                                            .isPassphraseWallet,
-                                                        review:
-                                                            singleRoundReview!,
-                                                        outputs:
-                                                            verifiedSpendOutputs(
-                                                              singleRoundReview,
-                                                              widget
-                                                                  .accountName,
-                                                              walletName:
-                                                                  _reviewWalletName,
-                                                            ),
-                                                        walletName:
-                                                            _reviewWalletName,
-                                                      )
-                                                    : SigningRoundReviewBody(
-                                                        isPassphraseWallet: widget
-                                                            .isPassphraseWallet,
-                                                        review: roundReview!,
-                                                        accountName:
-                                                            widget.accountName,
-                                                        walletName:
-                                                            _reviewWalletName,
-                                                        showSigningAccount:
-                                                            true,
-                                                        detailsSemanticsIdentifier:
-                                                            votingRound == null
-                                                            ? VaultSemanticIds
-                                                                  .reviewTransactionDetails
-                                                            : VaultSemanticIds
-                                                                  .reviewDelegationDetails,
-                                                      ),
-                                              ),
                                             ),
-                                        ],
-                                      ],
-                                    ),
-                                  ),
+                                          ),
+                                        ),
+                                    ],
+                                  ],
                                 ),
                               ),
                             ),
-                          );
-                        },
-                      ),
+                          ),
+                        );
+                      },
                     ),
                   ),
                 ),
               ),
-              bottomNavigationBar: showingResponse
-                  ? Dock(
-                      children: [
-                        if (controller.responseHasNextRound) ...[
-                          foundation.VaultButton(
-                            label: ScreenCopy.scanNextRequest,
-                            identifier: VaultSemanticIds.actionScanNextRequest,
-                            onPressed: widget.onResponseDone ?? widget.onExit,
-                          ),
-                          foundation.VaultButton.secondary(
-                            label: ScreenCopy.done,
-                            identifier: VaultSemanticIds.actionClose,
-                            onPressed: widget.onExit,
-                          ),
-                        ] else
-                          foundation.VaultButton(
-                            label: ScreenCopy.done,
-                            identifier: VaultSemanticIds.responseDone,
-                            onPressed: widget.onResponseDone ?? widget.onExit,
-                          ),
-                      ],
-                    )
-                  : showingReview && id != null
-                  ? ReviewApprovalDock(
-                      showCancel: false,
-                      binding:
-                          '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
-                      enabled: presentationReady && controller.canApprove,
-                      progressLabel: authorizing
-                          ? ScreenCopy.signingRequest
-                          : null,
-                      progressDescription: authorizing
-                          ? pendingDescription
-                          : null,
-                      label: ScreenCopy.slideTo(approvalAction),
-                      presentationLabel: familyReview
-                          ? ScreenCopy.slideToSign
-                          : null,
-                      foundationAppearance: familyReview,
-                      currentReviewAppearance:
-                          familyReview && currentPresentation,
-                      compactLabel:
-                          approvalAction.startsWith(ScreenCopy.sendVerbPrefix)
-                          ? ScreenCopy.slideTo(approvalAction)
-                          : ScreenCopy.capitalizedAction(approvalAction),
-                      onProgressChanged: (value) {
-                        if (mounted) _approvalProgress.value = value;
-                      },
-                      onCompleted: () => _approve(id, frozen),
-                      onCancel: () => unawaited(widget.onExit()),
-                      approvalSemanticsIdentifier:
-                          VaultSemanticIds.reviewApprove,
-                      cancelSemanticsIdentifier: VaultSemanticIds.requestCancel,
-                    )
-                  : null,
             ),
+            bottomNavigationBar: showingResponse
+                ? Dock(
+                    children: [
+                      VaultButton(
+                        label: ScreenCopy.done,
+                        identifier: VaultSemanticIds.responseDone,
+                        onPressed: widget.onResponseDone ?? widget.onExit,
+                      ),
+                    ],
+                  )
+                : showingReview && id != null
+                ? ReviewApprovalDock(
+                    summary:
+                        controller.message ==
+                            SharedRequestController.approvalTimedOutMessage
+                        ? Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              controllerMessageText(
+                                SharedRequestController.approvalTimedOutMessage,
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          )
+                        : null,
+                    binding:
+                        '$id:${frozen.binding.toChannelValue().values.join(':')}:${controller.approvalAttempt}',
+                    enabled: presentationReady && controller.canApprove,
+                    progressLabel: authorizing
+                        ? ScreenCopy.signingRequest
+                        : null,
+                    progressDescription: authorizing
+                        ? pendingDescription
+                        : null,
+                    label: ScreenCopy.slideTo(approvalAction),
+                    presentationLabel: ScreenCopy.slideToSign,
+                    onCompleted: () => _approve(id, frozen),
+                    approvalSemanticsIdentifier: VaultSemanticIds.reviewApprove,
+                  )
+                : null,
           ),
+        );
+        return VaultTaskFrame(
+          backgroundColor: context.colors.canvas,
+          minimum: showingResponse
+              ? const Size(
+                  VaultQrPlate.responseSide,
+                  VaultQrPlate.responseSide +
+                      kToolbarHeight +
+                      VaultSizing.action,
+                )
+              // Reserve the compact review width, bar, slider and one visible row.
+              : VaultTaskMinimum.withContent(
+                  context,
+                  54,
+                  fixedHeight:
+                      kToolbarHeight + VaultSizing.slider + VaultSpace.md,
+                ),
+          child: page,
         );
       });
     },
   );
-}
-
-String? _requestStatusMessage(SharedRequestController controller) {
-  if (controller.signedResponseExpired) {
-    return ScreenCopy.signedResponseExpiredBody;
-  }
-  final message = controller.message;
-  if (message == null) {
-    return ScreenCopy.requestScanGuidance;
-  }
-  if (message == SharedRequestController.bindingMismatchMessage) {
-    return ScreenCopy.checkRequestAccount;
-  }
-  if (message == SharedRequestController.invalidInputMessage) {
-    return ScreenCopy.retryUnreadableRequest;
-  }
-  if (message == SharedRequestController.signingFailedMessage) {
-    return ScreenCopy.prepareNewRequest;
-  }
-  if (message == SharedRequestController.wrongNetworkMessage) {
-    return controllerMessageText(message);
-  }
-  if (message.code == ControllerMessageCode.requestClosed) {
-    return ScreenCopy.requestClosedNextStep;
-  }
-  if (message.code == ControllerMessageCode.requestVerificationRetry) {
-    return ScreenCopy.requestVerificationRetryNextStep;
-  }
-  if (message.code == ControllerMessageCode.signingStopped) {
-    return ScreenCopy.signingStoppedNextStep;
-  }
-  if (message == SharedRequestController.expiredMessage ||
-      message.code == ControllerMessageCode.requestNotApproved ||
-      message.code == ControllerMessageCode.signingNotApproved) {
-    return null;
-  }
-  if (message == SharedRequestController.resourceLimitMessage) {
-    return ScreenCopy.prepareNewRequest;
-  }
-  if (message.code == ControllerMessageCode.signedResponseUnavailable) {
-    return ScreenCopy.checkWalletBeforeSigning;
-  }
-  return controllerMessageText(message);
-}
-
-String? _visibleRoundLabel(SharedRequestController controller) {
-  final index = controller.visibleRoundIndex;
-  final count = controller.visibleRoundCount;
-  if (index == null || count == null || count <= 1 || index >= count) {
-    return null;
-  }
-  return ScreenCopy.requestOf(index + 1, count);
-}
-
-Widget? _supportDetails(SharedRequestController controller) {
-  if (isBiometricPolicyChangeControllerMessage(controller.message)) return null;
-  final boundary = controller.responseFailureBoundary;
-  final code = controller.responseFailureCode;
-  final diagnostic = controller.supportDiagnostic;
-  if (boundary == null && code == null && diagnostic == null) return null;
-  return Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      if (boundary != null)
-        Text(ScreenCopy.responseBoundary(boundary.supportLabel)),
-      if (code != null) Text(ScreenCopy.failureCode(code)),
-      if (diagnostic != null) ...[
-        Text(ScreenCopy.signingPhase(diagnostic.phase)),
-        Text(ScreenCopy.failureReason(diagnostic.reason)),
-        if (diagnostic.osStatus case final status?)
-          Text(ScreenCopy.keychainStatus(status)),
-        if (diagnostic.nativeStatus case final status?)
-          Text(ScreenCopy.nativeStatus(status)),
-        if (diagnostic.keystoreStatus case final status?)
-          Text(ScreenCopy.keystoreStatus(status)),
-      ],
-      const VaultSupportEnvironmentDetails(),
-    ],
-  );
-}
-
-bool _needsNewPreparation(SharedRequestController controller) =>
-    isBiometricPolicyChangeControllerMessage(controller.message) ||
-    {
-      SharedRequestController.wrongNetworkMessage,
-      SharedRequestController.bindingMismatchMessage,
-      SharedRequestController.signingFailedMessage,
-      SharedRequestController.resourceLimitMessage,
-      SharedRequestController.unsupportedAddressMessage,
-      SharedRequestController.oneTimeAddressVerificationDisabledMessage,
-      SharedRequestController.consensusBranchExpiryMessage,
-      const ControllerMessage(ControllerMessageCode.unsupportedRequest),
-      const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
-      const ControllerMessage(
-        ControllerMessageCode.roundContinuationUnavailable,
-      ),
-    }.contains(controller.message) ||
-    controller.signedResponseExpired;
-
-({VaultGlyph icon, String title}) _requestStatusPresentation(
-  SharedRequestController controller, {
-  required bool refusal,
-}) {
-  final message = controller.message;
-  if (refusal) {
-    return (icon: VaultGlyph.blocked, title: ScreenCopy.paymentCannotBeSigned);
-  }
-  if (message == null) {
-    return (icon: VaultGlyph.qrScan, title: ScreenCopy.scanARequest);
-  }
-  if (controller.signedResponseExpired) {
-    return (icon: VaultGlyph.timerOff, title: ScreenCopy.signedResponseExpired);
-  }
-  if (controller.hasUnconfirmedResponse) {
-    return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
-  }
-  if (message == SharedRequestController.expiredMessage) {
-    return (icon: VaultGlyph.timerOff, title: ScreenCopy.reviewExpired);
-  }
-  if (message == SharedRequestController.wrongNetworkMessage) {
-    return (
-      icon: VaultGlyph.shieldAlert,
-      title: ScreenCopy.requestVerificationFailed,
-    );
-  }
-  if (message ==
-      SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
-    return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
-  }
-  if (message == SharedRequestController.cleanupMessage) {
-    return (icon: VaultGlyph.retry, title: ScreenCopy.restartVault);
-  }
-  if (message == SharedRequestController.walletAccessMessage) {
-    return (icon: VaultGlyph.wallet, title: ScreenCopy.walletAccessUnavailable);
-  }
-  if (message == SharedRequestController.invalidInputMessage) {
-    return (icon: VaultGlyph.qr, title: ScreenCopy.requestMalformed);
-  }
-  if (message == SharedRequestController.bindingMismatchMessage) {
-    return (icon: VaultGlyph.wallet, title: ScreenCopy.requestAccountMismatch);
-  }
-  if (message == SharedRequestController.signingFailedMessage) {
-    return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
-  }
-  if (message == SharedRequestController.resourceLimitMessage) {
-    return (icon: VaultGlyph.warning, title: ScreenCopy.requestExceedsLimits);
-  }
-  if (message == SharedRequestController.consensusBranchExpiryMessage) {
-    return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
-  }
-  if (message.code == ControllerMessageCode.requestVerificationRetry) {
-    return (
-      icon: VaultGlyph.shieldAlert,
-      title: ScreenCopy.requestVerificationFailed,
-    );
-  }
-  if (message.code == ControllerMessageCode.signedResponseUnavailable) {
-    return (icon: VaultGlyph.qr, title: ScreenCopy.signedResponseUnavailable);
-  }
-  if (message.code == ControllerMessageCode.requestNotApproved) {
-    return (icon: VaultGlyph.lock, title: ScreenCopy.requestNotApproved);
-  }
-  if (message.code == ControllerMessageCode.signingNotApproved) {
-    return (icon: VaultGlyph.lock, title: ScreenCopy.signingNotApproved);
-  }
-  if (message.code == ControllerMessageCode.signingStopped) {
-    return (icon: VaultGlyph.stopCircle, title: ScreenCopy.signingStopped);
-  }
-  if (message.code == ControllerMessageCode.requestStopped) {
-    return (icon: VaultGlyph.close, title: ScreenCopy.requestCancelled);
-  }
-  if (message.code == ControllerMessageCode.requestClosed) {
-    return (icon: VaultGlyph.close, title: ScreenCopy.requestClosed);
-  }
-  if ({
-    ControllerMessageCode.unsupportedRequest,
-    ControllerMessageCode.unsupportedRequestVersion,
-    ControllerMessageCode.roundContinuationUnavailable,
-  }.contains(message.code)) {
-    return (icon: VaultGlyph.blocked, title: ScreenCopy.paymentCannotBeSigned);
-  }
-  return (icon: VaultGlyph.info, title: ScreenCopy.requestUnavailable);
-}
-
-ResultTone _requestStatusTone(SharedRequestController controller) {
-  if (controller.signedResponseExpired || controller.hasUnconfirmedResponse) {
-    return ResultTone.warn;
-  }
-  return switch (controller.message?.code) {
-    ControllerMessageCode.requestClosed ||
-    ControllerMessageCode.requestStopped ||
-    ControllerMessageCode.signingStopped ||
-    ControllerMessageCode.requestNotApproved ||
-    ControllerMessageCode.signingNotApproved => ResultTone.neutral,
-    ControllerMessageCode.requestMalformed ||
-    ControllerMessageCode.requestAccountMismatch ||
-    ControllerMessageCode.requestSigningFailed ||
-    ControllerMessageCode.requestResourceLimit ||
-    ControllerMessageCode.sharedCleanupUnconfirmed ||
-    ControllerMessageCode.requestCleanupUnconfirmed ||
-    ControllerMessageCode.walletAccessFailed ||
-    ControllerMessageCode.signingNetworkUnverified ||
-    ControllerMessageCode.unsupportedRequest ||
-    ControllerMessageCode.unsupportedRequestVersion ||
-    ControllerMessageCode.roundContinuationUnavailable ||
-    ControllerMessageCode.saplingUnsupported => ResultTone.danger,
-    _ => ResultTone.warn,
-  };
-}
-
-bool _requestStatusShowsSupport(SharedRequestController controller) {
-  if (controller.signedResponseExpired) return false;
-  if (controller.hasUnconfirmedResponse) return true;
-  return {
-    ControllerMessageCode.requestSigningFailed,
-    ControllerMessageCode.sharedCleanupUnconfirmed,
-    ControllerMessageCode.requestCleanupUnconfirmed,
-    ControllerMessageCode.walletAccessFailed,
-    ControllerMessageCode.signingNetworkUnverified,
-    ControllerMessageCode.qrRequestRejected,
-    ControllerMessageCode.requestVerificationRetry,
-    ControllerMessageCode.signedResponseUnavailable,
-    ControllerMessageCode.unconfirmedSigningResponse,
-    ControllerMessageCode.unconfirmedVotingSignature,
-  }.contains(controller.message?.code);
-}
-
-class _PhaseTime extends StatelessWidget {
-  const _PhaseTime({required this.label, required this.remaining});
-  final String label;
-  final Duration remaining;
-
-  @override
-  Widget build(BuildContext context) {
-    final seconds = (remaining.inMilliseconds / 1000).ceil();
-    return Text(ScreenCopy.phaseTime(label, seconds ~/ 60, seconds % 60));
-  }
-}
-
-class _ReviewPhaseSemantics extends StatelessWidget {
-  const _ReviewPhaseSemantics({
-    required this.phase,
-    required this.child,
-    this.ownsScreenIdentifier = true,
-  });
-  final RequestPhase phase;
-  final Widget child;
-  final bool ownsScreenIdentifier;
-
-  @override
-  Widget build(BuildContext context) {
-    final announcement = switch (phase) {
-      RequestPhase.verifying => ScreenCopy.verifyingRequestAnnouncement,
-      RequestPhase.reviewing => ScreenCopy.reviewReadyAnnouncement,
-      RequestPhase.authorizing => ScreenCopy.signingRequest,
-      RequestPhase.responded => ScreenCopy.signedResponseAnnouncement,
-      _ => null,
-    };
-    final identifier = switch (phase) {
-      RequestPhase.reviewing ||
-      RequestPhase.authorizing => VaultSemanticIds.screenReview,
-      RequestPhase.responded => VaultSemanticIds.screenResponse,
-      _ => VaultSemanticIds.screenRequestScan,
-    };
-    if (announcement == null) {
-      return Semantics(
-        identifier: ownsScreenIdentifier ? identifier : null,
-        container: true,
-        child: child,
-      );
-    }
-    if (phase == RequestPhase.responded) {
-      return Stack(
-        children: [
-          Semantics(
-            container: true,
-            identifier: ownsScreenIdentifier ? identifier : null,
-            child: child,
-          ),
-          Semantics(
-            key: ValueKey('shared-request-phase-${phase.name}'),
-            container: true,
-            liveRegion: true,
-            label: announcement,
-            child: const SizedBox.shrink(),
-          ),
-        ],
-      );
-    }
-    return Semantics(
-      key: ValueKey('shared-request-phase-${phase.name}'),
-      container: true,
-      liveRegion: true,
-      explicitChildNodes: true,
-      label: announcement,
-      identifier: ownsScreenIdentifier ? identifier : null,
-      child: child,
-    );
-  }
 }

@@ -1,13 +1,15 @@
-import 'dart:async';
-
 import 'package:flutter/services.dart';
+
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
@@ -29,15 +31,57 @@ void main() {
   });
 
   for (final brightness in Brightness.values) {
+    testWidgets(
+      'tall Home keeps its full lock with the ignored status $brightness',
+      (tester) async {
+        configureCaptureViewport(tester, (
+          name: 'tall-${brightness.name}',
+          size: const Size(390, 1000),
+          textScale: 1.0,
+          brightness: brightness,
+        ), safeArea: true);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(brightness),
+            home: HomeContent(
+              name: 'Patient Guardian',
+              avatar: const SizedBox.square(dimension: 40),
+              onSettings: () {},
+              onScan: () {},
+              onConnect: () {},
+              onAddress: () {},
+              warning: () {},
+              admittedWithRisk: true,
+              animateEntrance: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getSize(_artwork).height, 286);
+        final notice = vaultControl(VaultSemanticIds.homeConnectionNotice);
+        final card = vaultControl(VaultSemanticIds.homeConnectWallet);
+        expect(
+          tester.getRect(card).top - tester.getRect(notice).bottom,
+          greaterThanOrEqualTo(24),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
     for (final ignored in [false, true]) {
       testWidgets(
-        'status Home warning ignores prior choice $ignored $brightness',
+        'Home keeps connection state after choice $ignored $brightness',
         (tester) async {
           var warnings = 0;
+          configureCaptureViewport(tester, (
+            name: 'mini-${brightness.name}',
+            size: const Size(375, 812),
+            textScale: 1.0,
+            brightness: brightness,
+          ), safeArea: true);
           await tester.pumpWidget(
             MaterialApp(
               theme: buildAppTheme(brightness),
-              home: HomeStatusContent(
+              home: HomeContent(
                 name: 'Patient Guardian',
                 avatar: const SizedBox.square(dimension: 40),
                 onSettings: () {},
@@ -47,24 +91,45 @@ void main() {
                 animateEntrance: false,
                 warning: () => warnings++,
                 admittedWithRisk: ignored,
-                hasNetworkPath: true,
               ),
             ),
           );
           await tester.pumpAndSettle();
-          expect(find.textContaining('Until Vault locks'), findsNothing);
           expect(
             vaultControl(VaultSemanticIds.homeConnectionNotice),
-            findsNothing,
+            ignored ? findsOneWidget : findsNothing,
           );
           final warning = vaultControl(VaultSemanticIds.homeConnectionWarning);
           if (ignored) {
+            const copy = 'Online · Ignored';
             expect(warning, findsNothing);
-            expect(find.textContaining('Connected to a network'), findsNothing);
+            expect(
+              find.textContaining(ScreenCopy.onlineIgnored),
+              findsOneWidget,
+            );
+            final paragraph = tester.renderObject<RenderParagraph>(
+              find.descendant(
+                of: find.textContaining(copy),
+                matching: find.byType(RichText),
+              ),
+            );
+            // Skip the decorative dot's inline placeholder.
+            expect(
+              paragraph
+                  .getBoxesForSelection(
+                    const TextSelection(
+                      baseOffset: 1,
+                      extentOffset: copy.length + 1,
+                    ),
+                  )
+                  .map((box) => box.top)
+                  .toSet(),
+              hasLength(1),
+            );
           } else {
             expect(warning.hitTestable(), findsOneWidget);
             expect(
-              find.textContaining('This phone is connected to a network'),
+              find.textContaining(ScreenCopy.connectedToNetwork),
               findsOneWidget,
             );
             await tester.tap(warning);
@@ -100,10 +165,7 @@ void main() {
                     onConnect: () {},
                     onAddress: () {},
                     warning: () {},
-                    autoShowWarning: false,
                     admittedWithRisk: ignored,
-                    isHidden: hidden,
-                    passphraseClose: hidden ? () {} : null,
                   ),
                 ),
               ),
@@ -134,7 +196,7 @@ void main() {
             expect(scroll.pixels, closeTo(0, .01));
             expect(
               vaultControl(VaultSemanticIds.homeConnectionNotice),
-              findsNothing,
+              ignored ? findsOneWidget : findsNothing,
             );
             final slot = ignored
                 ? vaultControl(VaultSemanticIds.actionScanRequest)
@@ -159,62 +221,60 @@ void main() {
       }
     }
 
-    testWidgets(
-      'Close now keeps Home stable through native settlement $brightness',
-      (tester) async {
-        final viewport = (
-          name: 'iOS-375-100-${brightness.name}',
-          size: const Size(375, 812),
-          textScale: 1.0,
-          brightness: brightness,
-        );
-        configureCaptureViewport(tester, viewport, safeArea: true);
-        // Exercise normal motion rather than certifying only reduced motion.
-        tester.platformDispatcher.accessibilityFeaturesTestValue =
-            const FakeAccessibilityFeatures(disableAnimations: false);
-        final rig = RetirementRig();
-        addTearDown(rig.dispose);
-        rig.passphrase.selected = WalletContextKind.passphrase;
-        await rig.app.refreshInventory();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
-            home: ProductShell(controller: rig.app),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final state = tester.state(find.byType(HomeContent));
-        final artwork = tester.getRect(_artwork);
-        final close = Completer<void>();
-        addTearDown(() {
-          if (!close.isCompleted) {
-            rig.passphrase.selected = WalletContextKind.base;
-            close.complete();
-          }
-        });
-        rig.passphrase.onClose = () => close.future;
-        await tester.tap(find.text('Close now'));
-        await tester.pump();
-        expect(rig.app.passphraseBusy, isTrue);
-        expect(rig.app.hasViewingContext, isFalse);
-        for (var frame = 0; frame < 12; frame++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          expect(find.byType(HomeStatusContent), findsNothing);
-          expect(tester.state(find.byType(HomeContent)), same(state));
-          expect(tester.getRect(_artwork), artwork);
-        }
-        rig.passphrase.selected = WalletContextKind.base;
-        close.complete();
-        for (var frame = 0; frame < 40; frame++) {
-          await tester.pump(const Duration(milliseconds: 16));
-          expect(find.byType(HomeStatusContent), findsNothing);
-          expect(tester.getRect(_artwork), artwork);
-        }
-        expect(rig.app.hasViewingContext, isTrue);
-        expect(rig.app.passphraseBusy, isFalse);
-        expect(find.text('Close now').hitTestable(), findsNothing);
-        expect(tester.takeException(), isNull);
-      },
-    );
+    testWidgets('hidden Home badge has no close control $brightness', (
+      tester,
+    ) async {
+      final viewport = (
+        name: 'iOS-375-100-status',
+        size: const Size(375, 812),
+        textScale: 1.0,
+        brightness: brightness,
+      );
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final rig = RetirementRig();
+      addTearDown(rig.dispose);
+      const channel = MethodChannel('com.keplr.vizor.vault/native');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'walletSelectionSession' => {
+            'version': 1,
+            'session': '0100000000000000',
+          },
+          'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+          'selectedWalletDisplayIdentity' => const DisplayProjectionFixture(
+            shortId: '6A6D D350',
+            name: 'Calm Owl',
+            avatar: 2,
+          ).wire,
+          _ => throw MissingPluginException(),
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      rig.passphrase.selected = WalletContextKind.passphrase;
+      await rig.app.refreshInventory();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(brightness, platform: TargetPlatform.iOS),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final artwork = tester.getRect(_artwork);
+      expect(find.text('Close now'), findsNothing);
+      expect(find.textContaining('Closes when'), findsNothing);
+      expect(find.text('Hidden vault'), findsNothing);
+      await tester.tap(find.text('Calm Owl'));
+      await tester.pumpAndSettle();
+      expect(rig.passphrase.closures, isEmpty);
+      expect(rig.app.hasPassphraseWallet, isTrue);
+      expect(tester.getRect(_artwork), artwork);
+      expect(tester.takeException(), isNull);
+    });
   }
 }

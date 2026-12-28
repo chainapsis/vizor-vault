@@ -5,23 +5,34 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
 
-Map<String, dynamic> fixture() => jsonDecode(
-  File('../fixtures/app/sapling-self-only-native-review.json')
-      .readAsStringSync(),
-) as Map<String, dynamic>;
+import 'support/independent_native_review_fixtures.dart';
+
+IndependentNativeReviewFixture fixture() =>
+    independentNativeReview('sapling-self.json');
 Map<String, dynamic> member(Map<String, dynamic> value) =>
     value['content']['members'][0]['review'] as Map<String, dynamic>;
-NativeSigningRoundReview decode(Map<String, dynamic> value) =>
-    NativeSigningRoundReview.fromNative(
-      value,
-      expectedBinding:
-          '9db9ad8a84b7d6d8237e5707ad030ea9ca74e60a79f96992b7c9bf4f825f08d9',
-    );
+NativeSigningRoundReview decode(
+  Map<String, dynamic> value, {
+  required String expectedBinding,
+}) => NativeSigningRoundReview.fromNative(
+  value,
+  expectedBinding: expectedBinding,
+);
 
 // Parser-only variants of public fixtures. Real producer request,
 // signature and proof binding is tested by the Rust host, not these mutations.
-Map<String, dynamic> paymentFixture(String pool) {
-  final value = fixture();
+Map<String, dynamic> paymentFixture(
+  String pool,
+  IndependentNativeReviewFixture capture,
+) {
+  final parent = decode(capture.review, expectedBinding: capture.binding);
+  expect(parent.operationId, capture.ownerId);
+  expect(parent.reviewBinding, capture.binding);
+  expect(parent.requestDigest, capture.review['request_digest']);
+  expect(parent.network, SpendNetwork.testnet);
+  expect(parent.members.single.ordinal, 0);
+  capture.verifyUnchanged();
+  final value = jsonDecode(capture.source) as Map<String, dynamic>;
   final review = member(value);
   final positive = (review['outputs'] as List).cast<Map>().singleWhere(
     (o) => o['amount_zat'] > 0,
@@ -90,42 +101,93 @@ Map<String, dynamic> paymentFixture(String pool) {
 }
 
 void main() {
+  test(
+    'historical Sapling accounting fixture keeps provenance and is refused',
+    () {
+      final capture = fixture();
+      decode(capture.review, expectedBinding: capture.binding);
+      addTearDown(capture.verifyUnchanged);
+      const path = '../fixtures/app/sapling-self-only-native-review.json';
+      final file = File(path);
+      final source = file.readAsStringSync();
+      final provenance = jsonDecode(
+        File('../fixtures/app/sapling-self-only-native-review.provenance.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      final checksum = Process.runSync('python3', [
+        '-c',
+        'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+        path,
+      ]);
+      const expected =
+          'f97c0166da32cc16b569185ceefdfd46403b53c518b9cc99f2411948da6fe3ab';
+      expect(checksum.exitCode, 0);
+      expect((checksum.stdout as String).trim(), expected);
+      expect(provenance['sha256'], expected);
+      expect(provenance['bytes'], file.lengthSync());
+      expect(provenance['publicSyntheticOnly'], isTrue);
+      expect(provenance['factsEdited'], isFalse);
+      final historical = jsonDecode(source) as Map<String, dynamic>;
+      expect(historical['schema_version'], 2);
+      expect(
+        () => decode(
+          historical,
+          expectedBinding: historical['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      expect(file.readAsStringSync(), source);
+    },
+  );
+
   for (final pool in ['ironwood', 'transparent']) {
-    test('Sapling $pool payment keeps verified destination facts', () {
-      final round = decode(paymentFixture(pool));
-      final review = round.members.single.review.review;
-      final output = review.paymentDestinations.single;
-      expect(review.hasSaplingSpends, isTrue);
-      expect(review.isSelfOnlySaplingMove, isFalse);
-      expect(output.role, SpendOutputRole.externalPayment);
-      expect(output.amountZat, greaterThan(0));
-      expect(
-        output.pool,
-        pool == 'ironwood' ? SpendPool.ironwood : SpendPool.transparent,
-      );
-      expect(
-        output.addressKind,
-        pool == 'ironwood'
-            ? SpendAddressKind.unified
-            : SpendAddressKind.transparent,
-      );
-      expect(
-        output.receiverKind,
-        pool == 'ironwood'
-            ? SpendReceiverKind.orchard
-            : SpendReceiverKind.transparent,
-      );
-      expect(
-        review.externalDebitZat,
-        review.externalPaymentZat + review.feeZat,
-      );
-      if (pool == 'transparent') expect(output.memo, isNull);
-    });
+    test(
+      'synthetic Sapling $pool payment keeps verified destination facts',
+      () {
+        final capture = fixture();
+        addTearDown(capture.verifyUnchanged);
+        final round = decode(
+          paymentFixture(pool, capture),
+          expectedBinding: capture.binding,
+        );
+        final review = round.members.single.review.review;
+        final output = review.paymentDestinations.single;
+        expect(review.hasSaplingSpends, isTrue);
+        expect(review.isSelfOnlySaplingMove, isFalse);
+        expect(output.role, SpendOutputRole.externalPayment);
+        expect(output.amountZat, greaterThan(0));
+        expect(
+          output.pool,
+          pool == 'ironwood' ? SpendPool.ironwood : SpendPool.transparent,
+        );
+        expect(
+          output.addressKind,
+          pool == 'ironwood'
+              ? SpendAddressKind.unified
+              : SpendAddressKind.transparent,
+        );
+        expect(
+          output.receiverKind,
+          pool == 'ironwood'
+              ? SpendReceiverKind.orchard
+              : SpendReceiverKind.transparent,
+        );
+        expect(
+          review.externalDebitZat,
+          review.externalPaymentZat + review.feeZat,
+        );
+        if (pool == 'transparent') expect(output.memo, isNull);
+      },
+    );
   }
   test(
-    'owned transparent destination remains a public pool, not shielded change',
+    'synthetic owned transparent destination stays public, not shielded change',
     () {
-      final value = paymentFixture('transparent');
+      final capture = fixture();
+      addTearDown(capture.verifyUnchanged);
+      final external = paymentFixture('transparent', capture);
+      decode(external, expectedBinding: capture.binding);
+      final value = jsonDecode(jsonEncode(external)) as Map<String, dynamic>;
       final review = member(value);
       final output = (review['outputs'] as List).cast<Map>().singleWhere(
         (o) => o['pool'] == 'transparent',
@@ -141,7 +203,10 @@ void main() {
       pool['owned_output_zat'] = 1;
       pool['external_output_zat'] = 0;
       pool['net_zat'] = '-1';
-      final parsed = decode(value).members.single.review.review;
+      final parsed = decode(
+        value,
+        expectedBinding: capture.binding,
+      ).members.single.review.review;
       final destination = parsed.paymentDestinations.single;
       expect(destination.role, SpendOutputRole.ownedExternalPayment);
       expect(destination.pool, SpendPool.transparent);

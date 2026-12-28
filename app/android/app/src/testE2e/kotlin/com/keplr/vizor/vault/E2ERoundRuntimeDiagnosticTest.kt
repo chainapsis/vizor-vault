@@ -2,6 +2,7 @@ package com.keplr.vizor.vault
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
@@ -21,17 +22,21 @@ class E2ERoundRuntimeDiagnosticTest {
             override fun timeout(milliseconds: Long, body: () -> Unit): AutoCloseable =
                 error("No timeout in an unowned diagnostic")
         }
-        val protected = object : SharedSpendProtectedAccess {
-            override fun cancel(completion: ((Result<Unit>) -> Unit)?) {
-                error("Diagnostics must not cancel an owner")
-            }
-        }
         val coordinator = AndroidSharedSpendCoordinator(
-            scheduler, protected, { true }, { false }, {}, {},
+            scheduler, { _, _, _ -> error("Diagnostics must not sign") },
+            { _, _, reply -> reply(LifecycleReply.STORAGE) },
+            { true }, {},
         )
         MainActivity::class.java.getDeclaredField("sharedSpends\$delegate")
             .apply { isAccessible = true }.set(activity, lazyOf(coordinator))
 
+        var replies = 0
+        activity.signingRoundFrameSnapshot { result ->
+            assertNull(result.getOrThrow())
+            replies++
+        }
+        assertEquals(1, replies)
+        assertNull(activity.signingRoundFrameIdle())
         val round = activity.signingRoundRuntimeDiagnostic()
         val shared = activity.sharedSpendRuntimeDiagnostic()
         assertFalse(round.getBoolean("ownerPresent"))

@@ -21,8 +21,6 @@ class VaultProblem {
     this.inspectionCode,
     this.entryInspectionCode,
     this.entryInspectionDiagnostic,
-    this.primaryPhraseCode,
-    this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
   }) : custodyFault = null,
@@ -32,8 +30,6 @@ class VaultProblem {
     this.inspectionCode,
     this.entryInspectionCode,
     this.entryInspectionDiagnostic,
-    this.primaryPhraseCode,
-    this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
     this.custodyFault,
@@ -45,8 +41,6 @@ class VaultProblem {
     this.inspectionCode,
     this.entryInspectionCode,
     this.entryInspectionDiagnostic,
-    this.primaryPhraseCode,
-    this.primaryPhraseDiagnostic,
     this.inventoryDiagnostic,
     this.retirementDiagnostic,
     this.custodyFault,
@@ -57,8 +51,6 @@ class VaultProblem {
   final VaultInspectionCode? inspectionCode;
   final String? entryInspectionCode;
   final NativeSupportDiagnostic? entryInspectionDiagnostic;
-  final String? primaryPhraseCode;
-  final NativeSupportDiagnostic? primaryPhraseDiagnostic;
   final NativeSupportDiagnostic? inventoryDiagnostic;
   final RetirementDiagnostic? retirementDiagnostic;
   final CustodyFault? custodyFault;
@@ -67,6 +59,21 @@ class VaultProblem {
       kind == VaultProblemKind.unavailable &&
       inspectionCode == null &&
       entryInspectionCode == 'vault_screen_capture_active';
+
+  bool get isPasscodeScreenshotRefusal =>
+      kind == VaultProblemKind.unavailable &&
+      inspectionCode == null &&
+      entryInspectionCode == 'vault_screenshot_taken';
+
+  bool get isEntryExpired =>
+      kind == VaultProblemKind.unavailable &&
+      (inspectionCode == VaultInspectionCode.inspectionExpired ||
+          (inspectionCode == null && entryInspectionCode == 'vault_expired'));
+
+  bool get isEntryCancelled =>
+      kind == VaultProblemKind.unavailable &&
+      (inspectionCode == VaultInspectionCode.inspectionCancelled ||
+          (inspectionCode == null && entryInspectionCode == 'vault_cancelled'));
 
   bool get isPasscodeInactiveRefusal =>
       kind == VaultProblemKind.unavailable &&

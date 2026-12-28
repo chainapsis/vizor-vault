@@ -1,5 +1,6 @@
 import java.io.File
 import java.security.MessageDigest
+import java.util.Base64
 import java.util.Properties
 import groovy.json.JsonSlurper
 
@@ -8,6 +9,18 @@ plugins {
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// Flutter forwards each dart-define as base64. Dart reads this one switch to
+// name Google Play (default) or the direct APK in update guidance. Dart treats
+// any other spelling as false, so reject it here.
+val vizorDegoogled = providers.gradleProperty("dart-defines").orNull.orEmpty().split(",")
+    .filter { it.isNotBlank() }
+    .map { String(Base64.getDecoder().decode(it.trim()), Charsets.UTF_8) }
+    .lastOrNull { it.startsWith("VIZOR_DEGOOGLED=") }
+    ?.substringAfter("=") ?: "false"
+require(vizorDegoogled == "true" || vizorDegoogled == "false") {
+    "VIZOR_DEGOOGLED must be true or false."
 }
 
 val nativeE2e = providers.gradleProperty("vaultNativeE2e").map { it == "true" }.orElse(false)
@@ -40,6 +53,11 @@ val biometricLifecycleE2e = providers.gradleProperty("vaultBiometricLifecycleE2e
 require(!biometricLifecycleE2e.get() || nativeE2e.get()) {
     "Biometric lifecycle instrumentation requires the isolated native E2E source set."
 }
+val settingsE2e = providers.gradleProperty("vaultSettingsE2e")
+    .map { it.toBooleanStrict() }.orElse(false)
+require(!settingsE2e.get() || nativeE2e.get()) {
+    "Settings instrumentation requires the isolated native E2E source set."
+}
 require(!sourcePartBoundaryE2e.get() || nativeE2e.get()) {
     "Source-part boundary instrumentation requires the isolated native E2E source set."
 }
@@ -60,7 +78,32 @@ val releaseStoreFile = releaseSigningValues.getValue("storeFile")
 val releaseSigningInputsComplete =
     releaseSigningValues.values.all(String::isNotEmpty) && releaseStoreFile?.isFile == true
 
+// The Android versions the JVM tests run on, about 1.1 GB. Gradle downloads each one once per
+// machine and checks it against verification-metadata.xml, like every other dependency.
+// Each has its own configuration, because a shared one would keep only the newest version.
+val robolectricAndroid = listOf(
+    "11-robolectric-6757853",
+    "12-robolectric-7732740",
+    "12.1-robolectric-8229987",
+    "13-robolectric-9030017",
+    "14-robolectric-10818077",
+    "15-robolectric-13954326",
+    "16-robolectric-13921718",
+).map { "org.robolectric:android-all-instrumented:$it-i7" }.associateWith {
+    configurations.detachedConfiguration(dependencies.create(it)).apply { isTransitive = false }
+}
+
+// Tells Robolectric where each version is. It then never downloads one itself, and a test that
+// asks for a version missing from the list fails.
+val robolectricAndroidPaths by tasks.registering(WriteProperties::class) {
+    destinationFile = layout.buildDirectory.file("robolectric-android.properties")
+    robolectricAndroid.forEach { (name, files) ->
+        property(name, files.elements.map { it.single().asFile.absolutePath })
+    }
+}
+
 android {
+    androidResources.noCompress += "flac"
     namespace = "com.keplr.vizor.vault"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
@@ -68,6 +111,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     testOptions {
@@ -78,14 +125,26 @@ android {
             // Robolectric retains SDK/class-loader state between classes. Bound
             // each worker and recycle it before the full suite exhausts its heap.
             it.maxHeapSize = "2g"
-            it.maxParallelForks = 1
-            it.forkEvery = 10
+            it.maxParallelForks = providers.gradleProperty("vaultTestMaxParallelForks")
+                .map(String::toInt)
+                .orElse((Runtime.getRuntime().availableProcessors() / 3).coerceIn(1, 4))
+                .get()
+            it.forkEvery = 40
             // Verification must execute tests, not adopt stale XML from a hit.
             it.outputs.upToDateWhen { false }
-            // Host Android SDK artifacts stay inside this worktree's build cache.
+            val contracts = rootProject.file("../../fixtures/hash-domains-v1/adapter-contracts")
+            it.inputs.dir(contracts)
+            it.systemProperty("vault.independentAdapterContracts", contracts.absolutePath)
+            val nativeReviews = rootProject.file("../../fixtures/independent-native-reviews")
+            it.inputs.dir(nativeReviews)
+            it.systemProperty("vault.independentNativeReviews", nativeReviews.absolutePath)
+            it.inputs.files(
+                rootProject.file("../../fixtures/app/sapling-self-only-native-review.json"),
+            )
+            it.inputs.files(robolectricAndroidPaths)
             it.systemProperty(
-                "maven.repo.local",
-                layout.buildDirectory.dir("robolectric-maven").get().asFile.absolutePath,
+                "robolectric-deps.properties",
+                layout.buildDirectory.file("robolectric-android.properties").get().asFile.absolutePath,
             )
         }
     }
@@ -106,6 +165,7 @@ android {
                 multiWalletE2e.get() -> "com.keplr.vizor.vault.MultiWalletInstrumentation"
                 creationModeE2e.get() -> "com.keplr.vizor.vault.CreationModeInstrumentation"
                 biometricLifecycleE2e.get() -> "com.keplr.vizor.vault.BiometricLifecycleInstrumentation"
+                settingsE2e.get() -> "com.keplr.vizor.vault.S6cSettingsInstrumentation"
                 else -> "com.keplr.vizor.vault.RecoveryInstrumentation"
             }
         }
@@ -128,6 +188,9 @@ android {
 
     buildTypes {
         release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Production release never falls back to the Android debug identity.
             signingConfig = if (releaseSigningInputsComplete) {
                 signingConfigs.getByName("release")
@@ -158,10 +221,14 @@ android {
     }
     listOf("debug", "profile", "release", "inspection").forEach { variant ->
         sourceSets.getByName(variant).java.srcDir("src/production/kotlin")
+        sourceSets.maybeCreate("test" + variant.replaceFirstChar { it.uppercase() })
+            .java.srcDir("src/recoveryFixtures/kotlin")
     }
+    sourceSets.getByName("e2e").java.srcDir("src/recoveryFixtures/kotlin")
     if (nativeE2e.get()) {
         testBuildType = "e2e"
         sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")
+        sourceSets.getByName("androidTest").java.srcDir("src/testE2e/device")
         sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("../../fixtures/android-e2e"))
     }
 }
@@ -202,10 +269,11 @@ abstract class GenerateE2eAssets : DefaultTask() {
     @get:InputDirectory abstract val compiledAccountSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeProducerQrSource: DirectoryProperty
-    @get:InputDirectory abstract val nativeCorpusSource: DirectoryProperty
+    @get:InputDirectory abstract val retainedProducerSource: DirectoryProperty
     @get:InputDirectory abstract val nativeCorpusQrSource: DirectoryProperty
     @get:InputDirectory abstract val nativeImmediateQrSource: DirectoryProperty
-    @get:Optional @get:InputDirectory abstract val appFaultSource: DirectoryProperty
+    @get:InputDirectory abstract val appFaultSource: DirectoryProperty
+    @get:InputDirectory abstract val seededWalletSource: DirectoryProperty
     @get:InputDirectory abstract val signingRoundSource: DirectoryProperty
     @get:InputDirectory abstract val requestQr: DirectoryProperty
     @get:OutputDirectory abstract val output: DirectoryProperty
@@ -215,8 +283,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
         val outputRoot = output.get().asFile
         files.delete { delete(outputRoot) }
         files.sync {
-            from(source) { include("account-export.cbor", "request.cbor", "review.json", "receive-addresses.json") }
-            from(compiledAccountSource) { include("compiled-account-export.cbor") }
+            from(source) { include("account-export.pb", "request.pb", "review.json", "receive-addresses.json") }
+            from(compiledAccountSource) { include("compiled-account-export.pb") }
             from(requestQr) { include("frames.json"); rename("frames.json", "request-frames.json") }
             from(requestQr) { include("receive-qr-decoded.json") }
             into(output.dir("native-vault"))
@@ -224,7 +292,11 @@ abstract class GenerateE2eAssets : DefaultTask() {
         listOf("maximum-no-change", "ordinary", "self-payment").forEach { profile ->
             files.sync {
                 from(nativeProducerSource.dir("testnet-$profile")) {
-                    include("account-export.cbor", "manifest.json", "request.cbor")
+                    include("account-export.pb", "request.pb")
+                }
+                from(retainedProducerSource.dir("testnet-$profile")) {
+                    include("account-export.pb", "manifest.json")
+                    rename("account-export.pb", "source-account-export.pb")
                 }
                 from(nativeProducerQrSource.dir(profile)) {
                     include("frames.json", "review.json")
@@ -242,12 +314,13 @@ abstract class GenerateE2eAssets : DefaultTask() {
             "mainnet-self-payment",
         ).forEach { case ->
             files.sync {
-                from(nativeCorpusSource.dir(case)) {
-                    include("account-export.cbor", "manifest.json", "request.cbor")
-                    rename("manifest.json", "source-manifest.json")
+                from(retainedProducerSource.dir(case)) {
+                    include("account-export.pb")
+                    rename("account-export.pb", "source-account-export.pb")
                 }
                 from(nativeCorpusQrSource.dir(case)) {
-                    include("expected-review.json", "manifest.json")
+                    include("account-export.pb", "request.pb", "expected-review.json",
+                        "manifest.json", "source-manifest.json")
                 }
                 from(nativeCorpusQrSource.dir("$case/request-qr")) {
                     include("frames.json")
@@ -265,8 +338,8 @@ abstract class GenerateE2eAssets : DefaultTask() {
             files.sync {
                 from(nativeImmediateQrSource.dir(case)) {
                     include(
-                        "account-export.cbor",
-                        "request.cbor",
+                        "account-export.pb",
+                        "request.pb",
                         "expected-review.json",
                         "manifest.json",
                         "source-index.json",
@@ -280,73 +353,56 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 into(output.dir("native-immediate-producer/$case"))
             }
         }
-        appFaultSource.orNull?.let { faultSource ->
+        appFaultSource.get().let { faultSource ->
             val appFaultRoot = faultSource.asFile
-            val manifestFile = appFaultRoot.resolve("manifest.json")
-            check(manifestFile.isFile) { "Missing app-fault fixture manifest" }
-            @Suppress("UNCHECKED_CAST")
-            val manifest = JsonSlurper().parse(manifestFile) as Map<String, Any?>
-            check(manifest.keys == setOf(
-                "schema", "synthetic", "publicTestMaterialOnly", "protocol", "fieldSemantics", "source", "coverage",
-            )) { "Unknown app-fault manifest keys" }
-            check(manifest["schema"] == "vizor.app-fault-fixtures.v2")
+            val manifest = JsonSlurper().parse(appFaultRoot.resolve("manifest.json")) as Map<*, *>
+            check(manifest.keys == setOf("schema", "synthetic", "publicTestMaterialOnly",
+                "requestKind", "responseKind", "fragmentDataBytes", "cases"))
+            check(manifest["schema"] == "vizor.signer-fault-fixtures.v1")
             check(manifest["synthetic"] == true && manifest["publicTestMaterialOnly"] == true)
-            @Suppress("UNCHECKED_CAST")
-            val coverage = manifest["coverage"] as Map<String, Any?>
-            check(coverage.keys == setOf(
-                "signerBoundary", "companionBoundary", "duplicateSemantics",
-                "finalEffectSubstitutionCovered", "finalEffectSubstitutionReason",
-                "nativeOriginalPcztMutationCovered",
-            )) { "Unknown app-fault coverage keys" }
-            @Suppress("UNCHECKED_CAST")
-            val cases = coverage["signerBoundary"] as List<Map<String, Any?>>
-            val protocol = manifest["protocol"] as? Map<*, *> ?: error("Missing app-fault protocol")
-            check(protocol.keys == setOf("fragmentDataBytes", "maxCumulativeUrBytes", "maxEnvelopeBytes",
-                "maxFragmentCount", "maxFragmentDataBytes", "maxUrFragmentBytes", "requestUrType", "responseUrType")) {
-                "Unknown app-fault protocol keys"
-            }
-            val requestType = protocol["requestUrType"] as? String ?: error("Missing request UR type")
-            val namespace = requestType.removeSuffix("-sign-request")
-            check(namespace.matches(Regex("[a-z0-9-]{2,8}")) && requestType == "$namespace-sign-request")
-            check(protocol["responseUrType"] == "$namespace-sign-response")
-            check(protocol["maxFragmentCount"] == 128 && protocol["maxUrFragmentBytes"] == 4096)
+            val requestType = 4
+            val types = mapOf("account" to 1, "roundRequest" to requestType,
+                "roundResponse" to 5)
+            check(manifest["requestKind"] == requestType && manifest["responseKind"] == types["roundResponse"])
+            check(manifest["fragmentDataBytes"] == 200)
+            val signing = signingRoundSource.get().asFile
+            check((JsonSlurper().parse(signing.resolve("index.json")) as Map<*, *>)["kinds"] == types)
             project.providers.environmentVariable("VAULT_PROTOCOL_V1_STAGED_ROOT").orNull?.let { staged ->
                 val published = JsonSlurper().parse(project.file(staged).resolve("protocol-v1-manifest.json")) as Map<*, *>
-                check(published["protocolNamespace"] == namespace)
-                check((published["urTypes"] as Map<*, *>)["signRequest"] == requestType)
+                check(published["protocolNamespace"] == "vv" && published["kinds"] == types)
             }
-            val selected = linkedMapOf(
-                "valid-current-request" to requestType,
-                "wrong-account-request" to requestType,
-                "wrong-network-request" to requestType,
-                "malformed-envelope" to null,
+            val selected = mapOf(
+                "valid-current-request" to "accepted", "wrong-account-request" to "binding_mismatch",
+                "wrong-network-request" to "network_mismatch", "malformed-envelope" to "invalid_input",
             )
-            check(cases.map { it["name"] }.toSet().containsAll(selected.keys))
-            selected.forEach { (name, urType) ->
+            val cases = (manifest["cases"] as List<*>).map { it as Map<*, *> }
+            check(cases.size == selected.size && cases.map { it["name"] }.toSet() == selected.keys)
+            fun digest(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+            selected.forEach { (name, expected) ->
                 val item = cases.single { it["name"] == name }
-                check(item.keys == setOf(
-                    "name", "lane", "directory", "payload", "frames", "urType", "wireType",
-                    "expectation", "directNativeOnly", "appQrTransportEligible", "productAdmission",
-                    "payloadBytes", "payloadSha256", "frameCount", "maximumFrameBytes",
-                    "framesJsonBytes", "details",
-                )) { "Unknown app-fault case keys" }
-                check(item["lane"] == "signer" && item["urType"] == urType)
-                check(item["wireType"] == if (urType == null) "raw-envelope" else "SigningRequest")
-                check(item["directNativeOnly"] == false && item["appQrTransportEligible"] == true)
-                check(item["productAdmission"] == if (name == "valid-current-request") {
-                    "accepted-current-testnet-platform-e2e"
-                } else "rejected")
-                val directory = item["directory"] as String
-                check(directory == "signer/$name")
-                val frames = appFaultRoot.resolve("$directory/frames.json")
-                val payload = appFaultRoot.resolve("$directory/payload.cbor")
-                check(frames.isFile && payload.isFile)
-                val digest = MessageDigest.getInstance("SHA-256").digest(payload.readBytes())
-                    .joinToString("") { "%02x".format(it) }
-                check(digest == item["payloadSha256"])
-                check(frames.length() == (item["framesJsonBytes"] as Number).toLong())
-                check((item["frameCount"] as Number).toInt() in 1..128)
-                check((item["maximumFrameBytes"] as Number).toInt() in 1..(protocol["maxUrFragmentBytes"] as Number).toInt())
+                check(item.keys == setOf("name", "expectation", "kind", "wireType", "payloadBytes",
+                    "payloadSha256", "frameCount", "maximumFrameBytes", "framesJsonBytes", "framesSha256"))
+                check(item["expectation"] == expected && item["kind"] == requestType)
+                check(item["wireType"] == if (name == "malformed-envelope") "raw-envelope" else "SigningRoundRequest")
+                val dir = appFaultRoot.resolve("signer/$name")
+                val payload = dir.resolve("payload.pb")
+                val frames = dir.resolve("frames.json")
+                check(payload.length() in 1..70L * 1024 && frames.length() in 1..256L * 1024)
+                val bytes = payload.readBytes()
+                check(item["payloadBytes"] == bytes.size && item["payloadSha256"] == digest(bytes))
+                if (name == "valid-current-request") {
+                    check(bytes.contentEquals(signing.resolve("base-ordinary-ironwood/rounds/000-request.pb").readBytes()))
+                }
+                val encoded = frames.readBytes()
+                check(item["framesJsonBytes"] == encoded.size && item["framesSha256"] == digest(encoded))
+                val parts = (JsonSlurper().parse(encoded) as List<*>).map { it as List<*> }
+                check(parts.size in 2..128 && parts.size == item["frameCount"])
+                check(parts.maxOf { it.size } == item["maximumFrameBytes"])
+                parts.forEach { part ->
+                    check(part.size <= 1568 && part.all { it is Int && it in 0..255 })
+                    check(part.take(4) == listOf(8, 1, 16, 4))
+                }
             }
             files.sync {
                 from(appFaultRoot) {
@@ -355,6 +411,10 @@ abstract class GenerateE2eAssets : DefaultTask() {
                 }
                 into(output.dir("app-faults"))
             }
+        }
+        files.sync {
+            from(seededWalletSource)
+            into(output.dir("preseeded-wallet"))
         }
         files.sync {
             from(signingRoundSource)
@@ -396,6 +456,7 @@ fun Task.usePublishedProtocolInput(family: String, suffix: String = "", destinat
     }?.filter { (it["path"] as? String)?.startsWith("$relative/") == true }
         ?: throw GradleException("Missing published file inventory")
     require(records.isNotEmpty()) { "Published runtime family is empty: $relative" }
+    outputs.upToDateWhen { false }
     inputs.file(manifestFile)
     inputs.dir(source)
     // Replace Exec/doFirst producer actions instead of invoking any generator.
@@ -423,6 +484,37 @@ val e2eNativeCorpusQr = layout.buildDirectory.dir("generated/e2eNativeCorpusQr")
 val e2eNativeImmediateQr = layout.buildDirectory.dir("generated/e2eNativeImmediateQr")
 val e2eAppFaults = layout.buildDirectory.dir("generated/e2eAppFaults")
 val e2eSigningRound = layout.buildDirectory.dir("generated/e2eSigningRound")
+val fixtureTarget = rootProject.file("../..").resolve(
+    providers.environmentVariable("CARGO_TARGET_DIR").orNull?.takeIf { it.isNotEmpty() } ?: "target"
+)
+val fixtureHost = fixtureTarget.resolve("debug/vault-test-host")
+val roundPackager = fixtureTarget.resolve("debug/package_signing_round_app_e2e")
+val buildVaultTestHost by tasks.registering(Exec::class) {
+    workingDir = rootProject.file("../..")
+    commandLine("cargo", "build", "--locked", "-p", "vizor-vault-test-host",
+        "--target-dir", fixtureTarget.absolutePath,
+        "--bin", "vault-test-host", "--bin", "package_signing_round_app_e2e")
+}
+
+// Always let Cargo refresh the binaries once. Gradle fingerprints the actual
+// executables as well as the source and fixture inputs used at runtime.
+tasks.withType<Exec>().configureEach {
+    if (name.startsWith("generateE2e") && name != "generateE2eReceiveQr") {
+        if (protocolStagedRoot == null) {
+            dependsOn(buildVaultTestHost)
+            inputs.file(if (name == "generateE2eSigningRound") roundPackager else fixtureHost)
+            inputs.files(rootProject.file("../../Cargo.toml"), rootProject.file("../../Cargo.lock"))
+            // Runtime fixture inputs are declared by each generator below.
+            listOf("vizor-vault-protocol", "vizor-vault-core", "vizor-vault-store", "vizor-vault-test-host").forEach { crate ->
+                inputs.dir(rootProject.file("../../crates/$crate"))
+            }
+        }
+        outputs.upToDateWhen {
+            protocolStagedRoot == null && providers.gradleProperty("vaultForceRegenerateFixtures").orNull != "true"
+        }
+    }
+}
+
 val nativeProducerProfiles = listOf(
     "maximum-no-change",
     "ordinary",
@@ -434,18 +526,17 @@ val generateE2eNativeProducerQr = nativeProducerProfiles.map { profile ->
     }) {
         workingDir = rootProject.file("../..")
         commandLine(
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            fixtureHost.absolutePath,
             "native-producer-request-qr-fixture", profile,
             e2eNativeProducerQr.get().dir(profile).asFile.absolutePath,
         )
         inputs.files(
-            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/account-export.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-$profile/account-export.pb"),
             rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/manifest.json"),
-            rootProject.file("../../fixtures/native-producer-roundtrip/testnet-$profile/request.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-$profile/request.pb"),
         )
         usePublishedProtocolInput("nativeProducerQr", profile) { e2eNativeProducerQr.get().dir(profile).asFile }
         outputs.dir(e2eNativeProducerQr.map { it.dir(profile) })
-        outputs.upToDateWhen { false }
     }
 }
 val nativeCorpusCases = listOf(
@@ -465,18 +556,17 @@ val generateE2eNativeCorpusQr = nativeCorpusCases.map { case ->
             project.delete(e2eNativeCorpusQr.get().dir(case))
         }
         commandLine(
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            fixtureHost.absolutePath,
             "native-corpus-request-qr-fixture", case,
             e2eNativeCorpusQr.get().dir(case).asFile.absolutePath,
         )
         inputs.files(
-            rootProject.file("../../fixtures/native-producer-roundtrip/$case/account-export.cbor"),
-            rootProject.file("../../fixtures/native-producer-roundtrip/$case/request.cbor"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/$case/account-export.pb"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip/$case/request.pb"),
             rootProject.file("../../fixtures/native-producer-roundtrip/$case/manifest.json"),
         )
         usePublishedProtocolInput("nativeCorpusQr", case) { e2eNativeCorpusQr.get().dir(case).asFile }
         outputs.dir(e2eNativeCorpusQr.map { it.dir(case) })
-        outputs.upToDateWhen { false }
     }
 }
 val nativeImmediateCases = listOf(
@@ -494,34 +584,34 @@ val generateE2eNativeImmediateQr = nativeImmediateCases.map { case ->
             project.delete(e2eNativeImmediateQr.get().dir(case))
         }
         commandLine(
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            fixtureHost.absolutePath,
             "immediate-corpus-request-qr-fixture", case,
             e2eNativeImmediateQr.get().dir(case).asFile.absolutePath,
         )
         inputs.files(
+            rootProject.file("../../fixtures/hash-domains-v1/native-immediate-producer/$case/request.pb"),
+            rootProject.file("../../fixtures/hash-domains-v1/native-immediate-producer/$case/response.pb"),
             rootProject.file("../../fixtures/native-immediate-producer/INDEX.json"),
             rootProject.file("../../fixtures/native-immediate-producer/cases.json"),
             rootProject.file("../../fixtures/native-immediate-producer/$case/original.pczt"),
-            rootProject.file("../../fixtures/native-immediate-producer/$case/request.cbor"),
-            rootProject.file("../../fixtures/native-immediate-producer/$case/response.cbor"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/request.pb"),
+            rootProject.file("../../fixtures/native-immediate-producer/$case/response.pb"),
             rootProject.file("../../fixtures/native-immediate-producer/$case/review.json"),
             rootProject.file("../../fixtures/native-immediate-producer/$case/transaction.bin"),
         )
         usePublishedProtocolInput("nativeImmediateQr", case) { e2eNativeImmediateQr.get().dir(case).asFile }
         outputs.dir(e2eNativeImmediateQr.map { it.dir(case) })
-        outputs.upToDateWhen { false }
     }
 }
 val generateE2eCompiledAccount by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    commandLine(fixtureHost.absolutePath,
         "vault-compiled-account-fixture", e2eCompiledAccount.get().asFile.absolutePath)
-    outputs.file(e2eCompiledAccount.map { it.file("compiled-account-export.cbor") })
-    outputs.upToDateWhen { false }
+    outputs.file(e2eCompiledAccount.map { it.file("compiled-account-export.pb") })
     usePublishedProtocolInput("compiledAccount") { e2eCompiledAccount.get().asFile }
 }
 
-// The live SDK no longer generates the retired flat fault corpus.
+// A local package emits both families. A coordinated stage supplies them separately.
 val stageE2eAppFaults = protocolStagedRoot?.let {
     tasks.register("stageE2eAppFaults") {
         outputs.dir(e2eAppFaults)
@@ -531,33 +621,24 @@ val stageE2eAppFaults = protocolStagedRoot?.let {
 
 val generateE2eSigningRound by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    doFirst { project.delete(e2eSigningRound) }
+    doFirst { project.delete(e2eSigningRound, e2eAppFaults) }
     commandLine(
-        "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
-        "package_signing_round_app_e2e", "--", e2eSigningRound.get().asFile.absolutePath,
+        roundPackager.absolutePath, e2eSigningRound.get().asFile.absolutePath,
+        e2eAppFaults.get().asFile.absolutePath,
     )
-    inputs.files(
-        rootProject.file("../../crates/vault-test-host/src/bin/package_signing_round_app_e2e.rs"),
-        rootProject.file("../../crates/vault-test-host/src/governance_app_fixture.rs"),
-        rootProject.file("../../crates/vault-test-host/src/sapling_signing_measurement.rs"),
-        rootProject.file("../../fixtures/signing-round-v1/SHA256SUMS"),
-    )
-    inputs.dir(rootProject.file("../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood"))
-    inputs.dir(rootProject.file("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round"))
-    inputs.dir(rootProject.file("../../fixtures/signing-round-v1/testnet/nfkd-hidden-owned-transparent-two-round"))
+    if (protocolStagedRoot == null) outputs.dir(e2eAppFaults)
     inputs.dir(rootProject.file("../../fixtures/governance-bip39-v1"))
     inputs.dir(rootProject.file("../../fixtures/sapling-self-only"))
     outputs.dir(e2eSigningRound)
-    outputs.upToDateWhen { false }
     usePublishedProtocolInput("signingRound") { e2eSigningRound.get().asFile }
 }
 
 val generateE2eRequestQr by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    commandLine(fixtureHost.absolutePath,
         "vault-request-qr-fixture", e2eRequestQr.get().asFile.absolutePath)
+    inputs.file(rootProject.file("../../fixtures/hash-domains-v1/native-vault/request.pb"))
     outputs.dir(e2eRequestQr)
-    outputs.upToDateWhen { false }
     usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
 }
 
@@ -565,12 +646,22 @@ val generateE2eReceiveQr by tasks.registering(Exec::class) {
     dependsOn(generateE2eRequestQr)
     workingDir = rootProject.file("../..")
     commandLine("swift", rootProject.file("../../scripts/receive-address-qr.swift").absolutePath,
-        rootProject.file("../../fixtures/native-vault/receive-addresses.json").absolutePath,
+        rootProject.file("../../fixtures/hash-domains-v1/native-vault/receive-addresses.json").absolutePath,
         e2eRequestQr.get().asFile.absolutePath)
     inputs.files(rootProject.file("../../scripts/receive-address-qr.swift"),
-        rootProject.file("../../fixtures/native-vault/receive-addresses.json"))
+        rootProject.file("../../fixtures/hash-domains-v1/native-vault/receive-addresses.json"))
     outputs.file(e2eRequestQr.map { it.file("receive-qr-decoded.json") })
     usePublishedProtocolInput("requestQr") { e2eRequestQr.get().asFile }
+}
+
+val seededWallet = layout.buildDirectory.dir("generated/seededWallet")
+val packagePublicWallet by tasks.registering(Exec::class) {
+    dependsOn(buildVaultTestHost)
+    workingDir = rootProject.file("../..")
+    commandLine(fixtureHost.absolutePath, "preseeded-e2e-wallet-fixture", seededWallet.get().asFile.absolutePath)
+    inputs.file(fixtureHost)
+    outputs.dir(seededWallet)
+    outputs.upToDateWhen { providers.gradleProperty("vaultForceRegenerateFixtures").orNull != "true" }
 }
 
 val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
@@ -582,23 +673,29 @@ val prepareE2eFixtures by tasks.registering(GenerateE2eAssets::class) {
         *generateE2eNativeImmediateQr.toTypedArray(),
         generateE2eSigningRound,
     )
-    source.set(rootProject.file("../../fixtures/native-vault"))
+    source.set(rootProject.file("../../fixtures/hash-domains-v1/native-vault"))
     compiledAccountSource.set(e2eCompiledAccount)
-    nativeProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
+    nativeProducerSource.set(rootProject.file("../../fixtures/hash-domains-v1/native-producer-roundtrip"))
     nativeProducerQrSource.set(e2eNativeProducerQr)
-    nativeCorpusSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
+    retainedProducerSource.set(rootProject.file("../../fixtures/native-producer-roundtrip"))
     nativeCorpusQrSource.set(e2eNativeCorpusQr)
     nativeImmediateQrSource.set(e2eNativeImmediateQr)
-    stageE2eAppFaults?.let { task ->
-        dependsOn(task)
-        appFaultSource.set(e2eAppFaults)
-    }
+    stageE2eAppFaults?.let { dependsOn(it) }
+    appFaultSource.set(e2eAppFaults)
+    dependsOn(packagePublicWallet)
+    seededWalletSource.set(seededWallet)
     signingRoundSource.set(e2eSigningRound)
     requestQr.set(e2eRequestQr)
     output.set(layout.buildDirectory.dir("generated/e2eAssets"))
 }
 androidComponents.onVariants(androidComponents.selector().withBuildType("e2e")) { variant ->
     variant.sources.assets?.addGeneratedSourceDirectory(prepareE2eFixtures, GenerateE2eAssets::output)
+}
+
+tasks.withType<Test>().matching { it.name == "testE2eUnitTest" }.configureEach {
+    dependsOn("assembleE2e")
+    systemProperty("vault.camera.targetApk", layout.buildDirectory.file("outputs/apk/e2e/app-e2e.apk").get().asFile.absolutePath)
+    systemProperty("vault.camera.fixtureRoot", rootProject.file("../../fixtures/hash-domains-v1/native-vault").absolutePath)
 }
 
 abstract class GenerateIntakeBudgetAssets : DefaultTask() {
@@ -611,14 +708,14 @@ abstract class GenerateIntakeBudgetAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "intake-budget-fixtures", outputRoot.resolve("intake-budgets").absolutePath)
         }
     }
 }
 if (intakeBudgetE2e.get()) {
     val generateIntakeBudgetAssets by tasks.registering(GenerateIntakeBudgetAssets::class) {
-        inputs.files(rootProject.file("../../crates/vault-test-host/src/intake_budget_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vizor-vault-test-host/src/intake_budget_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/intakeBudgetAssets"))
         usePublishedProtocolInput("intakeBudgets") { output.get().asFile.resolve("intake-budgets") }
         outputs.upToDateWhen { false }
@@ -638,14 +735,14 @@ abstract class GenerateByteBoundaryAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "byte-boundary-fixtures", outputRoot.resolve("byte-boundaries").absolutePath)
         }
     }
 }
 if (byteBoundaryE2e.get()) {
     val generateByteBoundaryAssets by tasks.registering(GenerateByteBoundaryAssets::class) {
-        inputs.files(rootProject.file("../../crates/vault-test-host/src/byte_boundary_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vizor-vault-test-host/src/byte_boundary_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/byteBoundaryAssets"))
         usePublishedProtocolInput("byteBoundaries") { output.get().asFile.resolve("byte-boundaries") }
         outputs.upToDateWhen { false }
@@ -668,7 +765,7 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
         exec.exec {
             workingDir = project.rootProject.file("../..")
             commandLine(
-                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "source-part-boundary-fixtures", destination.absolutePath,
             )
         }
@@ -678,9 +775,9 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
 if (sourcePartBoundaryE2e.get()) {
     val generateSourcePartBoundaryAssets by tasks.registering(GenerateSourcePartBoundaryAssets::class) {
         inputs.files(
-            rootProject.file("../../crates/vault-test-host/src/transport_boundary_fixture.rs"),
-            rootProject.file("../../crates/vault-test-host/src/ufvk_round_measurement.rs"),
-            rootProject.file("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.cbor"),
+            rootProject.file("../../crates/vizor-vault-test-host/src/transport_boundary_fixture.rs"),
+            rootProject.file("../../crates/vizor-vault-test-host/src/ufvk_round_measurement.rs"),
+            rootProject.file("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.pb"),
         )
         output.set(layout.buildDirectory.dir("generated/sourcePartBoundaryAssets"))
         usePublishedProtocolInput("sourcePartBoundary") { output.get().asFile.resolve("source-part-boundary") }
@@ -737,6 +834,25 @@ dependencies {
     implementation("androidx.camera:camera-lifecycle") { version { strictly("1.6.2") } }
     implementation("androidx.camera:camera-view") { version { strictly("1.6.2") } }
     implementation("io.github.zxing-cpp:android") { version { strictly("3.1.1") } }
+    if (nativeE2e.get()) androidTestImplementation("junit:junit:4.13.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.17")
+}
+
+// Filter the variant's private copy. Host builds can add other shader targets to the generated tree.
+val sceneFilter = rootProject.file("../../scripts/filter-scene-assets.dart")
+val flutterSdkPath = Properties().apply {
+    rootProject.file("local.properties").inputStream().use { load(it) }
+}.getProperty("flutter.sdk")
+tasks.withType<com.flutter.gradle.tasks.CopyFlutterAssetsTask>().configureEach {
+    inputs.file(sceneFilter)
+    doLast {
+        val assets = destinationDir.get().dir("flutter_assets").asFile
+        val process = ProcessBuilder(
+            "$flutterSdkPath/bin/cache/dart-sdk/bin/dart",
+            "--packages=$flutterSdkPath/packages/flutter_tools/.dart_tool/package_config.json",
+            sceneFilter.absolutePath, "android", assets.absolutePath,
+        ).inheritIO().start()
+        check(process.waitFor() == 0) { "Flutter asset filtering failed" }
+    }
 }

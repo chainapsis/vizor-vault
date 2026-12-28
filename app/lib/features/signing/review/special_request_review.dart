@@ -1,18 +1,24 @@
+import 'review_exposure.dart';
+import '../../../core/design/widgets/review_currency.dart';
+import '../../../core/design/widgets/vault_identity.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/review_format.dart';
 import '../../../core/review/spend_review.dart';
 import '../../../core/copy/screen_copy.dart';
-import '../../../core/design/theme/theme.dart';
-import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/review_parts.dart';
-import '../../../core/design/widgets/pool_badge.dart';
 import 'review_presentation.dart';
-import 'review_route.dart';
+import 'review_inline_warnings.dart';
+import 'review_layout.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import 'review_pool_flow.dart';
+import 'owned_move_presentation.dart';
+import 'signing_intent_review.dart'
+    show reviewMoveMemoRows, reviewExpiryWarning;
 
 enum SpecialRequestKind {
   vote,
@@ -34,12 +40,11 @@ enum SpecialRequestKind {
   static SpecialRequestKind? fromRound(NativeSigningRoundReview? round) {
     if (round == null) return null;
     if (round.voting != null) return vote;
-    if (round.roundCount == 1 &&
-        round.members.length == 1 &&
-        round.allMembersShielding) {
+    if (!round.isPayment) return null;
+    if (round.members.length == 1 && round.allMembersShielding) {
       return shielding;
     }
-    if (round.roundCount != 1 || round.members.length != 1) return null;
+    if (round.members.length != 1) return null;
     final review = round.members.single.review.review;
     if (review.orchardToIronwoodOutput != null) return migration;
     if (!review.isShieldedSaplingMove ||
@@ -71,33 +76,39 @@ class SpecialRequestReview extends StatelessWidget {
     required this.walletName,
     required this.openDetails,
     this.accountAvatar,
+    this.connectionWarning,
+    this.isPassphraseWallet = false,
   });
 
   final SpecialRequestKind kind;
   final NativeSigningRoundReview round;
   final String walletName;
   final Widget? accountAvatar;
+  final Widget? connectionWarning;
   final VoidCallback openDetails;
+  final bool isPassphraseWallet;
 
   @override
   Widget build(BuildContext context) {
     final vote = round.voting;
     final unit = round.network == SpendNetwork.testnet ? 'TAZ' : 'ZEC';
     if (vote != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-            key: const ValueKey('review-action-amount'),
-            label:
-                '${ScreenCopy.votingPower} ${formatReviewZecAmount(vote.delegatedAmountZat)} $unit',
-            excludeSemantics: true,
-            child: AmountHero(
-              amount: formatReviewZecAmount(vote.delegatedAmountZat),
-              unit: unit,
-            ),
+      return SigningReviewLayout(
+        value: Semantics(
+          key: const ValueKey('review-action-amount'),
+          label:
+              '${ScreenCopy.votingPower} ${formatReviewZecAmount(vote.delegatedAmountZat)} $unit',
+          excludeSemantics: true,
+          child: AmountHero(
+            amount: formatReviewZecAmount(vote.delegatedAmountZat),
+            unit: unit,
           ),
-          const SizedBox(height: 24),
+        ),
+        warnings: [
+          ?connectionWarning,
+          if (connectionWarning == null) const SizedBox(height: 24),
+        ],
+        keyRows: [
           Section(
             children: [
               DetailRow(
@@ -115,14 +126,27 @@ class SpecialRequestReview extends StatelessWidget {
           const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok),
           sectionGap,
           Section(
-            footer: 'Round name and snapshot are from Vizor Wallet.',
+            footer: ScreenCopy.snapshotFromWallet,
             children: [
               DetailRow(
                 label: 'Account',
-                value: walletName,
-                valueLeading: accountAvatar,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                valueContent: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (accountAvatar != null) ...[
+                      accountAvatar!,
+                      const SizedBox(width: 6),
+                    ],
+                    Flexible(
+                      child: VaultIdentityValue(
+                        inheritNameStyle: true,
+                        fallbackName: walletName,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-              const KindRow('Voting'),
               if (round.network == SpendNetwork.testnet)
                 const DetailRow(
                   label: 'Network',
@@ -138,27 +162,18 @@ class SpecialRequestReview extends StatelessWidget {
               ),
             ],
           ),
-          sectionGap,
-          DetailsLink(
+        ],
+        details: ReviewDetailsEntry(
+          child: DetailsLink(
             label: ScreenCopy.delegationDetails,
             identifier: VaultSemanticIds.reviewDelegationDetails,
             onPressed: openDetails,
           ),
-        ],
+        ),
       );
     }
 
     final shielding = kind == SpecialRequestKind.shielding;
-    final fromPool = switch (kind) {
-      SpecialRequestKind.shielding => ScreenCopy.transparent,
-      SpecialRequestKind.migration => ScreenCopy.orchard,
-      _ => ScreenCopy.sapling,
-    };
-    final toPool = switch (kind) {
-      SpecialRequestKind.shielding => ScreenCopy.addressResultShielded,
-      SpecialRequestKind.saplingConsolidation => ScreenCopy.sapling,
-      _ => ScreenCopy.ironwood,
-    };
     final notes = shielding
         ? null
         : round.members.single.review.review.inputs
@@ -167,107 +182,95 @@ class SpecialRequestReview extends StatelessWidget {
                     input.authorization == SpendInputAuthorization.required,
               )
               .length;
-    final amount = shielding
-        ? round.shieldedValueIncreaseZat
-        : round.internalOutputZat;
-    final facts = <Widget>[
-      KindRow(shielding ? 'Shielding' : 'Migration'),
-      DetailRow(
-        label: 'Moves',
-        valueContent: Wrap(
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 6,
-          children: [
-            _MovementPoolTag(fromPool, transparent: shielding),
-            Semantics(
-              key: const ValueKey('review-pool-direction'),
-              label: ScreenCopy.to,
-              child: Icon(
-                VaultIcons.arrowForward,
-                color: context.colors.inkTertiary,
-                size: 20,
-              ),
-            ),
-            _MovementPoolTag(toPool),
-          ],
-        ),
+    final caption = switch (notes) {
+      null => null,
+      1 => '1 note in one transaction',
+      _ => '$notes notes in one transaction',
+    };
+    final amount = round.presentation.headlineZat;
+    final spends = round.members.map((m) => m.review.review).toList();
+    final compact = reviewProvesOwnedDestinations(spends);
+    final stays = DetailRow(
+      label: 'Stays in',
+      crossAxisAlignment: WrapCrossAlignment.center,
+      valueContent: VaultIdentityValue(
+        inheritNameStyle: true,
+        fallbackName: walletName,
       ),
-      DetailRow(label: 'Tx fee', value: formatZat(round.feeZat)),
-      if (round.feeAboveStandard) const NetworkFeeWarning(),
-      DetailRow(label: 'Stays in', value: walletName),
-      if (round.members.any((member) => member.review.review.expiryHeight == 0))
-        DetailRow(label: ScreenCopy.expiry, value: ScreenCopy.noExpiry),
+    );
+    final facts = <Widget>[
+      ReviewFactWithWarning(
+        fact: DetailRow(
+          label: 'Moves',
+          mergeSemantics: false,
+          spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          valueContent: ReviewPoolFlow(reviews: spends),
+        ),
+        warning: round.changeIndexUnusual
+            ? const ChangeIndexUnusualWarning()
+            : null,
+      ),
+      if (compact) stays,
+      if (round.network == SpendNetwork.testnet)
+        const DetailRow(
+          label: ScreenCopy.networkLabel,
+          value: ScreenCopy.zcashTestnet,
+        ),
+      ...reviewMoveMemoRows(spends),
+      ReviewFactWithWarning(
+        fact: DetailRow(
+          label: 'Tx fee',
+          value: round.network.amount(round.feeZat),
+        ),
+        warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
+      ),
+      if (!compact) stays,
+      if (reviewExpiryWarning(spends) case final expiry?)
+        DetailRow(label: ScreenCopy.expiry, value: expiry),
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewTotalDebit,
         child: DetailRow(
           label: 'Total leaving',
-          value: formatZat(round.totalLeavingZat),
+          value: round.network.amount(round.totalLeavingZat),
           emphasis: true,
         ),
       ),
     ];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        VaultIdentifiedSemantics(
-          identifier: VaultSemanticIds.reviewSource,
-          child: Semantics(
-            key: const ValueKey('review-action-amount'),
-            excludeSemantics: true,
-            label: [
-              '${shielding ? ScreenCopy.youShield : ScreenCopy.youMove} ${formatReviewZecAmount(amount)} $unit',
-              'From $walletName',
-              if (round.network == SpendNetwork.testnet)
-                ' · ${ScreenCopy.zcashTestnet}',
-            ].join('\n'),
-            child: AmountHero(
-              amount: formatReviewZecAmount(amount),
-              unit: unit,
-              caption: notes == null
-                  ? null
-                  : notes == 1
-                  ? '1 note in one transaction'
-                  : '$notes notes in one transaction',
-            ),
+    return SigningReviewLayout(
+      value: VaultIdentifiedSemantics(
+        identifier: VaultSemanticIds.reviewSource,
+        child: Semantics(
+          key: const ValueKey('review-action-amount'),
+          excludeSemantics: true,
+          label: [
+            '${shielding ? ScreenCopy.youShield : ScreenCopy.youMove} ${formatReviewZecAmount(amount)} $unit',
+            'From $walletName',
+            if (round.network == SpendNetwork.testnet)
+              ' · ${ScreenCopy.zcashTestnet}',
+            ?caption,
+          ].join('\n'),
+          child: AmountHero(
+            amount: formatReviewZecAmount(amount),
+            unit: unit,
+            verticalPadding: 24,
+            caption: caption,
           ),
         ),
-        SizedBox(height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24),
-        if (kind == SpecialRequestKind.saplingToIronwood) ...[
-          const Note(ScreenCopy.saplingToIronwoodPrivacy, tone: NoteTone.warn),
+      ),
+      warnings: [
+        ?connectionWarning,
+        if (connectionWarning == null)
+          SizedBox(
+            height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
+          ),
+        if (reviewExposure(spends, round: round) case final message?) ...[
+          Note(message, tone: NoteTone.warn),
           const SizedBox(height: 16),
         ],
-        Section(children: facts),
-        if (round.changeIndexUnusual) const ChangeIndexUnusualWarning(),
-        SizedBox(
-          height: kind == SpecialRequestKind.saplingToIronwood ? 16 : 24,
-        ),
-        DetailsLink(
-          label: ScreenCopy.transactionDetails,
-          subtitle: ScreenCopy.transactionDetailsContents,
-          identifier: VaultSemanticIds.reviewTransactionDetails,
-          onPressed: openDetails,
-        ),
       ],
+      keyRows: [Section(children: facts)],
+      details: ReviewDetailsEntry.transaction(onPressed: openDetails),
     );
   }
-}
-
-class _MovementPoolTag extends StatelessWidget {
-  const _MovementPoolTag(this.label, {this.transparent = false});
-  final String label;
-  final bool transparent;
-
-  @override
-  Widget build(BuildContext context) => DecoratedBox(
-    decoration: BoxDecoration(
-      color: transparent
-          ? context.colors.warnSoft
-          : context.colors.surfaceSunken,
-      borderRadius: BorderRadius.circular(10),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-      child: PoolBadge(shielded: !transparent, label: label),
-    ),
-  );
 }

@@ -1,4 +1,9 @@
+import 'dart:ui' as ui;
+
+import 'support/vault_semantic_finders.dart';
+
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/features/home/state/home_attention.dart';
@@ -59,10 +64,10 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       final old = rig.app.pendingHomeAttention!;
       rig.app.recoveryMessage = null;
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       final next = rig.app.pendingHomeAttention!;
       expect(next.occurrence, isNot(same(old.occurrence)));
       rig.app.acknowledgeHomeAttention(old);
@@ -70,9 +75,31 @@ void main() {
       rig.app.acknowledgeHomeAttention(next);
       expect(rig.app.pendingHomeAttention, isNull);
       // The cause is retained for its other existing consumers.
-      expect(rig.app.recoveryMessage, AppMessage.phraseInterrupted);
+      expect(rig.app.recoveryMessage, AppMessage.recoveryInterrupted);
     },
   );
+  test('returning from guidance preserves a newer exposure notice', () async {
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    final app = rig.app;
+    await app.refreshInventory();
+    app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
+    final shown = app.pendingHomeAttention!;
+    await app.reviewRecoveryWordExposure();
+    expect(app.stage, AppStage.recoveryGuide);
+    app.recoveryMessage = null;
+    app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
+    await app.closeRecoveryGuide();
+    expect(app.stage, AppStage.shell);
+    app.acknowledgeHomeAttention(shown);
+    final current = app.pendingHomeAttention!;
+    expect(current.occurrence, isNot(same(shown.occurrence)));
+    expect(current.appMessage, AppMessage.recoveryScreenshotExposure);
+    app.acknowledgeHomeAttention(current);
+    expect(app.pendingHomeAttention, isNull);
+    expect(app.recoveryMessage, isNull);
+  });
+
   testWidgets(
     'scan failure and support precede recovery; unconfirmed ACK keeps the safety flag',
     (tester) async {
@@ -126,10 +153,10 @@ void main() {
       expect(app.requests.hasUnconfirmedResponse, isTrue);
       final unconfirmed = app.pendingHomeAttention!;
       expect(unconfirmed.kind, HomeAttentionKind.unconfirmed);
-      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
       expect(
         app.pendingHomeAttention!.appMessage,
-        AppMessage.phraseScreenshotExposure,
+        AppMessage.recoveryScreenshotExposure,
       );
       await app.openUnifiedScan();
       final session = unified.session;
@@ -167,21 +194,21 @@ void main() {
       await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsOneWidget);
-      expect(find.byType(ResultSupportContents), findsOneWidget);
+      expect(find.byType(BottomSheet), findsOneWidget);
       final scanFailure = app.pendingHomeAttention!.occurrence;
-      await tester.tap(find.text(ScreenCopy.close));
+      await tester.tap(find.text('Details for support'));
       await tester.pumpAndSettle();
       expect(find.text('Code: unsupported_request'), findsNothing);
       expect(app.pendingHomeAttention!.occurrence, same(scanFailure));
       expect(app.pendingHomeAttention!.kind, HomeAttentionKind.scanFailure);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.text('Secret passphrase may be exposed'), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(app.pendingHomeAttention!.kind, HomeAttentionKind.unconfirmed);
       expect(app.requests.hasUnconfirmedResponse, isTrue);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
       expect(app.pendingHomeAttention, isNull);
@@ -190,12 +217,83 @@ void main() {
     },
   );
   testWidgets(
+    'mixed-purpose Home notice after signing keeps an existing body',
+    (tester) async {
+      final signer = VaultController(CustodyObservationNative());
+      final requests = RecordingSharedSpendService(canonicalRound: true)
+        ..installChannel();
+      final unified = RecordingUnifiedScanService();
+      final app = AppController(
+        signer,
+        vaultService: MemoryVaultService(
+          state: VaultState.locked,
+          profile: 'android-strongbox',
+        ),
+        passphraseService: PassphraseFake(),
+        networkService: RemovalNetworkService(),
+        sharedSpendService: requests,
+        requestCameraService: RequestCamera(),
+        unifiedScanService: unified,
+        unifiedCameraService: RequestCamera(),
+        waitForHiddenFrame: () async {},
+      );
+      addTearDown(() async {
+        app.dispose();
+        signer.dispose();
+        await requests.dispose();
+        await unified.dispose();
+      });
+      await app.refreshInventory();
+      await app.openRequestReview();
+      requests.emitScanReady(app.requests.operationId!);
+      for (var i = 0; i < 8; i++) {
+        await tester.pump();
+      }
+      final approval = app.requests.approve();
+      for (var i = 0; i < 8; i++) {
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+      await approval;
+      expect(app.requests.phase, RequestPhase.responded);
+      await app.hideRequestResponse(completedNormally: false);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+      await app.openUnifiedScan();
+      final session = unified.session;
+      unified.eventsController.add(
+        UnifiedScanEvent.fromNative({
+          'version': 1,
+          'id': session.id,
+          'handle': session.handle,
+          'generation': session.generation,
+          'phase': 'error',
+          'result': {'code': 'mixed_purpose'},
+        }),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+      expect(app.pendingHomeAttention!.supportCode, 'mixed_purpose');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsOneWidget);
+      expect(find.text(ShellCopy.notice), findsOneWidget);
+      expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
+      expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
+      expect(app.requests.hasUnconfirmedResponse, isTrue);
+    },
+  );
+  testWidgets(
     'leaving Home retires only its sheets without acknowledging the notice',
     (tester) async {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
       rig.app.selectSection(AppSection.settings);
@@ -208,7 +306,7 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(rig.app.pendingHomeAttention, isNull);
     },
@@ -219,22 +317,22 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
-      rig.app.recoveryMessage = AppMessage.accountQrPresentationFailed;
+      rig.app.recoveryMessage = AppMessage.accountDisplayFailed;
       rig.app.selectSection(AppSection.home);
       await tester.pumpAndSettle();
       expect(
-        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(
-        find.text(AppCopy.message(AppMessage.accountQrPresentationFailed)),
+        find.text(AppCopy.message(AppMessage.accountDisplayFailed)),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
     },
@@ -247,7 +345,7 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       Set<String> identifiers() {
         final result = <String>{};
@@ -274,7 +372,7 @@ void main() {
 
       expect(identifiers(), contains(VaultSemanticIds.actionClose));
       expect(identifiers(), isNot(contains(VaultSemanticIds.screenHome)));
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(identifiers(), contains(VaultSemanticIds.screenHome));
       expect(identifiers(), contains(VaultSemanticIds.actionScanRequest));
@@ -288,49 +386,79 @@ void main() {
         'other-wallet',
         'binding_mismatch',
         ScreenCopy.otherWalletRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
+      ),
+      (
+        'mixed-purpose',
+        'mixed_purpose',
+        ScreenCopy.requestVerificationFailed,
+        ResultTone.neutral,
       ),
       (
         'wrong-network',
         'network_mismatch',
         ScreenCopy.wrongNetwork,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'unsupported-version',
         'unsupported_version',
         ScreenCopy.updateRequestRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'one-time-off',
         'one_time_address_verification_disabled',
         ScreenCopy.oneTimeOffRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
+      ),
+      (
+        'unreviewable-memo',
+        'unreviewable_memo',
+        ScreenCopy.unreviewableMemoRefusal,
+        ResultTone.neutral,
       ),
       (
         'unreadable-qr',
         'invalid_input',
         ScreenCopy.unreadableQrRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'request-size',
         'resource_limit',
         ScreenCopy.requestSizeRefusal,
-        ResultTone.danger,
+        ResultTone.neutral,
       ),
       (
         'sapling',
         'unsupported_address',
-        ScreenCopy.saplingRefusal,
-        ResultTone.warn,
+        ScreenCopy.saplingNewFundsRefusal,
+        ResultTone.neutral,
       ),
       (
         'upgrade-expiry',
         'consensus_branch_expiry',
         ScreenCopy.upgradeExpiryRefusal,
-        ResultTone.warn,
+        ResultTone.neutral,
+      ),
+      (
+        'unsupported-request',
+        'unsupported_request',
+        ScreenCopy.unsupportedRequestRefusal,
+        ResultTone.neutral,
+      ),
+      (
+        'round-continuation',
+        'round_continuation_unavailable',
+        ScreenCopy.roundContinuationRefusal,
+        ResultTone.neutral,
+      ),
+      (
+        'expiry-out-of-range',
+        'expiry_out_of_range',
+        ScreenCopy.expiryOutOfRangeRefusal,
+        ResultTone.neutral,
       ),
     ]) {
       testWidgets(
@@ -393,9 +521,32 @@ void main() {
           final heading = find.text(title);
           expect(heading, findsOneWidget);
           expect(find.byType(ResultScaffold), findsOneWidget);
+          if (code == 'mixed_purpose') {
+            expect(
+              tester.widget<ResultScaffold>(find.byType(ResultScaffold)).detail,
+              isEmpty,
+            );
+            expect(
+              find.text(ScreenCopy.otherWalletRefusalDetail),
+              findsNothing,
+            );
+          }
           expect(tester.widget<Text>(heading).style!.fontFamily, 'Roboto');
           expect(find.byType(BottomSheet), findsNothing);
-          expect(find.text(ScreenCopy.close).hitTestable(), findsOneWidget);
+          final exitLabel = code == 'unsupported_version'
+              ? ScreenCopy.backToHome
+              : ScreenCopy.close;
+          final exit = find.bySemanticsIdentifier(
+            VaultSemanticIds.actionCloseRequest,
+          );
+          expect(exit.hitTestable(), findsOneWidget);
+          expect(find.text(exitLabel).hitTestable(), findsOneWidget);
+          expect(
+            find
+                .bySemanticsIdentifier(VaultSemanticIds.actionClose)
+                .hitTestable(),
+            code == 'unsupported_version' ? findsOneWidget : findsNothing,
+          );
           expect(
             find.bySemanticsIdentifier(VaultSemanticIds.actionScanRequest),
             findsNothing,
@@ -404,6 +555,7 @@ void main() {
             expect(find.byType(VaultLogoMetal), findsOneWidget);
             expect(find.byType(ResultBadge), findsNothing);
           } else {
+            expect(find.byType(VaultLogoMetal), findsNothing);
             expect(
               tester.widget<ResultBadge>(find.byType(ResultBadge)).tone,
               tone,
@@ -417,10 +569,9 @@ void main() {
             scenario: '$scenario-home$suffix',
             viewport: viewport,
             primaryControls: [
-              ScreenCopy.close,
+              exitLabel,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
-              if (code == 'binding_mismatch') ScreenCopy.lockVault,
               if (code == 'one_time_address_verification_disabled')
                 ScreenCopy.refusalOpenSettings,
               if (code == 'unsupported_version') ScreenCopy.howToUpdate,
@@ -438,6 +589,29 @@ void main() {
           expect(find.text(ShellCopy.supportCode(code)), findsNothing);
           expect(support, findsNothing);
           expect(find.text(ScreenCopy.detailsForSupport), findsNothing);
+          expect(find.text(ScreenCopy.lockVault), findsNothing);
+          if (code == 'unsupported_version') {
+            tester.view
+              ..physicalSize = const Size(1114, 720)
+              ..displayFeatures = const [
+                ui.DisplayFeature(
+                  bounds: Rect.fromLTWH(540, 0, 34, 720),
+                  type: ui.DisplayFeatureType.hinge,
+                  state: ui.DisplayFeatureState.postureHalfOpened,
+                ),
+              ];
+            addTearDown(tester.view.resetDisplayFeatures);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text(ScreenCopy.howToUpdate));
+            await tester.pumpAndSettle();
+            final done = vaultControl(VaultSemanticIds.offlineUpdateDone);
+            expect(tester.getRect(done).right, lessThanOrEqualTo(540));
+            expect(find.byType(VaultTaskFrame), findsOneWidget);
+            await tester.tap(done);
+            await tester.pumpAndSettle();
+            expect(heading, findsOneWidget);
+            expect(app.pendingHomeAttention?.supportCode, code);
+          }
           final action = find.bySemanticsIdentifier(
             VaultSemanticIds.actionRetry,
           );
@@ -454,7 +628,7 @@ void main() {
             await tester.pumpAndSettle();
           } else {
             expect(find.text(ScreenCopy.scanAgain), findsNothing);
-            await tester.tap(find.text(ScreenCopy.close));
+            await tester.tap(exit);
             await tester.pumpAndSettle();
           }
           expect(app.pendingHomeAttention, isNull);
@@ -469,11 +643,11 @@ void main() {
       final rig = RetirementRig();
       addTearDown(rig.dispose);
       await rig.app.refreshInventory();
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(
-        find.text(AppCopy.message(AppMessage.phraseInterrupted)),
+        find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
         findsOneWidget,
       );
       final dial = find.bySemanticsIdentifier(
@@ -482,7 +656,7 @@ void main() {
       expect(dial.hitTestable(), findsNothing);
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsOneWidget);
-      await tester.tap(find.byTooltip('Close').last);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsNothing);
       expect(dial.hitTestable(), findsOneWidget);
@@ -491,7 +665,7 @@ void main() {
       await mount(tester, rig);
       expect(find.byType(BottomSheet), findsNothing);
       rig.app.recoveryMessage = null;
-      rig.app.recoveryMessage = AppMessage.phraseInterrupted;
+      rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
       rig.app.selectSection(AppSection.home);
       await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
@@ -519,7 +693,6 @@ void main() {
     await mount(tester, rig, connections: connection);
     expect(find.byType(BottomSheet), findsNothing);
     expect(find.textContaining('Airplane Mode is off.'), findsNothing);
-    expect(find.text('Open connection settings'), findsNothing);
     expect(
       find.textContaining('Connection settings could not be opened.'),
       findsNothing,
@@ -533,7 +706,7 @@ void main() {
     final rig = RetirementRig();
     addTearDown(rig.dispose);
     await rig.app.refreshInventory();
-    rig.app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+    rig.app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
     await mount(tester, rig);
     expect(find.byType(BottomSheet), findsOneWidget);
     await tester.tap(find.text('Secret passphrase may be exposed'));

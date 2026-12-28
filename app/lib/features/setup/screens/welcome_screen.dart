@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/app_theme.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultSizing;
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/widgets/ascii_field.dart';
 import '../../../core/design/widgets/vault_logo.dart';
@@ -16,6 +17,7 @@ import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultListRow;
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
@@ -25,19 +27,25 @@ class WelcomeScreen extends StatelessWidget {
     required this.onCreate,
     required this.onRestore,
     this.notice,
+    this.fromLaunch = false,
     this.onBack,
     this.onReviewExposure,
+    this.resetDelayed = false,
+    this.resetPending = false,
     super.key,
   });
 
   final VoidCallback? onCreate, onRestore;
   final String? notice;
+  final bool fromLaunch;
   final VoidCallback? onReviewExposure, onBack;
+  final bool resetDelayed;
+  final bool resetPending;
 
   @override
   Widget build(BuildContext context) {
     if (notice case final message?) {
-      return Semantics(
+      final result = Semantics(
         identifier: VaultSemanticIds.screenWelcome,
         container: true,
         liveRegion: true,
@@ -71,8 +79,34 @@ class WelcomeScreen extends StatelessWidget {
           ],
         ),
       );
+      if (MediaQuery.displayFeaturesOf(context).isEmpty) return result;
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        minimum: VaultTaskMinimum.withContent(
+          context,
+          54,
+          fixedHeight: VaultTaskMinimum.barAndTwoActions,
+        ),
+        child: result,
+      );
     }
-    return _brandedWelcome(context);
+    final page = _brandedWelcome(context);
+    if (onBack != null && MediaQuery.displayFeaturesOf(context).isEmpty) {
+      return page;
+    }
+    return VaultTaskFrame(
+      backgroundColor: VaultColors.dark.canvas,
+      // Prefer room for both actions and a line of the scrollable heading.
+      minimum: VaultTaskMinimum.withContent(
+        context,
+        54,
+        fixedHeight:
+            2 * VaultSizing.primaryAction +
+            Dock.gap +
+            (onBack == null ? 0 : VaultTaskMinimum.bar),
+      ),
+      child: page,
+    );
   }
 
   Widget _brandedWelcome(BuildContext context) => Theme(
@@ -117,8 +151,8 @@ class WelcomeScreen extends StatelessWidget {
                               : _WelcomeLayout(
                                   children: [
                                     const SizedBox.shrink(),
-                                    const Padding(
-                                      padding: EdgeInsets.symmetric(
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
                                         vertical: 24,
                                       ),
                                       child: Center(
@@ -126,7 +160,9 @@ class WelcomeScreen extends StatelessWidget {
                                           fit: BoxFit.scaleDown,
                                           child: ExcludeSemantics(
                                             child: Reveal(
+                                              enabled: !fromLaunch,
                                               child: VaultLogoMetal(
+                                                fadeIn: !fromLaunch,
                                                 size: VaultLogoMetal.heroSize,
                                               ),
                                             ),
@@ -182,6 +218,8 @@ class WelcomeScreen extends StatelessWidget {
                                               child: VizorShield(),
                                             ),
                                             children: [
+                                              if (resetDelayed)
+                                                const _ResetGuidance(),
                                               VaultButton(
                                                 key: const ValueKey(
                                                   'welcome-create',
@@ -190,7 +228,10 @@ class WelcomeScreen extends StatelessWidget {
                                                 glow: true,
                                                 identifier: VaultSemanticIds
                                                     .setupCreate,
-                                                onPressed: onCreate,
+                                                onPressed: resetDelayed
+                                                    ? null
+                                                    : onCreate,
+                                                busy: resetPending,
                                               ),
                                               VaultButton.secondary(
                                                 key: const ValueKey(
@@ -199,7 +240,10 @@ class WelcomeScreen extends StatelessWidget {
                                                 label: 'Restore from secret passphrase',
                                                 identifier: VaultSemanticIds
                                                     .setupRestore,
-                                                onPressed: onRestore,
+                                                onPressed: resetDelayed
+                                                    ? null
+                                                    : onRestore,
+                                                busy: resetPending,
                                               ),
                                             ],
                                           ),
@@ -248,7 +292,13 @@ class WelcomeScreen extends StatelessWidget {
                 child: SizedBox.square(
                   dimension: brandSize,
                   child: ExcludeSemantics(
-                    child: Reveal(child: VaultLogoMetal(size: brandSize)),
+                    child: Reveal(
+                      enabled: !fromLaunch,
+                      child: VaultLogoMetal(
+                        size: brandSize,
+                        fadeIn: !fromLaunch,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -278,18 +328,21 @@ class WelcomeScreen extends StatelessWidget {
           const SizedBox(height: 52),
           Dock(
             children: [
+              if (resetDelayed) const _ResetGuidance(),
               VaultButton(
                 key: const ValueKey('welcome-create'),
                 label: 'Set up new vault',
                 glow: true,
                 identifier: VaultSemanticIds.setupCreate,
-                onPressed: onCreate,
+                onPressed: resetDelayed ? null : onCreate,
+                busy: resetPending,
               ),
               VaultButton.secondary(
                 key: const ValueKey('welcome-restore'),
                 label: 'Restore from secret passphrase',
                 identifier: VaultSemanticIds.setupRestore,
-                onPressed: onRestore,
+                onPressed: resetDelayed ? null : onRestore,
+                busy: resetPending,
               ),
               const Padding(
                 padding: EdgeInsets.only(top: 10),
@@ -301,6 +354,23 @@ class WelcomeScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _ResetGuidance extends StatelessWidget {
+  const _ResetGuidance();
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Semantics(
+      liveRegion: true,
+      child: Text(
+        'Setup is still closing. If this stays, close and reopen the app.',
+        textAlign: TextAlign.center,
+        style: context.type.body.copyWith(color: context.colors.inkSecondary),
+      ),
+    ),
+  );
 }
 
 /// Measures the words/actions first, then gives the artwork the remaining room.

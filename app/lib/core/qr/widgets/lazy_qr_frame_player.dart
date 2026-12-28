@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../qr_frame.dart';
+import '../response_limits.dart';
 import '../qr_frame_source.dart';
 import '../../native/native_client.dart';
 import '../../copy/screen_copy.dart';
@@ -25,8 +26,8 @@ class LazyQrFramePlayer extends StatefulWidget {
     this.maximumFrameCount = 12,
     this.frameInterval = const Duration(milliseconds: 500),
     this.semanticsIdentifierForPosition,
-    this.timeLeft,
-    this.playbackLayoutCount,
+    this.helpOpen = false,
+    this.onHelp,
   });
 
   final QrFrameSource source;
@@ -37,13 +38,13 @@ class LazyQrFramePlayer extends StatefulWidget {
   final Key? plateKey;
   final bool preparing;
   final String Function(int position)? semanticsIdentifierForPosition;
-  final Duration? timeLeft;
-  final int? playbackLayoutCount;
+  final bool helpOpen;
+  final VoidCallback? onHelp;
 
   /// Admission limit from the already validated response profile.
   final int maximumFrameCount;
 
-  /// Full visible dwell after each successful serial frame load.
+  /// Minimum visible dwell. The next read may overlap it.
   final Duration frameInterval;
 
   @override
@@ -55,24 +56,29 @@ class _LoadRequest {
     required this.source,
     required this.sourceSerial,
     required this.generation,
-    required this.index,
+    required this.position,
     required this.automatic,
   });
 
   final QrFrameSource source;
   final int sourceSerial;
   final int generation;
-  final int index;
+  final int position;
   final bool automatic;
 }
 
 class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     with WidgetsBindingObserver {
   static const _minimumFrameCount = 1;
-  static const _maximumFrameCount = 128;
+  static const _maximumFrameCount = ResponseLimits.maximumPlaybackFrames;
+
+  /// The native slot budget includes parity frames.
+  static const _maximumRepairFrameCount = ResponseLimits.maximumResponseSlots;
 
   QrFrame? _frame;
   Timer? _timer;
+  Timer? _prefetch;
+  QrFrame? _nextFrame;
   Timer? _preparingLabelDelay;
   _LoadRequest? _queuedLoad;
   bool _loadInFlight = false;
@@ -85,9 +91,15 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   bool _unavailableReported = false;
   bool _disposed = false;
   int _frameCount = 0;
-  int _index = 0;
+  int _repairFrameCount = 0;
+
+  /// The visible frame's playback position. Past [_frameCount], only automatic
+  /// playback shows repair frames, before it starts again.
+  int _position = 0;
   int _sourceSerial = 0;
   int _generation = 0;
+
+  QrExpandController _expand = QrExpandController();
 
   @override
   void initState() {
@@ -111,10 +123,14 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (replacedSource ||
         oldWidget.maximumFrameCount != widget.maximumFrameCount ||
         oldWidget.frameInterval != widget.frameInterval) {
+      _expand = QrExpandController();
       _invalidate(closeFrame: true);
       _eligible = false;
       _sourceSerial++;
-      _index = 0;
+      final source = widget.source;
+      _position = replacedSource && source is DensityFrameSource
+          ? source.positionAfterChange(oldWidget.source, _position)
+          : 0;
       _playing = true;
       _failed = false;
       _unavailableReported = false;
@@ -163,14 +179,20 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _configureSource() {
     try {
       _frameCount = widget.source.frameCount;
+      _repairFrameCount = widget.source.repairFrameCount;
     } catch (_) {
       _frameCount = 0;
+      _repairFrameCount = 0;
     }
     if (widget.frameInterval <= Duration.zero ||
         widget.maximumFrameCount < _minimumFrameCount ||
         widget.maximumFrameCount > _maximumFrameCount ||
         _frameCount < _minimumFrameCount ||
         _frameCount > widget.maximumFrameCount ||
+        _repairFrameCount < 0 ||
+        _repairFrameCount > _maximumRepairFrameCount - _frameCount ||
+        _position < 0 ||
+        _position >= _frameCount + _repairFrameCount ||
         _sourceClosed()) {
       _failed = true;
       _reportUnavailable(const NativeFailure('invalid_shared_spend_frame'));
@@ -217,7 +239,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
           source: widget.source,
           sourceSerial: _sourceSerial,
           generation: _generation,
-          index: _index,
+          position: _position,
           automatic: false,
         ),
       );
@@ -225,7 +247,15 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (rebuild && mounted) setState(() {});
   }
 
+  void _discardNext() {
+    _prefetch?.cancel();
+    _prefetch = null;
+    _nextFrame?.close();
+    _nextFrame = null;
+  }
+
   void _invalidate({required bool closeFrame}) {
+    _discardNext();
     _generation++;
     _timer?.cancel();
     _timer = null;
@@ -275,8 +305,6 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
   void _startLoad(_LoadRequest request) {
     _loadInFlight = true;
     _pendingAutomatic = request.automatic;
-    _timer?.cancel();
-    _timer = null;
     unawaited(_load(request));
   }
 
@@ -284,7 +312,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     QrFrame? loaded;
     NativeFailure? failure;
     try {
-      loaded = await request.source.load(request.index);
+      loaded = await request.source.load(request.position);
     } catch (error) {
       failure = error is NativeFailure
           ? error
@@ -310,18 +338,26 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     if (loaded != null) {
       if (!current || closed || failure != null) {
         loaded.close();
+      } else if (request.automatic && _timer != null) {
+        // A fast load never shortens the visible frame's dwell.
+        _nextFrame = loaded;
       } else {
-        final previous = _frame;
-        _frame = loaded;
-        _index = request.index;
-        _clearPreparingLabelDelay();
-        previous?.close();
-        setState(() {});
-        _scheduleTick();
+        _publish(loaded, request.position);
       }
     }
 
-    if (current && (failure != null || closed)) {
+    if (current && !closed && failure?.code == 'inactive') {
+      // Native can cover the screen before Flutter sees inactive. Erase the
+      // matrix now. The lifecycle transition cancels this foreground retry.
+      _frame?.close();
+      _frame = null;
+      setState(() {});
+      _timer?.cancel();
+      _timer = Timer(widget.frameInterval, () {
+        _timer = null;
+        _queueOrStart(request);
+      });
+    } else if (current && (failure != null || closed)) {
       _fail(
         rebuild: true,
         failure: failure ?? const NativeFailure('response_frame_unavailable'),
@@ -343,33 +379,59 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     }
   }
 
+  void _publish(QrFrame frame, int position) {
+    final previous = _frame;
+    _frame = frame;
+    _position = position;
+    _clearPreparingLabelDelay();
+    previous?.close();
+    setState(() {});
+    _scheduleTick();
+  }
+
   void _scheduleTick() {
     _timer?.cancel();
+    _discardNext();
     if (_disposed || !_eligible || _failed || _frame == null) return;
-    _timer = Timer(widget.frameInterval, () {
-      _timer = null;
-      if (_disposed || !_eligible || _failed) return;
-      if (_sourceClosed()) {
-        _fail(rebuild: true, failure: const NativeFailure('response_closed'));
-        return;
-      }
-      if (_playing && _frameCount > 1) {
+    final position = (_position + 1) % (_frameCount + _repairFrameCount);
+    if (_playing && _frameCount > 1) {
+      // Only one read in flight and at most the visible and next matrices.
+      _prefetch = Timer(widget.frameInterval ~/ 2, () {
+        _prefetch = null;
+        if (_sourceClosed()) {
+          _fail(rebuild: true, failure: const NativeFailure('response_closed'));
+          return;
+        }
         _queueOrStart(
           _LoadRequest(
             source: widget.source,
             sourceSerial: _sourceSerial,
             generation: _generation,
-            index: (_index + 1) % _frameCount,
+            position: position,
             automatic: true,
           ),
         );
-      } else {
-        _scheduleTick();
+      });
+    }
+    _timer = Timer(widget.frameInterval, () {
+      _timer = null;
+      if (_disposed || !_eligible || _failed) return;
+      if (_sourceClosed() || (_nextFrame?.isClosed ?? false)) {
+        _fail(rebuild: true, failure: const NativeFailure('response_closed'));
+        return;
       }
+      if (!_playing || _frameCount == 1) {
+        _scheduleTick();
+      } else if (_nextFrame case final next?) {
+        _nextFrame = null;
+        _publish(next, position);
+      }
+      // A slow read publishes on completion and starts a fresh dwell.
     });
   }
 
   void _togglePlaying() {
+    _discardNext();
     if (_playing) {
       _playing = false;
       _timer?.cancel();
@@ -378,6 +440,18 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
         _generation++;
         _queuedLoad = null;
       }
+      // Paused, the code is the part that its label names.
+      if (_position >= _frameCount) {
+        _queueOrStart(
+          _LoadRequest(
+            source: widget.source,
+            sourceSerial: _sourceSerial,
+            generation: _generation,
+            position: _labelIndex,
+            automatic: false,
+          ),
+        );
+      }
     } else {
       _playing = true;
     }
@@ -385,7 +459,15 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     _scheduleTick();
   }
 
-  void _showNext() {
+  /// The part that the visible frame's label names. Repair frames continue
+  /// its count.
+  int get _labelIndex => _frameCount == 0 ? 0 : _position % _frameCount;
+
+  void _showPrevious() => _showFrame(-1);
+  void _showNext() => _showFrame(1);
+
+  void _showFrame(int step) {
+    _discardNext();
     _playing = false;
     _timer?.cancel();
     _timer = null;
@@ -400,7 +482,7 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
       source: widget.source,
       sourceSerial: _sourceSerial,
       generation: _generation,
-      index: (_index + 1) % _frameCount,
+      position: (_labelIndex + step + _frameCount) % _frameCount,
       automatic: false,
     );
     _queueOrStart(request);
@@ -414,62 +496,72 @@ class _LazyQrFramePlayerState extends State<LazyQrFramePlayer>
     }
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = math.min(widget.maxSide, constraints.maxWidth);
+        final controlsExtent = QrHelpPlayback.extentFor(
+          context,
+          constraints.maxWidth,
+        );
+        final side = math.min(
+          math.min(widget.maxSide, constraints.maxWidth),
+          constraints.hasBoundedHeight
+              ? math.max(0.0, constraints.maxHeight - controlsExtent)
+              : double.infinity,
+        );
         final frame = _frame;
         final visible =
             _eligible && !_failed && !_sourceClosed() && frame != null;
         if (!visible && !widget.preparing && (!_eligible || _failed)) {
-          return SizedBox.square(
+          return SizedBox(
             key: const ValueKey('lazy-qr-frame-hidden'),
-            dimension: side,
+            width: side,
+            height: side + controlsExtent,
           );
         }
         final showPreparing = _preparingLabelDelay == null;
-        return ResponseQrPresentation(
-          side: side,
-          playbackLayoutCount: widget.playbackLayoutCount,
-          index: _index,
+        final identifier = widget.semanticsIdentifierForPosition?.call(
+          _labelIndex + 1,
+        );
+        final plate = Center(
+          heightFactor: 1,
+          child: visible
+              ? ExpandableQrPlate(
+                  controller: _expand,
+                  playing: _playing,
+                  onTogglePlaying: _togglePlaying,
+                  onNext: _showNext,
+                  frame: frame,
+                  label: widget.label,
+                  identifier: identifier,
+                  side: side,
+                  padding: widget.platePadding,
+                  plateKey: widget.plateKey,
+                  index: _labelIndex,
+                  count: _frameCount,
+                )
+              : Semantics(
+                  identifier: showPreparing ? identifier : null,
+                  container: true,
+                  label: showPreparing ? ScreenCopy.preparingQr : null,
+                  excludeSemantics: true,
+                  child: VaultQrPlate(
+                    key: widget.plateKey,
+                    size: side,
+                    padding: widget.platePadding,
+                    child: showPreparing ? null : const SizedBox.expand(),
+                  ),
+                ),
+        );
+        return QrHelpPlayback(
+          key: const ValueKey('response-qr-card'),
+          plate: plate,
+          index: _labelIndex,
           count: _frameCount,
           playing: _playing,
+          helpOpen: widget.helpOpen,
+          onExpand: visible ? _expand.open : null,
+          onHelp: visible ? widget.onHelp : null,
+          onPrevious: visible ? _showPrevious : null,
           onTogglePlaying: visible ? _togglePlaying : null,
           onNext: visible ? _showNext : null,
-          timeLeft: widget.timeLeft,
-          plate: Semantics(
-            identifier: visible || showPreparing
-                ? widget.semanticsIdentifierForPosition?.call(_index + 1)
-                : null,
-            container: true,
-            label: visible
-                ? ScreenCopy.qrFrameSemantics(
-                    widget.label,
-                    _index + 1,
-                    _frameCount,
-                  )
-                : showPreparing
-                ? ScreenCopy.preparingQr
-                : null,
-            image: visible,
-            child: ExcludeSemantics(
-              child: Center(
-                heightFactor: 1,
-                child: VaultQrPlate(
-                  key: widget.plateKey,
-                  size: side,
-                  padding: widget.platePadding,
-                  child: visible
-                      ? CustomPaint(
-                          painter: QrMatrixPainter(
-                            frame,
-                            quietZoneOutside: widget.platePadding,
-                          ),
-                        )
-                      : showPreparing
-                      ? null
-                      : const SizedBox.expand(),
-                ),
-              ),
-            ),
-          ),
         );
       },
     );

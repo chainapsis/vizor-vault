@@ -11,8 +11,10 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_components.dart'
-    show VaultSurface;
+import 'package:vizor_vault/core/design/widgets/grouped.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/app/storage/vault_problem.dart';
@@ -21,7 +23,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'support/vault_semantic_finders.dart';
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
 
@@ -31,9 +32,7 @@ void main() {
     final geist = FontLoader('Geist')
       ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await Future.wait([geist.load(), icons.load()]);
+    await geist.load();
   });
 
   for (final brightness in Brightness.values) {
@@ -56,7 +55,6 @@ void main() {
           addTearDown(tester.view.resetPhysicalSize);
           final native = CustodyObservationNative();
           final signer = VaultController(native);
-          final phrase = RecordingPhraseService();
           final account = RecordingAccountService();
           final request = RecordingSharedSpendService();
           final address = RecordingAddressService();
@@ -66,9 +64,9 @@ void main() {
           );
           final app = AppController(
             signer,
-            passphraseService: PassphraseFake(),
+            passphraseService: PassphraseFake(sessions: vault.sessions),
             vaultService: vault,
-            phraseService: phrase,
+
             accountService: account,
             sharedSpendService: request,
             addressService: address,
@@ -81,18 +79,14 @@ void main() {
           });
           await app.refreshInventory();
           if (surface != 'security-guide') {
-            phrase.onLaunch = () => Future.error(
+            account.onReveal = () => Future.error(
               surface == 'cleanup'
-                  ? const NativeFailure('invalid_phrase_result')
+                  ? const NativeFailure('vault_storage')
                   : const CustodyFault.corrupt(),
             );
-            if (surface == 'cleanup') {
-              phrase.onCancel = () =>
-                  Future.error(const NativeFailure('vault_storage'));
-            }
-            app.openPhraseView();
-            app.acknowledgePhrase(true);
-            await app.launchPhraseView();
+            app.openAccountReveal();
+            app.acknowledgeAccount(true);
+            await app.revealAccount();
             expect(app.stage, AppStage.storageBlocked);
           }
           if (surface.endsWith('guide')) {
@@ -125,18 +119,41 @@ void main() {
               ),
             );
             await tester.pumpAndSettle();
+            expect(find.text(ScreenCopy.nothingWasSigned), findsNothing);
             expect(tester.takeException(), isNull);
             if (surface.endsWith('guide')) {
+              expect(find.bySemanticsLabel(ScreenCopy.back), findsOneWidget);
+              if (surface == 'security-guide' &&
+                  brightness == Brightness.light &&
+                  !compact) {
+                final pointer = await tester.startGesture(
+                  tester.getCenter(vaultControl(VaultSemanticIds.actionBack)),
+                );
+                await tester.pump(const Duration(seconds: 1));
+                expect(find.byType(Tooltip), findsNothing);
+                await pointer.cancel();
+              }
+              final step = tester.widget<StepScaffold>(
+                find.byType(StepScaffold),
+              );
+              expect(step.navigationTitle, ScreenCopy.recovery);
+              expect(step.onBack, isNotNull);
+              expect(find.byType(GroupCard), findsWidgets);
+            } else {
+              final result = tester.widget<ResultScaffold>(
+                find.byType(ResultScaffold),
+              );
+              expect(result.actions, isNotEmpty);
               expect(
-                tester.widget<AppBar>(find.byType(AppBar)).leadingWidth,
-                68,
+                tester.getTopLeft(find.byWidget(result.actions.first)).dx,
+                24,
               );
             }
             expect(find.text('Check again'), findsNothing);
             if (surface != 'security-guide') {
               expect(
                 find.text("Your wallet data didn't pass its check"),
-                surface == 'cleanup' ? findsNothing : findsOneWidget,
+                surface == 'fault' ? findsOneWidget : findsNothing,
               );
             }
             if (surface == 'cleanup') {
@@ -175,87 +192,62 @@ void main() {
                   ? ScreenCopy.keepRecoveryBackupStep
                   : ScreenCopy.freshWalletStep;
               expect(find.text(firstStep), findsOneWidget);
+              final firstDetail = surface == 'device-guide'
+                  ? ScreenCopy.keepRecoveryBackupStepDetail
+                  : ScreenCopy.freshWalletStepDetail;
+              expect(find.text(firstDetail), findsOneWidget);
               expect(
-                find.bySemanticsLabel(ScreenCopy.numberedStep(1, firstStep)),
+                find.bySemanticsLabel(
+                  '${ScreenCopy.numberedStep(1, firstStep)}. $firstDetail',
+                ),
                 findsOneWidget,
               );
             }
-            if (surface == 'exposure-guide') {
-              if (!compact) {
-                expect(
-                  find.text(
-                    'Keep your secret passphrase off connected devices',
-                  ),
-                  findsOneWidget,
-                );
-                expect(
-                  find.text('Review a phone or wallet data problem'),
-                  findsOneWidget,
-                );
-              }
-              await tester.scrollUntilVisible(
-                vaultControl(VaultSemanticIds.recoveryDetails),
-                200,
-              );
-              await tester.pumpAndSettle();
-              await tester.ensureVisible(
-                vaultControl(VaultSemanticIds.recoveryDetails),
-              );
-              await tester.pumpAndSettle();
-              expect(find.text('Details').hitTestable(), findsOneWidget);
-              await tester.tap(vaultControl(VaultSemanticIds.recoveryDetails));
-              await tester.pumpAndSettle();
-              expect(find.byType(BottomSheet), findsOneWidget);
-              await tester.scrollUntilVisible(
-                find.textContaining('If protected access still works'),
-                250,
-                scrollable: find.byType(Scrollable).last,
-              );
+            if (surface.endsWith('guide')) {
+              final exposure = surface != 'device-guide';
               expect(
-                find.textContaining('Otherwise, restore the old wallet'),
+                find.text(exposure ? 'Words exposed' : 'Phone problem'),
                 findsOneWidget,
               );
-              await tester.tap(vaultControl(VaultSemanticIds.actionClose));
-              await tester.pumpAndSettle();
-            }
-            if (surface == 'device-guide' && !compact) {
               expect(
-                find.text('Recover on another offline phone'),
+                find.text(exposure ? 'Phone problem' : 'Words exposed'),
                 findsNothing,
               );
-              expect(
-                find.text(ScreenCopy.keepUntilRestoredVerified),
-                findsOneWidget,
+              expect(find.text('Full recovery steps'), findsNothing);
+              expect(find.text('Danger'), findsNothing);
+              expect(find.byType(BottomSheet), findsNothing);
+              final detail = find.text(
+                exposure
+                    ? ScreenCopy.retireOldSignerStepDetail
+                    : ScreenCopy.verifyRecoveryStepDetail,
               );
-              expect(
-                find.text('Secret passphrase may be exposed'),
-                findsOneWidget,
-              );
-            }
-            if (surface == 'security-guide') {
-              final remove = find.text('Remove vault from this phone');
-              await tester.scrollUntilVisible(remove, 200);
+              await tester.ensureVisible(detail);
               await tester.pumpAndSettle();
-              expect(find.text('Danger'), findsOneWidget);
-              expect(
-                find.ancestor(of: remove, matching: find.byType(VaultSurface)),
-                findsOneWidget,
-              );
+              expect(detail.hitTestable(), findsOneWidget);
+              expect(find.text('Keep recovery words offline'), findsOneWidget);
+              final remove = find.text('Remove this vault');
+              if (exposure) {
+                final dock =
+                    tester
+                            .widget<StepScaffold>(find.byType(StepScaffold))
+                            .actions
+                            .single
+                        as VaultButton;
+                expect(dock.kind, VaultButtonKind.destructive);
+                expect(dock.identifier, VaultSemanticIds.retirementEntry);
+                expect(remove.hitTestable(), findsOneWidget);
+              } else {
+                expect(remove, findsNothing);
+              }
             }
             final terminal = vaultControl(
               surface.endsWith('guide')
-                  ? (surface == 'security-guide'
+                  ? (surface != 'device-guide'
                         ? VaultSemanticIds.actionBack
                         : VaultSemanticIds.setupBackToCheck)
-                  : VaultSemanticIds.settingsRecheck,
+                  : VaultSemanticIds.recoverySteps,
             );
-            if (surface == 'security-guide') {
-              final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
-              expect(scaffold.bottomNavigationBar, isNull);
-              expect(find.text('Protect a fresh wallet'), findsNothing);
-            } else {
-              await tester.ensureVisible(terminal);
-            }
+            await tester.ensureVisible(terminal);
             await tester.pumpAndSettle();
             expect(terminal.hitTestable(), findsOneWidget);
             if (surface.endsWith('guide')) {
@@ -279,10 +271,9 @@ void main() {
               }
             }
             expect(
-              phrase.launches,
+              account.reveals,
               hasLength(surface == 'security-guide' ? 0 : 1),
             );
-            expect(account.reveals, isEmpty);
             expect(request.starts, isEmpty);
             expect(address.starts, isEmpty);
             expect(tester.takeException(), isNull);

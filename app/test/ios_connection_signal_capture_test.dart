@@ -15,6 +15,7 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'prepare_platform_capability_test.dart' show LockAdviceFake;
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/connection_state_fake.dart';
+import 'support/setup_check_expectations.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
@@ -220,42 +221,7 @@ Future<void> _exercise(
       isFalse,
     );
     expect(find.text('Prepare this phone'), findsOneWidget);
-    _expectStatus(tester, 'Set a phone passcode', 'On', CheckState.ok);
-    _expectSetting(
-      tester,
-      'Turn off Location Services',
-      observation.locationServices,
-      VaultSemanticIds.setupConfirmLocation,
-    );
-    _expectSetting(
-      tester,
-      'Turn off Bluetooth',
-      observation.bluetooth,
-      VaultSemanticIds.setupConfirmBluetooth,
-    );
-    _expectSetting(
-      tester,
-      'Turn off Wi-Fi',
-      observation.wifi,
-      VaultSemanticIds.setupConfirmWifi,
-    );
-    _expectSetting(
-      tester,
-      'Turn on Airplane Mode',
-      observation.airplaneMode,
-      VaultSemanticIds.setupConfirmAirplane,
-      safeWhenOn: true,
-    );
-    if (profile.ios) {
-      expect(vaultControl(VaultSemanticIds.actionOpenSettings), findsNothing);
-      _expectPath(
-        tester,
-        observation.networkStatus,
-        'Check network connection',
-        VaultSemanticIds.setupConfirmOffline,
-      );
-    }
-    expect(find.text('Check manually'), findsNothing);
+    expectSetupObservationRows(tester, observation, preparing: true);
     await confirmPreparationChecks(tester);
     expect(
       tester
@@ -281,40 +247,26 @@ Future<void> _exercise(
       reason: 'The confirmations now live on Prepare.',
     );
     expect(preparation.app.stage, AppStage.protection);
-    _expectLocation(tester, observation.locationServices);
-    final risk = observation.homeBlockingCauses.isNotEmpty;
+    // Check rows resolve in three public 420 ms stages after the native probe.
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(milliseconds: 450));
+      await tester.pumpAndSettle();
+    }
+    expectSetupObservationRows(tester, observation, preparing: false);
+    // Setup still advises turning off Location Services even when Home is usable.
+    final risk =
+        observation.homeBlockingCauses.isNotEmpty ||
+        observation.locationServices == ConnectionSetting.on;
     final primary = risk ? 'Continue anyway' : 'Continue';
+    await tester.ensureVisible(find.text(primary));
+    await tester.pumpAndSettle();
     expect(find.text(primary).hitTestable(), findsOneWidget);
     expect(
       vaultControl(VaultSemanticIds.actionRetry),
       risk ? findsOneWidget : findsNothing,
     );
-    expect(find.text('You confirm'), findsOneWidget);
-    expect(tester.widgetList<ConfirmRow>(find.byType(ConfirmRow)), isNotEmpty);
-    for (final row in tester.widgetList<ConfirmRow>(find.byType(ConfirmRow))) {
-      expect(row.checked, isTrue, reason: row.label);
-    }
-    _expectStatus(tester, 'Phone passcode', 'On', CheckState.ok);
-    _expectSetting(
-      tester,
-      'Bluetooth',
-      observation.bluetooth,
-      VaultSemanticIds.setupConfirmBluetooth,
-    );
-    _expectSetting(
-      tester,
-      'Wi-Fi',
-      observation.wifi,
-      VaultSemanticIds.setupConfirmWifi,
-    );
-    if (profile.ios) {
-      _expectPath(
-        tester,
-        observation.networkStatus,
-        'Network connection',
-        VaultSemanticIds.setupConfirmOffline,
-      );
-    }
+    expect(find.text('You confirmed'), findsOneWidget);
+    expect(find.byType(ConfirmRow), findsNothing);
     if (risk) {
       final retry = vaultControl(VaultSemanticIds.actionRetry);
       final probesBefore = service.observations;
@@ -322,7 +274,11 @@ Future<void> _exercise(
       await tester.pumpAndSettle();
       expect(service.observations, greaterThan(probesBefore));
       expect(preparation.app.stage, AppStage.protection);
-      _expectLocation(tester, observation.locationServices);
+      for (var i = 0; i < 3; i++) {
+        await tester.pump(const Duration(milliseconds: 450));
+        await tester.pumpAndSettle();
+      }
+      expectSetupObservationRows(tester, observation, preparing: false);
     }
     expect(service.opens, 0);
     await _capture(
@@ -356,10 +312,14 @@ Future<void> _exercise(
     await tester.tap(offline);
     await tester.pumpAndSettle();
     final section = find.text('Vizor Vault checks');
+    final noPath =
+        profile.ios &&
+        observation.networkStatus == NetworkConnectionStatus.notDetected;
     final hasObserved =
-        !profile.ios ||
-        observation.networkStatus != NetworkConnectionStatus.unknown ||
-        observation.locationServices != ConnectionSetting.unknown;
+        !noPath &&
+        (!profile.ios ||
+            observation.networkStatus != NetworkConnectionStatus.unknown ||
+            observation.locationServices != ConnectionSetting.unknown);
     expect(section, hasObserved ? findsOneWidget : findsNothing);
     if (hasObserved) {
       final group = find.byType(GroupCard).first;
@@ -368,12 +328,19 @@ Future<void> _exercise(
         closeTo(tester.getTopLeft(group).dx + 4, 1),
       );
     }
-    _expectSetting(
-      tester,
-      'Location Services',
-      observation.locationServices,
-      'vault.settings.confirm_location',
-    );
+    if (noPath) {
+      expect(find.text('Not connected'), findsOneWidget);
+      expect(find.text('Location Services'), findsNothing);
+      expect(find.text('Network connection'), findsNothing);
+      expect(find.byType(ConfirmRow), findsNWidgets(3));
+    } else {
+      _expectSetting(
+        tester,
+        'Location Services',
+        observation.locationServices,
+        'vault.settings.confirm_location',
+      );
+    }
     _expectSetting(
       tester,
       'Bluetooth',
@@ -394,12 +361,14 @@ Future<void> _exercise(
       safeWhenOn: true,
     );
     if (profile.ios) {
-      _expectPath(
-        tester,
-        observation.networkStatus,
-        'Network connection',
-        'vault.settings.confirm_network_path',
-      );
+      if (!noPath) {
+        _expectPath(
+          tester,
+          observation.networkStatus,
+          'Network connection',
+          'vault.settings.confirm_network_path',
+        );
+      }
       expect(find.text('You confirm'), findsOneWidget);
     } else {
       // Android Wi-Fi Off is not an observation of every network path.
@@ -526,14 +495,6 @@ void _expectPath(
     );
   }
 }
-
-void _expectLocation(WidgetTester tester, ConnectionSetting setting) =>
-    _expectSetting(
-      tester,
-      'Location Services',
-      setting,
-      VaultSemanticIds.setupConfirmLocation,
-    );
 
 Future<void> _capture(
   WidgetTester tester, {

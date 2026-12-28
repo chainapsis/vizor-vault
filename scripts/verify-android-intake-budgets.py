@@ -19,10 +19,10 @@ COMMON = runpy.run_path(str(ROOT / "scripts/verify-android-source-parts.py"))
 run = COMMON["run"]
 digest = COMMON["digest"]
 read_regular = COMMON["read_regular"]
-INTAKE_REQUEST_SHA256 = "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
-INTAKE_REVIEW_SHA256 = "e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549"
-MANIFEST_SHA256 = "d22d9c27d2d2edaca0964ca158b2da71c3634ffa9ff511b67abe37a20b48bb2a"
-FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "unique-fragment-limit", "decoded-ascii-limit"]
+INTAKE_REQUEST_SHA256 = "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
+INTAKE_REVIEW_SHA256 = "2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe"
+MANIFEST_SHA256 = "d5fd737c2a0653bf7e990448439064010cabe8cd433a7cf9640eb477964d01ca"
+FAILURES = ["ingest-attempt-limit", "cumulative-byte-limit", "conflicting-shard", "decoded-frame-limit"]
 FIXTURE_MANIFEST = None
 
 
@@ -36,7 +36,7 @@ def verify_fixture(root):
         raise RuntimeError("Intake case order changed")
     files = {"manifest.json": manifest_bytes}
     for name, expected in [
-        ("request.cbor", INTAKE_REQUEST_SHA256),
+        ("request.pb", INTAKE_REQUEST_SHA256),
         ("expected-review.json", INTAKE_REVIEW_SHA256),
     ]:
         files[name] = read_regular(root / name, 32 * 1024)
@@ -49,11 +49,13 @@ def verify_fixture(root):
             raise RuntimeError("Intake carrier changed")
         carrier = json.loads(payload)
         seeds, schedule = carrier["fragments"], carrier["schedule"]
-        if not 1 <= len(seeds) <= 257 or not 1 <= len(schedule) <= 513:
+        if not 1 <= len(seeds) <= 513 or not 1 <= len(schedule) <= 1025:
             raise RuntimeError("Intake carrier allocation bound changed")
         if any(type(i) is not int or not 0 <= i < len(seeds) for i in schedule):
             raise RuntimeError("Intake carrier schedule changed")
-        if any(not isinstance(f, str) or not f.isascii() or not 1 <= len(f) <= 4097 for f in seeds):
+        limit = 1569 if spec["id"] == "decoded-frame-limit" else 1568
+        if any(not isinstance(f, list) or not 1 <= len(f) <= limit
+               or any(type(b) is not int or not 0 <= b <= 255 for b in f) for f in seeds):
             raise RuntimeError("Intake frame bound changed")
         files[name] = payload
     actual = {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()}
@@ -82,18 +84,18 @@ def verify_evidence(value, manifest=None):
     manifest = manifest or FIXTURE_MANIFEST
     if not isinstance(value, dict) or set(value) != {
         "schema", "syntheticCustodyOnly", "decodedFramesInjected", "requestSha256",
-        "expectedReviewSha256", "decodedAsciiBoundary", "cases",
+        "expectedReviewSha256", "decodedFrameBoundary", "cases",
     }:
         raise RuntimeError("Intake evidence shape changed")
     for k, expected in {"schema":"vault.android-intake-budget.v1", "syntheticCustodyOnly":True,
         "decodedFramesInjected":True, "requestSha256":INTAKE_REQUEST_SHA256,
         "expectedReviewSha256":INTAKE_REVIEW_SHA256,
-        "decodedAsciiBoundary":"direct-native-jni-length-guard"}.items():
+        "decodedFrameBoundary":"direct-native-jni-length-guard"}.items():
         equal(value[k], expected)
     if not isinstance(value["cases"], list) or len(value["cases"]) != 8:
         raise RuntimeError("Intake case coverage is incomplete")
     seen = set()
-    fields = {"id", "ownerHandle", "nativeResponses", "acceptedAttempts", "acceptedCumulativeBytes",
+    fields = {"id", "ownerHandle", "nativeResponses", "acceptedAttempts", "acceptedCumulativeCost",
         "uniqueBeforeTerminal", "nativeTerminal", "nativeResponsesValidated", "nativeLengthProbe",
         "runtime", "resourceLimitCopyObserved", "reviewMatchedExpected", "authenticationEvents"}
     runtime_fields = {"requestOwnersAfter", "cameraOwnersAfter", "reviewProtectedReads", "signProtectedReads",
@@ -109,15 +111,15 @@ def verify_evidence(value, manifest=None):
         if not isinstance(owner,str) or re.fullmatch(r"[0-9a-f]{64}",owner) is None or owner in seen:
             raise RuntimeError("Intake owner is missing or reused")
         seen.add(owner)
-        count = 104 if recovery else failure["deliveredAttempts"]
-        accepted = 104 if recovery else failure["acceptedAttempts"]
+        count = 105 if recovery else failure["deliveredAttempts"]
+        accepted = 105 if recovery else failure["acceptedAttempts"]
         for key, expected in {"nativeResponses":count,"acceptedAttempts":accepted,
-            "nativeResponsesValidated":True,"nativeTerminal":"preflightComplete" if recovery else "resource_limit",
-            "uniqueBeforeTerminal":103 if recovery else failure["uniqueBeforeRejection"],
-            "nativeLengthProbe":not recovery and failure["id"]=="decoded-ascii-limit",
-            "resourceLimitCopyObserved":not recovery,"reviewMatchedExpected":recovery,
+            "nativeResponsesValidated":True,"nativeTerminal":"preflightComplete" if recovery else "native" if failure["id"]=="conflicting-shard" else "resource_limit",
+            "uniqueBeforeTerminal":104 if recovery else failure["uniqueBeforeRejection"],
+            "nativeLengthProbe":not recovery and failure["id"]=="decoded-frame-limit",
+            "resourceLimitCopyObserved":not recovery and failure["id"]!="conflicting-shard","reviewMatchedExpected":recovery,
             "authenticationEvents":0}.items(): equal(item[key],expected)
-        equal(item["acceptedCumulativeBytes"], 48_206 if recovery else failure["acceptedCumulativeBytes"])
+        equal(item["acceptedCumulativeCost"], 47_565 if recovery else failure["acceptedCumulativeCost"])
         runtime = item["runtime"]
         if not isinstance(runtime,dict) or set(runtime)!=runtime_fields:
             raise RuntimeError("Intake runtime evidence shape changed")
@@ -176,7 +178,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vault-intake-budgets-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
             "intake-budget-fixtures", reference,
         ], timeout=180)
         manifest, reference_files = verify_fixture(reference)

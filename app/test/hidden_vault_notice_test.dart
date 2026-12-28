@@ -1,3 +1,5 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,27 +13,65 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/account_name_fakes.dart';
+import 'support/account_avatar_fakes.dart';
+import 'support/app_appearance_fake.dart';
+
+import 'package:vizor_vault/features/settings/native/security_log_client.dart';
+
+import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
+
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 Future<
   ({AppController app, PassphraseFake passphrase, MemoryVaultService vault})
 >
-mountSettings(WidgetTester tester) async {
+mountSettings(
+  WidgetTester tester, {
+  GlobalKey? captureKey,
+  bool readyProfile = false,
+  String? profileName = 'Public vault',
+  bool usesPassword = false,
+  Brightness brightness = Brightness.light,
+  ConnectionStateController? connections,
+  AppAppearanceClient? appearanceService,
+  SecurityLogClient? securityLogService,
+  Future<Object?> Function(MethodCall)? native,
+}) async {
+  final passphrase = PassphraseFake();
   tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
     PlatformCapabilityClient.channel,
     (call) async {
       if (call.method == 'recommendedToastTimeout') {
         return {'version': 1, 'milliseconds': 4000};
       }
-      throw MissingPluginException();
+      if (native != null) return await native(call);
+      return switch (call.method) {
+        'walletSelectionSession' => {
+          'version': 1,
+          'session': WalletSelectionController.latest ?? '0100000000000000',
+        },
+        'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+        'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+          shortId: 'ABCD EF01',
+          avatar: 3,
+          name: passphrase.selected == WalletContextKind.passphrase
+              ? 'Valiant Pioneer'
+              : profileName ?? 'Moonlit Envoy',
+        ).wire,
+        _ => throw MissingPluginException(call.method),
+      };
     },
   );
   addTearDown(() {
@@ -40,19 +80,35 @@ mountSettings(WidgetTester tester) async {
       null,
     );
   });
-  final passphrase = PassphraseFake();
   final signer = VaultController(CustodyObservationNative());
   final vault = MemoryVaultService(
     state: VaultState.locked,
     profile: 'android-strongbox',
   );
+  vault.unlockSettings = VaultUnlockSettings(
+    usesPassword: usesPassword,
+    biometricName: 'Biometrics',
+    biometricEnabled: false,
+    biometricAvailable: true,
+  );
   final app = AppController(
     signer,
-    passphraseService: passphrase,
+    appearanceService: appearanceService ?? MemoryAppAppearance(),
+    securityLogService: securityLogService,
+    passphraseService: passphrase..sessions = vault.sessions,
     vaultService: vault,
+    connections: connections,
+
     accountService: RecordingAccountService(),
     addressService: RecordingAddressService(),
     sharedSpendService: RecordingSharedSpendService(),
+    accountDisplayNameStore: readyProfile
+        ? (EditorStore()
+            ..stored = profileName == null
+                ? AccountDisplayName.defaultAccount0
+                : AccountDisplayName.fromLocalInput(profileName))
+        : null,
+    accountAvatarStore: readyProfile ? MemoryAvatarStore() : null,
   );
   addTearDown(app.dispose);
   addTearDown(signer.dispose);
@@ -62,8 +118,11 @@ mountSettings(WidgetTester tester) async {
   app.selectSection(AppSection.settings);
   await tester.pumpWidget(
     MaterialApp(
-      theme: buildAppTheme(Brightness.light),
-      home: ProductShell(controller: app),
+      theme: buildAppTheme(brightness),
+      home: RepaintBoundary(
+        key: captureKey,
+        child: ProductShell(controller: app),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -178,9 +237,9 @@ void main() {
     rig.passphrase.onLaunch = () =>
         Future.error(NativeFailure('vault_cancelled', diagnostic: diagnostic));
     await tapHiddenVault(tester);
-    expect(rig.app.passphraseMessage, AppMessage.walletChangeFailed);
+    expect(rig.app.passphraseMessage, AppMessage.walletChangeBusy);
     expect(rig.app.hasPassphraseWallet, isFalse);
-    await expectVisibleNotice(tester, AppMessage.walletChangeFailed);
+    await expectVisibleNotice(tester, AppMessage.walletChangeBusy);
     expect(find.text('Opening cancelled.'), findsNothing);
   });
 
@@ -191,23 +250,21 @@ void main() {
     await tapHiddenVault(tester);
     expect(rig.passphrase.launches, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isTrue);
-    await expectVisibleNotice(tester, AppMessage.passphraseOpened);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     await rig.app.refreshInventory();
     await tester.pumpAndSettle();
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseOpened)),
-      findsNothing,
-    );
+    expect(find.text('Hidden vault opened.'), findsNothing);
 
     await tapHiddenVault(tester);
+    expect(find.text('Return'), findsOneWidget);
+    await tester.tap(find.text('Return'));
+    await tester.pumpAndSettle();
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseOpened)),
-      findsNothing,
-    );
+    expect(find.text('Hidden vault opened.'), findsNothing);
     expect(rig.app.passphraseMessage, isNull);
     expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     expect(find.text('Close now'), findsNothing);
@@ -220,12 +277,13 @@ void main() {
     expect(rig.app.passphraseMessage, isNull);
   });
 
-  testWidgets('Settings retires opening success after native context changes', (
+  testWidgets('Settings stays quiet after opening and native context changes', (
     tester,
   ) async {
     final rig = await mountSettings(tester);
     await tapHiddenVault(tester);
-    await expectVisibleNotice(tester, AppMessage.passphraseOpened);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.bySemanticsIdentifier('vault.toast'), findsNothing);
     rig.app.setActive(false);
     rig.passphrase.selected = WalletContextKind.base;
     rig.app.setActive(true);
@@ -233,10 +291,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(rig.app.hasPassphraseWallet, isFalse);
     expect(rig.app.passphraseMessage, isNull);
-    expect(
-      find.text(AppCopy.message(AppMessage.passphraseOpened)),
-      findsNothing,
-    );
+    expect(find.text('Hidden vault opened.'), findsNothing);
   });
 
   testWidgets(

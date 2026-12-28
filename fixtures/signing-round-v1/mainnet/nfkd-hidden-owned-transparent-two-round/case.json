@@ -1,74 +1,61 @@
 {
-  "accountCommitment": "8c5df1f31c8f32a35d85ab2765f56e788259aa10a5f6fcd5840bc7ce1613b0a1",
+  "accountCommitment": "bd70ecc2822b02256bea77e70b2a87c6e333538f424874344ea2505229142018",
   "case": "nfkd-hidden-owned-transparent-two-round",
-  "edges": [
-    {
-      "childInputIndex": 0,
-      "childOrdinal": 1,
-      "childPool": "transparent",
-      "parentOrdinal": 0,
-      "parentOutputIndex": 0,
-      "parentPool": "transparent"
-    }
-  ],
   "identityProfile": "nfkd-hidden",
   "limits": {
     "facts": 4096,
     "members": 64,
-    "prefixBytes": 8388608,
     "responseItems": 64,
     "reviewBytes": 8388608,
     "signatures": 64
   },
-  "manifestDigest": "29a19dac0edae7167fdc09ee1d6c6f7b954b847b4d95466bc2a1eed477ae5637",
   "memberCount": 2,
   "members": [
     {
-      "effectHash": "32839eee2ae9c4ae68af3c71d147f2a2a825ee3965eacfcf1f219cbc74b999a2",
+      "effectHash": "c52883dadd441e869168f85414d5f46620b4af5d4c8142962fbe3d245fa2b2ec",
       "ordinal": 0,
-      "originalBytes": 4905,
-      "originalSha256": "9380f3dd38c01cb949631414bf93f886928a483b55c6c9b475da532366d53fec",
+      "originalBytes": 4799,
+      "originalSha256": "e739e2ceea6ad6e8997afc0666f5b166af27b8675ebace52c4d28e5b5048d272",
       "requiredSignatures": [
         {
           "actionIndex": 0,
-          "pool": "ironwood"
+          "pool": "orchard"
         }
       ],
-      "shieldedSighash": "32839eee2ae9c4ae68af3c71d147f2a2a825ee3965eacfcf1f219cbc74b999a2",
-      "signerBytes": 1354,
-      "signerSha256": "38b69c8c1cc961b714b072078eaeecf45009194f9086380f6d4fa8f6d2e76225"
+      "shieldedSighash": "c52883dadd441e869168f85414d5f46620b4af5d4c8142962fbe3d245fa2b2ec",
+      "signerBytes": 1936,
+      "signerSha256": "f587ac72d2363ac6eba76e8bb4d03e71fa5bee1799ac2266877fd9084dd1cb11"
     },
     {
-      "effectHash": "4219686abb644d26360488ddd270369fb01be04b745e53acb4dd1015d1c3a1f5",
-      "ordinal": 1,
-      "originalBytes": 395,
-      "originalSha256": "07c2f16b9441465fed79513c8f07170bf038db36a8ecb58573be47faa055828b",
+      "effectHash": "235a0c45f942b4017a5b8d6d7a23db7d3ec37f1a9eabc723b74c02113aa3764f",
+      "ordinal": 0,
+      "originalBytes": 306,
+      "originalSha256": "621d2ae277436239d9f7bd13cb99bc1279951858f0356ae2d6420d4a918dba8c",
       "requiredSignatures": [
         {
           "actionIndex": 0,
           "pool": "transparent"
         }
       ],
-      "shieldedSighash": "77a3ab62e4f0950ba88393b0afed26e7ab8f1b610e74a606204dedfb22c77e97",
-      "signerBytes": 268,
-      "signerSha256": "cdcb6af8f7103a3c589e668f45a2ba312f3c3ced0e8b6bc272121f0e290f60c5"
+      "shieldedSighash": "11684f6bc8ba74ec7aeb04a91b07e668c6fd53489eb03f9effa4454ba597023e",
+      "signerBytes": 269,
+      "signerSha256": "c81d7148eff257513610a24c330fa40f7d9877b6614852b476937737bda3e91f"
     }
   ],
   "network": "mainnet",
-  "operationId": "0fb23ed6411088301cd4d45f26e56f70a981c98a18be0e3f28541d46b357c0a6",
   "originalAndSignerLabelsPreserved": true,
-  "producer": "build_owned_round_tex_fixture_for_seed_and_network",
+  "producer": "build_separate_round_fixture",
   "roundCount": 2,
   "rounds": [
     {
-      "prefixDigest": "a2d77eaf56804bae932e49ccec87a8ae16d88e0aa404ceec4f0a12356d09a11f",
-      "requestDigest": "78f2dd3b265b41bdbb77f2ca312119bc8c93c3841fc5caf10ccd65468066fbad",
-      "roundIndex": 0
+      "operationId": "0fb23ed6411088301cd4d45f26e56f70a981c98a18be0e3f28541d46b357c0a6",
+      "requestDigest": "806de45ad4b818e94b2c5979331503266c781c698aa01a7b234965e175a79ef1",
+      "requestIndex": 0
     },
     {
-      "prefixDigest": "4cdacbe4c024a89f4d134c7b5e71347530fd7e7e59f7bec2ecd6d926b0166e10",
-      "requestDigest": "93a833f22303130a424448ff6f69b4865a8025d5d6b8031a3d33b2326600973a",
-      "roundIndex": 1
+      "operationId": "6d835d5ac16f1e59edba511dc4b327dac8932de0a229d431f7460ca38983a482",
+      "requestDigest": "9980bcccb9e87518258578acdf4838e87ca39f6067063017001907f662f5b2a6",
+      "requestIndex": 1
     }
   ],
   "schema": "vizor-signing-round-verification-case-v1",

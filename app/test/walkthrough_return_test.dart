@@ -28,7 +28,8 @@ void main() {
     final app = AppController(
       signer,
       vaultService: vault,
-      passphraseService: PassphraseFake(),
+
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       recoveryService: recovery,
       accountDisplayNameStore: RecordingAccountDisplayNameStore(),
       accountAvatarStore: MemoryAvatarStore(),
@@ -60,61 +61,9 @@ void main() {
     await tester.pump();
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
     expect(find.byType(HomeScreen), findsOneWidget);
-    expect(find.text('Name your vault'), findsNothing);
     expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
     await tester.pumpAndSettle();
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(WelcomeScreen, skipOffstage: false), findsNothing);
-  });
-
-  testWidgets('Settings keeps its scroll offset across the phrase route', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(390, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final signer = VaultController(CustodyObservationNative());
-    final app = AppController(
-      signer,
-      vaultService: MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'android-strongbox',
-      ),
-      passphraseService: PassphraseFake(),
-      accountDisplayNameStore: RecordingAccountDisplayNameStore(),
-      accountAvatarStore: MemoryAvatarStore(),
-    );
-    addTearDown(() {
-      app.dispose();
-      signer.dispose();
-    });
-    await app.refreshInventory();
-    app.selectSection(AppSection.settings);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Brightness.light),
-        home: ProductShell(controller: app),
-      ),
-    );
-    await tester.pumpAndSettle();
-    Finder scrollable() => find
-        .descendant(
-          of: find.byType(SettingsScreen),
-          matching: find.byType(Scrollable),
-        )
-        .first;
-    final position = tester.state<ScrollableState>(scrollable()).position;
-    expect(position.maxScrollExtent, greaterThan(0));
-    position.jumpTo(position.maxScrollExtent / 2);
-    await tester.pumpAndSettle();
-    final before = tester.state<ScrollableState>(scrollable()).position.pixels;
-    expect(before, greaterThan(0));
-    app.openPhraseView();
-    await tester.pumpAndSettle();
-    await app.closePhraseView();
-    await tester.pumpAndSettle();
-    final after = tester.state<ScrollableState>(scrollable()).position.pixels;
-    expect(after, closeTo(before, .01));
   });
 }

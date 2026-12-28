@@ -111,7 +111,9 @@ void main() {
           ];
           final observations = <Map<String, Object?>>[];
           for (final check in checks) {
-            final label = deviceCheckLabel(check, preparing: true),
+            final label = check == DeviceCheckId.airplaneMode
+                    ? 'Turn on Airplane mode'
+                    : deviceCheckLabel(check, preparing: true),
                 id = deviceCheckIdentifier(check, setup: true);
             Finder row() => find.byWidgetPredicate(
               (w) => w is ConfirmRow && w.label == label,

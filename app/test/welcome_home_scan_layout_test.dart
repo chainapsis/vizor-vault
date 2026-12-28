@@ -220,7 +220,7 @@ void main() {
       );
       await t.pumpAndSettle();
       app.completePublicSetupEvent();
-      app.recoveryMessage = AppMessage.phraseScreenshotExposure;
+      app.recoveryMessage = AppMessage.recoveryScreenshotExposure;
       app.notifyListeners();
       await t.pumpAndSettle();
       expect(
@@ -231,7 +231,7 @@ void main() {
       final scan = vaultControl(VaultSemanticIds.actionScanRequest);
       expect(scan.hitTestable(), findsNothing);
       expect(t.widget<Semantics>(scan).properties.enabled, isFalse);
-      await t.tap(find.byTooltip('Close').last);
+      await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
       await t.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('home-introduction-dismiss')),
@@ -315,7 +315,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Vizor Vault'), findsOneWidget);
-    expect(find.text('Your Zcash, under seal.'), findsNothing);
     final create = vaultControl(VaultSemanticIds.setupCreate);
     final restore = vaultControl(VaultSemanticIds.setupRestore);
     expect(tester.getSize(create).width, 345);

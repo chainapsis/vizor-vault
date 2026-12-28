@@ -27,6 +27,7 @@ import 'support/button_semantics_audit.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 import 'support/material_symbols_test_font.dart';
 import 'support/shared_spend_fixture_service.dart';
+import 'support/independent_adapter_fixtures.dart';
 import 'support/signing_round_display_fixtures.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
@@ -64,20 +65,17 @@ Future<void> _mount(WidgetTester tester, Widget page) async {
   await _frames(tester);
 }
 
-Map<String, dynamic> _publicRound() => jsonDecode(
-  File('../fixtures/app/signing_round_schema2_review.json').readAsStringSync(),
-) as Map<String, dynamic>;
+Map<String, dynamic> _publicRound() =>
+    independentReviewCapture('ordinary-send-review.json');
 
 Future<SharedRequestController> _review(
   WidgetTester tester, {
-  bool continuation = false,
   bool collection = false,
   String? special,
 }) async {
   late RecordingSharedSpendService service;
   service = RecordingSharedSpendService(
     canonicalRound: true,
-    autoClose: false,
     roundReviewBuilder: (id) {
       if (special == 'voting') return service.votingRoundReview(id);
       final source = service.defaultRoundReview(id);
@@ -85,11 +83,7 @@ Future<SharedRequestController> _review(
       final result = collection
           ? repeatIndependentRoundMembers(source, count: 2)
           : source;
-      return {
-        ...result,
-        'roundCount': continuation ? 2 : 1,
-        'final_round': !continuation,
-      };
+      return {...result};
     },
   )..installChannel();
   final display = jsonDecode(
@@ -118,7 +112,7 @@ Future<SharedRequestController> _review(
       presentationService: _Presentation(),
     ),
   );
-  service.emitScanReady(controller.operationId!, remainingMs: 300000);
+  service.emitScanReady(controller.operationId!);
   await _frames(tester);
   expect(controller.phase, RequestPhase.reviewing);
   return controller;
@@ -135,6 +129,21 @@ void main() {
   setUpAll(() async {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
+  });
+
+  test('historical round schema 2 is refused', () {
+    final source = jsonDecode(
+      File('../fixtures/app/signing_round_schema2_review.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    expect(source['schema_version'], 2);
+    expect(
+      () => NativeSigningRoundReview.fromNative(
+        source,
+        expectedBinding: source['review_binding'] as String,
+      ),
+      throwsFormatException,
+    );
   });
 
   // Exercise both production refusal presentations, including the inline Home
@@ -158,14 +167,17 @@ void main() {
           presentation: presentation,
           detail: presentation.detail,
           close: _action,
-          closeIdentifier: 'test.refusal.close',
-          homeIdentifier: 'test.refusal.home',
+          exitIdentifier: 'test.refusal.home',
           onPrimary: _action,
         );
         await _mount(tester, inline ? VaultInlineDetails(child: page) : page);
         await _revealControl(
           tester,
-          find.text(inline ? ScreenCopy.backToHome : ScreenCopy.close),
+          find.text(
+            code == ControllerMessageCode.unsupportedRequestVersion
+                ? ScreenCopy.backToHome
+                : ScreenCopy.close,
+          ),
         );
         await expectIndependentControls(
           tester,
@@ -175,39 +187,13 @@ void main() {
     }
   }
 
-  testWidgets('signing refusal support sheet Close is independent', (
-    tester,
-  ) async {
-    final presentation = requestRefusalPresentation(
-      const ControllerMessage(ControllerMessageCode.signingNetworkUnverified),
-      ios: false,
-    )!;
-    await _mount(
-      tester,
-      RequestRefusalPage(
-        presentation: presentation,
-        detail: presentation.detail,
-        close: _action,
-        closeIdentifier: 'test.refusal.close',
-        homeIdentifier: 'test.refusal.home',
-        support: const Text('Code: public synthetic fixture'),
-      ),
-    );
-    final support = vaultControl(VaultSemanticIds.reviewSupportDetails);
-    await _revealControl(tester, support);
-    await tester.tap(support);
-    await _frames(tester);
-    expect(find.text('Code: public synthetic fixture'), findsOneWidget);
-    await expectIndependentControls(tester, screen: 'signing support sheet');
-  });
-
   testWidgets('payment details Back control is independent', (tester) async {
     await _mount(
       tester,
       PaymentDetailsScreen(
         review: spendReviewFixture('ordinary'),
         account: 'Public test vault',
-        moreDetails: const SizedBox.shrink(),
+
         onBack: _action,
       ),
     );
@@ -230,7 +216,7 @@ void main() {
           round: round,
           walletName: 'Public test vault',
           fromBatchSummary: fromSummary,
-          technicalDetails: const SizedBox.shrink(),
+
           onBack: _action,
         ),
       );
@@ -279,23 +265,20 @@ void main() {
     });
   }
 
-  for (final continuation in [false, true]) {
-    testWidgets('signing response Done and next=$continuation controls', (
+  for (final collection in [false, true]) {
+    testWidgets('signing response Done with collection=$collection controls', (
       tester,
     ) async {
-      final controller = await _review(tester, continuation: continuation);
+      final controller = await _review(tester, collection: collection);
       await controller.approve();
       await _frames(tester);
       expect(controller.phase, RequestPhase.responded);
       expect(find.text(ScreenCopy.done), findsOneWidget);
-      expect(
-        find.text(ScreenCopy.scanNextRequest),
-        continuation ? findsOneWidget : findsNothing,
-      );
+      expect(find.text('Scan next request'), findsNothing);
       await _revealControl(tester, find.text(ScreenCopy.done));
       await expectIndependentControls(
         tester,
-        screen: 'signing response continuation=$continuation',
+        screen: 'signing response collection=$collection',
       );
     });
   }

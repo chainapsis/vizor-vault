@@ -3,14 +3,16 @@ import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:vizor_vault/core/qr/response_limits.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
+import 'package:vizor_vault/core/review/review_projection_failure.dart';
 
-// Current native fixture is exported by the coordinated wire publication.
-// Proof generation may permute action positions; semantic-role checks below
-// preserve the distinction between required and preauthorized dummy inputs.
-// Adapter tests do not establish native cryptographic or custody acceptance.
+import 'support/independent_adapter_fixtures.dart';
+
+// Standalone display input. Round tests use a separate Rust producer capture.
 final String _fixtureSource = File('../fixtures/app/spend_v2_review.json')
     .readAsStringSync();
 
@@ -39,18 +41,11 @@ Map<String, dynamic> _requiredInput(Map<String, dynamic> value) =>
       (input) => input['authorization'] == 'required',
     );
 
-Map<String, dynamic> _dummyInput(Map<String, dynamic> value) =>
-    (value['inputs'] as List).cast<Map<String, dynamic>>().singleWhere(
-      (input) => input['authorization'] == 'preauthorized_dummy',
-    );
-
 Map<String, dynamic> _copyFixture() =>
     jsonDecode(_fixtureSource) as Map<String, dynamic>;
 
 Map<String, dynamic> _ownedTransparentRoundMember() {
-  final value = _copyFixture();
-  value['schema_version'] = 3;
-  value['transparent_inputs'] = <Object>[];
+  final value = firstPaymentMember('batch-review.json');
   _requiredInput(value)['value_zat'] = 100000;
   value['outputs'] = [
     {
@@ -103,7 +98,27 @@ Matcher get _invalidReview => throwsA(
 );
 
 void main() {
-  for (final schema in [2, 3]) {
+  test('payment members reject standalone and retired schema numbers', () {
+    final member = firstPaymentMember('batch-review.json');
+    expect(member['schema_version'], 1);
+    for (final schema in [2, 3]) {
+      expect(
+        () => NativeSpendReview.decodeRoundMemberJson(
+          jsonEncode({...member, 'schema_version': schema}),
+          identity: _identity(member),
+        ),
+        throwsA(
+          isA<ReviewProjectionFailure>().having(
+            (failure) => failure.reason,
+            'reason',
+            ReviewProjectionFailureReason.memberSchema,
+          ),
+        ),
+      );
+    }
+  });
+
+  for (final schema in [2, 1]) {
     NativeSpendReview decodeSource(Map<String, dynamic> native) => schema == 2
         ? NativeSpendReview.decodeJson(
             jsonEncode(native),
@@ -113,11 +128,8 @@ void main() {
             jsonEncode(native),
             identity: _identity(native),
           );
-    Map<String, dynamic> sourceFixture() {
-      final native = _fixture()..['schema_version'] = schema;
-      if (schema == 3) native['transparent_inputs'] = <Object>[];
-      return native;
-    }
+    Map<String, dynamic> sourceFixture() =>
+        schema == 2 ? _fixture() : firstPaymentMember('batch-review.json');
 
     test('schema-$schema retains every native-verified address source', () {
       for (final source in {
@@ -154,28 +166,21 @@ void main() {
           }
           expect(() => decodeSource(native), _invalidReview);
         }
-        final nonIronwood = sourceFixture();
-        _requiredInput(nonIronwood)['pool'] = 'orchard';
-        _requiredInput(nonIronwood)['address_source'] = 'one_time';
-        expect(() => decodeSource(nonIronwood), _invalidReview);
         final extra = sourceFixture();
         _requiredInput(extra)['user_index'] = 1;
         expect(() => decodeSource(extra), _invalidReview);
-        final dummy = sourceFixture();
-        _dummyInput(dummy)['address_source'] = 'one_time';
-        expect(() => decodeSource(dummy), _invalidReview);
       },
     );
   }
 
-  test('schema-3 accepts a verified owned transparent output without downgrading it', () {
+  test('schema-1 accepts a verified owned transparent output without downgrading it', () {
     final member = _ownedTransparentRoundMember();
     final decoded = NativeSpendReview.decodeRoundMemberJson(
       jsonEncode(member),
       identity: _identity(member),
     );
 
-    expect(decoded.review.schemaVersion, 3);
+    expect(decoded.review.schemaVersion, 1);
     expect(decoded.review.payments, isEmpty);
     expect(decoded.review.internalOutputs, hasLength(1));
     final output = decoded.review.internalOutputs.single;
@@ -188,21 +193,9 @@ void main() {
     expect(decoded.review.externalDebitZat, 15000);
   });
 
-  test('owned transparent output remains schema-3-only and rejects receiver or pool downgrade', () {
-    final schema2 = _ownedTransparentRoundMember()
-      ..['schema_version'] = 2
-      ..remove('transparent_inputs');
-    expect(
-      () => NativeSpendReview.decodeJson(
-        jsonEncode(schema2),
-        identity: _identity(schema2),
-      ),
-      _invalidReview,
-    );
-
+  test('owned transparent output rejects receiver or pool downgrade', () {
     for (final mutate in <void Function(Map<String, dynamic>)>[
       (output) => output['receiver_kind'] = 'orchard',
-      (output) => output['address_kind'] = 'unified',
       (output) => output['pool'] = 'sapling',
     ]) {
       final member = _ownedTransparentRoundMember();
@@ -218,7 +211,7 @@ void main() {
     }
   });
 
-  test('decodes the actual native candidate vector into the shared model', () {
+  test('decodes the standalone display fixture into the shared model', () {
     final native = _fixture();
     final identity = _identity(native);
     final decoded = NativeSpendReview.decodeJson(
@@ -391,7 +384,7 @@ void main() {
   });
 
   test('enforces the native UTF-8 JSON byte cap exactly', () {
-    const maximum = 128 * 1024;
+    const maximum = ResponseLimits.maximumMemberJsonBytes;
     final identity = _identity(_fixture());
     final atLimit = _fixtureSource.padRight(maximum, ' ');
     expect(utf8.encode(atLimit), hasLength(maximum));

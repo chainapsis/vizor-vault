@@ -1,18 +1,15 @@
 import 'dart:async';
 
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 
 final class RecordingUnifiedScanService implements UnifiedScanClient {
   RecordingUnifiedScanService({
     this.selectionKind = 'request',
     this.requestState = 'scanning',
-    this.timed = true,
   }) : selectedPhase = requestState;
 
   final String selectionKind;
   final String requestState;
-  final bool timed;
   final eventsController = StreamController<UnifiedScanEvent>.broadcast(
     sync: true,
   );
@@ -26,6 +23,7 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
       <({String id, String handle, String selection})>[];
   final cancellations = <String>[];
   final cancelledHidden = <String>[];
+  Object? startFailure;
   Object? adoptFailure;
   Completer<UnifiedScanSelection>? adoptReply;
   Object? cancelFailure;
@@ -44,36 +42,27 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
   Completer<void>? selectionReceipt;
   late UnifiedScanSession session;
 
-  Map<String, Object> _lifetime(int milliseconds) => timed
-      ? {'kind': 'timed', 'remainingMs': milliseconds}
-      : {'kind': 'untimed'};
-
-  UnifiedScanSelection get selected => UnifiedScanSelection.fromReply(
-    {
+  UnifiedScanSelection get selected => UnifiedScanSelection.fromReply({
+    'version': 1,
+    'id': session.id,
+    'handle': session.handle,
+    'generation': session.generation,
+    'selection': selectionKind,
+    'session': {
       'version': 1,
       'id': session.id,
-      'handle': session.handle,
-      'generation': session.generation,
-      'selection': selectionKind,
-      'session': {
-        'version': 1,
-        'id': session.id,
-        'handle': selectionKind == 'request' ? 'ef' * 32 : 'b' * 64,
-        if (selectionKind == 'request') ...{
-          'phase': 'scanning',
-          'lifetime': _lifetime(110000),
-          'stagedFinalCandidate': false,
-          'signingRound': true,
-        } else
-          'lifetime': _lifetime(110000),
+      'handle': selectionKind == 'request' ? 'ef' * 32 : 'b' * 64,
+      if (selectionKind == 'request') ...{
+        'phase': 'scanning',
+
+        'replacementCandidate': false,
+        'signingRound': true,
       },
-      if (selectionKind == 'request') 'requestState': requestState,
-      if (selectionKind == 'request')
-        'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
     },
-    session,
-    session.lifetime,
-  );
+    if (selectionKind == 'request') 'requestState': requestState,
+    if (selectionKind == 'request')
+      'progress': {'uniqueFragments': 1, 'expectedFragments': 9},
+  }, session);
 
   @override
   Stream<UnifiedScanEvent> get events => eventsController.stream;
@@ -91,13 +80,13 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
   }) async {
     starts.add(id);
     purposes.add(purpose);
+    if (startFailure case final failure?) throw failure;
     return session = UnifiedScanSession.fromReply({
       'version': 1,
       'id': id,
       'handle': 'a' * 64,
       'generation': 1,
       'phase': 'scanning',
-      'lifetime': _lifetime(120000),
     }, id);
   }
 
@@ -109,16 +98,13 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
         'handle': session.handle,
         'generation': session.generation,
         'phase': 'candidate',
-        'result': {'lifetime': _lifetime(115000)},
+        'result': {},
       }),
     );
   }
 
   @override
-  Future<UnifiedScanSelection> adopt(
-    UnifiedScanSession session,
-    QrLifetime maximumLifetime,
-  ) async {
+  Future<UnifiedScanSelection> adopt(UnifiedScanSession session) async {
     if (adoptFailure case final failure?) throw failure;
     return adoptReply?.future ?? selected;
   }
@@ -177,7 +163,6 @@ final class RecordingUnifiedScanService implements UnifiedScanClient {
             'uniqueFragments': selectedUniqueFragments,
             'expectedFragments': 9,
           },
-          'lifetime': _lifetime(100000),
         } else
           'code': selectedCode,
       }, selection);

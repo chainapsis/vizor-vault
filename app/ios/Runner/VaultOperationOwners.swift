@@ -1,0 +1,93 @@
+import Foundation
+
+// Per-operation records. The coordinator owns the live instances and schedules their retirement.
+extension IOSVaultCoordinator {
+  typealias NativeCompletion = (Result<IOSVaultReadResult, IOSVaultFailure>) -> Void
+
+  enum Intent {
+    case read(IOSVaultReadIntent)
+    case exportAccount(IOSAccountExportOwner)
+    case inspect
+  }
+
+  enum ViewingBootstrapState {
+    case unattempted
+    case retryRequired(IOSVaultFailure)
+    case ready
+    case invalidated
+  }
+
+  final class Custody {
+    let owner: IOSVaultStorageGate.Owner
+    let use: IOSVaultStorageGate.Use
+    let ownsRoot: Bool
+    init(owner: IOSVaultStorageGate.Owner, use: IOSVaultStorageGate.Use, ownsRoot: Bool) {
+      self.owner = owner; self.use = use; self.ownsRoot = ownsRoot
+    }
+    var isCurrent: Bool { use.isCurrent }
+    func close(released: Bool) {
+      precondition(Thread.isMainThread)
+      if !released { use.block() }
+      if ownsRoot { owner.close() }
+      use.close()
+    }
+  }
+
+  final class Operation {
+    enum ResponseStage { case raw, rendering, display }
+    let ticket: IOSVaultLifetime.Ticket
+    let intent: Intent
+    let custody: Custody
+    var completion: NativeCompletion?
+    var timer: DispatchWorkItem?
+    var ready: Result<IOSVaultReadResult, IOSVaultFailure>?
+    var response: IOSVaultReadResult?
+    let diagnostics: IOSPhraseDiagnosticTrace?
+    var delivered = false
+    var responseStage = ResponseStage.raw
+    var selectedGrantCleanupPending = false
+    var accountAuthorizationPending = false
+    // Only the continuation is parked. No QR bytes are produced until ACTIVE.
+    var pendingAccountExport: (slot: UInt64, dispatch: () -> Void)?
+    var deferredRetirement: (failure: IOSVaultFailure?, invalidateViewing: Bool)?
+
+    init(ticket: IOSVaultLifetime.Ticket, intent: Intent, custody: Custody,
+         diagnostics: IOSPhraseDiagnosticTrace? = nil,
+         completion: @escaping NativeCompletion) {
+      self.ticket = ticket
+      self.intent = intent
+      self.custody = custody
+      self.completion = completion
+      self.diagnostics = diagnostics
+    }
+  }
+
+
+  final class NetworkActivation {
+    let target: IOSVaultNetwork
+    let owner: IOSVaultStorageGate.Owner
+    let sourceEpoch: UInt64
+    let selectionSession: IOSWalletSelectionSession
+    let current: () -> Bool
+    var deadline: TimeInterval
+    var token: VaultNativeToken?
+    var resume: ((Bool) -> Void)?
+    var generation: IOSWalletBytes?
+    init(
+      target: IOSVaultNetwork,
+      owner: IOSVaultStorageGate.Owner,
+      epoch: UInt64,
+      selectionSession: IOSWalletSelectionSession,
+      current: @escaping () -> Bool,
+      deadline: TimeInterval
+    ) {
+      self.target = target; self.owner = owner; sourceEpoch = epoch
+      self.selectionSession = selectionSession; self.current = current; self.deadline = deadline
+    }
+    func clearToken() {
+      if token != nil { withUnsafeMutableBytes(of: &token!) { IOSSharedSpendBytes.erase($0) } }
+      token = nil
+    }
+    deinit { clearToken() }
+  }
+}

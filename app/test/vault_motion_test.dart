@@ -2,9 +2,44 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/design_tokens.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
+import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 
 void main() {
   _homeEntryMotionTests();
+  testWidgets('reduced motion follows its settings, not a moving keyboard', (
+    t,
+  ) async {
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final built = <bool>[];
+    await t.pumpWidget(
+      Builder(
+        builder: (context) {
+          built.add(VaultMotion.reduced(context));
+          return const SizedBox();
+        },
+      ),
+    );
+    for (final inset in [80.0, 200.0, 320.0, 0.0]) {
+      t.view.viewInsets = FakeViewPadding(bottom: inset);
+      await t.pump();
+    }
+    expect(built, [false]);
+
+    for (final (features, reduced) in [
+      (const FakeAccessibilityFeatures(disableAnimations: true), true),
+      (const FakeAccessibilityFeatures(), false),
+      (const FakeAccessibilityFeatures(accessibleNavigation: true), true),
+      (const FakeAccessibilityFeatures(), false),
+      (const FakeAccessibilityFeatures(reduceMotion: true), true),
+    ]) {
+      t.platformDispatcher.accessibilityFeaturesTestValue = features;
+      await t.pump();
+      expect(built.removeLast(), reduced);
+    }
+    expect(built, [false]);
+  });
   group('iOS edge back', () {
     Future<void> pump(
       WidgetTester t, {
@@ -15,7 +50,7 @@ void main() {
       Widget child = const ColoredBox(color: Colors.white),
     }) => t.pumpWidget(
       MaterialApp(
-        theme: ThemeData(platform: platform),
+        theme: buildAppTheme(Brightness.light, platform: platform),
         home: Directionality(
           textDirection: direction,
           child: VaultIosEdgeBack(
@@ -180,6 +215,35 @@ void main() {
       expect(backs, 0);
     });
 
+    testWidgets('focused secret input blocks edge-back admission', (t) async {
+      var backs = 0;
+      final controller = VaultPasswordController();
+      final focus = FocusNode();
+      addTearDown(controller.dispose);
+      addTearDown(focus.dispose);
+      await pump(
+        t,
+        onBack: () => backs++,
+        child: Material(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: VaultSecretTextField(
+              label: 'Password',
+              controller: controller,
+              enabled: true,
+              focusNode: focus,
+              useVaultKeyboard: true,
+            ),
+          ),
+        ),
+      );
+      focus.requestFocus();
+      await t.pump();
+      expect(focus.hasFocus, isTrue);
+      await t.dragFrom(const Offset(10, 300), const Offset(320, 0));
+      expect(backs, 0);
+    });
+
     testWidgets('focused text input blocks edge-back admission', (t) async {
       var backs = 0;
       await pump(
@@ -245,29 +309,6 @@ void main() {
     expect(t.getRect(find.text('Fixed header')), header);
     expect(t.getRect(find.text('Fixed dock')), dock);
     await t.pumpAndSettle();
-  });
-  testWidgets('loading switches to a static indicator when motion is reduced', (
-    t,
-  ) async {
-    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await t.pumpWidget(
-      const MaterialApp(
-        home: SizedBox.square(
-          dimension: 36,
-          child: VaultDelayedIndicator(
-            reducedChild: Text('Static activity'),
-            child: Text('Animated activity'),
-          ),
-        ),
-      ),
-    );
-    await t.pump(const Duration(milliseconds: 300));
-    expect(find.text('Animated activity'), findsOneWidget);
-    t.platformDispatcher.accessibilityFeaturesTestValue =
-        const FakeAccessibilityFeatures(reduceMotion: true);
-    await t.pump();
-    expect(find.text('Animated activity'), findsNothing);
-    expect(find.text('Static activity'), findsOneWidget);
   });
   testWidgets(
     'private departure removes its subtree in the first changed frame',
@@ -415,30 +456,6 @@ void main() {
       expect(t.hasRunningAnimations, isFalse);
     },
   );
-
-  testWidgets('indicator waits 300ms without moving its reserved slot', (
-    t,
-  ) async {
-    await t.pumpWidget(
-      const MaterialApp(
-        home: Center(
-          child: SizedBox.square(
-            key: ValueKey('reserved-slot'),
-            dimension: 36,
-            child: VaultDelayedIndicator(child: Text('Checking')),
-          ),
-        ),
-      ),
-    );
-    final rect = t.getRect(find.byKey(const ValueKey('reserved-slot')));
-    expect(find.text('Checking'), findsNothing);
-    await t.pump(const Duration(milliseconds: 299));
-    expect(find.text('Checking'), findsNothing);
-    await t.pump(const Duration(milliseconds: 1));
-    expect(find.text('Checking'), findsOneWidget);
-    expect(t.getRect(find.byKey(const ValueKey('reserved-slot'))), rect);
-    await t.pumpWidget(const SizedBox.shrink());
-  });
 
   testWidgets(
     'Home and Settings keep mounted state after navigation and reversal',

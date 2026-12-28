@@ -1,8 +1,11 @@
 import 'dart:convert';
 
+import '../qr/response_limits.dart';
 import 'spend_review.dart';
+import 'review_projection_failure.dart';
 
-const int _maximumReviewJsonBytes = 128 * 1024;
+const int _roundMemberSchemaVersion = 1;
+const int _maximumReviewJsonBytes = ResponseLimits.maximumMemberJsonBytes;
 final RegExp _lowerHex = RegExp(r'^[0-9a-f]+$');
 
 /// The six public review identities within a native spend binding.
@@ -50,7 +53,7 @@ final class NativeSpendReviewIdentity {
   final List<int> shieldedSighash;
 }
 
-/// Immutable presentation adapter for the native schema-2 spend review JSON.
+/// Immutable presentation adapter for the native spend review JSON.
 ///
 /// Decoding verifies shape and agreement with [identity], then delegates all
 /// normalized model and topology checks to [SpendReview.fromVerifiedFacts].
@@ -71,7 +74,7 @@ final class NativeSpendReview {
   }) => NativeSpendReview._decode(
     source,
     identity: identity,
-    expectedSchemaVersion: 3,
+    expectedSchemaVersion: _roundMemberSchemaVersion,
   );
 
   factory NativeSpendReview._decode(
@@ -87,12 +90,43 @@ final class NativeSpendReview {
       if (encoded.isEmpty || encoded.length > _maximumReviewJsonBytes) {
         throw const FormatException();
       }
-      final native = _object(jsonDecode(source));
+      return NativeSpendReview._fromMap(
+        _object(jsonDecode(source)),
+        identity: identity,
+        expectedSchemaVersion: expectedSchemaVersion,
+      );
+    } on ReviewProjectionFailure {
+      rethrow;
+    } catch (_) {
+      throw const FormatException('Invalid native spend review');
+    }
+  }
+
+  /// The enclosing native round has already bounded the member and owns its binding.
+  factory NativeSpendReview.fromRoundMember(Map<String, dynamic> member) =>
+      NativeSpendReview._fromMap(
+        member,
+        expectedSchemaVersion: _roundMemberSchemaVersion,
+      );
+
+  factory NativeSpendReview._fromMap(
+    Map<String, dynamic> native, {
+    NativeSpendReviewIdentity? identity,
+    required int expectedSchemaVersion,
+  }) {
+    try {
       _requireKeys(
         native,
-        expectedSchemaVersion == 3 ? _roundMemberTopLevelKeys : _topLevelKeys,
+        expectedSchemaVersion == _roundMemberSchemaVersion
+            ? _roundMemberTopLevelKeys
+            : _topLevelKeys,
       );
       if (native['schema_version'] != expectedSchemaVersion) {
+        if (expectedSchemaVersion == _roundMemberSchemaVersion) {
+          throw const ReviewProjectionFailure(
+            ReviewProjectionFailureReason.memberSchema,
+          );
+        }
         throw const FormatException();
       }
 
@@ -126,7 +160,11 @@ final class NativeSpendReview {
         'effect_hash': effectHash,
         'shielded_sighash': shieldedSighash,
         'inputs': _list(native['inputs']).map(_input).toList(growable: false),
-        if (expectedSchemaVersion == 3)
+        if (expectedSchemaVersion == _roundMemberSchemaVersion)
+          'quantum_safe_inputs': _list(native['quantum_safe_inputs'])
+              .map(_coinInput)
+              .toList(growable: false),
+        if (expectedSchemaVersion == _roundMemberSchemaVersion)
           'transparent_inputs': _list(native['transparent_inputs'])
               .map(_transparentInput)
               .toList(growable: false),
@@ -163,24 +201,36 @@ final class NativeSpendReview {
           'signer_pczt_bytes',
           'total_actions',
           'required_signatures',
-          'review_cbor_bytes',
+          'review_protobuf_bytes',
         }),
       };
 
       final review = SpendReview.fromVerifiedFacts(normalized);
-      if (!_sameBytes(requestId, identity.requestId) ||
-          !_sameBytes(requestDigest, identity.requestDigest) ||
-          !_sameBytes(accountCommitment, identity.accountCommitment) ||
-          !_sameBytes(reviewHash, identity.reviewHash) ||
-          !_sameBytes(effectHash, identity.effectHash) ||
-          !_sameBytes(shieldedSighash, identity.shieldedSighash)) {
+      if (identity != null &&
+          (!_sameBytes(requestId, identity.requestId) ||
+              !_sameBytes(requestDigest, identity.requestDigest) ||
+              !_sameBytes(accountCommitment, identity.accountCommitment) ||
+              !_sameBytes(reviewHash, identity.reviewHash) ||
+              !_sameBytes(effectHash, identity.effectHash) ||
+              !_sameBytes(shieldedSighash, identity.shieldedSighash))) {
         throw const FormatException();
       }
       return NativeSpendReview._(
         review: review,
         reviewHash: List<int>.unmodifiable(reviewHash),
-        identity: identity,
+        identity:
+            identity ??
+            NativeSpendReviewIdentity._(
+              requestId: requestId,
+              requestDigest: requestDigest,
+              accountCommitment: accountCommitment,
+              reviewHash: reviewHash,
+              effectHash: effectHash,
+              shieldedSighash: shieldedSighash,
+            ),
       );
+    } on ReviewProjectionFailure {
+      rethrow;
     } catch (_) {
       throw const FormatException('Invalid native spend review');
     }
@@ -226,6 +276,7 @@ final class NativeSpendReview {
   };
   static const _roundMemberTopLevelKeys = {
     ..._topLevelKeys,
+    'quantum_safe_inputs',
     'transparent_inputs',
   };
 }
@@ -249,6 +300,15 @@ Map<String, dynamic> _input(Object? value) {
     'randomized_key': _hexBytes(map['randomized_key'], exactBytes: 32),
     'authorization': map['authorization'],
     'address_source': map['address_source'],
+  };
+}
+
+Map<String, dynamic> _coinInput(Object? value) {
+  final row = _object(value);
+  return {
+    ...row,
+    for (final key in ['prevout_txid', 'commitment', 'digest'])
+      key: _hexBytes(row[key], exactBytes: 32),
   };
 }
 

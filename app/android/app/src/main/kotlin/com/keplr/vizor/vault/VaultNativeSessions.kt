@@ -1,0 +1,104 @@
+package com.keplr.vizor.vault
+
+import android.app.Activity
+import java.nio.ByteBuffer
+
+internal interface VaultNativeSessions {
+    fun renderAccount(account: ByteArray): ByteArray =
+        NativeBridge.vaultRenderAccount(account)
+    fun beginAccountExport(kind: Int, intent: ByteArray): ByteArray
+    fun finishAccountExport(token: ByteArray): ByteArray = throw VaultFailure(VaultFailureCode.NATIVE)
+    fun cancelAccountExport(token: ByteArray): Int
+    fun sessionTransition(command: Int, ticket: Long): SessionTransitionResult =
+        RustSessionTransitionDriver.call(command, ticket)
+    fun closeHidden(reply: (Int) -> Unit)
+    fun lifecycleWake() = Unit
+    fun passphraseStatus(): ByteArray = ByteBuffer.allocate(16).putInt(14).putInt(0).putLong(0).array()
+    fun cancelHandle(handle: ByteArray): Int
+    fun reset(): Boolean
+}
+
+internal class VaultBeginRejection(status: Int) : Exception("native_begin_rejected") {
+    val code = vaultBeginRejectionFailure(status)
+        ?: throw VaultFailure(VaultFailureCode.STORAGE)
+}
+
+internal class ActivityVaultNativeSessions(private val activity: Activity) : VaultNativeSessions {
+    override fun sessionTransition(command: Int, ticket: Long) =
+        ((activity as? MainActivity)?.sessionSelection?.driver
+            ?: RustSessionTransitionDriver).call(command, ticket)
+    private val lifecycle get() = (activity as? MainActivity)?.lifecycleDriver ?: AndroidAutoLock.process(activity)
+    override fun closeHidden(reply: (Int) -> Unit) = lifecycle.request(LifecycleEvent.CLOSE_HIDDEN, reply = reply)
+    override fun lifecycleWake() = lifecycle.wake()
+
+    override fun beginAccountExport(kind: Int, intent: ByteArray) =
+        NativeBridge.vaultExportBegin(kind, intent)
+    override fun finishAccountExport(token: ByteArray) = NativeBridge.vaultExportFinish(token)
+    override fun cancelAccountExport(token: ByteArray) = NativeBridge.vaultExportCancel(token)
+    override fun passphraseStatus() = NativeBridge.passphraseStatus()
+    override fun cancelHandle(handle: ByteArray) = NativeBridge.cancelNativeHandle(handle)
+    override fun reset() = NativeBridge.resetOwner()
+}
+
+internal fun consumeNativeBeginPacket(packet: ByteArray): ByteArray {
+    try {
+        if (packet.size != 36) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = packet.packetReader().int
+        if (status != 0) {
+            if ((4 until packet.size).any { packet[it] != 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+            throw VaultBeginRejection(status)
+        }
+        if ((4 until packet.size).all { packet[it] == 0.toByte() }) throw VaultFailure(VaultFailureCode.NATIVE)
+        return packet.copyOfRange(4, 36)
+    } finally { packet.fill(0) }
+}
+
+internal data class NativeLease(val lease: ByteArray) : AutoCloseable {
+    override fun close() = lease.fill(0)
+}
+
+internal fun consumeNativeLeasePacket(packet: ByteArray): NativeLease =
+    NativeLease(consumeNativeBeginPacket(packet))
+
+/** A Quantum-Safe reveal derived from the seed, by the read purpose its one-use grant is bound to. */
+internal enum class AndroidPqReveal(val purpose: Byte) {
+    /** The account QR with Quantum-Safe key 0 (ZIP 333 initial [0, 1) restriction). */
+    ACCOUNT_QR(ReadPurpose.PQ_ACCOUNT_QR.wire),
+}
+
+internal enum class AndroidPassphraseSubmitResult {
+    ACCEPTED,
+    INVALID_INPUT,
+    RESOURCE_LIMIT,
+    MISMATCH,
+}
+
+internal enum class AndroidPassphraseContextKind {
+    BASE,
+    PASSPHRASE,
+    UNAVAILABLE,
+}
+
+internal fun decodeAccountExportIntent(id: String): ByteArray {
+    if (id.length != 64 || id.all { it == '0' } || id.any { it !in '0'..'9' && it !in 'a'..'f' }) {
+        throw VaultFailure(VaultFailureCode.NATIVE)
+    }
+    return ByteArray(32) { index ->
+        val high = id[index * 2].digitToInt(16)
+        val low = id[index * 2 + 1].digitToInt(16)
+        ((high shl 4) or low).toByte()
+    }
+}
+
+internal fun consumeNativeProductPacket(packet: ByteArray, maximumSize: Int): ByteArray {
+    try {
+        if (packet.size !in 4..(4 + maximumSize)) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = packet.packetReader().int
+        if (status != 0) {
+            if (packet.size != 4) throw VaultFailure(VaultFailureCode.NATIVE)
+            throw VaultFailure(vaultProductPacketFailure(status))
+        }
+        if (packet.size == 4) throw VaultFailure(VaultFailureCode.NATIVE)
+        return packet.copyOfRange(4, packet.size)
+    } finally { packet.fill(0) }
+}

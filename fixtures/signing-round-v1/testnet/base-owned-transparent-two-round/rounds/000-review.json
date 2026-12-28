@@ -1,28 +1,27 @@
 {
-  "aggregateReviewBinding": "db010d8d9ad6aba7a4bc01515839447a65c6b48ad72a9692eafbec229ebf162d",
+  "aggregateReviewBinding": "4b4da6321aebe748372cd4937731b05f5fad38eef6e24071f44d71a414bc8ae9",
   "feeZat": 15000,
-  "finalRound": false,
   "memberReviewHashes": [
     {
       "ordinal": 0,
-      "reviewHash": "cb2eb85f9ac9cd244f3c24f51b2638a1ffdfca00ef00e62066a37b5b05054c0c"
+      "reviewHash": "dcea68d36816de519fdbfaac4286e047234746961bdcb37d68e53c475e5fc4d7"
     }
   ],
   "members": [
     {
-      "effectHash": "94265eab9c09fb5ecd84802d5362e9609210ebd053bb830222ffc86ff8c7136b",
+      "effectHash": "17047f99d69a6b2948d26cc1e170b477d6b7577bf5a551ce87fc0bad61cf9c62",
       "ordinal": 0,
-      "originalBytes": 4904,
-      "originalSha256": "21fdcb8869d400768c9dbe2e149a13bc0e379707340137caf42026549427b3ac",
+      "originalBytes": 4798,
+      "originalSha256": "de5d551049925790688534f19f2d138c133663cc9eda3488658a054175b4852d",
       "requiredSignatures": [
         {
-          "actionIndex": 1,
-          "pool": "ironwood"
+          "actionIndex": 0,
+          "pool": "orchard"
         }
       ],
-      "shieldedSighash": "94265eab9c09fb5ecd84802d5362e9609210ebd053bb830222ffc86ff8c7136b",
-      "signerBytes": 1353,
-      "signerSha256": "61de23e69a9f7468c0d538e340b60b744f5401f3012fa2782936e53668dca118"
+      "shieldedSighash": "17047f99d69a6b2948d26cc1e170b477d6b7577bf5a551ce87fc0bad61cf9c62",
+      "signerBytes": 1935,
+      "signerSha256": "69cead01f58a38200fa658780e26f03d0d2d95da2134b2f75084a6f27dc7602e"
     }
   ],
   "pools": [
@@ -35,22 +34,20 @@
     },
     {
       "externalOutputZat": 0,
-      "inputZat": 0,
-      "netZat": "0",
+      "inputZat": 100000,
+      "netZat": "100000",
       "ownedOutputZat": 0,
       "pool": "orchard"
     },
     {
       "externalOutputZat": 0,
-      "inputZat": 100000,
-      "netZat": "100000",
+      "inputZat": 0,
+      "netZat": "0",
       "ownedOutputZat": 0,
       "pool": "ironwood"
     }
   ],
-  "projectedPrefixDigest": "abeed6470eb2793f65403b66d1193f6888ef66d2d8e43a86f0df19e71ee32fb8",
-  "roundDigest": "e2400786b858deb374b31e7b8b499cfddd41634a1b1bf15b8d2c801de58e2b0c",
-  "roundIndex": 0,
+  "requestDigest": "b5e13cd666b6cbe7bcda7e4c3c2a3859609c6a742c8cf9f22fddad5ebb342bf2",
   "totalLeavingZat": 15000,
   "verifiedIntermediates": []
 }

@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'support/setup_test_steps.dart';
 
 import 'dart:math' as math;
@@ -55,12 +57,6 @@ void main() {
             'session': '0500000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'qrAutoCloseRead' => {
-            'version': 1,
-            'enabled': false,
-            'revision': 0,
-            'retryRequired': false,
-          },
           'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
           'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
           'appVersion' => {
@@ -69,7 +65,9 @@ void main() {
             'build': '2026102124',
             'supportedNetworkUpgrade': 'NU7',
           },
-          _ => throw MissingPluginException(),
+          _ =>
+            accountDisplayNativeReply(call) ??
+                (throw MissingPluginException(call.method)),
         },
       );
       final signer = VaultController(CustodyObservationNative());
@@ -89,8 +87,9 @@ void main() {
         signer,
         connections: connections,
         vaultService: vault,
+
         recoveryService: recovery,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         accountService: account,
         accountDisplayNameStore: _Names(),
         accountAvatarStore: MemoryAvatarStore(),
@@ -128,6 +127,13 @@ void main() {
         devicePixelRatio: 3,
       );
       Future<void> tap(String id) async {
+        if (id == VaultSemanticIds.setupCreate &&
+            controller.stage == AppStage.protection) {
+          for (var category = 0; category < 3; category++) {
+            await tester.pump(const Duration(milliseconds: 420));
+          }
+          await tester.pumpAndSettle();
+        }
         final control = vaultControl(id);
         if (!control.hitTestable().evaluate().any((_) => true)) {
           await Scrollable.ensureVisible(
@@ -160,12 +166,10 @@ void main() {
       await confirmPreparationChecks(tester);
       await tap(VaultSemanticIds.setupCheckProtection);
       expect(find.text('Vizor Vault checks'), findsOneWidget);
-      expect(find.text('You confirm'), findsOneWidget);
-      expect(find.text('Readiness check result'), findsNothing);
+      expect(find.text('You confirmed'), findsOneWidget);
       await shot('readiness');
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Vault setup cancelled.'), findsNothing);
       expect(controller.recoveryMessage, isNull);
       expect(controller.stage, AppStage.protection);
       expect(vault.state, VaultState.empty);
@@ -177,10 +181,9 @@ void main() {
       };
       await tap(VaultSemanticIds.setupCreate);
       await continueSetupLockThroughUi(tester);
-      expect(find.text('Name your vault'), findsNothing);
-      expect(find.text('Your Vault is Ready'), findsNothing);
       expect(vaultControl(VaultSemanticIds.screenAccountExport), findsNothing);
-      expect(controller.accountDisplayName.customLabel, isNull);
+      expect(controller.accountNames.value.customLabel, isNull);
+      expect(controller.homeWalletName, defaultAccountDisplayName);
       expect(find.text('Scan request'), findsOneWidget);
       expect(find.text('Connect Vizor Wallet'), findsOneWidget);
       // The first Home enters after its bounded 700 ms lock wait.
@@ -194,10 +197,17 @@ void main() {
       expect(find.text('Connect Vizor Wallet'), findsOneWidget);
       expect(find.text('Later'), findsNothing);
       await shot('home-connect');
+      final back = vaultControl(VaultSemanticIds.actionBack);
+      final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+      expect(back.hitTestable(), findsOneWidget);
+      expect(primary.hitTestable(), findsOneWidget);
+      expect(
+        tester.getRect(back).bottom,
+        lessThan(tester.getRect(primary).top),
+      );
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsEntry);
-      expect(find.text('Name and picture'), findsOneWidget);
-      expect(controller.qrAutoClose.available, isTrue);
+      expect(find.text('ABCD EF01'), findsOneWidget);
       expect(controller.oneTimeAddressVerification.available, isTrue);
       expect(find.text('Vault'), findsOneWidget);
       expect(find.text('Security'), findsOneWidget);
@@ -220,7 +230,7 @@ void main() {
       expect(find.text('1 of 5'), findsOneWidget);
       final settingsScroll = find
           .ancestor(
-            of: find.text('Name and picture'),
+            of: find.text('ABCD EF01'),
             matching: find.byType(Scrollable),
           )
           .first;
@@ -238,17 +248,19 @@ void main() {
       settingsPosition.jumpTo(settingsPosition.minScrollExtent);
       await tester.pumpAndSettle();
       await tap(VaultSemanticIds.settingsConnectWallet);
-      expect(find.text('Show account QR'), findsOneWidget);
+      expect(find.text('Show QR'), findsOneWidget);
       await tap(VaultSemanticIds.actionBack);
       expect(vaultControl(VaultSemanticIds.screenSettings), findsOneWidget);
       await tap(VaultSemanticIds.settingsName);
       await shot('name-and-picture');
-      const alias = 'A wallet name longer than 24 characters';
+      const alias = 'Daily spending vault';
       await tester.enterText(find.byType(TextField), alias);
       await tap(VaultSemanticIds.settingsNameSave);
       expect(controller.accountDisplayName.customLabel, alias);
       await controller.accountNames.clear();
       await tester.pumpAndSettle();
+      expect(controller.accountNames.value.customLabel, isNull);
+      expect(controller.homeWalletName, defaultAccountDisplayName);
       await tap(VaultSemanticIds.settingsName);
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsProtection);
@@ -271,9 +283,11 @@ void main() {
         );
       }
 
-      expect(find.text('No connection detected'), findsOneWidget);
-      expectSignal(ConnectionSignal.manual);
-      expect(find.text('Vizor Vault checks'), findsOneWidget);
+      expect(find.text('Not connected'), findsOneWidget);
+      expectSignal(ConnectionSignal.observedOff);
+      expect(tester.getSize(find.byType(ConnectionSignalPanel)).height, 164);
+      expect(find.text('Vizor Vault checks'), findsNothing);
+      expect(vaultControl('vault.settings.confirm_location'), findsNothing);
       expect(find.text('You confirm'), findsOneWidget);
       expect(find.text('Check manually'), findsNothing);
       expect(vaultControl('vault.settings.confirm_airplane'), findsOneWidget);
@@ -286,7 +300,7 @@ void main() {
       );
       await connections.refresh();
       await tester.pumpAndSettle();
-      expect(find.text('No connection detected'), findsNothing);
+      expect(find.text('Not connected'), findsNothing);
       expect(find.text('Check this phone'), findsOneWidget);
       expectSignal(ConnectionSignal.manual);
       expect(find.text('Check manually'), findsNothing);

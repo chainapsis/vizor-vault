@@ -1,24 +1,116 @@
+import 'dart:async';
+import 'dart:ui' as ui;
 import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/badge_note.dart';
 import 'package:vizor_vault/core/design/widgets/step_progress.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
+import 'package:vizor_vault/core/native/word_display_contract.dart';
+import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/screens/setup_backup_screens.dart';
 import 'package:vizor_vault/features/setup/widgets/setup_commit_action.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
+import 'setup_backup_flow_test.dart' show BackupClient, completeBackupQuiz;
 import 'support/design_capture.dart';
 import 'support/material_symbols_test_font.dart';
+import 'support/vault_semantic_finders.dart';
+import 'support/word_display_actor.dart';
 
 void main() {
   setUpAll(() async {
     await loadCaptureFonts();
     await loadMaterialSymbolsTestFont();
+  });
+
+  testWidgets('split backup retry stays in one pane until words are ready', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800)
+      ..displayFeatures = const [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(420, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+    addTearDown(tester.view.reset);
+    final client = BackupClient();
+    final rig = RetirementRig(recoveryClient: client)..empty();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    await rig.app.begin();
+    rig.app.continueSetupIntroduction();
+    await rig.app.inspectProtection();
+    final launched = rig.app.launchRecovery(RecoveryMode.create);
+    await tester.pumpAndSettle();
+    final actor = WordDisplayActor()
+      ..heldConsume = Completer<WordDisplayReply>();
+    addTearDown(actor.dispose);
+    final flow = rig.app.setupFlow;
+    client.next = client.receipt(SetupFlowPhase.backupIntroduction, 3);
+    await flow.continueFlow();
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 4);
+    await flow.continueBackup(SetupBackupAction.revealWords);
+    await completeBackupQuiz(flow, client, SetupFlowPhase.backupExhausted);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app, wordClient: actor),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final retry = vaultControl(VaultSemanticIds.setupBackupShowWordsAgain);
+    final page = find.byType(SetupBackupExhaustedScreen);
+    final bounds = tester.getRect(retry);
+    expect(retry.hitTestable(), findsOneWidget);
+    expect(vaultControl(VaultSemanticIds.actionBack), findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(flow.publicFrame!.phase, SetupFlowPhase.backupExhausted);
+    expect(await flow.startQuiz(flow.publicFrame!, () async {}), isFalse);
+    client.next = client.receipt(SetupFlowPhase.wordsReady, 7);
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(actor.reads, hasLength(1));
+    expect(tester.widget<SetupBackupExhaustedScreen>(page).onShowWords, isNull);
+    expect(tester.getRect(retry), bounds);
+    await tester.tapAt(bounds.center);
+    await tester.pump();
+    expect(client.actions, [
+      SetupBackupAction.revealWords,
+      SetupBackupAction.beginQuiz,
+      SetupBackupAction.showWordsAgain,
+    ]);
+    expect(flow.publicFrame!.phase, SetupFlowPhase.wordsReady);
+    for (final target in [
+      find.byType(StepProgress),
+      find.text('Check your paper'),
+      find.textContaining('Three choices'),
+      retry,
+    ]) {
+      expect(tester.getRect(target).right, lessThanOrEqualTo(420));
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Discard this setup?'), findsOneWidget);
+    expect(client.cancellations, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await flow.cancel();
+    await tester.pumpAndSettle();
+    await launched;
+    await tester.pump(const Duration(seconds: 5));
   });
 
   Future<void> paint(WidgetTester tester) async {
@@ -86,7 +178,10 @@ void main() {
         );
         expect(card.width, lessThanOrEqualTo(520));
         expect(card.center.dx, closeTo(size.width / 2, .01));
-        expect(find.text('Words 1–24'), findsOneWidget);
+        expect(
+          find.text('Write all 24 words on paper, in order.'),
+          findsOneWidget,
+        );
         expect(find.text('******'), findsNWidgets(24));
         expect(find.byType(EditableText), findsNothing);
         for (var position = 1; position <= 24; position++) {
@@ -111,7 +206,9 @@ void main() {
         expect(
           tester
               .getRect(
-                find.text('Never type these words into another phone or app.'),
+                find.text(
+                  'Vizor Vault can never show these words again after setup.',
+                ),
               )
               .top,
           greaterThan(cell(24).bottom),
@@ -146,11 +243,11 @@ void main() {
       );
       expectBackupProgress(tester, .08);
       expect(
-        find.text('Write these 24 words on paper, in order.'),
+        find.text('Write all 24 words on paper, in order.'),
         findsOneWidget,
       );
       expect(
-        find.text('Never type these words into another phone or app.'),
+        find.text('Vizor Vault can never show these words again after setup.'),
         findsOneWidget,
       );
       for (var position = 1; position <= 24; position++) {
@@ -171,19 +268,15 @@ void main() {
   });
 
   testWidgets(
-    'introduction reminder and disabled actions are caller supplied',
+    'introduction omits the lock-method reminder and keeps disabled actions',
     (tester) async {
       await mount(
         tester,
-        const SetupBackupIntroductionScreen(
-          onShowWords: null,
-          onBack: null,
-          showBiometricReminder: true,
-        ),
+        const SetupBackupIntroductionScreen(onShowWords: null, onBack: null),
       );
       expect(
         find.text('You can turn this on later in Settings › Unlock method.'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         tester.widget<VaultButton>(button('Show words')).onPressed,
@@ -240,7 +333,7 @@ void main() {
     );
     expect(
       find
-          .text('Never type these words into another phone or app.')
+          .text('Vizor Vault can never show these words again after setup.')
           .hitTestable(),
       findsOneWidget,
     );
@@ -265,11 +358,29 @@ void main() {
       findsOneWidget,
     );
     expect(find.byType(BackChevron), findsNothing);
+    final retry = vaultControl(VaultSemanticIds.setupBackupShowWordsAgain);
+    final bounds = tester.getRect(retry);
     await tester.tap(button('Show my words'));
     await paint(tester);
     expect(reveals, 1);
     expect(find.text('Check your paper'), findsOneWidget);
     await mount(tester, const SetupBackupExhaustedScreen(onShowWords: null));
+    expectBackupProgress(tester, .08);
+    expect(tester.getRect(retry), bounds);
+    expect(
+      tester.widget<VaultTaskFrame>(find.byType(VaultTaskFrame)).minimum,
+      const Size(272, 148),
+    );
+    expect(
+      tester
+          .getSemantics(retry)
+          .getSemanticsData()
+          .hasAction(SemanticsAction.tap),
+      isFalse,
+    );
+    await tester.tapAt(bounds.center);
+    await paint(tester);
+    expect(reveals, 1);
     expect(
       tester.widget<VaultButton>(button('Show my words')).onPressed,
       isNull,
@@ -307,11 +418,11 @@ void main() {
           onBack: () => backs++,
         ),
       );
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      expect(find.text('Save vault'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('Saving…'), findsOneWidget);
       expect(find.text('Protecting your vault'), findsNothing);
       expect(find.byType(BackChevron), findsNothing);
-      await tester.tap(find.text('Save vault'));
+      await tester.tap(find.text('Saving…'));
       expect(saves, 1);
       expect(backs, 1);
     },
@@ -343,7 +454,7 @@ void main() {
       expect(data.flagsCollection.isEnabled, Tristate.isFalse);
       expect(data.flagsCollection.isLiveRegion, isTrue);
       expect(data.hasAction(SemanticsAction.tap), isFalse);
-      await tester.tap(find.text(label));
+      await tester.tap(find.text('Saving…'));
       expect(accepted, 0);
       expect(find.byType(VaultButton), findsNothing);
 
@@ -364,11 +475,7 @@ void main() {
   for (final (name, screen, action) in <(String, Widget, String)>[
     (
       'introduction',
-      SetupBackupIntroductionScreen(
-        onShowWords: () {},
-        onBack: () {},
-        showBiometricReminder: true,
-      ),
+      SetupBackupIntroductionScreen(onShowWords: () {}, onBack: () {}),
       'Show words',
     ),
     (
@@ -384,7 +491,7 @@ void main() {
     (
       'saving',
       SetupBackupConfirmedScreen(saving: true, onSave: () {}, onBack: () {}),
-      'Save vault',
+      'Saving…',
     ),
   ]) {
     for (final (size, brightness) in [

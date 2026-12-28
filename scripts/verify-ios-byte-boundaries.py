@@ -21,50 +21,50 @@ OWNED_SIMULATOR = "53B16394-4442-496F-9589-E6FF31BACCA8"
 TEST = "AppFlowUITests/testIOSByteBoundaryRecovery()"
 SELECTOR = "RunnerAppUITests/AppFlowUITests/testIOSByteBoundaryRecovery"
 TESTNET_FIXTURE_NETWORK = "testnet"
-MANIFEST_SHA256 = 'bcfc7534178fc3131345666936c5a4014ede75f598c3c725d0f575aac3df6094'
-BOUNDARY_REVIEW_SHA256 = '57ee7798a278eb8df77e4f35d8e0ee4d0e14a0e4f334f31a2ffae84acca61d04'
-RECOVERY_REVIEW_SHA256 = 'e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549'
+MANIFEST_SHA256 = '614c8d94098817eb225a5d40c93f06b75d05468d32cdf23a1f87623378af6a7f'
+BOUNDARY_REVIEW_SHA256 = 'b97451fd3503334682d2b366c31617a4eab13b4268f3761a845093e64c15172c'
+RECOVERY_REVIEW_SHA256 = '2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe'
 REVIEW_BINDING_FIELDS = COMMON["REVIEW_BINDING_FIELDS"]
 RECORD_KEYS = {
-    "acceptedAttempts", "acceptedCumulativeBytes", "canonicalProtocolMessage",
-    "canonicalUrBytesWrapper", "cumulativeFrameBytes", "deliveredAttempts",
+    "acceptedAttempts", "acceptedCumulativeCost", "canonicalProtocolMessage",
+    "canonicalQrFrames", "cumulativeFrameBytes", "deliveredAttempts",
     "expectedPacketCategory", "expectedReview", "expectedReviewSha256", "expectedTerminal",
     "fragmentDataBytes", "frames", "framesJsonBytes", "framesSha256", "id", "maxFrameBytes",
     "payload", "payloadBytes", "payloadSha256", "pcztBytes", "protocolTerminal",
-    "sourceParts", "sourceRelation", "urPayloadBytes", "urPayloadSha256",
+    "sourceParts", "sourceRelation", "protobufBytes", "protobufSha256",
 }
 CASES = ({'id': 'pczt-at-limit',
   'sourceParts': 65,
   'acceptedAttempts': 65,
   'deliveredAttempts': 65,
-  'acceptedCumulativeBytes': 135730,
-  'cumulativeFrameBytes': 135730,
-  'maxFrameBytes': 2089,
-  'framesJsonBytes': 136415,
-  'framesSha256': 'a4d69baa749537e981fc6c73116f0aff23cdb13976424d6ca71280c68b5e12ec',
-  'payloadBytes': 65650,
-  'payloadSha256': 'bcce9c6b46f8a175c9c6d831f720a59c2b2a2343f8bbd96bf1c080cc1bafd450',
-  'urPayloadBytes': 65650,
-  'urPayloadSha256': 'bcce9c6b46f8a175c9c6d831f720a59c2b2a2343f8bbd96bf1c080cc1bafd450',
+  'acceptedCumulativeCost': 135005,
+  'cumulativeFrameBytes': 67405,
+  'maxFrameBytes': 1037,
+  'framesJsonBytes': 204720,
+  'framesSha256': '2a3f6a42a8dec783f4889ab11129b5bb8098e4a40e9a3f4d54ea0019035620e9',
+  'payloadBytes': 65682,
+  'payloadSha256': '3ade91d85b5b0f25aae694362e4fe34ad3e6be7db57669fb5e242f4be5c54fd2',
+  'protobufBytes': 65682,
+  'protobufSha256': '3ade91d85b5b0f25aae694362e4fe34ad3e6be7db57669fb5e242f4be5c54fd2',
   'pcztBytes': 65536,
   'category': 'review',
   'terminal': 'preflightComplete',
   'protocolTerminal': None,
-  'reviewSha256': '57ee7798a278eb8df77e4f35d8e0ee4d0e14a0e4f334f31a2ffae84acca61d04',
+  'reviewSha256': 'b97451fd3503334682d2b366c31617a4eab13b4268f3761a845093e64c15172c',
   'sourceRelation': 'metadata-only mutation of test-immediate-17'},
  {'id': 'pczt-over-limit',
   'sourceParts': 65,
   'acceptedAttempts': 64,
   'deliveredAttempts': 65,
-  'acceptedCumulativeBytes': 133769,
-  'cumulativeFrameBytes': 135860,
-  'maxFrameBytes': 2091,
-  'framesJsonBytes': 136547,
-  'framesSha256': '219dd353b9cbedd6c9a1d2c373f190232fbcaa44162b33b9e37dc2d312daf5e1',
-  'payloadBytes': 65651,
-  'payloadSha256': 'd0b8539582f7ac1505682756faf8e63c99cf9a4db4e7d9e93584a743429124f5',
-  'urPayloadBytes': 65651,
-  'urPayloadSha256': 'd0b8539582f7ac1505682756faf8e63c99cf9a4db4e7d9e93584a743429124f5',
+  'acceptedCumulativeCost': 132928,
+  'cumulativeFrameBytes': 67405,
+  'maxFrameBytes': 1037,
+  'framesJsonBytes': 204554,
+  'framesSha256': '76983e6c76caf9b24f98a04684666346c955801911b7d84fe31f7697a246e474',
+  'payloadBytes': 65683,
+  'payloadSha256': 'b9029dc577fedd086ea317e5d03548c0f644f8e4f9c73fd76584a5538328f066',
+  'protobufBytes': 65683,
+  'protobufSha256': 'b9029dc577fedd086ea317e5d03548c0f644f8e4f9c73fd76584a5538328f066',
   'pcztBytes': 65537,
   'category': 'resource_limit',
   'terminal': 'resource_limit',
@@ -72,18 +72,18 @@ CASES = ({'id': 'pczt-at-limit',
   'reviewSha256': None,
   'sourceRelation': 'synthetic one-byte extension of the metadata boundary PCZT'},
  {'id': 'envelope-at-limit',
-  'sourceParts': 70,
-  'acceptedAttempts': 69,
-  'deliveredAttempts': 70,
-  'acceptedCumulativeBytes': 146018,
-  'cumulativeFrameBytes': 148135,
-  'maxFrameBytes': 2117,
-  'framesJsonBytes': 148864,
-  'framesSha256': 'bd6df7a6abba0c98570a1717c49ffdea7e8499063704006b44eaf58b1d877151',
-  'payloadBytes': 71680,
-  'payloadSha256': '127e5cda77d7c7f520b50b1a76964131cfb361b957223ebe70e8b7d23eff73a4',
-  'urPayloadBytes': 71680,
-  'urPayloadSha256': '127e5cda77d7c7f520b50b1a76964131cfb361b957223ebe70e8b7d23eff73a4',
+  'sourceParts': 128,
+  'acceptedAttempts': 127,
+  'deliveredAttempts': 128,
+  'acceptedCumulativeCost': 267081,
+  'cumulativeFrameBytes': 134400,
+  'maxFrameBytes': 1050,
+  'framesJsonBytes': 272826,
+  'framesSha256': '01a85b12690f53229ac9e4b16f70c7624095e32d9477d1b4735375bdea0e6669',
+  'payloadBytes': 131072,
+  'payloadSha256': 'dc8f6cd097aaf4f532c981768eda9eab7168f8f3c12fdff49656bf9a803020f1',
+  'protobufBytes': 131072,
+  'protobufSha256': 'dc8f6cd097aaf4f532c981768eda9eab7168f8f3c12fdff49656bf9a803020f1',
   'pcztBytes': None,
   'category': 'invalid_input',
   'terminal': 'invalid_input',
@@ -91,42 +91,42 @@ CASES = ({'id': 'pczt-at-limit',
   'reviewSha256': None,
   'sourceRelation': 'synthetic incomplete sign-request map with trailing bytes'},
  {'id': 'envelope-over-limit',
-  'sourceParts': 71,
-  'acceptedAttempts': 70,
-  'deliveredAttempts': 71,
-  'acceptedCumulativeBytes': 146175,
-  'cumulativeFrameBytes': 148264,
-  'maxFrameBytes': 2089,
-  'framesJsonBytes': 149003,
-  'framesSha256': 'a6a8fd68a709ccf15046af432ca0f6c3ec659a6143492ec4df1d0dd87337d6b3',
-  'payloadBytes': 71681,
-  'payloadSha256': '23698635e20bc3141fb56bd3817ed0ab513276059dccefd996663755dd596a47',
-  'urPayloadBytes': 71681,
-  'urPayloadSha256': '23698635e20bc3141fb56bd3817ed0ab513276059dccefd996663755dd596a47',
+  'sourceParts': 129,
+  'acceptedAttempts': 0,
+  'deliveredAttempts': 1,
+  'acceptedCumulativeCost': 0,
+  'cumulativeFrameBytes': 134677,
+  'maxFrameBytes': 1045,
+  'framesJsonBytes': 273555,
+  'framesSha256': '52238d7b0755bafc71d1ead36070a0a14536e70ac166e49cb46f2e9ce2d9d27d',
+  'payloadBytes': 131073,
+  'payloadSha256': 'a4b2af89eb570e7c5037a708b62ceee58fa8767d93975e0564b57c287873be12',
+  'protobufBytes': 131073,
+  'protobufSha256': 'a4b2af89eb570e7c5037a708b62ceee58fa8767d93975e0564b57c287873be12',
   'pcztBytes': None,
   'category': 'resource_limit',
   'terminal': 'resource_limit',
-  'protocolTerminal': 'ClaimedMessageLength(71681)',
+  'protocolTerminal': 'ClaimedMessageLength(131073)',
   'reviewSha256': None,
   'sourceRelation': 'synthetic incomplete sign-request map one byte above the cap'})
 RECOVERY = {'id': 'recovery-request',
- 'sourceParts': 104,
- 'acceptedAttempts': 104,
- 'deliveredAttempts': 104,
- 'acceptedCumulativeBytes': 48206,
- 'cumulativeFrameBytes': 48206,
- 'maxFrameBytes': 465,
- 'framesJsonBytes': 49206,
- 'framesSha256': 'd8af526c9ad65930f885ff4a7095723942af03cfc84f8b1134917ed22caa622d',
- 'payloadBytes': 20786,
- 'payloadSha256': '7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500',
- 'urPayloadBytes': 20786,
- 'urPayloadSha256': '7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500',
+ 'sourceParts': 105,
+ 'acceptedAttempts': 105,
+ 'deliveredAttempts': 105,
+ 'acceptedCumulativeCost': 47565,
+ 'cumulativeFrameBytes': 23625,
+ 'maxFrameBytes': 225,
+ 'framesJsonBytes': 82431,
+ 'framesSha256': 'f2c36973270266cbb0c23200bb93c3c92a568f708c5fe5645ff6d6090feb451a',
+ 'payloadBytes': 20820,
+ 'payloadSha256': 'fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a',
+ 'protobufBytes': 20820,
+ 'protobufSha256': 'fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a',
  'pcztBytes': 20674,
  'category': 'review',
  'terminal': 'preflightComplete',
  'protocolTerminal': None,
- 'reviewSha256': 'e3f9d025549ecf95875544cf903e3cebfffd3c548019af8bc54af7895deb0549',
+ 'reviewSha256': '2aed0feb1c9fa4b932757f999feb4ffb238359be4b99400e7d50b4ba2b4dc5fe',
  'sourceRelation': 'exact unchanged test-immediate-17 producer request'}
 
 sha256 = COMMON["sha256"]
@@ -139,7 +139,6 @@ tree_identity = COMMON["tree_identity"]
 build_command = COMMON["build_command"]
 verify_build_command = COMMON["verify_build_command"]
 run = COMMON["run"]
-_remaining = COMMON["_remaining"]
 
 
 def _expected_record(spec):
@@ -147,17 +146,17 @@ def _expected_record(spec):
     review_sha = spec["reviewSha256"]
     return {
         "id": name, "frames": f"{name}/frames.json", "framesSha256": spec["framesSha256"],
-        "framesJsonBytes": spec["framesJsonBytes"], "payload": f"{name}/payload.cbor",
+        "framesJsonBytes": spec["framesJsonBytes"], "payload": f"{name}/payload.pb",
         "payloadBytes": spec["payloadBytes"], "payloadSha256": spec["payloadSha256"],
-        "pcztBytes": spec["pcztBytes"], "urPayloadBytes": spec["urPayloadBytes"],
-        "urPayloadSha256": spec["urPayloadSha256"], "sourceParts": spec["sourceParts"],
+        "pcztBytes": spec["pcztBytes"], "protobufBytes": spec["protobufBytes"],
+        "protobufSha256": spec["protobufSha256"], "sourceParts": spec["sourceParts"],
         "fragmentDataBytes": 200 if name == "recovery-request" else 1024,
         "deliveredAttempts": spec["deliveredAttempts"], "acceptedAttempts": spec["acceptedAttempts"],
-        "acceptedCumulativeBytes": spec["acceptedCumulativeBytes"], "maxFrameBytes": spec["maxFrameBytes"],
+        "acceptedCumulativeCost": spec["acceptedCumulativeCost"], "maxFrameBytes": spec["maxFrameBytes"],
         "cumulativeFrameBytes": spec["cumulativeFrameBytes"], "expectedTerminal": spec["terminal"],
         "expectedPacketCategory": spec["category"], "protocolTerminal": spec["protocolTerminal"],
         "expectedReview": f"{name}/expected-review.json" if review_sha else None,
-        "expectedReviewSha256": review_sha, "canonicalUrBytesWrapper": True,
+        "expectedReviewSha256": review_sha, "canonicalQrFrames": True,
         "canonicalProtocolMessage": spec["protocolTerminal"] is None,
         "sourceRelation": spec["sourceRelation"],
     }
@@ -166,7 +165,7 @@ def _expected_record(spec):
 def _validate_record(root, record, spec):
     if not isinstance(record, dict) or set(record) != RECORD_KEYS or record != _expected_record(spec):
         raise RuntimeError(f"Byte-boundary manifest record changed for {spec['id']}")
-    frames_data = regular_bytes(root / record["frames"], 256 * 1024)
+    frames_data = regular_bytes(root / record["frames"], 288 * 1024)
     if len(frames_data) != spec["framesJsonBytes"] or sha256(frames_data) != spec["framesSha256"]:
         raise RuntimeError(f"Byte-boundary carrier changed for {spec['id']}")
     carrier = json.loads(frames_data)
@@ -181,28 +180,25 @@ def _validate_record(root, record, spec):
         raise RuntimeError(f"Invalid byte-boundary carrier for {spec['id']}")
     encoded_lengths = []
     for frame in carrier["frames"]:
-        try:
-            encoded = frame.encode("ascii")
-        except (AttributeError, UnicodeEncodeError) as error:
-            raise RuntimeError(f"Non-ASCII byte-boundary frame for {spec['id']}") from error
-        if not 1 <= len(encoded) <= 4096:
+        if (not isinstance(frame, list) or not 1 <= len(frame) <= 1568
+                or any(type(b) is not int or not 0 <= b <= 255 for b in frame)):
             raise RuntimeError(f"Out-of-range byte-boundary frame for {spec['id']}")
-        encoded_lengths.append(len(encoded))
+        encoded_lengths.append(len(frame))
     if max(encoded_lengths) != spec["maxFrameBytes"] or sum(encoded_lengths) != spec["cumulativeFrameBytes"]:
         raise RuntimeError(f"Byte-boundary frame accounting changed for {spec['id']}")
-    if sum(encoded_lengths[:spec["acceptedAttempts"]]) != spec["acceptedCumulativeBytes"]:
+    if sum(2 * n + 3 for n in encoded_lengths[:spec["acceptedAttempts"]]) != spec["acceptedCumulativeCost"]:
         raise RuntimeError(f"Byte-boundary accepted byte accounting changed for {spec['id']}")
-    payload = regular_bytes(root / record["payload"], 128 * 1024)
+    payload = regular_bytes(root / record["payload"], 128 * 1024 + 1)
     if len(payload) != spec["payloadBytes"] or sha256(payload) != spec["payloadSha256"]:
         raise RuntimeError(f"Byte-boundary payload changed for {spec['id']}")
     review = None
     if spec["reviewSha256"]:
         review_data = regular_bytes(root / record["expectedReview"], 16 * 1024)
-        if len(review_data) != 8344 or sha256(review_data) != spec["reviewSha256"]:
+        if len(review_data) != 8397 or sha256(review_data) != spec["reviewSha256"]:
             raise RuntimeError(f"Byte-boundary review changed for {spec['id']}")
         review = json.loads(review_data)
         if (not isinstance(review, dict) or review.get("network") != "testnet"
-                or review.get("schema_version") != 2 or len(review.get("required_signatures", [])) != 17):
+                or review.get("schema_version") != 1 or len(review.get("required_signatures", [])) != 17):
             raise RuntimeError(f"Invalid byte-boundary review for {spec['id']}")
     return review
 
@@ -213,31 +209,30 @@ def validate_fixture_root(root):
     expected = ["manifest.json"]
     for spec in (*CASES, RECOVERY):
         name = spec["id"]
-        expected += [f"{name}/frames.json", f"{name}/payload.cbor"]
+        expected += [f"{name}/frames.json", f"{name}/payload.pb"]
         if spec["reviewSha256"]:
             expected.append(f"{name}/expected-review.json")
     if inventory != sorted(expected) or any(path.is_symlink() for path in root.rglob("*")):
         raise RuntimeError("Byte-boundary fixture inventory changed")
     manifest_data = regular_bytes(root / "manifest.json", 16 * 1024)
-    if len(manifest_data) != 6988 or sha256(manifest_data) != MANIFEST_SHA256:
+    if len(manifest_data) != 6860 or sha256(manifest_data) != MANIFEST_SHA256:
         raise RuntimeError("Byte-boundary manifest digest changed")
     manifest = json.loads(manifest_data)
     expected_keys = {"cases", "limits", "metadataMutation", "notEstablished", "recovery", "schema",
                      "sourceCase", "sourceIndexSha256", "sourcePcztBytes", "sourcePcztSha256",
-                     "sourceProducerCommit", "sourceRequestBytes", "sourceRequestSha256", "syntheticOnly"}
+                     "sourceRequestBytes", "sourceRequestSha256", "syntheticOnly"}
     if (not isinstance(manifest, dict) or set(manifest) != expected_keys
             or manifest.get("schema") != "seal.byte-boundary-fixtures.v1"
             or manifest.get("syntheticOnly") is not True
             or manifest.get("sourceCase") != "test-immediate-17"
-            or manifest.get("sourceProducerCommit") != "cee14604d3e6ef7855f44a277ce63f9303a1183e"
-            or manifest.get("sourceIndexSha256") != "5c0a3fe3d2af14f9b071b495b3032b5b5ae94cf51dfc5e6c624a163e046a9b26"
-            or manifest.get("sourceRequestBytes") != 20786
-            or manifest.get("sourceRequestSha256") != "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500"
+            or manifest.get("sourceIndexSha256") != "645183c222b9d58c644f6219eff2b79bac1e66cf906e10aa685488d7c690ada4"
+            or manifest.get("sourceRequestBytes") != 20820
+            or manifest.get("sourceRequestSha256") != "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a"
             or manifest.get("sourcePcztBytes") != 20_674
             or manifest.get("sourcePcztSha256") != "382ec66b1e97706dbff095ae100fc6baf21275ea1b0d57b8990c98b7c5266bf3"
-            or manifest.get("limits") != {"pcztBytes": 65_536, "envelopeBytes": 71_680,
-                                           "fragmentDataBytes": 1_024, "sourceParts": 128,
-                                           "fragmentTextBytes": 4_096, "cumulativeUrBytes": 524_288}
+            or manifest.get("limits") != {"pcztBytes": 65_536, "envelopeBytes": 131_072,
+                                           "fragmentDataBytes": 1_024, "sourceParts": 256,
+                                           "frameBytes": 1_568, "cumulativeFrameCost": 1_572_864}
             or manifest.get("metadataMutation") != {"scope": "global proprietary", "maxKeyBytes": 1_024,
                 "maxValueBytes": 1_024, "exactPcztBytes": 65_536, "economicInvariant": True,
                 "unchangedProducerRequest": False, "requestDigestChanges": True, "reviewHashChanges": True}):
@@ -248,11 +243,11 @@ def validate_fixture_root(root):
     reviews = [_validate_record(root, record, spec) for record, spec in zip(records, CASES)]
     recovery_review = _validate_record(root, manifest.get("recovery"), RECOVERY)
     boundary_review = reviews[0]
-    if (boundary_review.get("review_hash") != "25b9524382d43c2e0e8fb8f48b955f2bb2b3a81614509221c8b7c72ae9c7d9bd"
-            or boundary_review.get("request_digest") != "cbbc4f7155d026b6bb7a06b5c2ad74c450712f05e6363302aec6c902e1e7ab29"
+    if (boundary_review.get("review_hash") != "836de53b8ba45869699337ffce2fa7885506bbea3de2029538e1535fc777f6ee"
+            or boundary_review.get("request_digest") != "0b152d8bf3711caf0665b068cd08077ddaa506ed3d45f33513f6e5a39ba6a90c"
             or boundary_review.get("resource_usage", {}).get("signer_pczt_bytes") != 65_536
-            or recovery_review.get("review_hash") != "5ab951326a3a61eee5ef8aa4bc1da686008afc685aab69ffdbbab9ee15a08378"
-            or recovery_review.get("request_digest") != "050156d723f8e639b59e980e58e13d4369e458c2a32de20d0156fe5467072100"
+            or recovery_review.get("review_hash") != "37c0ff10efd3fe6c24c5bf8b9f22d7bbc4fd741f364cfab9aec3a9aa171fd9e7"
+            or recovery_review.get("request_digest") != "7ad859d37ede1fd99a5dd68e7784ad0734a97e370b76e96984fd7e551effb010"
             or recovery_review.get("resource_usage", {}).get("signer_pczt_bytes") != 20_674):
         raise RuntimeError("Byte-boundary review identities changed")
     invariant_keys = {"network", "account_commitment", "transaction_version", "consensus_branch_id",
@@ -285,9 +280,8 @@ def app_identity(bundle):
 
 
 def _progress(value, unique, expected):
-    return (isinstance(value, dict) and set(value) == {"uniqueFragments", "expectedFragments", "remainingMs"}
-            and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected
-            and _remaining(value.get("remainingMs"), 120_000))
+    return (isinstance(value, dict) and set(value) == {"uniqueFragments", "expectedFragments"}
+            and value.get("uniqueFragments") == unique and value.get("expectedFragments") == expected)
 
 
 def _verify_review_owner(owner, spec, expected_review):
@@ -295,7 +289,7 @@ def _verify_review_owner(owner, spec, expected_review):
     if (owner["eventCount"] != expected + 2
             or owner["phaseCounts"] != {"scanProgress": expected - 1, "scanReady": 1, "review": 1, "revoked": 1}
             or owner["nativeCompletions"] != expected or owner["cameraEmissions"] != expected
-            or owner["error"] is not None or owner["revoked"] != {}
+            or owner["error"] is not None or not COMMON["is_ios_revoked"](owner["revoked"])
             or not _progress(owner["firstProgress"], 1, expected)
             or not _progress(owner["lastProgress"], expected - 1, expected)
             or owner["firstResponse"].get("status") != "incomplete"
@@ -303,19 +297,29 @@ def _verify_review_owner(owner, spec, expected_review):
             or owner["terminalResponse"] is not None):
         raise RuntimeError(f"Review owner changed for {owner['case']}/{owner['phase']}")
     ready, review = owner["scanReady"], owner["review"]
-    if (not isinstance(ready, dict) or set(ready) != {"handle", "remainingMs"}
-            or ready.get("handle") != owner["handle"] or not _remaining(ready.get("remainingMs"), 300_000)
-            or not isinstance(review, dict) or set(review) != {"review", "binding", "remainingMs"}
+    if (not isinstance(ready, dict) or set(ready) != {"handle"}
+            or ready.get("handle") != owner["handle"]
+            or not isinstance(review, dict) or set(review) != {"review", "binding"}
             or not isinstance(review.get("review"), dict)
             or type(review["review"].get("fee_above_standard")) is not bool
             or type(expected_review.get("fee_above_standard")) is not bool
-            or review.get("review") != expected_review or not _remaining(review.get("remainingMs"), 300_000)
+            or review.get("review") != expected_review
             or not isinstance(review.get("binding"), dict)
             or set(review["binding"]) != REVIEW_BINDING_FIELDS
             or review["binding"].get("handle") != owner["handle"]
             or any(not is_hex64(review["binding"].get(field))
                    for field in REVIEW_BINDING_FIELDS)):
         raise RuntimeError(f"Exact review evidence changed for {owner['case']}/{owner['phase']}")
+
+
+def expected_runtime_events():
+    """The aggregate the app reports is the sum of its owners' event counts.
+
+    Derive it from the same per-owner expectations `verify_evidence` enforces, so the
+    two cannot drift apart when a case's source-part count changes.
+    """
+    total = (CASES[0]["sourceParts"] + 2) + (RECOVERY["sourceParts"] + 2) * (len(CASES) - 1)
+    return total + sum(case["deliveredAttempts"] for case in CASES[1:])
 
 
 def verify_evidence(evidence, manifest, boundary_review, recovery_review):
@@ -339,7 +343,7 @@ def verify_evidence(evidence, manifest, boundary_review, recovery_review):
         raise RuntimeError("Invalid byte-boundary counters")
     if totals["nativeCreations"] != 1 or deltas != {
         "protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-        "renderEvents": 0, "runtimeEvents": 592,
+        "renderEvents": 0, "runtimeEvents": expected_runtime_events(),
     } or evidence["sharedSpendRenderEvents"] != []:
         raise RuntimeError("Unexpected byte-boundary custody or event counts")
 
@@ -366,17 +370,19 @@ def verify_evidence(evidence, manifest, boundary_review, recovery_review):
         if category == "review":
             _verify_review_owner(owner, RECOVERY if phase == "recovery" else case, review)
             continue
-        expected = case["sourceParts"]
+        expected = case["deliveredAttempts"]
         expected_code = "native" if category == "invalid_input" else "resource_limit"
         if (owner["eventCount"] != expected
-                or owner["phaseCounts"] != {"scanProgress": expected - 1, "error": 1}
+                or owner["phaseCounts"] != ({"scanProgress": expected - 1, "error": 1} if expected > 1 else {"error": 1})
                 or owner["nativeCompletions"] != expected
                 or owner["cameraEmissions"] != expected - 1
                 or owner["scanReady"] is not None or owner["review"] is not None
                 or owner["revoked"] is not None or owner["error"] != {"code": expected_code}
-                or not _progress(owner["firstProgress"], 1, expected)
-                or not _progress(owner["lastProgress"], expected - 1, expected)
-                or owner["firstResponse"].get("status") != "incomplete"
+                or (expected == 1 and (owner["firstProgress"] is not None or owner["lastProgress"] is not None
+                                       or owner["firstResponse"] != owner["lastResponse"]))
+                or (expected > 1 and (not _progress(owner["firstProgress"], 1, expected)
+                                      or not _progress(owner["lastProgress"], expected - 1, expected)
+                                      or owner["firstResponse"].get("status") != "incomplete"))
                 or owner["lastResponse"] != {"ok": False, "error": "camera_native"}
                 or owner["terminalResponse"] != owner["lastResponse"]):
             raise RuntimeError(f"Rejected byte boundary changed for {case['id']}")
@@ -471,7 +477,7 @@ def main():
     source_before = source_identity()
     fixture = output / "generated-byte-boundaries"
     with (output / "generate.log").open("x") as log:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                         "byte-boundary-fixtures", fixture], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, boundary_review, recovery_review = validate_fixture_root(fixture)
@@ -559,8 +565,8 @@ def main():
                           "authentication", "camera sensor stop"],
         "verified": [
             "The explicit metadata-only 65536-byte PCZT reached its exact native review",
-            "The 65537-byte PCZT and 71681-byte envelope retired as resource_limit",
-            "The 71680-byte unknown-kind envelope retired as invalid_input rather than a size failure",
+            "The 65537-byte PCZT and 131073-byte envelope retired as resource_limit",
+            "The 131072-byte unknown-kind envelope retired as invalid_input rather than a size failure",
             "Each rejected boundary recovered through a distinct unchanged producer owner and exact review",
         ],
     }

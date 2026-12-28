@@ -15,7 +15,6 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/passphrase_fakes.dart';
@@ -27,36 +26,33 @@ void main() {
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late RecordingAccountService account;
-  late RecordingPhraseService phrase;
   late RecordingSharedSpendService requests;
   late RecordingAddressService addresses;
   late RequestCamera requestCamera;
   late RequestCamera addressCamera;
   late AppController app;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
 
   setUp(() {
-    walletSelections = RecordingWalletSelectionEvents();
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
+    walletSelections = vault.sessions;
     recovery = RecordingRecoveryService();
     account = RecordingAccountService();
-    phrase = RecordingPhraseService();
     requests = RecordingSharedSpendService()..installChannel();
     addresses = RecordingAddressService();
     requestCamera = RequestCamera();
     addressCamera = RequestCamera();
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: addresses,
       addressCameraService: addressCamera,
       vaultService: vault,
-      walletSelectionEvents: walletSelections,
+
       recoveryService: recovery,
       accountService: account,
-      phraseService: phrase,
       sharedSpendService: requests,
       requestCameraService: requestCamera,
     );
@@ -160,27 +156,6 @@ void main() {
     );
   }
 
-  test(
-    'phrase screenshot links exposure guidance after exact phrase close',
-    () async {
-      vault
-        ..state = VaultState.locked
-        ..profile = RecoveryProfile.androidStrongBox.wireId;
-      await app.refreshInventory();
-      phrase.onLaunch = () async =>
-          throw const NativeFailure('vault_recovery_screenshot_exposure');
-      app.openPhraseView();
-      app.acknowledgePhrase(true);
-      await app.launchPhraseView();
-      expect(app.phraseMessage, AppMessage.phraseScreenshotExposure);
-      await app.reviewRecoveryWordExposure();
-      expect(app.stage, AppStage.recoveryGuide);
-      expect(app.recoveryTopic, RecoveryTopic.phraseExposure);
-      await app.closeRecoveryGuide();
-      expect(app.stage, AppStage.shell);
-    },
-  );
-
   test('ordinary empty setup cannot open a recovery guide', () async {
     await prepareSetup();
     expect(app.canOpenRecoveryGuide, isFalse);
@@ -191,6 +166,7 @@ void main() {
   for (final (code, message) in [
     ('vault_recovery_interrupted', AppMessage.recoveryInterrupted),
     ('vault_screen_capture_active', AppMessage.recoveryScreenCaptureActive),
+    ('vault_screenshot_taken', AppMessage.recoveryScreenshotTaken),
   ]) {
     test(
       'Welcome restore preserves the factual presentation reason $code',
@@ -413,17 +389,15 @@ void main() {
     expect(app.setupCompletionSerial, 0);
   });
 
-  test(
-    'native inactive setup uses the approved generic interruption notice',
-    () async {
-      await prepareSetup();
-      recovery.onLaunch = () async =>
-          throw const NativeFailure('vault_inactive');
-      await launchRecoveryThroughLock(app, RecoveryMode.create);
-      expect(app.recoveryMessage, AppMessage.setupInterrupted);
-      expect(app.setupCompletionSerial, 0);
-    },
-  );
+  test('native inactive setup uses the approved generic interruption notice', () async {
+    await prepareSetup();
+    // A refused admission has no parent to keep. A refused public action
+    // under transient cover pauses instead (setup_action_transient_cover_test).
+    recovery.onBegin = () async => throw const NativeFailure('vault_inactive');
+    await launchRecoveryThroughLock(app, RecoveryMode.create);
+    expect(app.recoveryMessage, AppMessage.setupInterrupted);
+    expect(app.setupCompletionSerial, 0);
+  });
 
   test('cancelled setup does not emit completion', () async {
     await prepareSetup();
@@ -538,7 +512,7 @@ void main() {
     },
   );
 
-  for (final task in ['account', 'phrase', 'signing', 'address']) {
+  for (final task in ['account', 'signing', 'address']) {
     test('$task keeps the introduction until a QR is shown', () async {
       await completeSetup();
       expect(app.connectionIntroductionPending, isTrue);
@@ -553,15 +527,6 @@ void main() {
           app.acknowledgeAccount(true);
           await app.revealAccount();
           expect(account.reveals, hasLength(1));
-        case 'phrase':
-          app.openPhraseView();
-          await app.launchPhraseView();
-          expect(phrase.launches, isEmpty);
-          expect(app.connectionIntroductionPending, isTrue);
-          expect(app.recoveryMessage, isNull);
-          app.acknowledgePhrase(true);
-          await app.launchPhraseView();
-          expect(phrase.launches, hasLength(1));
         case 'signing':
           requestCamera.onPermission = () async => false;
           await app.openRequestReview();
@@ -586,7 +551,6 @@ void main() {
       expect(app.connectionIntroductionPending, isTrue);
       expect(app.recoveryMessage, isNull);
       expect(app.setupCompletionSerial, 1);
-      if (task == 'phrase') await app.closePhraseView();
     });
   }
 

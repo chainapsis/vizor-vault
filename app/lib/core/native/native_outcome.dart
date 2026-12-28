@@ -5,7 +5,7 @@ import 'biometric_policy_change.dart';
 import 'native_client.dart';
 import 'native_support_diagnostic.dart';
 
-enum NativeOperation { inventory, phrase, passphrase, account, recovery }
+enum NativeOperation { inventory, passphrase, account, recovery }
 
 enum NativeFaultScope { operation, storage, custody }
 
@@ -56,6 +56,11 @@ final class NativeFailureInfo {
     'vault_custody_corrupt' => NativeFailureKind.custodyCorrupt,
     'invalid_vault_inventory' => NativeFailureKind.invalidInventory,
     'vault_unavailable' => NativeFailureKind.unavailable,
+    'vault_context_changed' ||
+    'context_changed' => NativeFailureKind.unavailable,
+    'vault_screen_capture_active' ||
+    'vault_screenshot_taken' ||
+    'vault_invalid_input' ||
     'invalid_argument' ||
     'vault_native' ||
     'vault_already_exists' ||
@@ -85,6 +90,14 @@ final class NativeFailureInfo {
     NativeFailureKind.unknown => false,
     NativeFailureKind.networkMismatch || NativeFailureKind.invalidInventory =>
       operation == NativeOperation.inventory,
+    NativeFailureKind.refused
+        when const {
+          'vault_screen_capture_active',
+          'vault_screenshot_taken',
+          'vault_invalid_input',
+        }.contains(failure.code) =>
+      operation == NativeOperation.account ||
+          operation == NativeOperation.passphrase,
     NativeFailureKind.refused
         when !const {
           'invalid_argument',
@@ -117,7 +130,6 @@ final class NativeFailureInfo {
   static String unavailableCode(NativeOperation operation) =>
       switch (operation) {
         NativeOperation.inventory => 'vault_inventory_unavailable',
-        NativeOperation.phrase => 'phrase_unavailable',
         NativeOperation.passphrase => 'passphrase_unavailable',
         NativeOperation.account => 'account_unavailable',
         NativeOperation.recovery => 'recovery_unavailable',
@@ -129,11 +141,7 @@ sealed class NativeOutcome<T> {
 
   ProtectedReadReturn get protectedReadReturn => switch (this) {
     NativeDeferred<T>() => ProtectedReadReturn.notAdmitted,
-    NativeFailed<T>(
-      failure: NativeFailure(
-        code: 'phrase_not_supported' || 'passphrase_not_supported',
-      ),
-    ) =>
+    NativeFailed<T>(failure: NativeFailure(code: 'passphrase_not_supported')) =>
       ProtectedReadReturn.notAdmitted,
     _ => ProtectedReadReturn.returned,
   };

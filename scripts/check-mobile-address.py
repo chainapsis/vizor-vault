@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the native address ABI with the public confirmed vault fixture."""
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import ctypes
 import hashlib
@@ -11,10 +14,10 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 TYPES = runpy.run_path(str(ROOT / "scripts/check-mobile-abi.py"))
-Token, QrLifetimeLeaseResult = (
-    TYPES[name] for name in ("Token", "QrLifetimeLeaseResult"))
-Buffer, FinishResult, LeaseResult = (TYPES[name] for name in ("Buffer", "FinishResult", "LeaseResult"))
+Token, Buffer, FinishResult, LeaseResult = (
+    TYPES[name] for name in ("Token", "Buffer", "FinishResult", "LeaseResult"))
 ViewingInstallResult = TYPES["ViewingInstallResult"]
+AddressFlow = TYPES["AddressFlow"]
 NetworkStateResult = TYPES["NetworkStateResult"]
 NetworkSwitchResult = TYPES["NetworkSwitchResult"]
 
@@ -48,17 +51,15 @@ def main():
         target_dir = Path(configured) if configured else ROOT / "target"
     if target_dir is not None and not target_dir.is_absolute():
         target_dir = ROOT / target_dir
-    library_path = args.library or target_dir / "debug" / ("libvault_mobile" + suffix)
+    library_path = args.library or target_dir / "debug" / ("libvizor_vault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {
         "vault_mobile_call": ([pointer, ctypes.c_size_t], Buffer),
         "vault_mobile_free": ([Buffer], None),
-        "vault_address_scan_begin": ([], QrLifetimeLeaseResult),
-        "vault_unified_scan_begin": ([], QrLifetimeLeaseResult),
-        "vault_unified_scan_adopt_address": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
+        "vault_unified_scan_adopt_address": ([ctypes.c_uint64], ctypes.c_uint32),
         "vault_address_classify_candidate": ([pointer, ctypes.c_size_t], AddressClassification),
-        "vault_custody_verify_address": ([Token, pointer, ctypes.c_size_t], AddressResult),
+        "vault_address_verify": ([ctypes.c_uint64], AddressResult),
         "vault_viewing_install_begin": ([], ViewingInstallResult),
         "vault_custody_viewing_install_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_viewing_install_commit": ([Token], ctypes.c_uint32),
@@ -67,11 +68,10 @@ def main():
         "vault_viewing_status": ([], ctypes.c_uint32),
         "vault_network_state": ([], NetworkStateResult),
         "vault_network_bind_current": ([pointer, ctypes.c_size_t], ctypes.c_uint32),
-        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t], NetworkSwitchResult),
+        "vault_network_switch_begin": ([ctypes.c_uint32, pointer, ctypes.c_size_t, pointer, ctypes.c_size_t], NetworkSwitchResult),
         "vault_network_switch_prepare": ([Token, pointer, ctypes.c_size_t], ctypes.c_uint32),
         "vault_network_switch_commit": ([Token], ctypes.c_uint32),
         "vault_native_cancel_handle": ([Token], ctypes.c_uint32),
-        "vault_round_approve": ([Token, pointer, ctypes.c_size_t], QrLifetimeLeaseResult),
         "vault_signer_network": ([], ctypes.c_uint32),
         "vault_custody_create": ([], LeaseResult),
         "vault_custody_restore": ([pointer, ctypes.c_size_t], LeaseResult),
@@ -83,7 +83,7 @@ def main():
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(AddressClassification) == 20
     assert ctypes.sizeof(AddressResult) == 560 and AddressResult.original_address.offset == 48
-    assert ctypes.sizeof(QrLifetimeLeaseResult) == 44
+    assert ctypes.sizeof(LeaseResult) == 36
 
     def bytes_array(data):
         return (ctypes.c_uint8 * len(data)).from_buffer_copy(data)
@@ -107,17 +107,25 @@ def main():
             library.vault_mobile_free(result.response)
 
     def begin():
-        result = library.vault_address_scan_begin()
-        assert result.status == 0 and any(result.lease.bytes)
-        assert result.lifetime_kind == 2 and result.remaining_ms == 0
-        return result.lease
+        flow = AddressFlow(library)
+        assert flow.start() == 0 and flow.state() == (flow.SCANNING, 0)
+        flow.start_camera()
+        return flow
 
-    def verify(handle, address):
-        source = bytes_array(address)
-        try:
-            return library.vault_custody_verify_address(handle, source, len(source))
-        finally:
-            ctypes.memset(source, 0, len(source))
+    def check(flow):
+        assert flow.state() == (flow.CANDIDATE, 0)
+        assert flow.event(flow.VERIFY).status == 0 and flow.state() == (flow.VERIFYING, 0)
+        result = library.vault_address_verify(flow.ticket)
+        failed(library.vault_address_verify(flow.ticket), 2)
+        assert flow.event(flow.WORK_DONE).status == 0
+        assert flow.state() == ((flow.PRESENTING, 0) if result.status == 0 else (flow.CLOSING, result.status))
+        return result
+
+    def verify(flow, address):
+        assert flow.scan(address) == flow.CAMERA_CLOSE
+        flow.close_camera()
+        assert flow.event(flow.CAMERA_CLOSED).status == 0
+        return check(flow)
 
     def prepare_viewing(install, data):
         # Match the native platform boundary: protected plaintext is erased
@@ -158,8 +166,7 @@ def main():
     try:
         draft = library.vault_custody_restore(words, len(words))
         assert draft.status == 0
-        occupied = library.vault_address_scan_begin()
-        assert occupied.status == 4 and not any(occupied.lease.bytes)
+        assert AddressFlow(library).start() == 4
         payload = bytes_array(take(library.vault_custody_complete_restore(draft.lease)))
         assert len(payload) == 80
         address_without_view = begin()
@@ -170,13 +177,13 @@ def main():
             ROOT / "fixtures/native-vault-v2/mainnet/mainnet-receive-addresses.json"
         ).read_text())["cases"][0]["address"].encode()
         failed(verify(address_without_view, unavailable_address), 14)
-        assert library.vault_native_cancel_handle(address_without_view) == 2
+        address_without_view.close()
         install_viewing(bytes(payload))
-        generation = bytes_array(bytes([1]) * 32)
         initial_network = library.vault_network_state()
         assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
-        assert library.vault_network_bind_current(generation, len(generation)) == 0
-        switch = library.vault_network_switch_begin(2, generation, len(generation))
+        generation, authorization = TYPES["authorize_public_testnet_fixture"](library)
+        switch = library.vault_network_switch_begin(2, generation, len(generation), authorization.bytes, 32)
+        ctypes.memset(authorization.bytes, 0, 32)
         assert switch.status == 0 and switch.requires_read == 1
         assert library.vault_network_switch_commit(switch.token) == 4
         assert library.vault_network_state().network == 1
@@ -211,10 +218,6 @@ def main():
             assert (classified.status, classified.category, classified.detected_network,
                     classified.address_kind, classified.receiver_mask) == (0, 1, 2, 1, 1)
             ctypes.memset(source, 0, len(source))
-            # An address handle must never acquire spending authority.
-            observed = bytes_array(bytes(32))
-            denied = library.vault_round_approve(handle, observed, len(observed))
-            assert denied.status == 2 and not any(denied.lease.bytes)
             assert library.vault_custody_create().status == 4
             result = verify(handle, encoded)
             state = {"external": 1, "internal": 2, "not_owned": 3}[expected[case["name"]]]
@@ -225,28 +228,27 @@ def main():
                     result.search_limit) == (0, verdict, 1, 2, 2, 1, state, 0, 0, 0, 0)
             assert bytes(result.original_address[:result.address_len]) == encoded
             assert not any(result.original_address[result.address_len:])
-            failed(verify(handle, encoded), 4)
-            assert not call({"op":"verifyaddress","handle":bytes(handle.bytes).hex(),"address":case["address"]})["ok"]
-            assert library.vault_native_cancel_handle(handle) == 0
+            assert not call({"op":"verifyaddress","handle":"00" * 32,"address":case["address"]})["ok"]
+            handle.close()
             ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
             results.append({"name":case["name"],"ownership":case["ownership"]})
         address = vectors["cases"][0]["address"].encode()
-        unified = library.vault_unified_scan_begin()
-        assert unified.status == 0 and any(unified.lease.bytes)
+        flow = AddressFlow(library, kind=4)
+        started = flow.event(47)
+        assert started.status == 0
+        flow.start_camera()
         uri = b"zcash:" + address
-        source = bytes_array(uri)
-        rejected = library.vault_unified_scan_adopt_address(unified.lease, source, len(source))
-        ctypes.memset(source, 0, len(source))
-        assert rejected.status == 1 and not any(rejected.lease.bytes)
-        source = bytes_array(address)
-        adopted = library.vault_unified_scan_adopt_address(unified.lease, source, len(source))
-        ctypes.memset(source, 0, len(source))
-        assert adopted.status == 0 and any(adopted.lease.bytes)
-        assert bytes(adopted.lease.bytes) != bytes(unified.lease.bytes)
-        assert library.vault_native_cancel_handle(unified.lease) == 2
-        result = verify(adopted.lease, address)
+        guidance = flow.scan_receipt(uri)
+        assert (guidance.status, guidance.effects, guidance.dirty_owners) == (0, 0, 1 << 12)  # VAULT_DIRTY_UNIFIED_FLOW
+        assert flow.state() == (1, 0)
+        assert flow.scan(address) == flow.CAMERA_CLOSE
+        flow.close_camera()
+        assert flow.event(49).status == 0
+        adopted = library.vault_unified_scan_adopt_address(flow.ticket)
+        assert adopted == 0
+        result = check(flow)
         assert result.status == 0 and result.verdict == 1
-        assert library.vault_native_cancel_handle(adopted.lease) == 0
+        flow.end()
         ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
         malformed = [b"", b"a" * 128, b"a" * 129, b"\xff", address.upper(), b" " + address, address + b"\n", b"zcash:" + address]
         unsupported = json.loads((ROOT / "fixtures/receive-addresses.json").read_text())
@@ -267,17 +269,19 @@ def main():
                 assert (classified.detected_network, classified.address_kind, classified.receiver_mask) == (0, 0, 0)
             ctypes.memset(source, 0, len(source))
             handle = begin()
-            failed(verify(handle, raw), 1)
-            assert library.vault_native_cancel_handle(handle) == 0
+            assert handle.scan(raw) == 0 and handle.state() == (handle.SCANNING, 0)
+            handle.close()
         handle = begin()
-        failed(library.vault_custody_verify_address(handle, None, address_len), 1)
-        assert library.vault_native_cancel_handle(handle) == 0
+        assert library.vault_flow_fragment(handle.ticket, None, address_len).effects == 0
+        assert handle.state() == (handle.SCANNING, 0)
+        handle.close()
 
         invalidated = begin()
         assert library.vault_viewing_invalidate() == 0
         assert library.vault_viewing_status() == 14
-        failed(verify(invalidated, address), 2)
-        assert library.vault_native_cancel_handle(invalidated) == 2
+        assert invalidated.scan(address) & invalidated.CAMERA_CLOSE == invalidated.CAMERA_CLOSE
+        assert invalidated.state() == (invalidated.CLOSING, 2)
+        invalidated.close()
         install_viewing(bytes(payload))
 
         pending = library.vault_viewing_install_begin()
@@ -288,14 +292,14 @@ def main():
         assert library.vault_viewing_status() == 0
 
         stale = begin()
-        assert library.vault_native_cancel_handle(stale) == 0
+        stale.close()
         current = begin()
-        failed(verify(stale, address), 2)
-        assert library.vault_native_cancel_handle(stale) == 2
+        assert stale.scan(address) == 0 and stale.event(stale.VERIFY).status == 2
+        failed(library.vault_address_verify(stale.ticket), 2)
         result = verify(current, address)
         assert result.status == 0 and result.verdict == 1
         ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
-        assert library.vault_native_cancel_handle(current) == 0
+        current.close()
     finally:
         if payload is not None:
             ctypes.memset(payload, 0, len(payload))
@@ -304,12 +308,12 @@ def main():
         assert library.vault_viewing_invalidate() == 0
         assert library.vault_viewing_status() == 14
     output.parent.mkdir(exist_ok=True)
-    output.write_text(json.dumps({"schema":"vault.mobile-address-abi.v2","result":"passed","syntheticOnly":True,
+    output.write_text(json.dumps({"schema":"vault.mobile-address-abi.v3","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
         "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
         "checks":["fixed C560 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
                   "confirmed public vault, exact returned address and external/internal/not-owned distinction",
-                  "one-use address ownership without spending authority","draft exclusion and forbidden JSON command",
+                  "one-use address ownership with no exported handle","draft exclusion and forbidden JSON command",
                   "process viewing unavailable and staged-not-ready rejection",
                   "prepare plaintext cleared before commit","cancelled install stale commit",
                   "viewing invalidation and payload-free address verification",

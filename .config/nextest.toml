@@ -1,0 +1,7 @@
+[profile.default]
+test-threads = 12
+slow-timeout = "60s"
+
+[[profile.default.overrides]]
+filter = 'test(request_kind_budget_tests::)'
+priority = 100

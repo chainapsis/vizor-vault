@@ -8,7 +8,7 @@ import java.security.MessageDigest
 internal class E2EByteBoundaryInput private constructor(
     val id: String,
     val expected: JSONObject,
-    val frames: List<String>,
+    val frames: List<ByteArray>,
     val expectedReview: ByteArray?,
 ) {
     val reviews get() = expected.getString("expectedPacketCategory") == "review"
@@ -26,7 +26,7 @@ internal class E2EByteBoundaryInput private constructor(
             val manifest = JSONObject(read(assets, "manifest.json", 16 * 1024).toString(Charsets.UTF_8))
             check(manifest.getString("schema") == "seal.byte-boundary-fixtures.v1" && manifest.getBoolean("syntheticOnly"))
             check(manifest.getString("sourceCase") == "test-immediate-17")
-            check(manifest.getString("sourceRequestSha256") == "7f52f5bb57a6deb38585d169a723efbc639cb45aef9b35c0b266b66d756eb500")
+            check(manifest.getString("sourceRequestSha256") == "fe622714b79c926dd2b80f7e694dd02b5e4b54d6de01bf7a6db61a112249001a")
             val cases = manifest.getJSONArray("cases")
             check((0 until cases.length()).map { cases.getJSONObject(it).getString("id") } == caseIds)
             val recovery = id.endsWith("-recovery")
@@ -34,30 +34,32 @@ internal class E2EByteBoundaryInput private constructor(
                 (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("id") == id }
             val name = if (recovery) "recovery-request" else id
             check(expected.getString("frames") == "$name/frames.json")
-            val bytes = read(assets, "$name/frames.json", 256 * 1024)
+            val bytes = read(assets, "$name/frames.json", 288 * 1024)
             check(sha256(bytes) == expected.getString("framesSha256"))
             val carrier = JSONObject(bytes.toString(Charsets.UTF_8))
             check(carrier.getString("schema") == "seal.byte-boundary-carrier.v1" && carrier.getBoolean("syntheticOnly"))
             check(carrier.getString("id") == name && carrier.getInt("sourceParts") == expected.getInt("sourceParts"))
             check(carrier.getInt("fragmentDataBytes") == if (recovery) 200 else 1024)
             val array = carrier.getJSONArray("frames")
-            check(array.length() in 1..128 && array.length() == expected.getInt("deliveredAttempts"))
-            val frames = List(array.length()) { index -> array.getString(index).also { frame ->
-                check(frame.length in 1..4096 && frame.all { it.code < 128 } && CameraFramePolicy.fragmentError(frame) == null)
+            check(array.length() in 1..ResponseLimits.requestSourceParts)
+            val delivered = expected.getInt("deliveredAttempts")
+            check(delivered == if (id == "envelope-over-limit") 1 else array.length())
+            val frames = List(array.length()) { index -> array.frameBytes(index).also { frame ->
+                check(E2ECameraFixturePolicy.fragmentError(frame) == null)
             } }
-            check(frames.toSet().size == frames.size && frames.size == carrier.getInt("sourceParts"))
-            check(frames.sumOf(String::length) == expected.getInt("cumulativeFrameBytes"))
+            check(frames.map { it.toList() }.toSet().size == frames.size && frames.size == carrier.getInt("sourceParts"))
+            check(frames.sumOf(ByteArray::size) == expected.getInt("cumulativeFrameBytes"))
             val review = if (expected.getString("expectedPacketCategory") == "review") {
                 val path = expected.getString("expectedReview")
                 check(path == "$name/expected-review.json")
                 read(assets, path, 32 * 1024).also { check(sha256(it) == expected.getString("expectedReviewSha256")) }
             } else null
             check((review != null) == (id == "pczt-at-limit" || recovery))
-            return E2EByteBoundaryInput(id, expected, frames, review)
+            return E2EByteBoundaryInput(id, expected, frames.take(delivered), review)
         }
 
         fun read(assets: AssetManager, path: String, maximum: Int): ByteArray {
-            check(path.matches(Regex("^[a-z0-9-]+(?:/[a-z0-9-]+)?\\.(json|cbor)$")))
+            check(path.matches(Regex("^[a-z0-9-]+(?:/[a-z0-9-]+)?\\.(json|protobuf)$")))
             return assets.open("byte-boundaries/$path").use { stream ->
                 stream.readNBytes(maximum + 1).also { check(it.size in 1..maximum) }
             }
@@ -72,7 +74,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
     private var handle: String? = null
     private var responses = 0
     private var accepted = 0
-    private var acceptedBytes = 0
+    private var acceptedCost = 0
     private var terminal: String? = null
 
     @Synchronized fun begin(owner: String) {
@@ -93,7 +95,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
         } else {
             check(value.getBoolean("ok"))
             accepted++
-            acceptedBytes += input.frames[index].length
+            acceptedCost += input.frames[index].frameCost()
             if (last) {
                 check(value.getString("status") == "preflightComplete")
                 check(value.getInt("uniqueFragments") == 0 && value.getInt("expectedFragments") == 0)
@@ -105,7 +107,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
         }
         if (last) {
             check(accepted == input.expected.getInt("acceptedAttempts"))
-            check(acceptedBytes == input.expected.getInt("acceptedCumulativeBytes"))
+            check(acceptedCost == input.expected.getInt("acceptedCumulativeCost"))
         }
     }
 
@@ -113,7 +115,7 @@ internal class E2EByteBoundaryCapture(private val input: E2EByteBoundaryInput) {
         check(responses == input.attempts && terminal != null)
         return JSONObject().put("id", input.id).put("ownerHandle", handle)
             .put("nativeResponses", responses).put("acceptedAttempts", accepted)
-            .put("acceptedCumulativeBytes", acceptedBytes).put("nativeTerminal", terminal)
+            .put("acceptedCumulativeCost", acceptedCost).put("nativeTerminal", terminal)
             .put("nativeResponsesValidated", true)
     }
 }

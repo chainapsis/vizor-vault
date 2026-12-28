@@ -6,8 +6,6 @@ import 'package:vizor_vault/features/connectivity/native/connection_state_client
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/widgets/vault_sheet.dart'
-    show VaultFloatingSheet;
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
@@ -67,11 +65,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(rig.app.stage, AppStage.shell);
-    if (find.byType(BottomSheet).evaluate().isNotEmpty) {
-      // Home raises the connection sheet after its arrival, before its strip.
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose).last);
-      await tester.pumpAndSettle();
-    }
+    expect(find.byType(BottomSheet), findsNothing);
     return rig;
   }
 
@@ -121,20 +115,14 @@ void main() {
           await tester.ensureVisible(action);
           await tester.tap(action);
           await tester.pumpAndSettle();
-          expect(
-            find.text(ScreenCopy.setPhoneOffline),
-            ios ? findsNothing : findsOneWidget,
-          );
-          expect(find.text(ScreenCopy.thisPhoneNow), findsNothing);
+          expect(find.text('Set this phone offline'), findsNothing);
+          expect(find.text('This phone now'), findsNothing);
           expect(
             find.text('This phone is connected to a network'),
-            ios ? findsOneWidget : findsNothing,
+            findsOneWidget,
           );
-          expect(find.byType(VaultFloatingSheet), findsOneWidget);
-          expect(
-            find.byType(ConnectionSignalPanel),
-            ios ? findsOneWidget : findsNothing,
-          );
+          expect(find.byType(BottomSheet), findsOneWidget);
+          expect(find.byType(ConnectionSignalPanel), findsOneWidget);
           await captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -147,9 +135,10 @@ void main() {
           );
           if (ios) {
             expect(find.text(ShellCopy.checkManually), findsNWidgets(3));
-            expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
           } else {
-            final location = find.text(ScreenCopy.openLocationSettings);
+            final location = find.byKey(
+              const ValueKey('vault.connection.setting.location'),
+            );
             await tester.ensureVisible(location);
             await tester.tap(location);
             await tester.pumpAndSettle();
@@ -178,7 +167,7 @@ void main() {
           );
           expect(
             vaultControl(VaultSemanticIds.homeConnectionNotice),
-            findsNothing,
+            findsOneWidget,
           );
           expect(
             vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
@@ -191,9 +180,14 @@ void main() {
           await app.lockWallet();
           await tester.pumpAndSettle();
           expect(app.walletPresentationEpoch, isNot(epoch));
-          app.ignoreHomeConnectionWarning(walletEpoch: epoch);
-          expect(app.ignoredOfflineRisk, isFalse);
-          expect(app.homeConnectionBlocked, isTrue);
+          expect(app.hasViewingContext, isTrue);
+          expect(app.ignoredOfflineRisk, isTrue);
+          expect(app.homeConnectionBlocked, isFalse);
+          expect(find.text('Online · Ignored'), findsOneWidget);
+          expect(
+            vaultControl(VaultSemanticIds.actionScanRequest).hitTestable(),
+            findsOneWidget,
+          );
         },
       );
     }
@@ -253,9 +247,11 @@ void main() {
     final rig = await host(tester, service, captureViewports[1]);
     await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
     await tester.pumpAndSettle();
+    final modalOwner = tester.element(find.byType(BottomSheet));
     Color airplaneMarkColor() {
-      final label = find.text(ScreenCopy.homeTurnOnAirplaneMode);
-      final row = find.ancestor(of: label, matching: find.byType(Row)).first;
+      final row = find.byKey(
+        const ValueKey('vault.connection.setting.airplane'),
+      );
       return tester
           .widget<VaultIcon>(
             find.descendant(of: row, matching: find.byType(VaultIcon)),
@@ -263,10 +259,10 @@ void main() {
           .color!;
     }
 
-    final rowContext = tester.element(
-      find.text(ScreenCopy.homeTurnOnAirplaneMode),
-    );
-    expect(airplaneMarkColor(), rowContext.colors.warnInk);
+    final rowColors = tester
+        .element(find.text(ScreenCopy.homeTurnOnAirplaneMode))
+        .colors;
+    expect(airplaneMarkColor(), rowColors.warnInk);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
       airplaneMode: ConnectionSetting.on,
@@ -277,11 +273,13 @@ void main() {
     );
     await rig.app.connections!.refresh();
     await tester.pumpAndSettle();
-    expect(airplaneMarkColor(), rowContext.colors.ok);
+    expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
+    expect(airplaneMarkColor(), rowColors.ok);
     await tester.ensureVisible(find.text(ScreenCopy.checkAgain));
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
+    expect(tester.element(find.byType(BottomSheet)), same(modalOwner));
+    expect(find.text('Set this phone offline'), findsNothing);
     expect(rig.app.homeConnectionBlocked, isTrue);
     service.result = const ConnectionObservation(
       support: ConnectionSupport.observed,
@@ -292,48 +290,68 @@ void main() {
     );
     await tester.tap(find.text(ScreenCopy.checkAgain));
     await tester.pumpAndSettle();
-    expect(find.text('This phone is connected to a network'), findsNothing);
-    expect(rig.app.homeConnectionBlocked, isFalse);
+    expect(find.text('This phone is connected to a network'), findsOneWidget);
+    // Airplane Mode off alone still blocks Android Home; a recheck never
+    // grants the Ignore override.
+    expect(rig.app.homeConnectionBlocked, isTrue);
     expect(rig.app.ignoredOfflineRisk, isFalse);
   });
 
-  testWidgets(
-    'overridden scanner omits the choice receipt and closes normally',
-    (tester) async {
-      final service = ConnectionFake()..result = mixedSettings;
-      final boundary = GlobalKey();
-      final viewport = captureViewports[1];
-      final rig = await host(tester, service, viewport, boundary: boundary);
-      rig.app.ignoreHomeConnectionWarning(
-        walletEpoch: rig.app.walletPresentationEpoch,
+  testWidgets('overridden scanner updates its banner when new causes appear', (
+    tester,
+  ) async {
+    final service = ConnectionFake()
+      ..result = const ConnectionObservation(
+        support: ConnectionSupport.observed,
+        airplaneMode: ConnectionSetting.on,
+        wifi: ConnectionSetting.on,
+        bluetooth: ConnectionSetting.off,
+        locationServices: ConnectionSetting.off,
+        usbDebugging: UsbDebuggingSetting.unknown,
       );
-      await rig.app.openRequestReview();
-      await tester.pumpAndSettle();
-      expect(rig.app.requests.phase, RequestPhase.scanning);
-      expect(rig.app.ignoredOfflineRisk, isTrue);
-      expect(
-        find.textContaining('Ignored until your wallet locks.'),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('scan-connection-warning')),
-        findsNothing,
-      );
-      expect(find.text('Connected to a network'), findsNothing);
-      await captureDesignSurface(
-        tester,
-        boundaryKey: boundary,
-        scenario: 'f8-ignored-during-scan',
-        viewport: viewport,
-        primaryControls: ['Cancel scan'],
-      );
-      await rig.app.closeRequestReview();
-      await tester.pumpAndSettle();
-      expect(rig.app.stage, AppStage.shell);
-      expect(rig.app.ignoredOfflineRisk, isTrue);
-      expect(rig.request.approvals, isEmpty);
-    },
-  );
+    final boundary = GlobalKey();
+    final viewport = captureViewports[1];
+    final rig = await host(tester, service, viewport, boundary: boundary);
+    rig.app.ignoreHomeConnectionWarning(
+      walletEpoch: rig.app.walletPresentationEpoch,
+    );
+    await rig.app.openRequestReview();
+    await tester.pumpAndSettle();
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+    expect(rig.app.ignoredOfflineRisk, isTrue);
+    final banner = find.byKey(const ValueKey('scan-connection-warning'));
+    expect(
+      find.descendant(of: banner, matching: find.text('Online · Ignored')),
+      findsOneWidget,
+    );
+    await captureDesignSurface(
+      tester,
+      boundaryKey: boundary,
+      scenario: 'f8-ignored-during-scan',
+      viewport: viewport,
+      primaryControls: ['Cancel scan'],
+    );
+    service.result = mixedSettings;
+    await rig.app.connections!.refresh();
+    await tester.pumpAndSettle();
+    expect(find.text('Online · Ignored'), findsNothing);
+    expect(
+      find.descendant(
+        of: banner,
+        matching: find.text(ScreenCopy.connectedToNetwork),
+      ),
+      findsOneWidget,
+    );
+    await rig.app.closeRequestReview();
+    await tester.pumpAndSettle();
+    expect(rig.app.stage, AppStage.shell);
+    expect(rig.app.homeConnectionBlocked, isTrue);
+    expect(
+      vaultControl(VaultSemanticIds.homeConnectionWarning),
+      findsOneWidget,
+    );
+    expect(rig.request.approvals, isEmpty);
+  });
 
   testWidgets(
     'newly active settings warn during a frozen review without retiring it',
@@ -357,9 +375,12 @@ void main() {
       service.result = mixedSettings;
       await rig.app.connections!.refresh();
       await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.connectedToNetwork), findsOneWidget);
       expect(
-        find.textContaining(ShellCopy.turnOffWiFiBeforeSigning),
-        findsOneWidget,
+        tester.getRect(find.text(ScreenCopy.connectedToNetwork)).top,
+        greaterThan(
+          tester.getRect(vaultControl(VaultSemanticIds.reviewSource)).bottom,
+        ),
       );
       expect(rig.app.requests.review, same(frozen));
       expect(rig.app.requests.canApprove, couldApprove);

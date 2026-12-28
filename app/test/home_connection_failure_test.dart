@@ -59,11 +59,16 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+      await tester.pumpAndSettle();
       expect(find.byType(BottomSheet), findsOneWidget);
-      expect(find.text(ScreenCopy.setPhoneOffline), findsOneWidget);
-      expect(find.text('This phone is connected to a network'), findsNothing);
-      expect(find.text(ScreenCopy.openLocationSettings), findsNothing);
-      expect(find.text(ScreenCopy.homeLocationSettingsAdvice), findsNothing);
+      expect(find.text('Set this phone offline'), findsNothing);
+      expect(find.text('This phone is connected to a network'), findsOneWidget);
+      expect(
+        find.text('Location Services: system location settings.'),
+        findsNothing,
+      );
       final semantics = tester.ensureSemantics();
       try {
         final wifi = tester
@@ -71,7 +76,7 @@ void main() {
             .getSemanticsData();
         expect(wifi.label, contains(ScreenCopy.turnOffWifi));
         expect(wifi.label, contains('On'));
-        expect(wifi.hasAction(SemanticsAction.tap), isFalse);
+        expect(wifi.hasAction(SemanticsAction.tap), isTrue);
         final pending = Completer<ConnectionObservation>();
         addTearDown(() {
           if (!pending.isCompleted) pending.complete(service.result);
@@ -82,7 +87,7 @@ void main() {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(find.text(ScreenCopy.homeCheckingConnection), findsOneWidget);
-        expect(find.text(ScreenCopy.checkAgain), findsNothing);
+        expect(find.bySemanticsLabel(ScreenCopy.checkAgain), findsNothing);
         final check = tester
             .getSemantics(find.text(ScreenCopy.homeCheckingConnection))
             .getSemanticsData();
@@ -150,7 +155,6 @@ void main() {
             await t.tap(vaultControl(VaultSemanticIds.actionClose).last);
             await t.pumpAndSettle();
             expect(find.textContaining('Airplane Mode is off.'), findsNothing);
-            expect(find.text('Open connection settings'), findsNothing);
             expect(find.byType(BottomSheet), findsNothing);
             expect(
               vaultControl(VaultSemanticIds.actionScanRequest),
@@ -185,7 +189,6 @@ void main() {
               [('Turn off Location Services', false)],
             );
             expect(find.text('Wi-Fi'), findsOneWidget);
-            expect(find.text('Open connection settings'), findsNothing);
             await t.tap(find.text('Done'));
             await t.pumpAndSettle();
             expect(rig.app.section, AppSection.settings);
@@ -199,7 +202,9 @@ void main() {
             await t.tap(warning);
             await t.pumpAndSettle();
             expect(find.byType(BottomSheet), findsOneWidget);
-            final open = find.text('Open connection settings');
+            final open = find.byKey(
+              const ValueKey('vault.connection.setting.wifi'),
+            );
             final recheck = find.text('Check again');
             for (final action in [open, recheck]) {
               expect(action, findsOneWidget);

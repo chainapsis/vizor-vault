@@ -17,7 +17,10 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
+import '../../../core/native/native_client.dart' show NativeFailure;
 import '../native/account_avatar_client.dart';
+import '../state/account_display_name_controller.dart';
 import 'account_avatar_picker.dart';
 
 /// Names the already committed wallet in the current native selection.
@@ -48,10 +51,11 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ? widget.controller.accountAvatars.beginEdit()
       : null;
   bool _saving = false;
+  String? _nameError;
   String? _error;
   bool _pictureChosen = false;
   bool get _valid => _name.text.trim().isNotEmpty;
-  bool get _nameChanged => _name.text.trim() != _initialName;
+  bool get _nameChanged => _name.text != _initialName;
   bool get _pictureChanged =>
       _pictureChosen &&
       (_avatar != _initialAvatar ||
@@ -95,11 +99,12 @@ class _WalletNamePageState extends State<WalletNamePage> {
     if (!_current || _saving || !_valid || controller.busy) return;
     setState(() {
       _saving = true;
+      _nameError = null;
       _error = null;
     });
     var writingPicture = false;
     try {
-      final input = _name.text.trim();
+      final input = _name.text;
       final nameChanged = _nameChanged;
       final pictureChanged = _pictureChanged;
       final avatar = _avatar;
@@ -135,13 +140,26 @@ class _WalletNamePageState extends State<WalletNamePage> {
       if (!mounted || !_current) return;
       _focus.unfocus();
       Navigator.of(context).pop();
-    } catch (_) {
+    } catch (error) {
       if (_current) {
-        setState(
-          () => _error = writingPicture
-              ? ScreenCopy.profileImageSaveFailed
-              : 'Name or picture could not be saved.',
-        );
+        setState(() {
+          if (writingPicture) {
+            _error = ScreenCopy.profileImageSaveFailed;
+            return;
+          }
+          _nameError = switch (error) {
+            FormatException(message: AccountDisplayName.tooLongFormatError) =>
+              'This name is too long. Try a shorter name.',
+            FormatException(message: AccountDisplayName.invalidFormatError) ||
+            NativeFailure(
+              code: 'invalid_account_display_name',
+            ) => 'Choose a different vault name.',
+            _ => null,
+          };
+          if (_nameError == null) {
+            _error = 'Name or picture could not be saved.';
+          }
+        });
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -164,98 +182,105 @@ class _WalletNamePageState extends State<WalletNamePage> {
       fontWeight: FontWeight.w600,
       letterSpacing: -.4,
     );
-    return StepScaffold(
+    final page = StepScaffold(
+      backFenced: _saving,
       onBack: () {
         if (!_saving) Navigator.of(context).pop();
       },
       title: 'Name and picture',
       content: [
-        GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _focus.requestFocus,
-          child: DecoratedBox(
-            decoration: ShapeDecoration(
-              color: c.darkCard,
-              shape: RoundedSuperellipseBorder(
-                borderRadius: BorderRadius.circular(28),
+        TextFieldTapRegion(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _focus.requestFocus,
+            child: DecoratedBox(
+              decoration: ShapeDecoration(
+                color: c.darkCard,
+                shape: RoundedSuperellipseBorder(
+                  borderRadius: BorderRadius.circular(28),
+                ),
               ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
-              child: Column(
-                children: [
-                  SizedBox.square(
-                    dimension: 72,
-                    child: Swap(
-                      scale: .9,
-                      child: AccountAvatarImage(
-                        key: ValueKey(_avatar),
-                        avatar: _avatar,
-                        size: 72,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  VaultIdentifiedSemantics(
-                    identifier: VaultSemanticIds.settingsNameInput,
-                    child: TextField(
-                      controller: _name,
-                      focusNode: _focus,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      enableIMEPersonalizedLearning: false,
-                      smartQuotesType: SmartQuotesType.disabled,
-                      smartDashesType: SmartDashesType.disabled,
-                      spellCheckConfiguration:
-                          const SpellCheckConfiguration.disabled(),
-                      autofillHints: null,
-                      enableInteractiveSelection: false,
-                      contextMenuBuilder: null,
-                      textAlign: TextAlign.center,
-                      textInputAction: TextInputAction.done,
-                      textCapitalization: TextCapitalization.words,
-                      onChanged: (_) => setState(() {}),
-                      onSubmitted: (_) => unawaited(_save()),
-                      style: nameStyle,
-                      cursorColor: c.onDarkCard,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        border: InputBorder.none,
-                        enabledBorder: InputBorder.none,
-                        focusedBorder: InputBorder.none,
-                        filled: false,
-                        contentPadding: EdgeInsets.zero,
-                        hintText: 'Vault name',
-                        hintStyle: nameStyle.copyWith(
-                          color: c.onDarkCard.withValues(alpha: .6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 24,
+                  vertical: 40,
+                ),
+                child: Column(
+                  children: [
+                    SizedBox.square(
+                      dimension: 72,
+                      child: Swap(
+                        scale: .9,
+                        child: AccountAvatarImage(
+                          key: ValueKey(_avatar),
+                          avatar: _avatar,
+                          size: 72,
                         ),
                       ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 24),
+                    VaultIdentifiedSemantics(
+                      identifier: VaultSemanticIds.settingsNameInput,
+                      child: StepFieldReveal(
+                        focus: _focus,
+                        child: TextField(
+                          controller: _name,
+                          focusNode: _focus,
+                          autocorrect: false,
+                          enableSuggestions: false,
+                          enableIMEPersonalizedLearning: false,
+                          smartQuotesType: SmartQuotesType.disabled,
+                          smartDashesType: SmartDashesType.disabled,
+                          spellCheckConfiguration:
+                              const SpellCheckConfiguration.disabled(),
+                          autofillHints: null,
+                          enableInteractiveSelection: false,
+                          contextMenuBuilder: null,
+                          textAlign: TextAlign.center,
+                          textInputAction: TextInputAction.done,
+                          textCapitalization: TextCapitalization.words,
+                          onChanged: (_) => setState(() => _nameError = null),
+                          onSubmitted: (_) => unawaited(_save()),
+                          style: nameStyle,
+                          cursorColor: c.onDarkCard,
+                          decoration: InputDecoration(
+                            isDense: true,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            filled: false,
+                            contentPadding: EdgeInsets.zero,
+                            hintText: 'Vault name',
+                            hintStyle: nameStyle.copyWith(
+                              color: c.onDarkCard.withValues(alpha: .6),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
         const SizedBox(height: 12),
-        Center(
-          child: BalancedText(
-            'Shown only on this phone.',
-            textAlign: TextAlign.center,
-            style: t.callout.copyWith(color: c.inkSecondary),
+        if (_nameError case final message?)
+          Note(message, tone: NoteTone.warn)
+        else
+          Center(
+            child: BalancedText(
+              ScreenCopy.walletNameVisibility,
+              textAlign: TextAlign.center,
+              style: t.callout.copyWith(color: c.inkSecondary),
+            ),
           ),
-        ),
         const SizedBox(height: 32),
         const SectionLabel('Picture'),
         if (avatars.replacementRequired)
           const Note(ScreenCopy.replaceUnavailableProfileMetadata)
-        else if (!avatars.available && !avatars.loading) ...[
+        else if (!avatars.available && !avatars.loading)
           const Note(ScreenCopy.profileImageReadFailed),
-          VaultButton.plain(
-            label: 'Try again',
-            onPressed: _saving ? null : widget.controller.refreshAccountAvatar,
-          ),
-        ],
         DecoratedBox(
           decoration: ShapeDecoration(
             color: c.surface,
@@ -336,11 +361,25 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ],
       actions: [
         VaultButton(
-          label: 'Save',
+          label: !avatars.available && !avatars.replacementRequired
+              ? 'Try again'
+              : 'Save',
           identifier: VaultSemanticIds.settingsNameSave,
-          onPressed: _saving || !_valid ? null : _save,
+          onPressed: _saving || avatars.loading
+              ? null
+              : !avatars.available && !avatars.replacementRequired
+              ? widget.controller.refreshAccountAvatar
+              : !_valid
+              ? null
+              : _save,
         ),
       ],
+    );
+    return VaultTaskFrame(
+      backgroundColor: c.canvas,
+      // Reserve the title bar, Save dock and space for the name field.
+      minimum: VaultTaskMinimum.withContent(context, 76),
+      child: page,
     );
   }
 }

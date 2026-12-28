@@ -1,7 +1,7 @@
 {
-  "account_commitment": "c629053eebf2501f875d81c9602c3e85ebfd47d6e9482d919d0308ffde932dda",
+  "account_commitment": "52a787d0e81926a2222c62c547a16c0518754f6ac503263eb1ed8228908a8244",
   "account_index": 0,
-  "admission": "not established by producer measurements",
+  "admission": "request.pb admitted by the vault-core round validator",
   "base": {
     "bytes": 38762,
     "sha256": "d02895c302cbef7c57add589c2bc6094bb680a2b63ab6cf9e69494ea9ed2ea20"
@@ -23,10 +23,6 @@
   "fixture": "immediate-migration-16-inputs",
   "ironwood_actions": 1,
   "ironwood_required_signatures": 0,
-  "legacy_envelope": {
-    "bytes": 19609,
-    "sha256": "d56a807bc1163d98d8d7fbb856aa9bfae6f0f9643f7e0e12f27c6cb4e95de93b"
-  },
   "network": "testnet",
   "orchard_actions": 16,
   "orchard_required_signatures": 16,
@@ -36,6 +32,10 @@
     "sha256": "097d26f5049cc98500e0ee8beb9b156676dde3a306d14f8b557f082b531a86ca"
   },
   "public_seed_hex": "0000000000000000000000000000000000000000000000000000000000000000",
+  "request": {
+    "bytes": 19646,
+    "sha256": "d294975b74bd6dec731a58ddfd9c0649566f07eefb12c498895da7fba3d0cd93"
+  },
   "resolved_signer": {
     "bytes": 21168,
     "sha256": "1c159dd1491ced3d78b022bd28bb55093fdf8e61b89ab14009ce67f8d1942f3d"
@@ -46,10 +46,5 @@
   },
   "synthetic_only": true,
   "total_required_signatures": 16,
-  "tx_version": 6,
-  "ur": {
-    "fragment_data_bytes": 800,
-    "largest_fragment_utf8_bytes": 1625,
-    "primary_fragments": 25
-  }
+  "tx_version": 6
 }

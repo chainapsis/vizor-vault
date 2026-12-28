@@ -91,13 +91,16 @@ void main() {
         find.byKey(const ValueKey('scan-modal-card')),
       );
       final heading = tester.getRect(find.text(ScreenCopy.scanARequest));
-      final safety = tester.getRect(find.text(ScreenCopy.scanSigningSafety));
+      final status = tester.getRect(
+        find.byKey(const ValueKey('scan-status-scroll')),
+      );
       final cancelFinder = vaultControl(VaultSemanticIds.requestCancel);
       final cancel = tester.getRect(cancelFinder);
       expect(card.size, viewport.size);
       expect(heading.center.dy, closeTo(preview.center.dy, .5));
-      expect(safety.bottom, lessThan(cancel.top));
-      expect(safety.top, greaterThan(preview.bottom));
+      // Without a request caption, the status area runs down to Cancel.
+      expect(status.bottom, closeTo(cancel.top - 16, .5));
+      expect(status.top, greaterThan(preview.bottom));
       expect(cancel.height, greaterThanOrEqualTo(48));
       expect(preview.top, greaterThan(card.top));
       expect(preview.bottom, lessThanOrEqualTo(card.bottom));
@@ -136,7 +139,7 @@ void main() {
         expectedFragments: 29,
       );
       await tester.pumpAndSettle();
-      expect(find.text('24 of 29 parts'), findsOneWidget);
+      expect(find.text(ScreenCopy.receivingRequest(82)), findsOneWidget);
       expect(
         tester.getRect(find.byKey(const ValueKey('scan-viewport-square'))),
         preview,

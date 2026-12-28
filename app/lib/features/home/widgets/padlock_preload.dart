@@ -1,23 +1,96 @@
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
 import 'padlock_look.dart';
+import 'key_disintegration.dart';
 
 /// Home's padlock, loaded and ready to draw: the scene with the lock in it,
 /// the lock itself, and the look that finished it.
 class LoadedPadlock {
   const LoadedPadlock({
-    required this.scene,
+    required Scene scene,
     required this.model,
     required this.look,
-  });
+    required this.keyDisintegration,
+  }) : sceneOrNull = scene;
 
-  final Scene scene;
+  @visibleForTesting
+  const LoadedPadlock.headless({
+    required this.model,
+    required this.look,
+    required this.keyDisintegration,
+  }) : sceneOrNull = null;
+
+  final Scene? sceneOrNull;
+  Scene get scene => sceneOrNull!;
   final Node model;
   final PadlockLook look;
+  final KeyDisintegration keyDisintegration;
+
+  void dispose() => sceneOrNull?.dispose();
+}
+
+// Scene.warmUp yields between pipeline slices. Check again at each actual
+// draw, including a slice resumed after waiting for the raster thread.
+final class _PreloadScene extends Scene {
+  _PreloadScene(this.load);
+  final _PadlockLoad load;
+  bool warming = false;
+  bool skipped = false;
+
+  @override
+  void renderViews(
+    List<RenderView> views,
+    ui.Canvas canvas, {
+    ui.Rect? region,
+    double? pixelRatio,
+  }) {
+    if (warming && (load.cancelled || PadlockPreload._resume != null)) {
+      skipped = true;
+      return;
+    }
+    super.renderViews(views, canvas, region: region, pixelRatio: pixelRatio);
+  }
+}
+
+// A cancelled load may still be inside an async GPU call. Stop at the next
+// slice and let the scene owner dispose it before another load starts.
+final class _PadlockLoad {
+  Timer? timer;
+  Future<LoadedPadlock>? loading;
+  final _cancel = Completer<void>();
+  bool get cancelled => _cancel.isCompleted;
+
+  Future<void> whenIdle() async {
+    while (!cancelled && PadlockPreload._resume != null) {
+      await Future.any([PadlockPreload._resume!.future, _cancel.future]);
+    }
+    if (cancelled) throw StateError('Padlock preload retired');
+  }
+
+  Future<LoadedPadlock> begin() {
+    timer?.cancel();
+    timer = null;
+    return loading ??= PadlockPreload._load(this);
+  }
+
+  void discard() {
+    if (!identical(PadlockPreload._waiting, this)) return;
+    PadlockPreload._waiting = null;
+    timer?.cancel();
+    _cancel.complete();
+    final pending = loading;
+    if (pending != null) {
+      PadlockPreload._draining = pending.then<void>(
+        (lock) => lock.dispose(),
+        onError: (Object _) {}, // A failed load already disposed its scene.
+      );
+    }
+  }
 }
 
 /// Loads home's padlock before home is on screen, so home can show it at
@@ -35,10 +108,19 @@ abstract final class PadlockPreload {
   static const String environment =
       'assets/home3d/environments/product_studio.hdr';
 
-  static Future<LoadedPadlock>? _waiting;
+  static _PadlockLoad? _waiting;
+  static Future<void>? _draining;
+  static Completer<void>? _resume;
 
-  /// A start asked for, not yet begun (see [start]'s `after`).
-  static Timer? _soon;
+  static void setCredentialChecking(bool checking) {
+    if (checking) {
+      _resume ??= Completer<void>();
+    } else {
+      final resume = _resume;
+      _resume = null;
+      resume?.complete();
+    }
+  }
 
   /// Told when the model file changes in a debug session, so the home on
   /// screen can bind the new parts.
@@ -54,84 +136,115 @@ abstract final class PadlockPreload {
   /// once, as the light around the lock is prepared), so a screen passes
   /// [after]: long enough for its own entrance to have played, so the moment
   /// lands on a screen at rest. Taken sooner, it starts then.
-  static void start({Duration after = Duration.zero}) {
-    if (after > Duration.zero) {
-      if (_waiting == null) _soon ??= Timer(after, start);
-      return;
+  ///
+  /// The returned callback retires only this unclaimed preload. Once Home
+  /// takes it, a late cancellation cannot dispose Home or a successor.
+  static VoidCallback start({Duration after = Duration.zero}) {
+    final load = _waiting ??= _PadlockLoad();
+    void begin() {
+      load.begin().ignore();
     }
-    _soon?.cancel();
-    _soon = null;
-    final waiting = _waiting ??= _load();
-    // Nobody may ever take it (the person goes elsewhere): a failure is
-    // then nobody's to report. Whoever takes it still hears of it.
-    waiting.ignore();
+
+    if (after <= Duration.zero) {
+      begin();
+    } else if (load.loading == null) {
+      load.timer ??= Timer(after, begin);
+    }
+    return load.discard;
   }
 
   /// What [start] loaded, or a fresh load. Either way it is now the caller's.
   static Future<LoadedPadlock> take() {
-    _soon?.cancel();
-    _soon = null;
-    final waiting = _waiting ?? _load();
+    final load = _waiting ?? _PadlockLoad();
     _waiting = null;
-    return waiting;
+    return load.begin();
   }
 
-  /// Forgets what was started, without disposing of it: for tests.
   @visibleForTesting
   static void debugReset() {
-    _waiting = null;
-    _soon?.cancel();
-    _soon = null;
+    _waiting?.discard();
+    _draining = null;
+    setCredentialChecking(false);
   }
 
   /// After the screen's own entrance has played: the PIN screen, the end of
   /// setup.
-  static const Duration afterEntrance = Duration(milliseconds: 900);
+  static const Duration afterEntrance = Duration(milliseconds: 350);
 
   /// After the end of setup's picture has landed (the tick, then its spring).
   static const Duration afterConnected = Duration(milliseconds: 1300);
 
-  static Future<LoadedPadlock> _load() {
+  static Future<LoadedPadlock> _load(_PadlockLoad load) async {
+    if (_draining case final draining?) {
+      await draining;
+      if (identical(_draining, draining)) _draining = null;
+    }
+    await load.whenIdle();
     final stand = debugLoad;
     if (stand != null) return stand();
-    return _loadScene();
+    return _loadScene(load);
   }
 
-  static Future<LoadedPadlock> _loadScene() async {
+  static Future<LoadedPadlock> _loadScene(_PadlockLoad load) async {
     await Scene.initializeStaticResources();
-    final scene = Scene();
+    await load.whenIdle();
+    final scene = _PreloadScene(load);
     try {
       final look = await PadlockLook.load();
+      await load.whenIdle();
       final lock = await loadScene(
         model,
         onReload: (node) => onReload?.call(node),
       );
+      await load.whenIdle();
       await scene.loadEnvironment(environment, showSkybox: false);
+      await load.whenIdle();
       look.applyToScene(scene);
       look.applyToModel(lock);
       scene.add(lock);
+      final keyDisintegration = await KeyDisintegration.load(scene, lock);
       // Compile every pipeline now, so the first frame that shows the lock
       // (mid fade-in) doesn't stall. Any camera will do: the shaders are
       // the same from every side.
-      await scene.warmUp(
-        [
-          RenderView(
-            camera: PerspectiveCamera(
-              position: vm.Vector3(0, 1, -12),
-              target: vm.Vector3(0, 1, 0),
-            ),
-          ),
-        ],
-        // Every part of the lock, whatever this camera sees of it, and
-        // both shader tiers: measured on a phone, the first frames that
-        // showed it still built pipelines (40 ms each) without these.
-        includeOffscreen: true,
-        allShadingTiers: true,
-        // In slices, so the screen it loads behind (the PIN, the end of
-        // setup) keeps its frames while it compiles.
-        sliceBudget: const Duration(milliseconds: 6),
+      Future<void> warmUp() async {
+        do {
+          await load.whenIdle();
+          scene.skipped = false;
+          scene.warming = true;
+          try {
+            await scene.warmUp(
+              [
+                RenderView(
+                  camera: PerspectiveCamera(
+                    position: vm.Vector3(0, 1, -12),
+                    target: vm.Vector3(0, 1, 0),
+                  ),
+                ),
+              ],
+              // Every part of the lock, whatever this camera sees of it, and
+              // both shader tiers: measured on a phone, the first frames that
+              // showed it still built pipelines (40 ms each) without these.
+              includeOffscreen: true,
+              allShadingTiers: true,
+              // In slices, so the screen it loads behind (the PIN, the end of
+              // setup) keeps its frames while it compiles.
+              sliceBudget: const Duration(milliseconds: 6),
+            );
+          } finally {
+            scene.warming = false;
+          }
+        } while (scene.skipped);
+      }
+
+      // The cutout and grain pipelines must also be ready before their first
+      // visible use. Restore the ordinary materials after the discarded draw.
+      await keyDisintegration.warmUp(warmUp);
+      return LoadedPadlock(
+        scene: scene,
+        model: lock,
+        look: look,
+        keyDisintegration: keyDisintegration,
       );
-      return LoadedPadlock(scene: scene, model: lock, look: look);
     } catch (_) {
       scene.dispose();
       rethrow;

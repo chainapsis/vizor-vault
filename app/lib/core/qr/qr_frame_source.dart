@@ -7,7 +7,19 @@ import 'qr_frame.dart';
 abstract class QrFrameSource {
   int get frameCount;
 
+  /// Frames that automatic playback shows after the first [frameCount] before
+  /// it starts again. A scanner can use them in place of frames that it missed.
+  int get repairFrameCount;
+
   bool get isClosed;
 
-  Future<QrFrame> load(int index);
+  /// Loads the frame at a playback [position]. Below [frameCount] it is the
+  /// part that its label names; after it, up to [repairFrameCount] more
+  /// continue automatic playback.
+  Future<QrFrame> load(int position);
+}
+
+/// A replacement can re-display the same logical shard with larger modules.
+abstract interface class DensityFrameSource implements QrFrameSource {
+  int positionAfterChange(QrFrameSource previous, int position);
 }

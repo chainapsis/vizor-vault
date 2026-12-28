@@ -8,6 +8,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ACCOUNT_EVIDENCE = runpy.run_path(str(ROOT / "scripts/account-export-evidence.py"))
 PACKAGE = "com.keplr.vizor.vault.e2e"
 TEST_PACKAGE = PACKAGE + ".test"
 RUNNER = TEST_PACKAGE + "/com.keplr.vizor.vault.CreationModeInstrumentation"
@@ -22,6 +24,26 @@ PHASES = ("create", "relaunch", "restore")
 MAIN_SOURCE = "app/android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt"
 E2E_SOURCE = "app/android/app/src/e2e/kotlin/com/keplr/vizor/vault/E2EMainActivity.kt"
 INSTRUMENTATION_SOURCE = "app/android/app/src/nativeE2eTest/kotlin/com/keplr/vizor/vault/CreationModeInstrumentation.kt"
+
+
+# Production creates the draft only after Rust completes the credential child.
+# The direct-recovery fixture is compiled only for JVM tests and the E2E app.
+SETUP_SOURCES = {
+    str(Path(MAIN_SOURCE).with_name("AndroidSetupSession.kt")): ("SetupFlowRelay(activity, host,",),
+    str(Path(MAIN_SOURCE).with_name("SetupFlowRelay.kt")): (
+        "RustSetupOwnerBackend", "backend.begin(ticket,", "SetupMode.CREATE",
+        "SetupCommand.BEGIN_QUIZ", "SetupCommand.CHOOSE_QUIZ", "NativeBridge.setupSave(",
+    ),
+    str(Path(MAIN_SOURCE).with_name("NativeOwners.kt")): (
+        "NativeBridge.setupBegin(", "NativeBridge.setupAction(", "NativeBridge.setupWorkDone(",
+    ),
+    "crates/vizor-vault-mobile/src/viewing_api/setup_flow/mod.rs": (
+        "outcome == CHILD_COMPLETED && create", "crate::vault_api::setup_draft_create()",
+    ),
+    "crates/vizor-vault-mobile/src/viewing_api/setup_flow/quiz.rs": (
+        "crate::vault_api::setup_draft_quiz_begin()", "crate::vault_api::setup_draft_quiz_choose(",
+    ),
+}
 
 
 def run(command, *, cwd=ROOT, timeout=180):
@@ -62,18 +84,22 @@ def verify_sources(expected: dict[str, str], head: str) -> None:
 
 
 def verify_source_boundary() -> None:
-    main = (ROOT / MAIN_SOURCE).read_text()
     e2e = (ROOT / E2E_SOURCE).read_text()
     runner = (ROOT / INSTRUMENTATION_SOURCE).read_text()
     gradle = (ROOT / "app/android/app/build.gradle.kts").read_text()
-    for token in ("createRecoveryNative(resetIfOwned", "DirectRecoveryNative(resetIfOwned)"):
-        if token not in main:
-            raise RuntimeError("Production recovery-native factory seam is incomplete")
-    for forbidden in ("vaultCreationMode", "nativePublicDraftRestores", "publicMnemonicIndices"):
-        if forbidden in main:
+    for name, required in SETUP_SOURCES.items():
+        source = (ROOT / name).read_text()
+        if any(token not in source for token in required):
+            raise RuntimeError(f"Production Rust setup path is incomplete in {name}")
+    main = ROOT / MAIN_SOURCE
+    production = main.read_text() + "\n".join(p.read_text() for p in main.parent.rglob("*.kt") if p != main)
+    for forbidden in ("vaultCreationMode", "nativePublicDraftRestores", "publicMnemonicIndices",
+                      "createRecoveryNative(", "DirectRecoveryNative(", "NativeBridge.vaultCreate("):
+        if forbidden in production:
             raise RuntimeError("Test creation adapter escaped into the main source set")
     for token in (
         'intent.getBooleanExtra("vaultCreationMode", false)',
+        "DirectRecoveryNative(resetIfOwned)",
         "return generatedWordRelay.wrap(object",
         "direct.create().also",
         "direct.restore(words).also",
@@ -83,7 +109,7 @@ def verify_source_boundary() -> None:
         if token not in e2e:
             raise RuntimeError("Excluded e2e creation adapter is incomplete")
     factory = re.search(
-        r"^    internal override fun createRecoveryNative\(.*?^    }\n", e2e, re.MULTILINE | re.DOTALL,
+        r"^    internal fun createRecoveryNative\(.*?^    }\n", e2e, re.MULTILINE | re.DOTALL,
     )
     if factory is None:
         raise RuntimeError("Excluded e2e creation factory is incomplete")
@@ -92,6 +118,12 @@ def verify_source_boundary() -> None:
     creation_branch = factory.group(0).split("if (!creationMode) return direct", 1)[-1]
     if any(f"override fun {method}" in creation_branch for method in ("beginBackupQuiz", "chooseBackupQuiz")):
         raise RuntimeError("Creation-mode adapter must not override the Rust backup proof")
+    compact = " ".join(gradle.split())
+    fixture_dir = '.java.srcDir("src/recoveryFixtures/kotlin")'
+    allowed = ('sourceSets.maybeCreate("test" + variant.replaceFirstChar { it.uppercase() }) ',
+               'sourceSets.getByName("e2e")')
+    if compact.count("src/recoveryFixtures/") != 2 or any(group + fixture_dir not in compact for group in allowed):
+        raise RuntimeError("Recovery fixtures must be isolated to test variants and e2e")
     if 'sourceSets.getByName("androidTest").java.srcDir("src/nativeE2eTest/kotlin")' not in gradle:
         raise RuntimeError("Native e2e test source set is not isolated")
     for token in ("vaultCreationModeE2e", "CreationModeInstrumentation", "RecoveryInstrumentation"):
@@ -124,7 +156,7 @@ def unpacked_apk_bytes(path: Path) -> bytes:
 
 
 def verify_compiled_account(apk: Path, expected: bytes) -> None:
-    name = "assets/native-vault/compiled-account-export.cbor"
+    name = "assets/native-vault/compiled-account-export.pb"
     with zipfile.ZipFile(apk) as archive:
         matches = [entry for entry in archive.infolist() if entry.filename == name]
         if len(matches) != 1 or not 1 <= matches[0].file_size <= 4096 or archive.read(matches[0]) != expected:
@@ -235,13 +267,29 @@ def parse_account_export(raw: str) -> bytes:
     return value
 
 
-def verify_phase_account(phase: str, account: bytes, public_oracle: bytes, created: bytes | None) -> None:
+def parse_account_name(raw: str) -> str:
+    values = re.findall(r"^INSTRUMENTATION_STATUS: creationAccountName=(.+)$", raw, re.MULTILINE)
+    if len(values) != 1 or len(values[0]) > 88:
+        raise RuntimeError("Expected one bounded independently selected name")
+    name = base64.b64decode(values[0], validate=True).decode("utf-8")
+    if not 1 <= len(name.encode("utf-8")) <= 64:
+        raise RuntimeError("Selected name exceeds the account wire bound")
+    return name
+
+
+def verify_phase_account(phase: str, account: bytes, public_oracle: bytes,
+                         created: bytes | None, expected_name: str) -> None:
     if phase not in PHASES:
         raise RuntimeError("Unknown creation phase")
     if phase == "relaunch" and (created is None or account != created):
         raise RuntimeError("Restarted account differs from the created account")
-    if phase == "restore" and account != public_oracle:
-        raise RuntimeError("Restored account differs from the independent public oracle")
+    try:
+        identity, _ = ACCOUNT_EVIDENCE["account_parts"](account)
+        ACCOUNT_EVIDENCE["verify_named_export"](
+            account, public_oracle if phase == "restore" else identity, expected_name,
+        )
+    except (AssertionError, ValueError, UnicodeError) as error:
+        raise RuntimeError("Account identity or independently selected name differs") from error
 
 
 def find_build_tools():
@@ -337,8 +385,8 @@ def main() -> None:
 
     oracle = output / "public-oracle"
     oracle.mkdir(parents=True, exist_ok=True)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-compiled-account-fixture", oracle])
-    compiled_account = (oracle / "compiled-account-export.cbor").read_bytes()
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "vault-compiled-account-fixture", oracle])
+    compiled_account = (oracle / "compiled-account-export.pb").read_bytes()
     verify_compiled_account(e2e_apk, compiled_account)
     receive_address_asset = verify_receive_address_asset(e2e_apk)
 
@@ -369,13 +417,14 @@ def main() -> None:
         parsed = parse_phase(raw, phase)
         expected_frame_count = parsed["qrFrames"]
         account = parse_account_export(raw)
-        verify_phase_account(phase, account, compiled_account, created_account if phase != "create" else None)
+        verify_phase_account(phase, account, compiled_account,
+                             created_account if phase != "create" else None, parse_account_name(raw))
         if phase == "create":
             created_account = account
         pids.append(parsed["pid"])
         qr = output / f"{phase}-account-qr"
         qr.mkdir(parents=True, exist_ok=True)
-        account_path = qr / "account-export.cbor"
+        account_path = qr / "account-export.pb"
         account_path.write_bytes(account)
         decoded_frames = []
         for frame in range(1, expected_frame_count + 1):
@@ -388,7 +437,7 @@ def main() -> None:
             decoded_frames.extend(decoded["frames"])
         (qr / "decoded-frames.json").write_text(json.dumps({"frames": decoded_frames}))
         run([
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
             "verify-account-export-frames", qr / "decoded-frames.json", account_path,
         ])
         evidence.append(parsed)

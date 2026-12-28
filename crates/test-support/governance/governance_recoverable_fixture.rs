@@ -1,17 +1,15 @@
 use super::fixtures::{self, Fixture};
 use sha2::{Digest, Sha256};
-use vault_core::{RequestId, SigningRequest};
-use vault_protocol::{
-    logical_manifest::{
-        LogicalManifestChild, LogicalManifestRound, LogicalOperationId, LogicalSigningManifest,
-    },
+use vizor_vault_core::{RequestId, SigningRequest};
+use vizor_vault_protocol::{
+    logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };
 
 macro_rules! fixture {
     ($name:literal, $($index:literal),+) => { Fixture {
         manifest: include_str!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/manifest.json")),
-        pairing: include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/account-export.cbor")),
+        pairing: include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/account-export.pb")),
         pczts: &[$(include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/bundle-", $index, ".pczt"))),+],
         signatures: &[$(include_bytes!(concat!("../../../fixtures/governance-bip39-v1/", $name, "/bundle-", $index, "-reference-signature.bin"))),+],
     } };
@@ -47,23 +45,11 @@ pub fn request(f: &fixtures::Fixture) -> SigningRoundRequest {
             )
         })
         .collect();
-    let manifest = LogicalSigningManifest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new(Sha256::digest(f.manifest.as_bytes()).into()),
         account.network,
         account.account_commitment,
-        children
-            .iter()
-            .map(|child| {
-                LogicalManifestChild::new(
-                    child.global_ordinal(),
-                    child.request().request_id,
-                    child.request().request_digest,
-                )
-            })
-            .collect(),
-        vec![LogicalManifestRound::new(0, 0, children.len() as u32)],
-        vec![],
+        children,
     )
-    .unwrap();
-    SigningRoundRequest::round_zero(manifest, children).unwrap()
+    .unwrap()
 }

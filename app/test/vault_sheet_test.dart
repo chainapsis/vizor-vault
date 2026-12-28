@@ -19,6 +19,48 @@ Finder sheetSurface() => find.descendant(
 
 void main() {
   testWidgets(
+    'sheet Close keeps its spoken name without a long-press tooltip',
+    (tester) async {
+      final semantics = tester.ensureSemantics();
+      try {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: Scaffold(
+              body: VaultFloatingSheet(
+                maxHeight: 500,
+                child: VaultSheetContents(
+                  title: 'Public details',
+                  onClose: () {},
+                  child: const Text('Public fixture'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final close = vaultControl(VaultSemanticIds.actionClose);
+        final spoken = find.bySemanticsLabel('Close');
+        expect(spoken, findsOneWidget);
+        expect(
+          tester
+              .getSemantics(spoken)
+              .getSemanticsData()
+              .flagsCollection
+              .isButton,
+          isTrue,
+        );
+        final pointer = await tester.startGesture(tester.getCenter(close));
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.byType(Tooltip), findsNothing);
+        expect(find.bySemanticsLabel('Close'), findsOneWidget);
+        await pointer.cancel();
+      } finally {
+        semantics.dispose();
+      }
+    },
+  );
+  testWidgets(
     'keyboard scroll-mode changes preserve a public draft and focus',
     (t) async {
       t.view.physicalSize = const Size(320, 568);
@@ -203,18 +245,18 @@ void main() {
       );
       expect(title.top, frame.top + 32);
       expect(body.top - title.bottom, 16);
-      expect(circle.top, frame.top + 15.5);
-      expect(circle.size, const Size.square(32));
+      expect(circle.center, close.center);
+      expect(circle.size, const Size.square(40));
       expect(close.size, const Size.square(48));
       if (direction == TextDirection.ltr) {
         expect(title.left, frame.left + 16);
         expect(close.right, frame.right - 8);
-        expect(circle.right, frame.right - 16);
+        expect(circle.right, frame.right - 12);
         expect(title.right, lessThanOrEqualTo(close.left - 8));
       } else {
         expect(title.right, frame.right - 16);
         expect(close.left, frame.left + 8);
-        expect(circle.left, frame.left + 16);
+        expect(circle.left, frame.left + 12);
         expect(title.left, greaterThanOrEqualTo(close.right + 8));
       }
       expect(t.takeException(), isNull);
@@ -364,7 +406,7 @@ void main() {
           final bottomGap = view.keyboard > 0
               ? view.keyboard + 16
               : platform == TargetPlatform.iOS
-              ? 16.0
+              ? 34.0
               : 34.0 + 16;
           expect(rect.bottom, view.size.height - bottomGap);
           expect(rect.top, view.top + 72);
@@ -500,4 +542,56 @@ void main() {
     expect(find.byType(VaultSheetContents), findsNothing);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets(
+    'maxHeightFor does not subscribe Navigator to keyboard viewInsets changes',
+    (t) async {
+      final media = ValueNotifier<MediaQueryData>(
+        const MediaQueryData(
+          size: Size(390, 844),
+          viewPadding: EdgeInsets.only(top: 47, bottom: 34),
+        ),
+      );
+      addTearDown(media.dispose);
+      late BuildContext bodyContext;
+      await t.pumpWidget(
+        ValueListenableBuilder<MediaQueryData>(
+          valueListenable: media,
+          builder: (context, data, child) =>
+              MediaQuery(data: data, child: child!),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Navigator(
+              onGenerateRoute: (_) => PageRouteBuilder<void>(
+                pageBuilder: (context, _, _) {
+                  bodyContext = context;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        VaultFloatingSheet.maxHeightFor(bodyContext),
+        844 - 47 - VaultSheetTokens.topClearance,
+      );
+      final navigatorElement = t.element(find.byType(Navigator));
+      var navigatorRebuilds = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (identical(element, navigatorElement)) navigatorRebuilds++;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      for (final bottom in [120.0, 260.0, 0.0]) {
+        media.value = media.value.copyWith(
+          viewInsets: EdgeInsets.only(bottom: bottom),
+        );
+        await t.pump();
+      }
+      expect(navigatorRebuilds, 0);
+      media.value = media.value.copyWith(size: const Size(390, 800));
+      await t.pump();
+      expect(navigatorRebuilds, 1);
+    },
+  );
 }

@@ -1,3 +1,8 @@
+import 'package:vizor_vault/core/design/widgets/vault_result.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
+import 'package:vizor_vault/core/design/widgets/note.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
+
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -5,9 +10,12 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/review_parts.dart'
+    show DetailsLink;
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart'
-    show CloseButtonRound;
+    show CloseButtonRound, Dock;
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
@@ -17,10 +25,71 @@ import 'support/vault_semantic_finders.dart';
 import 'support/design_capture.dart';
 import 'support/vault_icon_finders.dart';
 
+import 'package:vizor_vault/core/design/theme/tokens.dart';
+
 void main() {
   setUpAll(loadCaptureFonts);
 
-  testWidgets('secondary and primary actions share the 56px minimum', (
+  for (final scale in [1.0, 2.0]) {
+    testWidgets('support link keeps its action gap at text scale $scale', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(320, 740),
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: Scaffold(
+              body: Center(
+                child: SizedBox(
+                  width: 272,
+                  child: VaultSupportActions(
+                    details: const Text('Public diagnostic'),
+                    actions: [
+                      VaultButton(
+                        key: const ValueKey('support-first-action'),
+                        label: 'Continue',
+                        onPressed: () {},
+                      ),
+                      VaultButton(label: 'Close', onPressed: () {}),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final link = find.descendant(
+        of: find.byType(VaultSupportDetails),
+        matching: find.byType(DetailsLink),
+      );
+      final action = find.byKey(const ValueKey('support-first-action'));
+      expect(tester.getTopLeft(action).dy - tester.getBottomLeft(link).dy, 16);
+      expect(tester.getCenter(link).dx, tester.getCenter(action).dx);
+      expect(
+        find.descendant(
+          of: find.byType(VaultSupportDetails),
+          matching: find.byType(VaultSurface),
+        ),
+        findsNothing,
+      );
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.text('Public diagnostic'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('vault-sheet-close-circle')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('secondary and primary actions share the 54px minimum', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -45,16 +114,16 @@ void main() {
     final primary = tester.getRect(
       find.ancestor(
         of: find.text('Try again'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       ),
     );
     final secondary = tester.getRect(
       find.ancestor(
         of: find.text('Close request'),
-        matching: find.byType(FilledButton),
+        matching: find.byType(VaultButton),
       ),
     );
-    expect(primary.height, 56);
+    expect(primary.height, 54);
     expect(secondary.height, primary.height);
     expect(secondary.top - primary.bottom, 8);
   });
@@ -109,7 +178,6 @@ void main() {
           tester.getRect(find.byKey(const ValueKey('vault-chevron'))).center.dy,
           row.center.dy,
         );
-        expect(find.text('Choose a profile image'), findsNothing);
         expect(tester.takeException(), isNull);
       }
     },
@@ -297,15 +365,15 @@ void main() {
     final details = tester.widget<Text>(find.text('Details'));
     final detailsValue = tester.widget<Text>(find.text('Secure chip'));
     expect(account.style!.fontSize, 17);
-    expect(account.style!.color, AppColors.lightHeading);
+    expect(account.style!.color, VaultColors.light.ink);
     expect(accountValue.style!.fontSize, 16);
     expect(accountValue.style!.fontWeight, FontWeight.w400);
-    expect(accountValue.style!.color, AppColors.lightSecondary);
+    expect(accountValue.style!.color, VaultColors.light.inkSecondary);
     expect(details.style!.fontSize, 16);
     expect(details.style!.fontWeight, FontWeight.w400);
-    expect(details.style!.color, AppColors.lightHeading);
+    expect(details.style!.color, VaultColors.light.ink);
     expect(detailsValue.style!.fontSize, 16);
-    expect(detailsValue.style!.color, AppColors.lightSecondary);
+    expect(detailsValue.style!.color, VaultColors.light.inkSecondary);
     final transaction = tester.widget<Text>(find.text('Transaction details'));
     expect(transaction.style!.fontSize, 16);
     expect(transaction.style!.height, 22 / 16);
@@ -327,8 +395,8 @@ void main() {
           home: const Scaffold(
             body: Column(
               children: [
-                VaultCautionCard(text: 'Keep this offline.'),
-                VaultRequestFactRow(label: 'Account', value: 'Account 0'),
+                Note.caution('Keep this offline.'),
+                VaultFactRow.request(label: 'Account', value: 'Account 0'),
               ],
             ),
           ),
@@ -382,13 +450,13 @@ void main() {
       expect(label.style!.fontWeight, FontWeight.w400);
       expect(
         label.style!.color,
-        dark ? AppColors.darkSecondary : AppColors.lightSecondary,
+        dark ? VaultColors.dark.inkSecondary : VaultColors.light.inkSecondary,
       );
       expect(value.style!.fontSize, 16);
       expect(value.style!.fontWeight, FontWeight.w500);
       expect(
         value.style!.color,
-        dark ? AppColors.darkHeading : AppColors.lightHeading,
+        dark ? VaultColors.dark.ink : VaultColors.light.ink,
       );
       expect(
         tester.getRect(labelFinder).right,
@@ -424,7 +492,7 @@ void main() {
       const Size.square(40),
     );
     final closeDecoration = surface.decoration! as BoxDecoration;
-    expect(closeDecoration.color, AppColors.lightBase);
+    expect(closeDecoration.color, VaultColors.light.surface);
     expect(closeDecoration.shape, BoxShape.circle);
     expect(closeDecoration.boxShadow, isNotEmpty);
     expect(tester.takeException(), isNull);
@@ -453,7 +521,7 @@ void main() {
       final label = find.text('Remove vault from this phone');
       expect(t.widget<Text>(label).style!.color, expected);
       final context = t.element(label);
-      expect(context.plumForeground, expected);
+      expect(context.colors.dangerInk, expected);
       final theme = Theme.of(context);
       for (final background in [
         theme.scaffoldBackgroundColor,
@@ -612,11 +680,6 @@ void main() {
           'decision' => const Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              VaultScopeLine(
-                labels: ['Account 0', 'Zcash testnet', 'Viewing access'],
-                cautionLabels: {'Zcash testnet'},
-              ),
-              SizedBox(height: 24),
               Text('Share viewing access', style: TextStyle(fontSize: 22)),
               SizedBox(height: 12),
               Text(
@@ -624,21 +687,23 @@ void main() {
               ),
             ],
           ),
-          'status' => VaultStatusPanel(
+          'status' => VaultResult.embedded(
             icon: VaultGlyph.lock,
             title: 'Your wallet could not be opened',
             message: 'Unlock this phone and try again.',
-            primary: VaultButton(
-              label: 'Unlock wallet',
-              semanticsIdentifier: VaultSemanticIds.settingsRecheck,
-              onPressed: () => approved++,
-            ),
-            secondary: VaultButton(
-              label: 'Trouble unlocking?',
-              kind: VaultButtonKind.secondary,
-              semanticsIdentifier: VaultSemanticIds.recoverySteps,
-              onPressed: () => cancelled++,
-            ),
+            actions: [
+              VaultButton(
+                label: 'Unlock wallet',
+                identifier: VaultSemanticIds.settingsRecheck,
+                onPressed: () => approved++,
+              ),
+              VaultButton(
+                label: 'Trouble unlocking?',
+                kind: VaultButtonKind.secondary,
+                identifier: VaultSemanticIds.recoverySteps,
+                onPressed: () => cancelled++,
+              ),
+            ],
             supportDetails: const Text('Fixed public test diagnostic'),
           ),
           'qr' => Column(
@@ -657,11 +722,6 @@ void main() {
           _ => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const VaultScopeLine(
-                labels: ['Account 0', 'Zcash testnet'],
-                cautionLabels: {'Zcash testnet'},
-              ),
-              const SizedBox(height: 24),
               VaultListRow(label: 'Name', value: 'Account 0', onTap: () {}),
               const VaultListRow(label: 'Network', value: 'Zcash testnet'),
               const VaultDetailsRow(
@@ -694,13 +754,15 @@ void main() {
                   ),
                 ),
                 bottomNavigationBar: scene == 'decision'
-                    ? ReviewApprovalDock(
-                        binding: 'public-fixture-decision',
-                        label: 'Slide to show QR',
-                        cancelLabel: 'Cancel',
-                        tone: ApprovalTone.neutral,
-                        onCompleted: () => approved++,
-                        onCancel: () => cancelled++,
+                    ? Dock(
+                        children: [
+                          SlideToApprove(
+                            binding: 'public-fixture-decision',
+                            label: 'Slide to show QR',
+                            tone: ApprovalTone.neutral,
+                            onCompleted: () => approved++,
+                          ),
+                        ],
                       )
                     : null,
               ),
@@ -713,7 +775,7 @@ void main() {
         expect(cancelled, 0);
         if (scene == 'status') {
           final heading = tester.getRect(find.byType(VaultStatusBlock));
-          final panel = tester.getRect(find.byType(VaultStatusPanel));
+          final panel = tester.getRect(find.byType(VaultShortStatusLayout));
           expect(heading.width, closeTo(panel.width.clamp(0, 310), 1));
           expect(heading.center.dx, closeTo(panel.center.dx, 1));
           expect(heading.top, lessThanOrEqualTo(viewport.size.height * 0.2));
@@ -721,14 +783,10 @@ void main() {
           expect(find.text('Fixed public test diagnostic'), findsNothing);
         }
         if (scene == 'decision') {
-          final dock = find.byType(ReviewApprovalDock);
+          final dock = find.byType(Dock);
           expect(
             tester.getRect(dock).bottom,
             lessThanOrEqualTo(viewport.size.height),
-          );
-          expect(
-            tester.getSize(find.byKey(const ValueKey('review-cancel-request'))),
-            const Size(48, 48),
           );
         }
         if (scene != 'status' ||
@@ -763,12 +821,11 @@ void main() {
           await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
           expect(find.text('Fixed public test diagnostic'), findsOneWidget);
-          await tester.tap(
-            find.descendant(
-              of: find.byType(BottomSheet),
-              matching: vaultControl(VaultSemanticIds.actionClose),
-            ),
+          expect(find.byType(BottomSheet), findsNothing);
+          await tester.ensureVisible(
+            vaultControl(VaultSemanticIds.reviewSupportDetails),
           );
+          await tester.tap(vaultControl(VaultSemanticIds.reviewSupportDetails));
           await tester.pumpAndSettle();
           expect(find.text('Fixed public test diagnostic'), findsNothing);
           expect(tester.takeException(), isNull);
@@ -786,7 +843,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     const primary = VaultButton(
       label: 'Unlock wallet',
-      semanticsIdentifier: VaultSemanticIds.settingsRecheck,
+      identifier: VaultSemanticIds.settingsRecheck,
       onPressed: null,
     );
     await tester.pumpWidget(
@@ -794,11 +851,11 @@ void main() {
         theme: buildAppTheme(Brightness.light),
         home: Scaffold(
           body: VaultPage(
-            child: VaultStatusPanel(
+            child: VaultResult.embedded(
               icon: VaultGlyph.lock,
               title: 'Unlock your wallet',
               message: 'Enter this vault’s PIN or password',
-              primary: primary,
+              actions: [primary],
             ),
           ),
         ),
@@ -812,7 +869,14 @@ void main() {
     expect(tester.getRect(find.byType(VaultButton)).bottom, lessThan(560));
     expect(tester.widget<VaultButton>(find.byType(VaultButton)), same(primary));
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<Pressable>(
+            find.descendant(
+              of: find.byType(VaultButton),
+              matching: find.byType(Pressable),
+            ),
+          )
+          .onPressed,
       isNull,
     );
     expect(vaultControl(VaultSemanticIds.settingsRecheck), findsOneWidget);
@@ -945,6 +1009,7 @@ void main() {
   ) async {
     var approvals = 0;
     Widget subject(String label) => MaterialApp(
+      theme: buildAppTheme(Brightness.light),
       home: Scaffold(
         body: SizedBox(
           width: 300,

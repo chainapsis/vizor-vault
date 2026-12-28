@@ -7,14 +7,12 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'balanced_text.dart';
+import 'balanced_title.dart';
 import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'step_scaffold.dart';
-import '../../copy/screen_copy.dart';
 import '../accessibility/vault_semantic_ids.dart';
-import 'vault_button.dart';
-import 'task_components.dart' show showVaultDetailsSheet;
 
 /// A screen that reports an outcome that stops the person (a request
 /// refused, an address that is not theirs, a check failed) and offers what
@@ -27,7 +25,8 @@ import 'task_components.dart' show showVaultDetailsSheet;
 ///  * an [assurance] ("Nothing was signed."), in the colour for good news,
 ///    directly over the actions, where it is seen at the moment of deciding.
 ///
-/// Titles scale up to 1.5x so their words fit a narrow phone. Other text
+/// Titles scale up to 1.5x, and shrink further only when a word would
+/// otherwise break, so their words fit a narrow phone. Other text
 /// keeps the system scaler. If the words leave the picture less than its own
 /// height, the picture is drawn smaller; if they don't fit at all (large
 /// text, a short phone) the groups stack and the page scrolls.
@@ -43,15 +42,19 @@ class ResultScaffold extends StatelessWidget {
     this.assurance,
     this.progress,
     this.showBack = false,
+    this.close = false,
+    this.closeIdentifier = VaultSemanticIds.actionClose,
     this.onClose,
     this.onBack,
     this.handlesSystemBack = true,
     this.supplement,
+    this.announceTitle = true,
   });
 
   /// The picture: a [ResultBadge], or the logo.
   final Widget hero;
   final String title;
+  final bool announceTitle;
 
   /// The title's type, for a brand moment (the serif); the title role
   /// unless set.
@@ -68,8 +71,10 @@ class ResultScaffold extends StatelessWidget {
 
   final StepPosition? progress;
   final bool showBack;
+  final bool close;
+  final String closeIdentifier;
 
-  /// The existing terminal exit, also used for system Back without a top X.
+  /// The existing terminal exit, also used by system Back and an optional X.
   final VoidCallback? onClose;
   final VoidCallback? onBack;
   final bool handlesSystemBack;
@@ -99,9 +104,22 @@ class ResultScaffold extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.colors;
     final t = context.type;
+    final footGap =
+        actions.isEmpty && Theme.of(context).platform == TargetPlatform.android
+        ? StepScaffold.scrollBottomFor(context)
+        : _footGap;
     final titleScaler = MediaQuery.textScalerOf(context)
         .clamp(maxScaleFactor: 1.5);
     final titleStyle = (this.titleStyle ?? t.title).copyWith(color: c.ink);
+    TextStyle fittedTitle(double width) => balancedTitleLayout(
+      title: title,
+      style: titleStyle,
+      scaler: titleScaler,
+      direction: Directionality.of(context),
+      locale: Localizations.maybeLocaleOf(context),
+      maxWidth: width,
+      bold: MediaQuery.boldTextOf(context),
+    ).style;
     // Not small print: it says what to do, so it is set large, in the ink,
     // a step heavier than body text.
     final detailStyle = t.lead.copyWith(
@@ -121,13 +139,15 @@ class ResultScaffold extends StatelessWidget {
           index: 2,
           child: Semantics(
             header: true,
-            liveRegion: true,
+            liveRegion: announceTitle,
             child: MediaQuery(
               data: MediaQuery.of(context).copyWith(textScaler: titleScaler),
-              child: BalancedText(
-                title,
-                textAlign: TextAlign.center,
-                style: titleStyle,
+              child: LayoutBuilder(
+                builder: (context, box) => BalancedText(
+                  title,
+                  textAlign: TextAlign.center,
+                  style: fittedTitle(box.maxWidth),
+                ),
               ),
             ),
           ),
@@ -144,9 +164,9 @@ class ResultScaffold extends StatelessWidget {
       ],
     );
     final foot = assurance == null
-        ? const SizedBox(width: double.infinity, height: _footGap)
+        ? SizedBox(width: double.infinity, height: footGap)
         : Padding(
-            padding: const EdgeInsets.only(bottom: _footGap),
+            padding: EdgeInsets.only(bottom: footGap),
             child: Reveal(
               index: 6,
               child: _Assurance(assurance!, style: assuranceStyle),
@@ -157,6 +177,9 @@ class ResultScaffold extends StatelessWidget {
       progress: progress,
       navigationTitle: navigationTitle,
       showBack: showBack,
+      close: close,
+      closeIdentifier: closeIdentifier,
+      onClose: onClose,
       onBack: onClose ?? onBack,
       handlesSystemBack: handlesSystemBack,
       actions: actions,
@@ -182,24 +205,23 @@ class ResultScaffold extends StatelessWidget {
           }
 
           final wordsHeight =
-              heightOf(title, titleStyle, textScaler: titleScaler) +
+              heightOf(title, fittedTitle(width), textScaler: titleScaler) +
               _titleGap +
               heightOf(detail, detailStyle);
           final footHeight = assurance == null
-              ? _footGap
+              ? footGap
               : math.max(
                       heightOf(assurance!, assuranceStyle),
                       _Assurance.iconSize,
                     ) +
-                    _footGap;
-          // The words sit in the middle when each half of what is left can
-          // hold what goes in it: the picture above, the foot below.
-          final centred =
+                    footGap;
+          // Only plain results can be sized from the text alone.
+          final fitsFixedLayout =
               supplement == null &&
               room.maxHeight - footHeight >=
                   _heroTop + _heroLeast + _heroGap + wordsHeight;
 
-          if (centred) {
+          if (fitsFixedLayout) {
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: VaultSpace.page),
               child: Column(
@@ -231,22 +253,38 @@ class ResultScaffold extends StatelessWidget {
               ),
             );
           }
-          // No room for that: the same three groups one after another, and
-          // the page scrolls.
+          // Let inline details take their actual height, even while expanding.
+          // Centre the group in spare space and scroll only when it overflows.
+          final beforeFoot = supplement == null
+              ? VaultSpace.xl
+              : assurance == null
+              ? 0.0
+              : VaultSpace.lg;
+          final available = room.maxHeight - _heroTop - footHeight - beforeFoot;
           return EdgeFade.whenScrollable(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: VaultSpace.page),
               child: Column(
                 children: [
                   const SizedBox(width: double.infinity, height: _heroTop),
-                  picture,
-                  const SizedBox(height: _heroGap),
-                  words,
-                  const SizedBox(height: VaultSpace.xl),
-                  if (supplement != null) ...[
-                    supplement!,
-                    const SizedBox(height: VaultSpace.lg),
-                  ],
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: math.max(0, available),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        picture,
+                        const SizedBox(height: _heroGap),
+                        words,
+                        if (supplement != null) ...[
+                          const SizedBox(height: VaultSpace.xl),
+                          supplement!,
+                        ],
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: beforeFoot),
                   foot,
                 ],
               ),
@@ -288,100 +326,4 @@ class _Assurance extends StatelessWidget {
       ),
     );
   }
-}
-
-/// A quiet next step in a result's measured action area.
-class ResultAction extends StatelessWidget {
-  const ResultAction({
-    super.key,
-    required this.label,
-    required this.onPressed,
-    this.identifier,
-    this.chevron = false,
-  });
-
-  final String label;
-  final VoidCallback? onPressed;
-  final String? identifier;
-  final bool chevron;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    identifier: identifier,
-    child: TextButton(
-      onPressed: onPressed,
-      style: TextButton.styleFrom(
-        minimumSize: const Size(0, 44),
-        foregroundColor: context.colors.ink,
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Flexible(
-            child: Text(
-              label,
-              textAlign: TextAlign.center,
-              style: context.type.callout.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-          if (chevron) ...[
-            const SizedBox(width: 4),
-            const Icon(VaultIcons.chevronRight, size: 18),
-          ],
-        ],
-      ),
-    ),
-  );
-}
-
-/// Retains caller-owned support routes or shows the existing floating sheet.
-class ResultSupportAction extends StatelessWidget {
-  const ResultSupportAction({super.key, this.support, this.onOpen})
-    : assert(support != null || onOpen != null);
-
-  final Widget? support;
-  final VoidCallback? onOpen;
-
-  @override
-  Widget build(BuildContext context) => ResultAction(
-    label: ScreenCopy.detailsForSupport,
-    identifier: VaultSemanticIds.reviewSupportDetails,
-    chevron: true,
-    onPressed:
-        onOpen ??
-        () => showVaultDetailsSheet<void>(
-          context,
-          title: ScreenCopy.detailsForSupport,
-          child: Builder(
-            builder: (sheetContext) => ResultSupportContents(
-              support: support!,
-              onClose: () => Navigator.of(sheetContext).pop(),
-            ),
-          ),
-        ),
-  );
-}
-
-/// The shared diagnostic body and final exit inside a support sheet.
-class ResultSupportContents extends StatelessWidget {
-  const ResultSupportContents({
-    super.key,
-    required this.support,
-    required this.onClose,
-  });
-
-  final Widget support;
-  final VoidCallback? onClose;
-
-  @override
-  Widget build(BuildContext context) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      support,
-      const SizedBox(height: 24),
-      VaultButton.secondary(label: ScreenCopy.close, onPressed: onClose),
-    ],
-  );
 }

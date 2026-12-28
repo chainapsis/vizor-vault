@@ -1,15 +1,20 @@
+import '../../../core/wallet/wallet_context.dart';
+import '../../../core/qr/response_limits.dart';
+
 import 'package:flutter/services.dart';
 
 import '../../address_check/native/address_check_client.dart';
 import '../../../core/native/native_client.dart';
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/privacy_event_client.dart';
-import '../../../core/qr/qr_lifetime.dart';
 import '../../signing/native/signing_round_client.dart';
 
 enum UnifiedScanPurpose { any, address }
 
-const _stableUnifiedFailureCodes = {
+final _stableUnifiedFailureCodes = {
+  ...vaultUnifiedScanRefusalNames,
+  'context_changed',
   'inactive',
   'busy',
   'cancelled',
@@ -17,23 +22,9 @@ const _stableUnifiedFailureCodes = {
   'denied',
   'unavailable',
   'camera_permission',
-  'network_mismatch',
-  'resource_limit',
-  'unsupported_address',
-  'external_sapling_recipient',
-  'orchard_inflow',
-  'sapling_new_funds',
-  'consensus_branch_expiry',
   'unsupported_qr',
-  'unsupported_request',
-  'unsupported_version',
-  'round_continuation_unavailable',
-  'one_time_address_verification_disabled',
   'storage',
   'native',
-  'invalid_input',
-  'binding_mismatch',
-  'signing_failed',
   'scan_purpose_request_not_allowed',
 };
 
@@ -42,13 +33,11 @@ final class UnifiedScanSession {
     required this.id,
     required this.handle,
     required this.generation,
-    required this.lifetime,
   });
 
   final String id;
   final String handle;
   final int generation;
-  final QrLifetime lifetime;
 
   factory UnifiedScanSession.fromReply(Object? value, String id) {
     final map = _exactMap(value, const {
@@ -57,16 +46,14 @@ final class UnifiedScanSession {
       'handle',
       'generation',
       'phase',
-      'lifetime',
     });
-    if (!isPrivateOperationId(id) ||
-        map['version'] is! int ||
+    // Dart checked [id] before the call. Native compares every handle it
+    // receives back exactly, so only the echo and the type are checked here.
+    if (map['version'] is! int ||
         map['version'] != 1 ||
         map['id'] != id ||
-        id == '0' * 64 ||
         map['phase'] != 'scanning' ||
-        !isPrivateOperationId(map['handle']) ||
-        map['handle'] == '0' * 64 ||
+        map['handle'] is! String ||
         map['generation'] is! int ||
         (map['generation'] as int) < 1 ||
         (map['generation'] as int) > 0x7fffffffffffffff) {
@@ -76,7 +63,6 @@ final class UnifiedScanSession {
       id: id,
       handle: map['handle'] as String,
       generation: map['generation'] as int,
-      lifetime: _lifetime(map['lifetime']),
     );
   }
 }
@@ -100,10 +86,8 @@ sealed class UnifiedScanEvent {
       });
       if (map['version'] is! int ||
           map['version'] != 1 ||
-          !isPrivateOperationId(map['id']) ||
-          map['id'] == '0' * 64 ||
-          !isPrivateOperationId(map['handle']) ||
-          map['handle'] == '0' * 64 ||
+          map['id'] is! String ||
+          map['handle'] is! String ||
           map['generation'] is! int ||
           (map['generation'] as int) < 1 ||
           (map['generation'] as int) > 0x7fffffffffffffff) {
@@ -194,13 +178,8 @@ sealed class UnifiedScanEvent {
     String handle,
     int generation,
   ) {
-    final result = _exactMap(value, const {'lifetime'});
-    return UnifiedScanCandidate._(
-      id,
-      handle,
-      generation,
-      _lifetime(result['lifetime']),
-    );
+    _exactMap(value, const <String>{});
+    return UnifiedScanCandidate._(id, handle, generation);
   }
 
   static UnifiedScanError _error(
@@ -209,12 +188,25 @@ sealed class UnifiedScanEvent {
     String handle,
     int generation,
   ) {
-    final result = _exactMap(value, const {'code'});
-    final code = result['code'];
+    final result = _exactMap(
+      value,
+      value is Map && value.containsKey('nativeStatus')
+          ? const {'nativeStatus'}
+          : const {'code'},
+    );
+    final failure = result.containsKey('nativeStatus')
+        ? NativeFailure.fromNativeStatus(result['nativeStatus'])
+        : null;
+    final code = failure?.code ?? result['code'];
     if (code is! String || !_stableUnifiedFailureCodes.contains(code)) {
       throw const FormatException();
     }
-    return UnifiedScanError._(id, handle, generation, NativeFailure(code));
+    return UnifiedScanError._(
+      id,
+      handle,
+      generation,
+      failure ?? NativeFailure(code),
+    );
   }
 }
 
@@ -242,14 +234,7 @@ final class UnifiedScanUnsupported extends UnifiedScanEvent {
 }
 
 final class UnifiedScanCandidate extends UnifiedScanEvent {
-  const UnifiedScanCandidate._(
-    super.id,
-    super.handle,
-    super.generation,
-    this.lifetime,
-  );
-
-  final QrLifetime lifetime;
+  const UnifiedScanCandidate._(super.id, super.handle, super.generation);
 }
 
 final class UnifiedScanError extends UnifiedScanEvent {
@@ -276,7 +261,6 @@ sealed class UnifiedScanSelection {
   factory UnifiedScanSelection.fromReply(
     Object? value,
     UnifiedScanSession session,
-    QrLifetime maximumLifetime,
   ) {
     final map = _exactMap(
       value,
@@ -316,11 +300,7 @@ sealed class UnifiedScanSelection {
         selection = UnifiedRequestSelection._(
           selected,
           state,
-          UnifiedScanProgress.fromNative(
-            map['progress'],
-            maximumUniqueFragments: 512,
-            maximumExpectedFragments: 180,
-          ),
+          UnifiedScanProgress.fromNative(map['progress']),
         );
       case 'address':
         selection = UnifiedAddressSelection._(
@@ -332,19 +312,14 @@ sealed class UnifiedScanSelection {
       default:
         throw const NativeFailure('invalid_unified_scan_selection');
     }
-    if (selection.selectedHandle == '0' * 64 ||
-        selection.selectedHandle == session.handle ||
-        !_lifetimeDoesNotExtend(
-          maximumLifetime,
-          _selectionLifetime(selection),
-        )) {
+    if (selection.selectedHandle == session.handle) {
       throw const NativeFailure('invalid_unified_scan_selection');
     }
     return selection;
   }
 }
 
-/// Actual decoder counters from adoption, never inferred from a UR prefix.
+/// Distinct accepted shards and the reconstruction threshold from Rust.
 final class UnifiedScanProgress {
   const UnifiedScanProgress._(this.uniqueFragments, this.expectedFragments);
   final int uniqueFragments;
@@ -352,8 +327,8 @@ final class UnifiedScanProgress {
 
   factory UnifiedScanProgress.fromNative(
     Object? value, {
-    int maximumUniqueFragments = 512,
-    int maximumExpectedFragments = 180,
+    int maximumUniqueFragments = ResponseLimits.requestUniqueFragments,
+    int maximumExpectedFragments = ResponseLimits.requestSourceParts,
   }) {
     final map = _exactMap(value, const {
       'uniqueFragments',
@@ -366,6 +341,7 @@ final class UnifiedScanProgress {
         unique < 1 ||
         unique > maximumUniqueFragments ||
         expected < 1 ||
+        unique > expected ||
         expected > maximumExpectedFragments) {
       throw const NativeFailure('invalid_unified_scan_progress');
     }
@@ -442,9 +418,8 @@ sealed class SelectedScanState {
                 'phase',
                 'consumed',
                 'progress',
-                'lifetime',
               }
-            : const {
+            : {
                 'version',
                 'id',
                 'handle',
@@ -452,7 +427,10 @@ sealed class SelectedScanState {
                 'revision',
                 'phase',
                 'consumed',
-                'code',
+                if (value.containsKey('nativeStatus'))
+                  'nativeStatus'
+                else
+                  'code',
               },
       );
       _requireSelectedIdentity(map, selection);
@@ -465,25 +443,22 @@ sealed class SelectedScanState {
         throw const FormatException();
       }
       if (hasProgress) {
-        final lifetime = _lifetime(map['lifetime']);
-        if (!_lifetimeDoesNotExtend(selection.session.lifetime, lifetime)) {
-          throw const FormatException();
-        }
         return SelectedScanSnapshot._(
           selection.session.id,
           selection.selectedHandle,
           revision,
           phase,
           consumed,
-          progress: UnifiedScanProgress.fromNative(
-            map['progress'],
-            maximumUniqueFragments: 512,
-            maximumExpectedFragments: 180,
-          ),
-          lifetime: lifetime,
+          progress: UnifiedScanProgress.fromNative(map['progress']),
         );
       }
-      final code = map['code'];
+      final rawFailure = map.containsKey('nativeStatus')
+          ? NativeFailure.fromNativeStatus(map['nativeStatus'])
+          : null;
+      if (rawFailure != null && phase != SelectedScanPhase.error) {
+        throw const FormatException();
+      }
+      final code = rawFailure?.code ?? map['code'];
       if (code is! String || !_stableUnifiedFailureCodes.contains(code)) {
         throw const FormatException();
       }
@@ -493,7 +468,7 @@ sealed class SelectedScanState {
         revision,
         phase,
         consumed,
-        code: code,
+        failure: rawFailure ?? NativeFailure(code),
       );
     } catch (failure) {
       if (failure is NativeFailure &&
@@ -513,16 +488,16 @@ final class SelectedScanSnapshot extends SelectedScanState {
     this.phase,
     this.consumed, {
     this.progress,
-    this.lifetime,
-    this.code,
+    this.failure,
   });
 
   final int revision;
   final SelectedScanPhase phase;
   final bool consumed;
   final UnifiedScanProgress? progress;
-  final QrLifetime? lifetime;
-  final String? code;
+  final NativeFailure? failure;
+  String? get code => failure?.code;
+  VaultNativeStatus? get nativeStatus => failure?.nativeStatus;
 }
 
 enum SelectedScanUnavailableStatus { retired, absent }
@@ -548,10 +523,8 @@ final class SelectedScanStateHint {
         ) ||
         value['version'] is! int ||
         value['version'] != 1 ||
-        !isPrivateOperationId(value['id']) ||
-        value['id'] == '0' * 64 ||
-        !isPrivateOperationId(value['handle']) ||
-        value['handle'] == '0' * 64 ||
+        value['id'] is! String ||
+        value['handle'] is! String ||
         value['revision'] is! int ||
         (value['revision'] as int) < 1 ||
         (value['revision'] as int) > 0x7fffffffffffffff) {
@@ -575,10 +548,7 @@ abstract interface class UnifiedScanClient {
     String id, {
     required UnifiedScanPurpose purpose,
   });
-  Future<UnifiedScanSelection> adopt(
-    UnifiedScanSession session,
-    QrLifetime maximumLifetime,
-  );
+  Future<UnifiedScanSelection> adopt(UnifiedScanSession session);
   Future<void> acknowledgeSelection(
     UnifiedScanSession session,
     UnifiedScanSelection selection,
@@ -596,10 +566,11 @@ abstract interface class UnifiedScanClient {
 }
 
 final class PlatformUnifiedScanClient implements UnifiedScanClient {
-  PlatformUnifiedScanClient()
+  PlatformUnifiedScanClient({required this.selectedContext})
     : _privacy = PlatformPrivacyEventClient.instance,
       _channel = PlatformCapabilityClient.channel;
 
+  final WalletContextIdentity? Function() selectedContext;
   final PlatformPrivacyEventClient _privacy;
   final MethodChannel _channel;
 
@@ -636,14 +607,10 @@ final class PlatformUnifiedScanClient implements UnifiedScanClient {
   }
 
   @override
-  Future<UnifiedScanSelection> adopt(
-    UnifiedScanSession session,
-    QrLifetime maximumLifetime,
-  ) async {
+  Future<UnifiedScanSelection> adopt(UnifiedScanSession session) async {
     return UnifiedScanSelection.fromReply(
       await _invoke('adoptUnifiedScan', _identity(session)),
       session,
-      maximumLifetime,
     );
   }
 
@@ -775,12 +742,36 @@ final class PlatformUnifiedScanClient implements UnifiedScanClient {
 
   Future<Object?> _invoke(String method, Map<String, dynamic> arguments) async {
     try {
-      return await _channel.invokeMethod<Object?>(method, arguments);
+      final context =
+          const {
+            'startUnifiedScan',
+            'adoptUnifiedScan',
+            'readSelectedScanState',
+            'consumeSelectedScanState',
+          }.contains(method)
+          ? WalletContextCall(selectedContext)
+          : null;
+      final value = await _channel.invokeMethod<Object?>(
+        method,
+        context?.arguments(arguments) ?? arguments,
+      );
+      return context?.unwrap(value) ?? value;
     } on PlatformException catch (failure) {
+      if (failure.code == 'vault_native_status') {
+        try {
+          final native = NativeFailure.fromNativeStatusReply(failure.details);
+          if (_stableUnifiedFailureCodes.contains(native.code)) throw native;
+        } on FormatException {
+          throw const NativeFailure('unified_scan_unavailable');
+        }
+        throw const NativeFailure('unified_scan_unavailable');
+      }
       throw NativeFailure(
         _platformUnifiedFailureCode(failure.code) ?? 'unified_scan_unavailable',
         diagnostic: NativeSupportDiagnostic.tryParse(failure.details),
       );
+    } on NativeFailure {
+      rethrow;
     } catch (_) {
       throw const NativeFailure('unified_scan_unavailable');
     }
@@ -835,33 +826,10 @@ void _requireSelectedIdentity(
   }
 }
 
-QrLifetime _lifetime(Object? value) {
-  try {
-    return QrLifetime.fromNative(value);
-  } catch (_) {
-    throw const NativeFailure('invalid_unified_scan_reply');
-  }
-}
-
-QrLifetime _selectionLifetime(UnifiedScanSelection selection) =>
-    switch (selection) {
-      UnifiedRequestSelection(:final session) => session.lifetime,
-      UnifiedAddressSelection(:final session) => session.lifetime,
-    };
-
-bool _lifetimeDoesNotExtend(QrLifetime maximum, QrLifetime selected) {
-  if (maximum is UntimedQrLifetime) return selected is UntimedQrLifetime;
-  return maximum is TimedQrLifetime &&
-      selected is TimedQrLifetime &&
-      selected.remaining <= maximum.remaining;
-}
-
 ({String id, String handle, int generation})? _eventIdentity(Object? value) {
   if (value is! Map ||
-      !isPrivateOperationId(value['id']) ||
-      value['id'] == '0' * 64 ||
-      !isPrivateOperationId(value['handle']) ||
-      value['handle'] == '0' * 64 ||
+      value['id'] is! String ||
+      value['handle'] is! String ||
       value['generation'] is! int ||
       (value['generation'] as int) < 1 ||
       (value['generation'] as int) > 0x7fffffffffffffff) {

@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Verify the complete current round-only native Simulator test gate."""
 
+if not __debug__:
+    raise SystemExit("Optimized Python is forbidden for this verifier")
+
 import argparse
 import hashlib
 import json
@@ -11,79 +14,117 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Current round-only native ownership/parser/store coverage. Original-PCZT
-# signatures are independently verified by the six signing-UI cases, which
-# run eight exact UI invocations.
+# signatures are independently verified by the eight signing-UI cases, which
+# run ten exact UI invocations.
 # Require all current MultiWalletTests and all non-catalog RecoveryTests.
-MINIMUM_SUITE_PASSES = {'SetupFlowTests': 12, 'CaptureAuthorityTests': 13, 'MultiWalletTests': 112, 'NativeWorkTests': 13, 'OneTimeAddressVerificationPreferenceTests': 14, 'PassphraseTests': 5, 'PresentationPreferencesTests': 11, 'PrivacyCoverAppearanceTests': 8, 'QrAutoClosePreferenceTransactionTests': 12, 'QrCameraTeardownTests': 6, 'RecoveryTests': 79, 'RunnerTests': 29, 'ScanPreviewPresentationTests': 14, 'SelectedScanStateTests': 15, 'SharedSpendTests': 36, 'UnifiedScanTests': 39, 'VaultStorageGateTests': 13, 'VaultTests': 243}
+# Credential rendering is shared; native cover tests retain opacity/ordering
+# and exact opaque handoffs, while credential suites retain protocol and
+# operation authority rather than the deleted UIKit renderer's geometry.
+MINIMUM_SUITE_PASSES = {
+    "AppPrivacyCoverTests": 9,
+    "AppThemePreferencesTests": 16,
+    "CameraHostDeviceTests": 8,
+    "ConnectionPathMonitorTests": 14,
+    "HomePresentationEffectsTests": 3,
+    "LifecycleDriverTests": 4,
+    "MultiWalletTests": 49,
+    "NativeWorkTests": 4,
+    "PassphraseTests": 3,
+    "PresentationPreferencesTests": 11,
+    "PrivacyCoverAppearanceTests": 10,
+    "PrivateWorkEffectsTests": 5,
+    "PrivateWorkRootDrainTests": 7,
+    "ProtectionCallbackTests": 2,
+    "QrCameraTeardownTests": 6,
+    "RecoveryTests": 37,
+    "RunnerTests": 21,
+    "ScanPreviewPresentationTests": 6,
+    "ScreenshotShieldTests": 13,
+    "SecurityLogTests": 13,
+    "SelectedScanStateTests": 1,
+    "SharedSpendTests": 53,
+    "UnifiedScanTests": 14,
+    # Dismiss rendering/lifecycle now belongs to the shared Flutter dock suite.
+    "VaultKeyboardToolbarHandlerTests": 10,
+    "VaultStorageGateTests": 13,
+    "VaultTests": 212,
+    "WalletPresentationChannelTests": 6,
+    "RustCredentialDeleteTests": 9,
+    "RustCredentialUnlockTests": 21,
+}
 
 SELECTED_PIN_TESTS = [
-    "MultiWalletTests/testCurrentAttributesWithShortRootPreserveEmptyDocumentDuringObservation()",
-    "MultiWalletTests/testOrphanObservationsAllowOnlySafeSetupConvergence()",
-    "MultiWalletTests/testRestoredCredentialBackResumesAdmissionWithoutAWalletStart()",
-    "MultiWalletTests/testEveryPINPurposeRendersFullGlyphsWithHeaderClearance()",
-    "MultiWalletTests/testOtherNativeSerifTitleRolesKeepTheirGlyphBounds()",
-    "MultiWalletTests/testSelectedAuthorizationCloseBeforeSixDigitsConsumesNoAttemptOrSign()",
-    "MultiWalletTests/testSelectedReauthorizationMatchingGrantIsScopedAndOneUse()",
-    "MultiWalletTests/testSelectedReauthorizationOtherWalletPINMismatchChargesAttempt()",
-    "MultiWalletTests/testSelectedReauthorizationPersistsExactReservationBeforePINProbe()",
-    "MultiWalletTests/testSelectedReauthorizationRejectsIncompletePINAndMissingGrantWithoutRead()",
-    "VaultTests/testMissingSelectedReauthorizationReturnsUnavailableWithoutAdmissionDeadlock()"
+    "PrivacyCoverAppearanceTests/testActualUIKitRemovalAnswersForHiddenReplacedAndUnsafeWindows()",
+    "PrivacyCoverAppearanceTests/testCoverKeepsTheCenteredAppTileWithoutChangingProtection()",
+    "PrivacyCoverAppearanceTests/testReduceMotionRemovesImmediatelyOnlyAfterSameSafeGate()",
+    "PrivacyCoverAppearanceTests/testReinstallAtMultipleFadeFractionsCancelsAndDefeatsStaleCompletion()",
+    "PrivacyCoverAppearanceTests/testRemovalAcknowledgesOnlyDetachmentAndCancelledFadeStaysCovered()",
+    "PrivacyCoverAppearanceTests/testSafeRemovalFadesFor140MillisecondsAndOnlyCurrentCompletionRemoves()",
+    "PrivacyCoverAppearanceTests/testUnsafeEventDuringFadeRestoresOpacityAndInvalidatesCompletionGeneration()",
+    "PrivacyCoverAppearanceTests/testInstallUsesVaultGroundAndIsSynchronouslyOpaqueAndTopmost()",
+    "PrivacyCoverAppearanceTests/testUnsafePredicatesNeverStartFadeAndRestoreOpaqueTopmostCover()",
+    "PrivacyCoverAppearanceTests/testFreshUnsafeStateAtFadeCompletionRestoresOpaqueCover()",
+    "VaultTests/testExplicitLockConsumesDeferredForegroundResumeBeforeFreshProtectedOperations()",
+    "VaultTests/testEngineReplacementRetainsAcceptedWorkerUntilDrainForLiveAndDetachedRoots()",
+    "VaultTests/testSetupContinueUnderTransientCoverRefusesInactiveAndKeepsTheParent()",
+    "AppPrivacyCoverTests/testUnsafeReadyCannotReleaseAndSafeResumeRepublishesANewTuple()",
+    "AppPrivacyCoverTests/testSelectionRetirementFencesOldOpenFrameAndFaultGuidanceNeverChangesCustody()",
+    "AppPrivacyCoverTests/testDuplicateProtectionCoalescesAndDetachedReadyCannotRelease()",
+    "MultiWalletTests/testShortKeychainRootPreservesEmptyDocumentDuringObservation()",
+    "MultiWalletTests/testLostDocumentWithRootAndCounterIsMissingAndRefusesSetupWithoutMutation()",
+    "VaultTests/testGlobalPrivacyRetirementRejectsOldOpenReadyBeforeNativeLockDrain()",
+    "VaultTests/testVaultInspectV2UnlockHasNoSetupEntryAndOnlyReportsAnOpenedOrCancelledResult()",
+    "VaultTests/testGlobalFaultGuidanceCanReleaseVisualCoverWithoutClearingNativeFence()",
+    "VaultTests/testVaultInspectV2LocksStaleSelectionBeforeFreshUnlockRestoresViewing()",
+    "AppPrivacyCoverTests/testFreshNativeFaultCannotBeReleasedByAnEarlierLockedReady()",
+    "VaultTests/testHiddenContextAutoLockFinishesAccountCleanupAndAllowsNewExport()",
 ]
 
 SIGNING_TESTS = [
+    "VaultTests/testAdmissionConstantsAndDecisionsMatchTheSharedRustContract()",
+    "SharedSpendTests/testResponseMetadataMatchesRust()",
+    "SharedSpendTests/testLiveOrdinarySendAdapterMutations()",
+    "SharedSpendTests/testActualIndependentBatchAdapterMutations()",
+    "SharedSpendTests/testActualSingleAndMultiVotingAdapterMutations()",
+    "SharedSpendTests/testIndependentNativeReviewBundleMatchesPinnedManifest()",
+    "SharedSpendTests/testIndependentNativePaymentsOnSelectedMainnet()",
+    "VaultTests/testIndependentNativePaymentsOnSelectedTestnet()",
+    "SharedSpendTests/testIndependentCancellationJoinsAutonomousInflightDrain()",
+    "SharedSpendTests/testPreparationFailureKeepsThePreviousOwnerAndResponse()",
     "VaultTests/testInactiveRevokesQrAndHeldRoundReplayReopensOnlyAfterResume()",
-    "SharedSpendTests/testPaymentRoundFeeWarningRequiresExactAnyMemberBoolean()",
-    "SharedSpendTests/testPaymentRoundOpaqueZeroCountsExistOnlyInsideRawReview()",
-    "SharedSpendTests/testPaymentRoundRequiresTypedTerminalEnvelopeAndCandidateFlagsWithoutCandidateInference()",
-    "SharedSpendTests/testQrLifetimeTagsAndChannelValuesAreStrict()",
-    "SharedSpendTests/testRoundMembersRequireVerifiedShieldedAddressSource()",
+    "SharedSpendTests/testPaymentRoundFeeWarningExtractsBooleansWithoutRecomputingRustPolicy()",
+    "SharedSpendTests/testPaymentRoundOpaqueZeroCountsBelongToThePreparedProducer()",
+    "SharedSpendTests/testPaymentRoundForwardsTerminalAndCandidateFlagsWithoutCandidateInference()",
+    "SharedSpendTests/testRustCoinRoundForwardsBothTexMembers()",
     "SharedSpendTests/testSigningRoundActualMixedSourceFixturePreservesAmountsAndBinding()",
-    "SharedSpendTests/testSigningRoundActualSaplingReviewRequiresTheCompleteClosedPoolSet()",
+    "SharedSpendTests/testSigningRoundActualSaplingReviewKeepsBoundFieldsAndInputSourceChecks()",
     "SharedSpendTests/testSigningRoundCancellationRetainsFrozenReviewForFreshRetry()",
-    "SharedSpendTests/testSigningRoundCancelledFinalCandidateDoesNotRestoreExpiredPredecessor()",
+    "SharedSpendTests/testExplicitSigningCredentialRevokeWaitsForDrainAndRetriesTheSameReview()",
+    "SharedSpendTests/testNativeExpiredSigningCredentialRequiresNewApprovalForSameReview()",
+    "SharedSpendTests/testCapturedSigningCredentialRevokeDrainsThenRetiresWithoutRetry()",
+    "SharedSpendTests/testSigningRoundCancelledFinalCandidateRestoresRetainedPredecessor()",
     "SharedSpendTests/testSigningRoundCancellingInterruptRetainsScanThroughDrain()",
     "SharedSpendTests/testSigningRoundDeniedFinishRetainsOwnerWithoutOldResponse()",
-    "SharedSpendTests/testSigningRoundFinalReplacementAdoptsFreshPolicyInBothDirections()",
+    "SharedSpendTests/testSigningRoundFinalReplacementAdoptsFreshOwner()",
     "SharedSpendTests/testSigningRoundFramesAreSerializedTypedAndFencedAfterConceal()",
     "SharedSpendTests/testSigningRoundFramesParseAuthoritativeNativeCamelCaseOnly()",
     "SharedSpendTests/testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup()",
     "SharedSpendTests/testSigningRoundHiddenAcknowledgementRequiresCurrentStageAlias()",
-    "SharedSpendTests/testSigningRoundIndexedCFrameChecksASCIIShapeLifetimeAndDisposesOnce()",
-    "SharedSpendTests/testSigningRoundIntegerTokenPreflightSkipsStringsAndChecksBoundaries()",
+    "SharedSpendTests/testSigningRoundIndexedCFrameCopiesTheRustMatrixAndDisposesOnce()",
     "SharedSpendTests/testSigningRoundInternalStatusBlocksCustodyAtBeginAndDuringScan()",
-    "SharedSpendTests/testSigningRoundMetadataRejectsOldFramesAndEveryMalformedGeometryField()",
-    "SharedSpendTests/testSigningRoundPreparingCancellationWaitsForPendingDrainAndRetainsPredecessor()",
+    "SharedSpendTests/testSigningRoundMetadataMatchesOnlyItsReview()",
+    "SharedSpendTests/testPreparedReviewAndCommitWaitForResumeWithoutResubmission()",
     "SharedSpendTests/testSigningRoundPreservesOnlyCanonicalTypedRequestRefusals()",
-    "SharedSpendTests/testSigningRoundProgressAcceptsIndependentNativeBounds()",
     "SharedSpendTests/testSigningRoundRejectedReplacementStagesRetainSignedPredecessorWithoutAnotherApproval()",
     "SharedSpendTests/testSigningRoundRequestParsersRequireExactDisplayOwnershipShapes()",
     "SharedSpendTests/testSigningRoundReviewAcceptsVotingPerBundleFloorAndPublicIdentity()",
-    "SharedSpendTests/testSigningRoundReviewEnforcesRustFortyMemberLimit()",
-    "SharedSpendTests/testSigningRoundReviewRequiresConsistentRoundCount()",
-    "SharedSpendTests/testSigningRoundRustSchemaTwoFixtureAndDerivedResponseBounds()",
+    "SharedSpendTests/testIndependentReviewRequiresCorrelationFacts()",
     "SharedSpendTests/testSigningRoundScanningTerminationDrainsBeforeClosingOwner()",
     "SharedSpendTests/testSigningRoundScanningTerminationPreservesDrainFailure()",
-    "SharedSpendTests/testSigningRoundUnifiedAdoptionUsesIndependentProgressBounds()",
-    "SharedSpendTests/testSigningRoundVotingReviewBindsMemberIdentityAndNetwork()",
-    "SharedSpendTests/testSigningRoundVotingReviewRejectsArithmeticAndJSONTypeDrift()",
-    "SharedSpendTests/testSigningRoundVotingReviewRequiresExactRootContentAndMemberKeys()",
-    "SharedSpendTests/testUntimedQrStillBoundsProtectedAction()"
+    "SharedSpendTests/testProtectedActionBudgetRemainsFinitePositiveAndBounded()",
 ]
 
 SCAN_TESTS = [
-    "CaptureAuthorityTests/testCancelDuringActivationWinsAndDuplicateCallsJoinSameRecord()",
-    "CaptureAuthorityTests/testCleanupFailureIsImmutableAndDrainsJoiners()",
-    "CaptureAuthorityTests/testCloseIsOneShotAndRequiresAllPhysicalAndAppDrainFacts()",
-    "CaptureAuthorityTests/testFailedTransactionalActivationLeavesSourceCancellationJoinable()",
-    "CaptureAuthorityTests/testFenceWaitsForExactSourceTicketsAndConsumesFirstFragmentOnce()",
-    "CaptureAuthorityTests/testOnlyUnifiedRequestCandidateSourceCanMintLiveTransfer()",
-    "CaptureAuthorityTests/testReadyRequestTerminalBindingHasNoTransferOrActivationCapability()",
-    "CaptureAuthorityTests/testReceiveAddressCannotBecomeALiveSelectedCameraConsumer()",
-    "CaptureAuthorityTests/testRegistryHasOneCASWinnerAndRetiresOnlyAfterHidden()",
-    "CaptureAuthorityTests/testSelectionAckWinsAgainstLateSourceCancellation()",
-    "CaptureAuthorityTests/testTerminalAddressBindingPromotesSourceWithoutLiveIngressAndNeedsRootRelease()",
-    "CaptureAuthorityTests/testTerminalBindingRejectsWrongRouteIdentity()",
-    "CaptureAuthorityTests/testTransferPreservesCaptureAndActivatesSelectedMetadataOnlyAfterAck()",
     "QrCameraTeardownTests/testDeferredOldChannelRetirementPreservesSuccessor()",
     "QrCameraTeardownTests/testMainFinalReleaseRetiresInline()",
     "QrCameraTeardownTests/testMetadataAutoreleaseFinalReleaseRetiresRealChannelOnMain()",
@@ -92,156 +133,61 @@ SCAN_TESTS = [
     "QrCameraTeardownTests/testVideoAutoreleaseFinalReleaseRetiresRealChannelOnMain()",
     "ScanPreviewPresentationTests/testFirstVideoFrameDropsQueuedOffMainObservationAfterConceal()",
     "ScanPreviewPresentationTests/testFirstVideoFrameObservesRealLayerPropertyAndConcealRetiresObservation()",
-    "ScanPreviewPresentationTests/testImageBoundsAreAppliedBeforeAllocation()",
-    "ScanPreviewPresentationTests/testLateCopyCannotOwnOrDrainAReusedLogicalId()",
-    "ScanPreviewPresentationTests/testNoAssociationBeforeAnImageExistsOrAfterCancellation()",
-    "ScanPreviewPresentationTests/testPendingImageWorkHoldsRootUntilCancellationHasDrained()",
     "ScanPreviewPresentationTests/testPresentationCommandHasExactIdentityAndNoPixelPayload()",
     "ScanPreviewPresentationTests/testPreviewUsesOneSessionAndConcealsBeforeDetach()",
     "ScanPreviewPresentationTests/testPrivacyCoverReinstallRestoresOpacityAndTopmostWithoutAnimation()",
     "ScanPreviewPresentationTests/testPrivacyCoverUsesDynamicGroundAndIsImmediatelyOpaque()",
-    "ScanPreviewPresentationTests/testPublicImageUsesExactViewAndStaysBelowWindowPrivacyCover()",
-    "ScanPreviewPresentationTests/testTerminalAbsenceJoinsTheExactCameraVideoDrain()",
-    "ScanPreviewPresentationTests/testUnifiedMetadataPreviewRetainsDrainedSourceForExactSelectionAssociation()",
-    "ScanPreviewPresentationTests/testUnifiedMetadataPreviewTransfersOneLiveCameraWorkIdentity()",
-    "SelectedScanStateTests/testAlreadyElapsedShortenedDeadlinePublishesOnlyExpiryRevision()",
     "SelectedScanStateTests/testCommandsAreExactLocalObservationMaps()",
-    "SelectedScanStateTests/testConsumedReadyReconcilesExpiredBeforeReadOrConsume()",
-    "SelectedScanStateTests/testConsumedReadyRejectsConflictingFailureAsContractFaultBeforeDeadline()",
-    "SelectedScanStateTests/testDeadlineShorteningAdvancesRevisionButElapsedTimeDoesNot()",
-    "SelectedScanStateTests/testDroppedHintsAndConsumeReplyRetainExactSnapshot()",
-    "SelectedScanStateTests/testEarlierFailurePrecedesLaterDeadlineExpiry()",
-    "SelectedScanStateTests/testElapsedScanningDeadlineWinsAtProgressPublicationBoundary()",
-    "SelectedScanStateTests/testFirstFailureSupersedesUnconsumedReadyButCannotBeReplaced()",
-    "SelectedScanStateTests/testNativeCapturedFamilyBoundsMailboxBeforePublication()",
-    "SelectedScanStateTests/testProgressCountsUseIndependentPositiveCappedDomains()",
-    "SelectedScanStateTests/testReadyRequiresActualClosedReceiptAndDuplicateIsIdempotent()",
-    "SelectedScanStateTests/testRetiredMailboxDoesNotCreateLateExpiryRevision()",
-    "SelectedScanStateTests/testSelectedObservationNeverExtendsCapturedLifetime()",
-    "SelectedScanStateTests/testUntimedMailboxIsUnchangedByTimeAndAcceptsOnlyUntimedTightening()",
-    "UnifiedScanTests/testAddressPurposeCleanupFailureStaysBlockedInsteadOfReportingOrdinaryRefusal()",
-    "UnifiedScanTests/testAddressPurposeRejectsEveryRequestFamilyBeforeAdoptionAndAllowsFreshScanAfterAck()",
-    "UnifiedScanTests/testAddressPurposeStillVerifiesAnAddressThroughTheExistingAdoption()",
-    "UnifiedScanTests/testAdoptionHasNoHiddenMeaningAndRejectsLegacyWireMethod()",
-    "UnifiedScanTests/testCanonicalAdoptionResourceLimitRetiresNeutralBeforeSelectedPreparation()",
-    "UnifiedScanTests/testCaptureLifecyclePauseAndResumeDoNotCloseTheSession()",
-    "UnifiedScanTests/testClassifierCategoryMustMatchCandidateLength()",
-    "UnifiedScanTests/testExpiryDuringTransferKeepsExpiredTerminalReason()",
-    "UnifiedScanTests/testFailedUnpublishedStartDoesNotLeaveAnOwner()",
-    "UnifiedScanTests/testGuidanceReplacesOnlyDifferentConsecutiveKeysAndKeepsNetworkCause()",
-    "UnifiedScanTests/testLostSelectionReplyCanStillBeInterruptedAndJoined()",
-    "UnifiedScanTests/testMalformedNonzeroAdoptionResourceLimitKeepsExistingFailClosedPath()",
-    "UnifiedScanTests/testMissingPreclassificationRecordFaultsOwnerWithoutReleasingAdmission()",
-    "UnifiedScanTests/testNeutralRetirementJoinsCaptureDrainAndHiddenBeforeReleasingRoot()",
     "UnifiedScanTests/testOnlyStartUsesVersionTwoWithRequiredClosedPurpose()",
-    "UnifiedScanTests/testPartialRequestFencesSourceAndTransfersExactCameraOnlyAtSelectionAck()",
-    "UnifiedScanTests/testPassiveCleanupUsesExactRecordWithoutLegacyPresentationAssociation()",
-    "UnifiedScanTests/testPaymentLinkGuidanceNeverSelectsAnAddressOrStartsSigning()",
-    "UnifiedScanTests/testPresentationHiddenReleasesCaptureButNotLogicalAddressStorage()",
-    "UnifiedScanTests/testQuarantinedAdmissionRequiresExactCaptureRootRelease()",
-    "UnifiedScanTests/testRequestMailboxAndCaptureRootRemainUntilPresentationHiddenAck()",
-    "UnifiedScanTests/testSelectedCleanupClosesPassiveWrapperWhenSelectionAckNeverArrived()",
-    "UnifiedScanTests/testSelectedCleanupIsIdempotentAfterSelectionAckReplyWasLost()",
-    "UnifiedScanTests/testSelectedMailboxPreservesOnlyKnownOneTimeRefusal()",
-    "UnifiedScanTests/testSelectedRootReleaseFailureLatchesFaultAndRetainsCleanupAuthority()",
-    "UnifiedScanTests/testTimedUnifiedAdoptionKeepsOriginalDeadlineWithoutRenewal()",
-    "UnifiedScanTests/testTimedUnifiedScanExpiresAtItsCapturedDeadline()",
-    "UnifiedScanTests/testTypedAccountResponsesAndUnknownUrNeverPrepareSigningReview()",
-    "UnifiedScanTests/testTypedRequestRefusalAtFirstRoundFrameFailsBeforeSelectedCapture()",
-    "UnifiedScanTests/testRetiredRequestHeadersUseUnsupportedQrForEveryAsciiCaseAndPurpose()",
-    "UnifiedScanTests/testRetiredHeaderRecognitionKeepsNonUrPrefixesAsGuidance()",
-    "UnifiedScanTests/testTypedSingleAndBatchAreRefusedBeforeSpendAdoption()",
-    "UnifiedScanTests/testUncertainAdoptionReplyLatchesCleanupFault()",
+    "UnifiedScanTests/testScanFlowFixtureMatchesNativeRelayContract()",
     "UnifiedScanTests/testUnifiedCommandsUseExactClosedMapsAndStrictPositiveGeneration()",
-    "UnifiedScanTests/testUnifiedPausedCameraResponseIsNonterminalAndExact()",
-    "UnifiedScanTests/testUnifiedStoppedReceiptTransfersOnceToFreshSelectedHandle()",
-    "UnifiedScanTests/testUnknownProtocolKindUsesUpdateGuidanceBeforePreparingReview()",
-    "UnifiedScanTests/testUnsupportedResultIsPublishedOnceAndInactiveDoesNotRetireOwner()",
-    "UnifiedScanTests/testUntimedUnifiedScanHasNoWallClockExpiryAcrossInactiveInterval()",
-    "VaultTests/testCameraRegistryRejectsOccupiedScanAndStaleViewAfterReplacement()",
+    "UnifiedScanTests/testUnifiedMultiPartRequestThroughBridgeReachesCameraStop()",
+    "UnifiedScanTests/testUnifiedSinglePartRequestThroughBridgeReachesCameraStop()",
     "VaultTests/testCustodyAdmissionTicketIncludesTransitionAndRejectsStaleScanAdoption()",
     "VaultTests/testNativeAccountPrivacyEventCarriesExactPurposeAndIdentity()",
-    "VaultTests/testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset()"
+    "VaultTests/testViewingScanUsesInstalledIdentityWithoutProtectedKeychainReadOrReset()",
 ]
 
 ADDRESS_TESTS = [
     "RunnerTests/testAddressAcceptanceReleasesFrameAndWaitsForActualStopBeforeDelivery()",
     "RunnerTests/testAddressStopCompletionAfterLifecycleInvalidationCannotDeliverAcceptance()",
-    "VaultTests/testAddressBackgroundDuringViewingDerivationDrainsBeforeHiddenAckAndNeverPublishes()",
-    "VaultTests/testAddressCheckUsesProcessViewAndVerifiesAllSixOriginalVaultCases()",
-    "VaultTests/testAddressCompletionIsReservedBeforeReentryAndStopAcknowledgementCannotReviveCancellation()",
-    "VaultTests/testAddressOriginalDeadlineRejectsAfterNativeDerivationBeforePublication()",
-    "VaultTests/testAddressResignActiveCancelsViewingOperation()",
-    "VaultTests/testAddressUnknownExactCleanupSuppressesResultAndLatchesCustodyFault()",
-    "VaultTests/testNativeAddressChannelOwnsPurposeStopsBeforeReadAndRejectsRawCandidateArguments()",
-    "VaultTests/testUnavailableViewingContextRejectsAddressWithoutProtectedReadOrReset()"
+    "VaultTests/testAddressInterruptedDuringVerificationDrainsBeforeHiddenAckAndNeverPublishes()",
+    "VaultTests/testAddressDeadlineRejectsAResultThatArrivesAfterIt()",
+    "VaultTests/testAddressRegistrationEndFailureReachesExactHiddenCleanupReceipt()",
 ]
 
-PHRASE_TESTS = [
-    "VaultTests/testBridgePhrasePINActualBackgroundClosesPresentationAndOwnerTogether()",
-    "VaultTests/testBridgePhrasePINSurvivesTransientInactiveAndRevealsPublicFixture()",
-    "VaultTests/testNativePhraseChannelUsesExactIdsBlocksResetAndRepliesAfterDismissal()",
-    "VaultTests/testPhraseActionDeadlineDoesNotExpireTransferredDisplay()",
-    "VaultTests/testPhraseActualBackgroundDuringRootReadCancelsOnceAndDrains()",
-    "VaultTests/testPhraseAmbiguousBeginLatchesFaultWithoutGlobalResetOrKeyAccess()",
-    "VaultTests/testPhraseBackgroundDuringAuthBlocksReplacementUntilWorkerDrainAndRejectsLateRead()",
-    "VaultTests/testPhraseCancellationDuringNativeWriteErasesLateBufferBeforeDrain()",
-    "VaultTests/testPhraseConcealPrecedesErasureAndExactCancellation()",
-    "VaultTests/testPhraseInactiveDuringRootReadPreservesSelectedAuthorizationUntilReactivation()",
-    "VaultTests/testPhraseKnownBeginRejectionDoesNotAccessKeychainOrResetAnotherOwner()",
-    "VaultTests/testPhraseMalformedOutputAndUnknownCancellationBlockFurtherCustody()",
-    "VaultTests/testPhraseNativeAllocationIsUntimedAndZeroedOnExplicitCloseOrMalformedWriter()",
-    "VaultTests/testPhrasePublicationRechecksCaptureAfterRenderingBeforeUnshielding()",
-    "VaultTests/testPhraseRootFailureRetiresExactOwnerWithoutReadingWordsOrReset()",
-    "VaultTests/testProtectedPhraseReadUsesFreshContextsExactOwnerAndOnlyIndividualIndices()",
-    "VaultTests/testStalePhraseCloseDoesNotCancelOrJoinReplacementOrAccountOwner()"
+PQ_DISCLOSURE_TESTS = [
+    "VaultTests/testQuantumSafeAddressUsesViewingExportWithoutAnotherCredentialOrRead()",
+    "VaultTests/testQuantumSafeAddressRefusalsKeepTheViewingExportContract()",
+    "VaultTests/testQuantumSafeBaseAndHiddenKeepBothAccountChoicesAndTheirPreparedAddress()",
+    "VaultTests/testQuantumSafeAddressCancelledDuringFinishCannotPublish()",
+    "VaultTests/testActualQuantumSafeAddressShowsPreparedKeyZeroOnBothNetworks()",
+    "VaultTests/testQuantumSafeRevealsHandOffOpaqueRustBuffersAndRejectMalformedResults()",
+    "VaultTests/testQuantumSafeAccountAsksPurposeSixBoundToEachRevealIdAndReadsOnlyAfterIt()",
+    "VaultTests/testQuantumSafeAccountCredentialCancelReadsNoSeed()",
+    "VaultTests/testQuantumSafeAccountRefusalsKeepTheirCodesAndOnlyCustodySignalsEndViewing()",
+    "VaultTests/testActualQuantumSafeAccountShowsKeysOnBothNetworks()",
+    "VaultTests/testShieldedAccountQrIsUnchangedAndReadsRootOnceForPINCheckNeverSeedAlongsideQuantumStorage()",
+    "VaultTests/testBridgeQuantumSafeAddressNeedsNoCredentialAndSharesThePreparedDisplay()",
+    "VaultTests/testBridgeQuantumSafeAddressMainnetNeedsNoPINOrProtectedRead()",
+    "VaultTests/testBridgeQuantumSafeAddressRefusalPublishesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountAsksTheAccountCredentialAndSharesTheAccountDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountPINBackReadsNoSeedAndLeavesNoDisplay()",
+    "VaultTests/testBridgeQuantumSafeAccountRefusalPublishesNoDisplay()",
+]
+
+BACKUP_DISPLAY_TESTS = [
+    "VaultTests/testSetupCreateAfterLaunchInstallFinishesKeepsCoverInventoryAndWords()",
+    "VaultTests/testSetupResumesWordsAndQuizUnderTransientCover()",
+    "VaultTests/testSetupExhaustedQuizShowsWordsAgainAndRestartsAtFirstWord()",
+    "VaultTests/testBackupQuizExhaustionRequiresExactDraftReturnAndNewAcknowledgement()",
 ]
 
 STORAGE_TESTS = [
-    "VaultTests/testAcceptedRemovalWithoutExpectationRetiresAuthenticatedCustody()",
-    "VaultTests/testBadOrDisappearingExpectationPreventsProtectedUseAndNeverRepairsIt()",
-    "VaultTests/testConfirmedRemovalDrainsAcrossBackgroundAndRejectsReentrantUse()",
-    "VaultTests/testCoordinatorRestartConvergesPreKeyWriteCutsWithoutCreatingCustody()",
-    "VaultTests/testCreationJournalCodecBindsStateNetworkTransactionAndDigest()",
-    "VaultTests/testCreationJournalReconciliationPreservesAmbiguousStates()",
-    "VaultTests/testCreationJournalRestoresExactIdentityAsLockedPendingBootstrap()",
     "VaultTests/testCustodyWireCodesAreDistinctFromDraftAndOperationFailures()",
-    "VaultTests/testExpectationCodecRejectsEveryExpandedOrAlteredField()",
-    "VaultTests/testExpectationCommitFailureReconcilesOnlyTheAuthorizedCreation()",
-    "VaultTests/testExpectationDistinguishesMissingCustodyAndNeverMasksProviderFailure()",
-    "VaultTests/testExplicitRemovalCanFinishMissingCustodyOrMarkerWithoutRepair()",
-    "VaultTests/testFileCreationJournalPreservesMalformedAndForeignTemporaryState()",
-    "VaultTests/testFileCreationJournalPreservesPreKeyFileWhenParentMetadataFails()",
-    "VaultTests/testFileCreationJournalPreservesUnsafeAndAmbiguousPreKeyFiles()",
-    "VaultTests/testFileCreationJournalPreservesUnsafeOrUnboundMarkerTemporary()",
-    "VaultTests/testFileCreationJournalPublishesTransitionsAndBlocksRemovalUntilDeleted()",
-    "VaultTests/testFileCreationJournalRecoversExactInterruptedPublications()",
-    "VaultTests/testFileCreationJournalRequiresExactPostSwapResidue()",
-    "VaultTests/testFileCreationJournalRetiresBoundedMarkerWriteCutsOnlyForAuthorizedCreation()",
-    "VaultTests/testFileCreationJournalRetiresBoundedPreKeyWriteCuts()",
-    "VaultTests/testFileCreationJournalRetiresPartialAuthorizationBeforeSwap()",
-    "VaultTests/testFileExpectationPersistsPrivatelyAndInspectionNeverCreatesOrReplacesIt()",
-    "VaultTests/testFileRemovalDeletesOnlyTheValidFixedMarkerAndNeverCreatesStorage()",
-    "VaultTests/testFileRemovalFailureCutsNeverClaimSuccessAndPreserveNeighbors()",
-    "VaultTests/testFileRemovalRefusesCorruptRelaxedLinkedOrSpecialMarkers()",
-    "VaultTests/testMarkerlessSelectedItemWithoutJournalIsNeverOpenedOrDeleted()",
     "VaultTests/testMissingFreshCustodyInvalidatesProcessView()",
     "VaultTests/testNativeAddressStatusOneDoesNotClassifyValidCustodyAsCorrupt()",
-    "VaultTests/testOneCustodyIdentityIsIndependentOfTheSelectedTransactionNetwork()",
-    "VaultTests/testPreparedFileRemovalCannotAcceptDirectoryReplacementAtFinalCheck()",
-    "VaultTests/testPreparedFileRemovalCloseFailureCannotPublishSuccessOrRetryConsumedDescriptors()",
-    "VaultTests/testPreparedFileRemovalHoldsReadOnlyIdentityUntilExplicitClose()",
-    "VaultTests/testPreparedFileRemovalPreservesReplacementAfterKeychainDeletion()",
-    "VaultTests/testPreparedFileRemovalRechecksIdentityAfterPathBasedAttributeLookup()",
-    "VaultTests/testPreparedFileRemovalRefusesAlteredMarkerBeforeAnyKeychainMutation()",
-    "VaultTests/testPreparedFileRemovalRefusesReplacementBeforeAnyKeychainMutation()",
-    "VaultTests/testProductionFileExpectationNeverSubstitutesMissingSystemProtection()",
-    "VaultTests/testProtectedRootReadMapsAuthenticationFailureToTerminalCorruption()",
-    "VaultTests/testRemovalCannotReportSuccessAfterMarkerOrFinalAbsenceFailure()",
-    "VaultTests/testRemovalFailureLatchesCoordinatorClosedEvenIfPublicStorageAppearsEmpty()",
-    "VaultTests/testRemovalPreservesExpectationForEveryKeychainDeleteOrAbsenceFailure()",
-    "VaultTests/testRemovalRefusesMalformedExpectationAndUnconfirmedDeletionWithoutReadingSecrets()",
-    "VaultTests/testRemovalUsesExactNoninteractiveIdentityAndVerifiesCustodyBeforeMarker()"
+    "VaultTests/testAccountPairingDeniedRootReadForPINCheckFailsClosedWithCustodyCorrupt()",
 ]
 
 GATE_TESTS = [
@@ -255,174 +201,142 @@ GATE_TESTS = [
     "VaultStorageGateTests/testQueuedObservationsExcludeCustodyAndRemovalUntilActualClose()",
     "VaultStorageGateTests/testRemovalCommitIsOneUseAndCallsOutsideGateLock()",
     "VaultStorageGateTests/testStaleOwnersUsesAndRemovalsCannotReleaseOrPoisonReplacement()",
-    "VaultStorageGateTests/testUnknownRemovalFailurePermanentlyBlocksCustodyAfterClose()"
+    "VaultStorageGateTests/testUnknownRemovalFailurePermanentlyBlocksCustodyAfterClose()",
 ]
 
 CUSTODY_GATE_TESTS = [
     "VaultTests/testAcceptedViewingExportRejectsPublicationAndDrainsBorrowedRootAfterCallerClosesIt()",
     "VaultTests/testCoordinatorBorrowedRootCancellationWaitsForActualViewingWorkerDrain()",
     "VaultTests/testCoordinatorBorrowedRootOutlivesResponseCleanupAndCannotBeJoinedImplicitly()",
-    "VaultTests/testCoordinatorRemovalRetainsExclusionThroughTerminalReply()",
-    "VaultTests/testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission()"
+    "VaultTests/testSigningRoundReviewHonorsExactStorageOwnerAndExclusiveAdmission()",
 ]
 
 NATIVE_WORK_TESTS = [
     "NativeWorkTests/testDetachedCameraStopRetainsExclusionThroughActualQueueDrain()",
-    "NativeWorkTests/testFirstPermissionBackgroundAfterCallbackNeverPublishesGrant()",
-    "NativeWorkTests/testFirstPermissionBackgroundBeforeCallbackRetainsExclusionUntilDrain()",
-    "NativeWorkTests/testFirstPermissionCallbackBeforeInactivityWaitsForForegroundReturn()",
-    "NativeWorkTests/testFirstPermissionCallbackDuringInactivityWaitsForActive()",
-    "NativeWorkTests/testFirstPermissionForegroundReturnBeforeCallbackStillWaitsForOs()",
-    "NativeWorkTests/testPermissionBackgroundRepliesOnceButKeepsExclusionUntilOsCallback()",
-    "NativeWorkTests/testPermissionCannotInvokeOsDuringForeignCustodyOrRemoval()",
-    "NativeWorkTests/testPermissionLateOldCallbackCannotReleaseReplacement()",
-    "NativeWorkTests/testPermissionSynchronousAndDuplicateCallbackCannotReleaseDuringReply()",
     "NativeWorkTests/testPublicPackageVersionMetadata()",
     "NativeWorkTests/testSupportedUpgradeMetadataCopiesBoundedPublicBytesAndAlwaysFrees()",
     "NativeWorkTests/testUnconfirmedCameraStopPoisonsCustodyBeforeCompletion()",
-    "VaultTests/testGenericBridgeInterruptedQueuedWorkCannotReopenBeforeDrain()",
-    "VaultTests/testGenericBridgeMalformedMutatingReplyResetsOrPoisonsSharedGate()",
-    "VaultTests/testGenericBridgeRejectsQueuedResetUntilResetReplyFinalizes()",
+    "VaultTests/testInactiveCameraPermissionQueryIsNotReportedAsPermissionDenial()",
+    "VaultTests/testNativeCameraPermissionAlertPairBeforeCallbackStillWaitsForOs()",
+    "VaultTests/testNativeCameraPermissionPromptsDirectlyAndKeepsAlertPairWaiting()",
+    "VaultTests/testNativeCameraPermissionBackgroundAnswersInactiveUntilLateCallback()",
+    "VaultTests/testNativeCameraPermissionDeniedStatusDoesNotPrompt()",
     "VaultTests/testMetadataObservationHoldsExclusionThroughReplyAndDropsStaleResult()",
     "VaultTests/testPrivateAccountRootOutlivesProtectedReadUntilExactHiddenClosure()",
-    "VaultTests/testPrivateAddressRootExcludesRemovalBeforeReadAndUntilHiddenAck()",
     "VaultTests/testPrivateHiddenAckWaitersRetainExclusionUntilReplyReturns()",
     "VaultTests/testRecoveryPreflightRetainsRootThroughRefusedPresentationReply()",
-    "VaultTests/testRetiredFlatBridgeCommandsCannotAcquireAResetOwner()",
-    "VaultTests/testViewingAccountRevealExportsSingleAccountMapWithoutProtectedRead()"
+    "VaultTests/testViewingAccountRevealExportsSingleAccountMapAndReadsRootOnceForPINCheckNeverSeed()",
 ]
 
 RETIREMENT_FLOW_TESTS = [
     "MultiWalletTests/testActualBackgroundInvokesMultiWalletLockToClearSelection()",
-    "MultiWalletTests/testActualCABIAndIOSWalletFilesPreserveOtherWalletAfterSelectedDeletion()",
-    "MultiWalletTests/testDeletePINUsesSelectedWalletNameAndApprovedHierarchy()",
-    "MultiWalletTests/testDocumentCommitCancellationLatchesUncertaintyUntilAuthenticatedReread()",
-    "MultiWalletTests/testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains()",
-    "MultiWalletTests/testNonRecoveryCommitTempFailuresMapToUnavailableAfterExactCleanup()",
-    "MultiWalletTests/testOutcomeMappingNeverTreatsAStorageOrPendingStateAsPINMismatch()",
-    "MultiWalletTests/testPINAttemptCancellationBeforeEntryNeverStartsWorker()",
-    "MultiWalletTests/testPINAttemptCancellationPreservesDurableStorageFailure()",
-    "MultiWalletTests/testPINAttemptCancellationReportsLateDurableMutationAsSuccess()",
-    "MultiWalletTests/testTimedOutBackgroundLockKeepsLocalFenceAndRetriesOnForeground()",
-    "MultiWalletTests/testUncertainPresentationCommitLocksSelectedPlaintextBeforeReturningStorage()",
-    "VaultTests/testMultiWalletCancellationRequiresExactLaunchIdAndLockRequiresIdle()",
     "VaultTests/testRetirementCredentialBackReturnsExactCancelledReceiptWithoutRemovingVault()",
+    "MultiWalletTests/testForegroundCannotAdmitMultiWalletWorkUntilBackgroundLockDrains()",
+    "MultiWalletTests/testOutcomeMappingNeverTreatsAStorageOrPendingStateAsPINMismatch()",
+    "VaultTests/testGlobalFaultGuidanceCanReleaseVisualCoverWithoutClearingNativeFence()",
     "VaultTests/testRetirementCredentialBackgroundCancelsWithoutRemovingVault()",
     "VaultTests/testRetirementChannelRefusesLiveTypedReviewWithoutClearingIt()",
-    "VaultTests/testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt()"
+    "VaultTests/testRetirementChannelRejectsExpandedIntentAndReturnsAbsentWithoutPINAttempt()",
 ]
 
 SETUP_FLOW_TESTS = [
-    "SetupFlowTests/testRequestsRejectExpandedKeysWrongTypesAndSecretFields()",
-    "SetupFlowTests/testOnlyExactSafeFrameAckAdmitsOneNativeContinue()",
-    "SetupFlowTests/testSetBackRetainsOwnerAndChoicesButRequiresNewFrameAck()",
-    "SetupFlowTests/testCancelWaitersAndContinueConvergeOnActualCommittedResult()",
-    "SetupFlowTests/testPublicFrameTimeoutRetiresExactOwnerAndCleanupFailureWins()",
-    "SetupFlowTests/testUnavailableBiometricsAndWrongOwnerNeverEnterNativeWork()",
-    "SetupFlowTests/testCreateBackupPhasesRequireFreshAckAndTheirExactAction()",
-    "SetupFlowTests/testNativeReturnStageRejectsImpossiblePublicCallbacksWithoutMutation()",
-    "SetupFlowTests/testRestoreCannotPublishOrActOnPublicBackupPhases()",
-    "SetupFlowTests/testAcceptedCreateSavePublishesOneSavingFrameAndOneCompletionWaiter()",
-    "SetupFlowTests/testAcceptedSaveCanCompleteBeforeSavingIsPresented()",
-    "SetupFlowTests/testSavingFrameExpiryDoesNotCancelAndAcceptedCompletionWinsCancel()",
+    # SetupFlowTests were removed when S5a moved setup flow decisions to Rust
+    # (covered by wallet_api::tests::setup::* and wallet_api::tests::credential::*).
+    "AppPrivacyCoverTests/testAttachPublishesOneAppTupleAndOnlyMatchingReadyReleases()",
+    "AppPrivacyCoverTests/testFreshNativeFaultCannotBeReleasedByAnEarlierLockedReady()",
     "VaultTests/testSetupFlowSetBackRetainsAdmissionUntilExactCancellation()",
     "VaultTests/testSetupFlowActualBackgroundRetiresPublicOwner()",
-    "VaultTests/testSetupCreateCredentialsReturnDetachedPublicIntroductionBeforeWordReveal()",
-    "VaultTests/testSetupInitialFrameCoverExistsBeforeAdmissionResetAndExactAckReleasesIt()",
-    "VaultTests/testSetupInitialFrameAckRefusesMissingAndWrongWindowCover()",
-    "VaultTests/testSetupInitialFrameCancellationRestoresPriorAccessibilityWithoutSecretUI()",
-    "VaultTests/testSetupInitialFrameExpiryDrainsOwnerBeforeRestoringAccessibility()",
-    "VaultTests/testSetupInitialFramePreAdmissionRefusalRemovesOnlyItsCover()",
-    "VaultTests/testSetupBiometricEvaluationSurvivesInactiveButActualBackgroundRetiresOwner()",
-    "VaultTests/testSetupBiometricCancellationWaitsForLateSuccessBeforeReleasingOwner()",
-    "VaultTests/testSetupBiometricFailureBeforeForegroundKeepsOwnerUntilBackground()",
-    "VaultTests/testSetupBiometricStorageFailureNeverContinuesToWords()",
-    "VaultTests/testSetupBiometricSuccessBeforeForegroundWaitsForTheSameScene()",
+    "AppPrivacyCoverTests/testExpandedMalformedAndBooleanEpochPacketsNeverRelease()",
+    "VaultTests/testRecoveryPreflightRetainsRootThroughRefusedPresentationReply()",
 ]
 
 RECOVERY_TESTS = [
-    "RecoveryTests/testBackupStatusTitleFitsAgainstTheAvailableWidthAtLargeText()",
-    "RecoveryTests/testCreatedSeedPhraseUsesOneRowMajorGridWithoutCopyingThePhrase()",
-    "RecoveryTests/testPublicPhraseRevealProgression()",
-    "RecoveryTests/testQuizFeedbackCannotReopenAfterClose()",
-    "RecoveryTests/testReadOnlyPhraseFitsOneUnbrokenWordAtNarrowWidth()",
-    "RecoveryTests/testRestoreSpringContinuesAndCloseClearsIndexView()",
-    "RecoveryTests/testRetryUsesBalancedPublicCopy()",
-    "RecoveryTests/testSeedPhraseContinueUsesExactHeldFillAndLegibleInkInBothAppearances()",
-    "RecoveryTests/testAcceptedNativeCreateCompletionRetainsExactDraftUntilTerminalClose()",
-    "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndRetainsWordsUntilTerminalClose()",
+    "RecoveryTests/testDraftLeaseResultErasedOnSuccessAndFailure()",
+    "RecoveryTests/testFlutterRestoreErasesIndicesOnEveryNonChecksumFailure()",
+    "RecoveryTests/testBundledFlutterYoungSerifFontKeepsItsExpectedBytes()",
+    "RecoveryTests/testFlutterRestoreScreenshotKeepsInputWithConfirmedShield()",
+    "RecoveryTests/testFlutterRestoreSuspensionReleasesWakeUntilSafeLiveReturn()",
+    "RecoveryTests/testRestoreInputUnknownWorkEndCannotReportSuccessfulCancellation()",
+    "RecoveryTests/testTransientQuizResumeRefreshesGenerationWithoutReplayingAnswerOrRefundingTries()",
+    "RecoveryTests/testAcceptedNativeCreateCompletionErasesWordsOnAcceptance()",
+    "RecoveryTests/testAcceptedNativeRestoreCompletionTransfersDraftAndErasesWordsOnAcceptance()",
     "RecoveryTests/testAcceptedSubmissionAcknowledgesCancellationOnlyAfterOwnedCleanup()",
-    "RecoveryTests/testAcceptedPublicationWinsCancellationOnlyAfterWorkerAndExactCleanup()",
-    "RecoveryTests/testAcceptedPublicationCleanupFailureStillFaultsCancellation()",
-    "RecoveryTests/testCreatePublicBackupDetachesSecretsAcrossExhaustionAndFreshConfirmation()",
-    "RecoveryTests/testAcceptedCreateSaveSurvivesRealPublicFrameDeadlineUntilExactCleanup()",
-    "RecoveryTests/testAcceptedCreateSaveSourceLossWaitsForActualTerminalWithoutCancellation()",
-    "RecoveryTests/testRestoreKeepsNativeFinalWordAndBusyContinueWithPublicSetupBinding()",
-    "RecoveryTests/testQuizOptionsPacketUsesTheExactPublishedNativeLayout()",
-    "RecoveryTests/testBackupFailureUIReissuesChoicesAndReshowsTheSameDraft()",
     "RecoveryTests/testBackupMismatchRetainsDraftAndOnlyAllNativeChoicesEnableOneSave()",
-    "RecoveryTests/testCancelledExternalDisappearanceKeepsSecretsHiddenAndCompletesOnce()",
-    "RecoveryTests/testCaptureDuringOwnedProtectionKeepsShieldThroughTerminalCleanup()",
-    "RecoveryTests/testCaptureStartingDuringInitialRenderNeverRevealsSecretControls()",
-    "RecoveryTests/testQuizOptionsAreRetiredWhenClosing()",
-    "RecoveryTests/testCreateGridAndConfirmationMoveFocusToNonSecretHeadingsAndSuppressLateFocus()",
     "RecoveryTests/testCreateInputHasNoElapsedTimeExpiry()",
-    "RecoveryTests/testCreateWarningAndConfirmedMarkUseApprovedPresentation()",
-    "RecoveryTests/testCreationShowsSaveOnlyAfterTwentyFourChoices()",
-    "RecoveryTests/testDisabledConfirmBackupButtonUsesDedicatedSurfaceWithoutOpacityFade()",
-    "RecoveryTests/testEmptyRestoreScreenshotIsNotReportedAsExposureOrExplicitCancellation()",
     "RecoveryTests/testExhaustedQuizClosePreservesReplacementDraft()",
+    "RecoveryTests/testExhaustedQuizShowsTheSameWordsBeforeASeparateAcknowledgment()",
     "RecoveryTests/testFailedWordReadRetiresTheExactCreatedDraft()",
+    "RecoveryTests/testFlutterRestoreChecksumFailureWipesNativeInputAndRequiresFreshCapability()",
+    "RecoveryTests/testFlutterRestoreDelaysSessionUntilExistingForegroundSafetyReturns()",
+    "RecoveryTests/testFlutterRestoreOwnerPublishesOnlyInputAndRetiresStaleCapabilities()",
+    "RecoveryTests/testFlutterRestoreScreenshotInterruptsWithScreenshotCauseAndReleasesWake()",
+    "RecoveryTests/testFlutterRestoreSubmitConsumesOnceAndCancellationWaitsForActualCleanup()",
     "RecoveryTests/testGeneratedDraftShowsOnlyBoundedIndividualWordsAndClosesOnce()",
-    "RecoveryTests/testInFlightSetupInterruptionDoesNotClaimThatAnAppDraftWasDiscarded()",
-    "RecoveryTests/testCompletedRestoreKeepsProgressAndReleasesWakeOnInterruption()",
-    "RecoveryTests/testInitiallyCapturedOrUnknownUIHasNoDraftOrSecretControls()",
-    "RecoveryTests/testInputPrefixIsBoundedAndDeletionClearsSelectedWords()",
+    "RecoveryTests/testMalformedIndexSubmissionNeverReachesNativeRestore()",
     "RecoveryTests/testInvalidChecksumRetainsWordsUntilStartOver()",
     "RecoveryTests/testLateCloseWithoutCurrentAdmissionCannotResetAReplacementDraft()",
     "RecoveryTests/testLateQuizResultCannotReviveClosedEditorOrResetReplacement()",
-    "RecoveryTests/testExhaustedQuizShowsTheSameWordsBeforeASeparateAcknowledgment()",
-    "RecoveryTests/testOldQuizOptionCannotAnswerTheNextWord()",
-    "RecoveryTests/testNativeHeaderCloseUsesApprovedAssetAndPreservesAction()",
-    "RecoveryTests/testNativeScrollEdgeDoesNotCoverFocusedInputOrMoveFocus()",
-    "RecoveryTests/testNativeScrollEdgesArePassiveThemePaintWithoutContentCopies()",
-    "RecoveryTests/testNativeScrollEdgesFollowOverflowAndKeyboardInsets()",
-    "RecoveryTests/testNativeStatusTitleCapsScaleWithoutChangingGeneralTitleOrBody()",
-    "RecoveryTests/testNativeTitleFitsWholeWordsAtLargeTextWithoutReducingBodyScale()",
-    "RecoveryTests/testNativeVaultIconsLoadApprovedTemplateAssets()",
-    "RecoveryTests/testNativeWordGridAdaptsColumnsWithoutShrinkingTheWords()",
     "RecoveryTests/testOldEntryCanCreateAndCommitDraftAfterFormerInputDeadline()",
-    "RecoveryTests/testOnlyYoungSerifMediumRegistersBundledFontWithLiningFigures()",
-    "RecoveryTests/testVisibleRecoveryWordsActualBackgroundConcealsWordsAndInterruptsKnownDraft()",
-    "RecoveryTests/testVisibleRecoveryWordsScreenshotConcealsWordsReleasesWakeAndCleansExactDraft()",
-    "RecoveryTests/testAcceptedRestoreKeepsWordsCoveredAndCannotRenewItsDeadline()",
-    "RecoveryTests/testPublicCreateGridDesignCaptures()",
-    "RecoveryTests/testPublicNativeRecoveryDesignCaptures()",
-    "RecoveryTests/testPublicTitleUsesApprovedLineBoxesWithoutClippingGlyphs()",
-    "RecoveryTests/testRecoveryButtonRecalculatesConfigurationTypographyAndHeightForDynamicType()",
-    "RecoveryTests/testRecoveryKeepsVisibleSetupAwakeWithoutCountdownAndRestoresPriorPolicy()",
+    "RecoveryTests/testQuizFailureClosesExactDraftRatherThanEnablingSave()",
+    "RecoveryTests/testQuizOptionsAreRetiredWhenClosing()",
+    "RecoveryTests/testQuizOptionsPacketUsesTheExactPublishedNativeLayout()",
     "RecoveryTests/testRecoveryLaunchRejectsExpansionWrongPlatformAndNonintegerVersion()",
     "RecoveryTests/testRecoveryLaunchStatusDoesNotConvertFaultsToCancellation()",
-    "RecoveryTests/testRecoverySetupSurvivesInactiveButRetiresOnActualBackground()",
-    "RecoveryTests/testRecoveryVoiceOverNoticeIsAssistiveOnlyAndOncePerSession()",
-    "RecoveryTests/testRecoveryWordLayoutKeepsOrdinaryTextCompact()",
-    "RecoveryTests/testRecoveryWordLayoutWrapsAtLargeTextWithoutShrinking()",
     "RecoveryTests/testRejectedNativeAdmissionRetainsExactDraftCleanupWithEditor()",
     "RecoveryTests/testRejectedSecondBeginPreservesTheExistingNativeDraft()",
     "RecoveryTests/testRestoreSkipsBackupChallengeAndRemainsUntimedUntilSubmit()",
-    "RecoveryTests/testRestoreUIUsesSecureSystemInputLocalCandidatesAndOneRestoreAction()",
-    "RecoveryTests/testRestoreUniquePrefixAndChecksumErrorStartsOver()",
-    "RecoveryTests/testSecretWordHeaderWrapsLongTitleWithoutScalingOrClipping()",
-    "RecoveryTests/testSensitiveAccessibilityFrozenWordCellPublishesItsIndividualValue()",
-    "RecoveryTests/testSetupCloseReportsExhaustionOnlyAfterThreeFailedChoices()",
-    "RecoveryTests/testQuizFailureClosesExactDraftRatherThanEnablingSave()",
     "RecoveryTests/testSynchronousRejectedSubmissionCannotCancelAnotherCustodyOperation()",
     "RecoveryTests/testUnconfirmedAbortRequiresResetAndKeepsCleanupFailureTerminal()",
     "RecoveryTests/testUnconfirmedMalformedSuccessImmediatelyErasesAndPermanentlyClosesRestoreInput()",
-    "RecoveryTests/testVisibleSetupWakeReleasesAfterConcealmentAndPreservesTheInterruptionFact()",
 ]
 
-REQUIRED_TESTS = sorted(set(SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PHRASE_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS))
+# Debug Simulator selectors. SetupBusyCaptureGateTests requires VAULT_APP_E2E.
+PREFERENCE_CHANNEL_TESTS = [
+    "AppThemePreferencesTests/testColdReadPastTheBudgetCannotRepaintTheSystemFallback()",
+    "AppThemePreferencesTests/testCorruptStorageIsReportedWhileANewWindowUsesSystem()",
+    "AppThemePreferencesTests/testDedicatedChannelValidatesOnlyThePublicEnum()",
+    "AppThemePreferencesTests/testDelayedCommitLeavesMainResponsiveAndRetiredOwnerCannotRepaint()",
+    "AppThemePreferencesTests/testFailedStorageWriteDoesNotChangeRegisteredWindows()",
+    "AppThemePreferencesTests/testFailedWriteAfterRenameReconcilesTheCommittedValueBeforeReplying()",
+    "AppThemePreferencesTests/testFirstWindowUsesTheStoredThemeBeforeTheChannelRead()",
+    "AppThemePreferencesTests/testFreshInstallDefaultsHoldWhileOnlyOtherPreferencesExist()",
+    "AppThemePreferencesTests/testNewSelectionSupersedesPendingReadAndSkipsDisconnectedWindows()",
+    "AppThemePreferencesTests/testVaultKeyboardDefaultsOnAndPersistsIndependentlyOfTheme()",
+    "AppThemePreferencesTests/testPinShuffleDefaultsOnAndPersistsIndependentlyOfTheme()",
+    "AppThemePreferencesTests/testPreferencePersistsOutsideVaultSelectionAndReachesEveryRegisteredWindow()",
+    "AppThemePreferencesTests/testSlowLaunchReadStartsInSystemAndTheChannelReadStillApplies()",
+    "AppThemePreferencesTests/testSuccessfulChannelReadReconcilesWindowsAfterAnEarlierReadFailed()",
+    "AppThemePreferencesTests/testSystemRemovesTheWindowOverrideAndTheExistingCoverInheritsIt()",
+    "AppThemePreferencesTests/testThemeFileUsesCompleteProtectionAndBackupExclusion()",
+    "WalletPresentationChannelTests/testAvatarOnlyAndNameOnlyKeepSeparateReplies()",
+    "WalletPresentationChannelTests/testBaseDefaultsKeepTheirSessionAndUnavailableContextFails()",
+    "WalletPresentationChannelTests/testDisplayAndSummaryRequireActiveContextAndExactSession()",
+    "WalletPresentationChannelTests/testHiddenReadsAndAvatarWriteDoNotAccessBase()",
+    "WalletPresentationChannelTests/testProfileWaitsForStoredValuesAndPreservesCombinedAvatarEncoding()",
+    "WalletPresentationChannelTests/testSelectionVersionAndUnclaimedMethods()",
+]
+
+PRIVATE_WORK_TESTS = [
+    "PrivateWorkEffectsTests/testReentrantCleanupCannotDeliverToAnEndedOwner()",
+    "PrivateWorkEffectsTests/testRetirementRetainsExactDebtUntilResourceCleanup()",
+    "PrivateWorkEffectsTests/testTransferRebindsOnlyTheExactLiveTicket()",
+    "PrivateWorkEffectsTests/testUnconfirmedCleanupAndUnknownReceiptsKeepFaultSticky()",
+    "PrivateWorkEffectsTests/testUnconfirmedPhaseFaultsAndConcealsBeforeAnyPublication()",
+    "PrivateWorkRootDrainTests/testAbandonmentKeepsChildDebtAndReportsAnUncertainDrain()",
+    "PrivateWorkRootDrainTests/testAcceptedChildCloseAfterDrainDeliversTheSameTerminalReceipt()",
+    "PrivateWorkRootDrainTests/testDrainCallbackCanReenterTheGateAndNeverReleasesItsSuccessor()",
+    "PrivateWorkRootDrainTests/testRetirementKeepsEveryTicketUntilItsReceiptAndActualRootChildDrain()",
+    "PrivateWorkRootDrainTests/testRustRetirementCannotEndWorkBeforeTheResourceRootDrains()",
+    "PrivateWorkRootDrainTests/testTerminalReceiptWaitsForEveryChildAndRemainsExactAfterReplacement()",
+    "PrivateWorkRootDrainTests/testTerminalReplyKeepsExclusionAfterExactPrivateChildDrainWithoutGrantingStorageUse()",
+]
+
+REQUIRED_TESTS = sorted(set(
+    SELECTED_PIN_TESTS + SIGNING_TESTS + SCAN_TESTS + ADDRESS_TESTS + PQ_DISCLOSURE_TESTS
+    + BACKUP_DISPLAY_TESTS + STORAGE_TESTS + GATE_TESTS + CUSTODY_GATE_TESTS + NATIVE_WORK_TESTS
+    + RETIREMENT_FLOW_TESTS + SETUP_FLOW_TESTS + RECOVERY_TESTS + PREFERENCE_CHANNEL_TESTS
+    + PRIVATE_WORK_TESTS
+))
 
 
 def attachment(bundle, test, pattern, maximum):
@@ -450,7 +364,7 @@ def verify_response(response, artifact, network):
     artifact.parent.mkdir(parents=True, exist_ok=True)
     artifact.write_bytes(response)
     subprocess.run([
-        "cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-vault-response",
+        "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "verify-vault-response",
         "--network", network, str(artifact),
     ], cwd=ROOT, check=True)
 
@@ -459,39 +373,78 @@ def parse_arguments(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--network", choices=("testnet", "mainnet"), default="mainnet",
                         help="fixture network (default: current cold-launch mainnet)")
+    parser.add_argument("--expect-no-recovery-design-attachments", action="store_true",
+                        help="require zero attachments from the mandatory recovery design test")
     parser.add_argument("xcresult", type=Path)
+    parser.add_argument("second_xcresult", nargs="?", type=Path)
     return parser.parse_args(arguments)
 
 
 CAPTURE_ONLY_TEST = "RecoveryTests/testBackupConfirmationFailureCatalog()"
 CAPTURE_ONLY_SKIP_REASON = "Test skipped - Excluded public native capture harness is not enabled"
+DEVICE_FAILED_CLOSE_TEST = "CameraHostDeviceTests/testCameraFailedCloseWithoutRecursion()"
+DEVICE_FAILED_CLOSE_SKIP_REASON = (
+    "Test skipped - Run in its own fresh process through scripts/camera-ui-ios.py"
+)
+ALLOWED_SKIPS = (
+    (CAPTURE_ONLY_TEST, CAPTURE_ONLY_SKIP_REASON),
+    (DEVICE_FAILED_CLOSE_TEST, DEVICE_FAILED_CLOSE_SKIP_REASON),
+)
+RECOVERY_DESIGN_TEST = "RecoveryTests/testFlutterRestoreOwnerPublishesOnlyInputAndRetiresStaleCapabilities()"
 
 
-def verify_skip_policy(summary: dict, bundle: Path) -> list[str]:
-    """Admit exactly the intentionally disabled public capture catalog, never other skips."""
+def verify_no_recovery_design_attachments(bundle: Path) -> int:
+    with tempfile.TemporaryDirectory(prefix="vault-ios-recovery-attachments-") as temporary:
+        destination = Path(temporary) / "attachments"
+        subprocess.run([
+            "xcrun", "xcresulttool", "export", "attachments", "--path", str(bundle),
+            "--test-id", RECOVERY_DESIGN_TEST, "--output-path", str(destination),
+        ], check=True, capture_output=True, text=True)
+        manifest = json.loads((destination / "manifest.json").read_text())
+        assert isinstance(manifest, list), "invalid recovery design attachment manifest"
+        assert len(manifest) <= 1, "duplicate recovery design attachment entries"
+        for entry in manifest:
+            assert entry["testIdentifier"] == RECOVERY_DESIGN_TEST
+            assert entry["attachments"] == [], "recovery design test retained attachments without capture enabled"
+        return 0
+
+
+def verify_skip_policy(summary: dict, bundle: Path, cases=None) -> list[str]:
+    """Admit exactly the capture-only and fresh-process device skips, never another."""
     skipped = summary["skippedTests"]
     assert type(skipped) is int and skipped >= 0, "invalid skipped-test count"
     if skipped == 0:
         return []
-    assert skipped == 1, "only the one intentional capture-only skip is allowed"
-    details = json.loads(subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
-        "--test-id", CAPTURE_ONLY_TEST, "--compact",
-    ], text=True))
-    assert details["testIdentifier"] == CAPTURE_ONLY_TEST
-    assert details["testResult"] == "Skipped"
-    runs = details["testRuns"]
-    assert runs and all(run["result"] == "Skipped" for run in runs)
-    pending = list(runs)
-    reasons = []
-    while pending:
-        run = pending.pop()
-        if run.get("nodeType") == "Test Case Run":
-            assert run["result"] == "Skipped"
-            reasons.append(run["name"])
-        pending.extend(run.get("children", []))
-    assert reasons == [CAPTURE_ONLY_SKIP_REASON], "unexpected capture-catalog skip reason or run count"
-    return [CAPTURE_ONLY_TEST]
+    assert skipped <= len(ALLOWED_SKIPS), "only the two intentional skips are allowed"
+    allowed: list[str] = []
+    for test_id, reason in ALLOWED_SKIPS:
+        if cases is not None and test_id not in cases:
+            continue
+        details = json.loads(subprocess.check_output([
+            "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
+            "--test-id", test_id, "--compact",
+        ], text=True))
+        assert details["testIdentifier"] == test_id
+        if details["testResult"] == "Passed":
+            assert details.get("testRuns") and all(
+                run["result"] == "Passed" for run in details["testRuns"]
+            )
+            continue
+        assert details["testResult"] == "Skipped"
+        runs = details.get("testRuns")
+        assert runs and all(run["result"] == "Skipped" for run in runs)
+        pending = list(runs)
+        reasons = []
+        while pending:
+            run = pending.pop()
+            if run.get("nodeType") == "Test Case Run":
+                assert run["result"] == "Skipped"
+                reasons.append(run["name"])
+            pending.extend(run.get("children", []))
+        assert reasons == [reason], "unexpected intentional skip reason or run count"
+        allowed.append(test_id)
+    assert len(allowed) == skipped, "skipped-test count names another skip"
+    return allowed
 
 
 def source_identity():
@@ -500,7 +453,7 @@ def source_identity():
             "dirty": subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True)}
 
 
-def verify_test_inventory(summary, tree):
+def inventory_cases(summary, tree):
     cases = {}
     def visit(value):
         if isinstance(value, list):
@@ -519,7 +472,13 @@ def verify_test_inventory(summary, tree):
     skipped = {name for name, status in cases.items() if status == "Skipped"}
     assert type(summary["passedTests"]) is int and summary["passedTests"] == len(passed)
     assert type(summary["skippedTests"]) is int and summary["skippedTests"] == len(skipped)
-    assert skipped == ({CAPTURE_ONLY_TEST} if summary["skippedTests"] else set())
+    assert skipped <= {test_id for test_id, _ in ALLOWED_SKIPS}
+    return cases
+
+
+def verify_test_inventory(summary, tree):
+    cases = inventory_cases(summary, tree)
+    passed = [name for name, status in cases.items() if status == "Passed"]
     for test in REQUIRED_TESTS:
         assert cases.get(test) == "Passed", "missing or unpassed required native test: " + test
     counts = {}
@@ -540,41 +499,63 @@ def main():
         report.unlink(missing_ok=True)
     before = source_identity()
     assert not before["dirty"], "native gate requires a clean exact source"
-    bundle = args.xcresult.resolve(strict=True)
-    summary = json.loads(subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "summary", "--path", str(bundle),
-    ], text=True))
-    assert summary["result"] == "Passed" and summary["failedTests"] == 0, summary["result"]
-    assert summary["expectedFailures"] == 0
-    allowed_capture_skips = verify_skip_policy(summary, bundle)
-    devices = summary["devicesAndConfigurations"]
-    assert devices and all(item["device"]["platform"] == "iOS Simulator" for item in devices)
-    tree = json.loads(subprocess.check_output([
-        "xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(bundle), "--compact",
-    ], text=True))
-    counts = verify_test_inventory(summary, tree)
+    bundles = [args.xcresult.resolve(strict=True)]
+    if getattr(args, "second_xcresult", None):
+        bundles.append(args.second_xcresult.resolve(strict=True))
+    owners = {}
+    trees = []
+    devices = []
+    allowed_capture_skips = []
+    summary = {"passedTests": 0, "skippedTests": 0}
+    for bundle in bundles:
+        def results(kind):
+            return json.loads(subprocess.check_output([
+                "xcrun", "xcresulttool", "get", "test-results", kind, "--path", str(bundle),
+                *(["--compact"] if kind == "tests" else []),
+            ], text=True))
+        shard = results("summary")
+        assert shard["result"] == "Passed" and shard["failedTests"] == 0, shard["result"]
+        assert shard["expectedFailures"] == 0
+        configurations = shard["devicesAndConfigurations"]
+        assert configurations and all(item["device"]["platform"] == "iOS Simulator" for item in configurations)
+        devices.extend(configurations)
+        tree = results("tests")
+        cases = inventory_cases(shard, tree)
+        assert cases and owners.keys().isdisjoint(cases), "empty or overlapping native shard"
+        owners.update(dict.fromkeys(cases, bundle))
+        allowed_capture_skips.extend(verify_skip_policy(shard, bundle, cases))
+        trees.append(tree)
+        for key in summary:
+            summary[key] += shard[key]
+    counts = verify_test_inventory(summary, trees)
     for test in REQUIRED_TESTS:
+        bundle = owners[test]
         details = json.loads(subprocess.check_output([
             "xcrun", "xcresulttool", "get", "test-results", "test-details", "--path", str(bundle),
             "--test-id", test, "--compact",
         ], text=True))
         assert details["testIdentifier"] == test and details["testResult"] == "Passed"
         assert details["testRuns"] and all(run["result"] == "Passed" for run in details["testRuns"])
+    recovery_design_attachment_count = (
+        verify_no_recovery_design_attachments(owners[CAPTURE_ONLY_TEST])
+        if args.expect_no_recovery_design_attachments else None
+    )
     assert source_identity() == before, "source changed during native verification"
     common = {
         "schema": "vault.ios-native-round-verification.v1",
-        "result": "passed", "source": before, "xcresult": str(bundle), "network": args.network,
+        "result": "passed", "source": before, "xcresult": str(bundles[0]), "xcresults": list(map(str, bundles)), "network": args.network,
         "passed_tests": summary["passedTests"], "suite_pass_counts": counts,
         "allowed_capture_only_skips": allowed_capture_skips,
+        "recovery_design_attachment_count": recovery_design_attachment_count,
         "devices": [item["device"] for item in devices],
-        "original_pczt_verification": "separate mandatory signing-UI gate, eight exact executions",
+        "original_pczt_verification": "separate mandatory signing-UI gate, ten exact executions",
         "test_substitutions": ["per-test synthetic Keychain and presentation adapters",
                                "Simulator file-protection observations where explicitly substituted"],
         "not_established": ["physical custody", "hardware camera acquisition", "device capture resistance"],
     }
     for destination, group, scope in (
         (reports[0], REQUIRED_TESTS, "complete native unit suite; current round, PIN, storage and cleanup contracts"),
-        (reports[1], RECOVERY_TESTS, "current native recovery controls and cancellation; actual-store whole-app restore is a separate kept lane"),
+        (reports[1], RECOVERY_TESTS, "native recovery ownership, one-use Flutter input and cancellation; actual-store whole-app restore is checked separately"),
         (reports[2], SCAN_TESTS, "neutral/selected round handoff, camera ownership, deadline and cleanup contracts"),
     ):
         destination.parent.mkdir(parents=True, exist_ok=True)

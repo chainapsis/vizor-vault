@@ -1,33 +1,60 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:characters/characters.dart';
 import 'package:flutter/foundation.dart';
 
-import '../../../core/review/review_format.dart' show escapeControls;
+import 'vault_name_policy.g.dart' as policy;
 
-/// A display-only alias entered locally on this signer.
+/// A display-only local label. Saved base aliases and the native, transient
+/// persona of a hidden or base-empty context are presentation only. A derived
+/// persona must never be saved through AccountDisplayNameClient or retained
+/// presentation storage; it belongs to the live native display projection.
 ///
-/// It is never an account identity, commitment, authorization input, export
-/// field, or host-provided label.
+/// It is never an account identity, commitment, authorization input, or
+/// host-provided label.
+/// The stored name or native derived persona is also sent as a bounded
+/// informational account QR label.
 final class AccountDisplayName {
+  /// Check bounds and hidden characters before projecting a Rust-validated label.
+  factory AccountDisplayName.fromStoredName(String input) {
+    _validateContents(input);
+    final prefix = input.characters
+        .take(maximumCharacters)
+        .toString()
+        .trimRight();
+    return prefix.isEmpty ? defaultAccount0 : AccountDisplayName._(prefix);
+  }
+
   factory AccountDisplayName.fromLocalInput(String input) {
-    if (escapeControls(input) != input) {
-      throw const FormatException('Invalid account display name');
-    }
-    final value = input.trim();
-    if (value.isEmpty) return defaultAccount0;
-    if (value.runes.length > maximumCodePoints ||
-        utf8.encode(value).length > maximumUtf8Bytes) {
+    precheck(input);
+    return input.isEmpty ? defaultAccount0 : AccountDisplayName._(input);
+  }
+
+  /// Rust makes the final decision, including NFC, on the exact submitted text.
+  static void precheck(String input) {
+    _validateContents(input);
+    if (input.characters.length > maximumCharacters) {
       throw const FormatException(tooLongFormatError);
     }
-    return AccountDisplayName._(value);
+  }
+
+  static void _validateContents(String input) {
+    if (input.length > maximumUtf8Bytes ||
+        utf8.encode(input).length > maximumUtf8Bytes) {
+      throw const FormatException(tooLongFormatError);
+    }
+    if (input.trim() != input || policy.forbidden.hasMatch(input)) {
+      throw const FormatException(invalidFormatError);
+    }
   }
 
   const AccountDisplayName._(this.customLabel);
 
-  static const maximumCodePoints = 48;
-  static const maximumUtf8Bytes = 128;
+  static const maximumCharacters = policy.maximumCharacters;
+  static const maximumUtf8Bytes = policy.maximumUtf8Bytes;
   static const tooLongFormatError = 'Account display name is too long';
+  static const invalidFormatError = 'Invalid account display name';
   static const defaultAccount0 = AccountDisplayName._(null);
   final String? customLabel;
 

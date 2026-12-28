@@ -13,6 +13,8 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def _frozen_inputs(root_value):
+    if not root_value.strip():
+        raise RuntimeError("Protocol-v1 staged root is empty")
     root = Path(root_value)
     root_info = root.lstat()
     if not stat.S_ISDIR(root_info.st_mode) or root.is_symlink():
@@ -26,7 +28,7 @@ def _frozen_inputs(root_value):
     manifest = json.loads(manifest_raw)
     runtime = manifest.get("families", {}).get("runtimeInputs") \
         if isinstance(manifest, dict) else None
-    ur_types = manifest.get("urTypes") if isinstance(manifest, dict) else None
+    kinds = manifest.get("kinds") if isinstance(manifest, dict) else None
     namespace = manifest.get("protocolNamespace") if isinstance(manifest, dict) else None
     if (manifest.get("schema") != "vizor.vault-protocol-fixtures.v1"
             or not isinstance(namespace, str) or not 2 <= len(namespace) <= 8
@@ -34,16 +36,8 @@ def _frozen_inputs(root_value):
                    for character in namespace)
             or not isinstance(runtime, dict)
             or runtime.get("root") != "runtime-inputs"
-            or not isinstance(ur_types, dict)
-            or ur_types != {
-                "account": f"{namespace}-account",
-                "signRequest": f"{namespace}-sign-request",
-                "signResponse": f"{namespace}-sign-response",
-                "roundRequest": f"{namespace}-round-request",
-                "roundResponse": f"{namespace}-round-response",
-                "batchRequest": f"{namespace}-batch-request",
-                "batchResponse": f"{namespace}-batch-response",
-            }):
+            or kinds != {"account": 1, "roundRequest": 4, "roundResponse": 5}
+            or any(type(kind) is not int for kind in kinds.values())):
         raise RuntimeError("Protocol-v1 staged manifest identity changed")
     files = manifest.get("files")
     if not isinstance(files, list):
@@ -105,11 +99,12 @@ def _copy_frozen_tree(root, indexed, relative, destination):
 
 
 output = Path(os.environ["TARGET_BUILD_DIR"]) / os.environ["UNLOCALIZED_RESOURCES_FOLDER_PATH"] / "vault-app-e2e"
-enabled = os.environ.get("VAULT_APP_TEST_CONDITIONS") == "VAULT_APP_E2E"
-if enabled:
-    assert os.environ["CONFIGURATION"] == "Debug"
-    assert os.environ["PLATFORM_NAME"] == "iphonesimulator"
-    assert os.environ["PRODUCT_BUNDLE_IDENTIFIER"] == "com.keplr.vizor.vault.e2e"
+conditions = os.environ.get("VAULT_APP_TEST_CONDITIONS", "")
+enabled = conditions == "VAULT_APP_E2E"
+if conditions and (not enabled or os.environ.get("CONFIGURATION") != "Debug"
+                   or os.environ.get("PLATFORM_NAME") != "iphonesimulator"
+                   or os.environ.get("PRODUCT_BUNDLE_IDENTIFIER") != "com.keplr.vizor.vault.e2e"):
+    raise RuntimeError("Fixtures require the isolated Debug simulator app")
 if output.is_symlink():
     raise RuntimeError("Test fixture output must not be a symlink")
 if output.exists():
@@ -120,11 +115,11 @@ if enabled:
         raise RuntimeError("Unknown native-producer fixture corpus")
     generated = Path(os.environ["DERIVED_FILE_DIR"]) / "vault-app-e2e-qr"
     frozen = (_frozen_inputs(os.environ["VAULT_PROTOCOL_V1_STAGED_ROOT"])
-              if os.environ.get("VAULT_PROTOCOL_V1_STAGED_ROOT") else None)
+              if "VAULT_PROTOCOL_V1_STAGED_ROOT" in os.environ else None)
     if frozen:
         frozen_root, runtime_inputs, frozen_index = frozen
     else:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                         "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
         host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                                   check=True, capture_output=True, text=True).stdout.strip()
@@ -146,11 +141,10 @@ if enabled:
         shutil.copyfile(generated / "receive-qr-decoded.json", output / "receive-qr-decoded.json")
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
-    shutil.copyfile(
-        ROOT / "fixtures/mobile/spend-v2-review.json",
-        output / "shared-spend-v2-review.json",
-    )
     if corpus_mode == "signing-round-v1":
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
+                        "preseeded-e2e-wallet-fixture", str(output / "preseeded-wallet")],
+                       cwd=ROOT, check=True)
         if frozen:
             round_root = runtime_inputs.get("signingRound")
             if round_root != "runtime-inputs/signing-round-v1":
@@ -164,7 +158,7 @@ if enabled:
             if round_fixtures.exists():
                 shutil.rmtree(round_fixtures)
             subprocess.run(
-                ["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
+                ["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--bin",
                  "package_signing_round_app_e2e", "--", str(round_fixtures)],
                 cwd=ROOT, check=True,
             )

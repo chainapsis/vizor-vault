@@ -1,0 +1,27 @@
+{
+  "source": "zpq-blake2-160 0.4.0-rc.3/vectors/kat.json",
+  "source_sha256": "fa06fb28292d49c3011a534a690dcce866311c1bcc60281a1870cebc550a0dbb",
+  "cases": [
+    "32-byte-message",
+    "second-counter-in-layer-0"
+  ],
+  "public_test_material_only": true,
+  "files": {
+    "bonsai-counter-key.bin": {
+      "bytes": 40,
+      "sha256": "9354b573334129a1566a76049814d343e4f34a961ae31d4119a4cc1d3e02014f"
+    },
+    "bonsai-counter-message.bin": {
+      "bytes": 32,
+      "sha256": "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd"
+    },
+    "bonsai-first-counter.sig": {
+      "bytes": 7812,
+      "sha256": "c389d2a6ac25464f2792f80ea057ed199917ff71f2756ff9d83a85504a6753a6"
+    },
+    "bonsai-second-counter.sig": {
+      "bytes": 7812,
+      "sha256": "39e401b671fb4ed86c0609256b424c7f72dcf71fcf00323951cdd6331ebe8ae7"
+    }
+  }
+}

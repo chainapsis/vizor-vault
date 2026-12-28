@@ -9,7 +9,6 @@ enum AppStage {
   unifiedScan,
   requestReview,
   addressCheck,
-  phraseView,
   recoveryGuide,
   retirement,
   walletRemoved,
@@ -32,6 +31,7 @@ enum AppEvent {
   openOfflineUpdate,
   closeOfflineUpdate,
   openUnifiedScan,
+  checkFromReceiveAddress,
   selectUnifiedRequest,
   selectUnifiedAddress,
   closeUnifiedScan,
@@ -39,8 +39,6 @@ enum AppEvent {
   closeRequest,
   openAddress,
   closeAddress,
-  openPhrase,
-  closePhrase,
   openRecoveryGuide,
   closeRecoveryGuide,
   closeRemovalGuide,
@@ -133,6 +131,8 @@ final class AppState {
         AppStage.shell,
       AppEvent.openUnifiedScan when _stage == AppStage.shell =>
         AppStage.unifiedScan,
+      AppEvent.checkFromReceiveAddress when _stage == AppStage.accountReveal =>
+        AppStage.unifiedScan,
       AppEvent.selectUnifiedRequest when _stage == AppStage.unifiedScan =>
         AppStage.requestReview,
       AppEvent.selectUnifiedAddress when _stage == AppStage.unifiedScan =>
@@ -147,13 +147,6 @@ final class AppState {
         AppStage.addressCheck,
       AppEvent.closeAddress when _stage == AppStage.addressCheck =>
         AppStage.shell,
-      AppEvent.openPhrase
-          when const {
-            AppStage.shell,
-            AppStage.storageBlocked,
-          }.contains(_stage) =>
-        AppStage.phraseView,
-      AppEvent.closePhrase when _stage == AppStage.phraseView => AppStage.shell,
       AppEvent.openRecoveryGuide
           when const {
             AppStage.retirement,

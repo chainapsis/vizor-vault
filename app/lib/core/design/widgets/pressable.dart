@@ -3,6 +3,7 @@
 import 'package:flutter/widgets.dart';
 
 import '../theme/design_tokens.dart';
+import '../theme/tokens.dart' show VaultColors;
 
 typedef PressedBuilder = Widget Function(BuildContext context, bool pressed);
 
@@ -17,8 +18,11 @@ class Pressable extends StatefulWidget {
     this.scale = 0.97,
     this.identifier,
     this.semanticLabel,
+    this.expanded,
     this.selected,
     this.checked,
+    this.focusNode,
+    this.keepFocusWhenDisabled = false,
   }) : assert(child != null || builder != null);
 
   final VoidCallback? onPressed;
@@ -27,8 +31,11 @@ class Pressable extends StatefulWidget {
   final double scale;
   final String? identifier;
   final String? semanticLabel;
+  final bool? expanded;
   final bool? selected;
   final bool? checked;
+  final FocusNode? focusNode;
+  final bool keepFocusWhenDisabled;
 
   @override
   State<Pressable> createState() => _PressableState();
@@ -58,12 +65,14 @@ class _PressableState extends State<Pressable> {
       button: widget.checked == null,
       enabled: _enabled,
       selected: widget.selected,
+      expanded: widget.expanded,
       checked: widget.checked,
       label: widget.semanticLabel,
       excludeSemantics: widget.semanticLabel != null,
       onTap: widget.onPressed,
       child: FocusableActionDetector(
-        enabled: _enabled,
+        focusNode: widget.focusNode,
+        enabled: _enabled || widget.keepFocusWhenDisabled,
         onShowFocusHighlight: (focused) => setState(() => _focused = focused),
         actions: <Type, Action<Intent>>{
           ActivateIntent: CallbackAction<ActivateIntent>(
@@ -99,11 +108,11 @@ class _PressableState extends State<Pressable> {
               child: DecoratedBox(
                 position: DecorationPosition.foreground,
                 decoration: BoxDecoration(
-                  border: _focused && _enabled
+                  border: _focused && (_enabled || widget.keepFocusWhenDisabled)
                       ? Border.all(
                           color:
                               DefaultTextStyle.of(context).style.color ??
-                              const Color(0xff858686),
+                              VaultColors.focusOutline,
                           width: 2,
                         )
                       : null,

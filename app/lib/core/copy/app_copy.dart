@@ -5,7 +5,6 @@ import '../native/biometric_policy_change.dart';
 abstract final class AppCopy {
   static String? optional(AppMessage? value) =>
       value == null ? null : message(value);
-  static const passphraseWallet = 'Hidden vault';
   static const walletUnavailable = 'Vault unavailable';
 
   static String message(AppMessage message) => switch (message) {
@@ -27,8 +26,10 @@ abstract final class AppCopy {
     AppMessage.nativeCapabilityInspectionUnavailable =>
       'Native capability inspection is unavailable.',
 
-    AppMessage.accountQrExpired =>
-      'Account QR expired. Slide again to show a new QR.',
+    AppMessage.accountDisplayExpired =>
+      'This address timed out. Close and open My address again.',
+    AppMessage.accountDisplayChoiceExpired =>
+      'Account QR expired. Choose a QR again.',
     AppMessage.setupCompleted =>
       'Vault setup completed. Keep your secret passphrase safe.',
     AppMessage.appSettingsUnavailable =>
@@ -36,15 +37,26 @@ abstract final class AppCopy {
     AppMessage.setupUnverified => 'Vault setup could not be confirmed. Keep your secret passphrase and check this vault before continuing.',
     AppMessage.establishedWalletMissing => 'The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.',
     AppMessage.establishedProfileChanged => 'This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.',
-    AppMessage.passphraseOpened => 'Hidden vault opened.',
     AppMessage.passphraseExpired =>
-      'Opening expired. Enter the passphrase again to start over.',
+      'Opening timed out. Enter your passphrase again to start over.',
+    AppMessage.closeHiddenVaultFirst =>
+      "This option can't be used in the current vault.",
     AppMessage.passphraseUnavailable =>
-      'Hidden vaults are unavailable on this phone.',
+      'Opening with a passphrase is unavailable on this phone.',
     AppMessage.walletChangeFailed => 'The wallet could not be changed. Close and reopen the app before continuing.',
+    AppMessage.walletChangeBusy =>
+      'The wallet could not be changed. Try again.',
     AppMessage.vaultCredentialChanged => 'Vault unlock credential changed.',
     AppMessage.vaultCredentialChangeFailed =>
       'Couldn’t change the vault PIN or password. Try again.',
+    AppMessage.vaultSigningPolicyChangeFailed =>
+      'Couldn’t change signing confirmation. Try again.',
+    AppMessage.securityChangeExpired => 'This change timed out. Try again.',
+    AppMessage.securityChangeCapture =>
+      'Turn off screen recording or mirroring and try again.',
+    AppMessage.securityChangeScreenshot =>
+      'A screenshot interrupted this change. Try again in private.',
+    AppMessage.securityChangeInvalid => 'Check your input and try again.',
     AppMessage.vaultBiometricsChangeFailed =>
       "Couldn't change biometrics. Try again.",
     AppMessage.vaultFaceIdChangeFailed => "Couldn't change Face ID. Try again.",
@@ -59,18 +71,11 @@ abstract final class AppCopy {
       'Vault setup did not finish. Start again when you’re ready.',
     AppMessage.recoveryInterrupted => 'Vault setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.',
     AppMessage.recoveryScreenCaptureActive => 'Your secret passphrase was hidden because screen recording or mirroring is active. Turn it off, then try again.',
+    AppMessage.recoveryScreenshotTaken => 'Setup stopped because a screenshot was taken. Nothing was saved. Delete the screenshot from Photos and Recently Deleted, then start setup again.',
     AppMessage.recoveryScreenshotDiscarded => 'Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won\'t be used. Delete the screenshot, then start setup again.',
     AppMessage.recoveryScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
-    AppMessage.phraseHidden => 'Secret passphrase hidden.',
-    AppMessage.phraseInterrupted => 'Your secret passphrase was hidden because the screen locked or you left Vizor Vault. View it again in a private place.',
-    AppMessage.phraseScreenshotExposure => 'A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.',
     AppMessage.custodyCleanupUncertain => 'This step could not be closed safely. Close and reopen the app before continuing.',
-    AppMessage.phraseExpired =>
-      'Secret passphrase viewing expired. Start again in a private space.',
-    AppMessage.phraseUnavailable => 'Your secret passphrase can’t be shown from this installation. Restore using your secret passphrase.',
-    AppMessage.phraseIncompleteActive => 'Secret passphrase viewing did not complete. Try again while this app is active.',
-    AppMessage.phraseIncompleteStorage => 'Your secret passphrase could not be shown. Check this vault before continuing.',
-    AppMessage.accountQrPresentationFailed =>
+    AppMessage.accountDisplayFailed =>
       'The account QR could not be displayed. Try showing it again.',
     AppMessage.accountRevealStorage => 'Account details could not be shown. Keep your secret passphrase and check this vault before trying again.',
     AppMessage.accountRevealActive =>
@@ -84,7 +89,7 @@ abstract final class AppCopy {
     AppMessage.notUnlocked => 'Not unlocked. You can try again.',
     AppMessage.unifiedScanCleanup => 'Vizor Vault could not finish closing this scan. Close and reopen the app.',
     AppMessage.sharedRequestCleanup => 'Vizor Vault could not finish closing this step. Close and reopen the app.',
-    AppMessage.remainingRequestsCancelled => 'The remaining requests were cancelled when Vizor Vault left the screen. Check your wallet app before continuing.',
+    AppMessage.remainingRequestsCancelled => 'The remaining requests were cancelled when Vizor Vault left the screen. Check Vizor Wallet before continuing.',
     AppMessage.addressCleanup => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
   };
 }

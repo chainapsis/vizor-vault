@@ -6,6 +6,17 @@ import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
 
 import 'support/design_capture.dart';
 
+/// How far the knob has travelled, from 0 to 1.
+double _progress(WidgetTester tester) {
+  final track = tester.getRect(
+    find.byKey(const ValueKey('slide-to-approve-control')),
+  );
+  final knob = tester.getRect(
+    find.byKey(const ValueKey('slide-to-approve-knob')),
+  );
+  return (knob.left - track.left) / (track.width - knob.width);
+}
+
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
@@ -17,7 +28,6 @@ void main() {
       addTearDown(() => SlideToApprove.debugDisableShimmer = previous);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       var approvals = 0;
-      var progress = 0.0;
       await tester.pumpWidget(
         MaterialApp(
           theme: buildAppTheme(Brightness.light),
@@ -28,9 +38,7 @@ void main() {
                 child: SizedBox(
                   width: 342,
                   child: SlideToApprove(
-                    foundationAppearance: true,
                     binding: 'shimmer-facts',
-                    onProgressChanged: (value) => progress = value,
                     onCompleted: () => approvals++,
                   ),
                 ),
@@ -48,12 +56,12 @@ void main() {
       expect(tester.hasRunningAnimations, isTrue);
       await tester.pump(const Duration(milliseconds: 2200));
       expect(tester.hasRunningAnimations, isTrue);
-      expect(progress, 0);
+      expect(_progress(tester), 0);
       expect(approvals, 0);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       await tester.pump(const Duration(seconds: 3));
       expect(tester.hasRunningAnimations, isFalse);
-      expect(progress, 0);
+      expect(_progress(tester), 0);
       expect(approvals, 0);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
@@ -63,9 +71,9 @@ void main() {
     },
   );
   for (final variant in [
-    (tone: ApprovalTone.signing, brightness: Brightness.light, alpha: .16),
-    (tone: ApprovalTone.destructive, brightness: Brightness.light, alpha: .20),
-    (tone: ApprovalTone.signing, brightness: Brightness.dark, alpha: .12),
+    (tone: ApprovalTone.signing, brightness: Brightness.light),
+    (tone: ApprovalTone.destructive, brightness: Brightness.light),
+    (tone: ApprovalTone.signing, brightness: Brightness.dark),
   ]) {
     testWidgets(
       'trail and label track the knob ${variant.tone.name} ${variant.brightness.name}',
@@ -86,7 +94,6 @@ void main() {
             const FakeAccessibilityFeatures(disableAnimations: false);
         final boundary = GlobalKey();
         var approvals = 0;
-        var progress = 0.0;
         final label = variant.tone == ApprovalTone.destructive
             ? 'Slide to remove'
             : 'Slide to send 0.0001 ZEC';
@@ -104,7 +111,6 @@ void main() {
                         binding: 'public-feedback',
                         label: label,
                         tone: variant.tone,
-                        onProgressChanged: (value) => progress = value,
                         onCompleted: () => approvals++,
                       ),
                     ),
@@ -117,33 +123,24 @@ void main() {
         final track = find.byKey(const ValueKey('slide-to-approve-control'));
         final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
         final trail = find.byKey(const ValueKey('slide-to-approve-progress'));
-        final caption = find.byKey(const ValueKey('slide-to-approve-label'));
-        double opacity() => tester
-            .widget<Opacity>(
-              find.ancestor(of: caption, matching: find.byType(Opacity)).first,
-            )
-            .opacity;
-        expect(tester.getSize(trail).width, 0);
-        expect(opacity(), 1);
-        final travel =
-            tester.getSize(track).width - tester.getSize(knob).width - 8;
+        final rest = tester.getSize(knob).width;
+        expect(tester.getSize(trail).width, rest);
+        final travel = tester.getSize(track).width - rest;
         final gesture = await tester.startGesture(tester.getCenter(knob));
         await gesture.moveBy(Offset(travel * .4, 0));
         await tester.pump();
-        expect(progress, closeTo(.4, .0001));
-        expect(opacity(), closeTo(1 / 3, .0001));
+        expect(_progress(tester), closeTo(.4, .0001));
         final bounds = tester.getRect(trail);
         expect(bounds.left, tester.getRect(track).left);
         expect(bounds.right, closeTo(tester.getRect(knob).right, .001));
         expect(bounds.height, tester.getSize(track).height);
-        final paint = tester.widget<DecoratedBox>(
-          find.descendant(of: trail, matching: find.byType(DecoratedBox)),
-        );
-        final knobPaint = tester.widget<DecoratedBox>(knob);
-        final knobColor = (knobPaint.decoration as BoxDecoration).color!;
+        final paint = tester.widget<DecoratedBox>(trail);
+        final scheme = buildAppTheme(variant.brightness).colorScheme;
         expect(
-          (paint.decoration as BoxDecoration).color,
-          knobColor.withValues(alpha: variant.alpha),
+          (paint.decoration as ShapeDecoration).color,
+          variant.tone == ApprovalTone.destructive
+              ? scheme.error
+              : scheme.primary,
         );
         expect(approvals, 0);
         final semantics = tester.ensureSemantics();
@@ -163,9 +160,7 @@ void main() {
             primaryControls: [label],
             evidence: {
               'componentOnly': true,
-              'progress': progress,
-              'trailAlpha': variant.alpha,
-              'labelOpacity': opacity(),
+              'progress': _progress(tester),
               'knobRightEqualsTrailRight': true,
               'hostOnly': true,
               'gestureHeld': true,
@@ -173,28 +168,20 @@ void main() {
             },
           );
         }
-        await gesture.moveBy(Offset(travel * .2, 0));
-        await tester.pump();
-        expect(opacity(), closeTo(0, .0001));
-        await gesture.moveBy(Offset(-travel * .2, 0));
-        await tester.pump();
         final beforeReturn = tester.getSize(trail).width;
         await gesture.up();
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 110));
         expect(tester.getSize(trail).width, lessThan(beforeReturn));
-        expect(tester.getSize(trail).width, greaterThan(0));
+        expect(tester.getSize(trail).width, greaterThan(rest));
         expect(approvals, 0);
-        await tester.pump(const Duration(milliseconds: 110));
-        expect(tester.getSize(trail).width, 0);
-        expect(opacity(), 1);
+        await tester.pumpAndSettle();
+        expect(tester.getSize(trail).width, rest);
       },
     );
   }
 
-  testWidgets('reduced motion keeps the trail absent and label unchanged', (
-    tester,
-  ) async {
+  testWidgets('reduced motion keeps the trail under the knob', (tester) async {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
@@ -218,28 +205,22 @@ void main() {
     final knob = find.byKey(const ValueKey('slide-to-approve-knob'));
     final track = find.byKey(const ValueKey('slide-to-approve-control'));
     final trail = find.byKey(const ValueKey('slide-to-approve-progress'));
-    final label = find.byKey(const ValueKey('slide-to-approve-label'));
     final start = tester.getCenter(knob);
     final gesture = await tester.startGesture(start);
     await gesture.moveBy(
       Offset(
-        (tester.getSize(track).width - tester.getSize(knob).width - 8) * .4,
+        (tester.getSize(track).width - tester.getSize(knob).width) * .4,
         0,
       ),
     );
     await tester.pump();
     expect(tester.getCenter(knob).dx, greaterThan(start.dx));
-    expect(tester.getSize(trail).width, 0);
     expect(
-      tester
-          .widget<Opacity>(
-            find.ancestor(of: label, matching: find.byType(Opacity)).first,
-          )
-          .opacity,
-      closeTo(1 - .4 / .6, .001),
+      tester.getRect(trail).right,
+      closeTo(tester.getRect(knob).right, .001),
     );
     await gesture.up();
-    await tester.pump();
+    await tester.pumpAndSettle();
     expect(tester.getCenter(knob), start);
     expect(approvals, 0);
   });

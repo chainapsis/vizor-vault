@@ -5,13 +5,14 @@ import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 
-enum _OtherCode { passphraseOpened }
+enum _OtherCode { vaultCredentialChanged }
 
 void main() {
   const neutral = <Enum>{
-    AppMessage.passphraseOpened,
+    AppMessage.closeHiddenVaultFirst,
     AppMessage.vaultCredentialChanged,
-    AppMessage.phraseHidden,
+    ControllerMessageCode.connectionCleared,
+    ControllerMessageCode.connectionClearedWithLocation,
     ControllerMessageCode.addressCheckClosed,
     ControllerMessageCode.requestClosed,
     ControllerMessageCode.scanStopped,
@@ -19,6 +20,11 @@ void main() {
   };
   const errors = <Enum>{
     AppMessage.vaultCredentialChangeFailed,
+    AppMessage.vaultSigningPolicyChangeFailed,
+    AppMessage.securityChangeExpired,
+    AppMessage.securityChangeCapture,
+    AppMessage.securityChangeScreenshot,
+    AppMessage.securityChangeInvalid,
     AppMessage.vaultBiometricsChangeFailed,
     AppMessage.vaultFaceIdChangeFailed,
     AppMessage.vaultTouchIdChangeFailed,
@@ -51,8 +57,8 @@ void main() {
         expect(isVaultToastCode(code), isTrue);
       }
       expect(
-        VaultToastNotice.fromCode(AppMessage.passphraseOpened)!.text,
-        'Hidden vault opened.',
+        VaultToastNotice.fromCode(AppMessage.vaultCredentialChanged)!.text,
+        'Vault unlock credential changed.',
       );
       expect(
         VaultToastNotice.fromCode(ControllerMessageCode.requestClosed)!.text,
@@ -78,18 +84,18 @@ void main() {
       AppMessage.setupCompleted,
       AppMessage.walletRemoved,
       AppMessage.passphraseExpired,
-      AppMessage.accountQrExpired,
+      AppMessage.accountDisplayExpired,
       AppMessage.passphraseUnavailable,
       AppMessage.walletChangeFailed,
+      AppMessage.walletChangeBusy,
       AppMessage.custodyCleanupUncertain,
       AppMessage.removalUnconfirmed,
-      AppMessage.phraseScreenshotExposure,
+      AppMessage.recoveryScreenshotExposure,
       AppMessage.recoveryScreenCaptureActive,
       ControllerMessageCode.requestCleanupUnconfirmed,
       ControllerMessageCode.unconfirmedSigningResponse,
       ControllerMessageCode.unconfirmedVotingSignature,
       ControllerMessageCode.signedResponseUnavailable,
-      ControllerMessageCode.qrSettingUnconfirmed,
       ControllerMessageCode.experimentalSettingUnchecked,
       ControllerMessageCode.cameraPermissionRequired,
       ControllerMessageCode.externalSaplingRecipient,
@@ -104,8 +110,11 @@ void main() {
     () {
       expect(VaultToastNotice.fromCode(null), isNull);
       expect(isVaultToastCode(null), isFalse);
-      expect(VaultToastNotice.fromCode(_OtherCode.passphraseOpened), isNull);
-      expect(isVaultToastCode(_OtherCode.passphraseOpened), isFalse);
+      expect(
+        VaultToastNotice.fromCode(_OtherCode.vaultCredentialChanged),
+        isNull,
+      );
+      expect(isVaultToastCode(_OtherCode.vaultCredentialChanged), isFalse);
     },
   );
 }

@@ -1,3 +1,5 @@
+import 'support/account_display_native_fake.dart';
+
 import 'package:vizor_vault/core/design/widgets/vault_button.dart'
     as foundation;
 import 'package:vizor_vault/core/design/widgets/slide_to_approve.dart';
@@ -7,7 +9,6 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
-import 'package:vizor_vault/core/copy/shell_copy.dart';
 import 'package:flutter/services.dart';
 import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -25,7 +26,6 @@ import 'support/design_capture.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
 import 'support/vault_semantic_finders.dart';
-import 'support/vault_icon_finders.dart';
 
 const _surfaceViewports = <CaptureViewport>[
   (
@@ -64,8 +64,9 @@ const _surfaceViewports = <CaptureViewport>[
     app: AppController(
       signer,
       vaultService: vault,
+
       networkService: RemovalNetworkService(),
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       retirementService: retirement,
       accountService: RecordingAccountService(),
     ),
@@ -132,12 +133,6 @@ void main() {
       final refresh = rig.app.refreshInventory();
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
-      expect(
-        find.text(
-          'Finish the current action on this phone before scanning or changing settings.',
-        ),
-        findsNothing,
-      );
       expect(rig.app.inventoryBusy, isTrue);
       expect(rig.app.busy, isTrue);
       expect(rig.app.stage, AppStage.shell);
@@ -151,13 +146,14 @@ void main() {
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsNothing);
       final progress = find.descendant(
         of: find.byKey(const ValueKey('home-scan-busy')),
-        matching: findVaultIcon(VaultGlyph.hourglass),
+        matching: find.text('Preparing scanner…'),
       );
       // Capture viewports request reduced motion, so the compact slot is static.
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(progress, findsOneWidget);
-      expect(tester.getSize(progress), const Size(16, 16));
-      expect(find.text(ShellCopy.loading), findsOneWidget);
+      expect(
+        tester.getSize(find.byKey(const ValueKey('home-scan-busy'))).height,
+        54,
+      );
       await rig.app.openUnifiedScan();
       expect(rig.app.stage, AppStage.shell);
       await captureDesignSurface(
@@ -177,19 +173,13 @@ void main() {
       expect(tester.state(homeFinder), same(homeState));
       expect(tester.widget<HomeContent>(homeFinder).scanBusy, isFalse);
       expect(tester.widget<HomeContent>(homeFinder).onScan, isNotNull);
-      expect(find.text(ShellCopy.loading), findsNothing);
+      expect(find.text('Preparing scanner…'), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionScanRequest), findsOneWidget);
     });
 
-    for (final (scene, fullLabel, compactLabel, cancelLabel) in const [
-      ('account-consent', 'Show account QR', null, 'Back'),
-      (
-        'phrase-consent',
-        'Slide to view secret passphrase',
-        'View secret passphrase',
-        'Close secret passphrase viewing',
-      ),
-      ('removal-consent', 'Slide to remove', 'Remove vault', 'Keep vault'),
+    for (final (scene, fullLabel, cancelLabel) in const [
+      ('account-consent', 'Show QR', 'Back'),
+      ('removal-consent', 'Slide to remove', 'Keep vault'),
     ]) {
       testWidgets('$scene approval ${viewport.name}', (tester) async {
         configureCaptureViewport(
@@ -212,9 +202,6 @@ void main() {
         switch (scene) {
           case 'account-consent':
             rig.app.openAccountReveal();
-            break;
-          case 'phrase-consent':
-            rig.app.openPhraseView();
             break;
           case 'removal-consent':
             rig.app.openRetirement();
@@ -240,12 +227,7 @@ void main() {
             isNotNull,
           );
         } else {
-          expect(
-            tester
-                .widget<SlideToApprove>(find.byType(SlideToApprove))
-                .compactLabel,
-            compactLabel,
-          );
+          expect(find.byType(SlideToApprove), findsOneWidget);
         }
         expect(find.text(expectedVisualLabel).hitTestable(), findsOneWidget);
         expect(find.bySemanticsLabel(fullLabel).hitTestable(), findsOneWidget);
@@ -287,7 +269,8 @@ void main() {
           if (call.method == 'recommendedToastTimeout') {
             return {'version': 1, 'milliseconds': 4000};
           }
-          throw MissingPluginException();
+          return accountDisplayNativeReply(call) ??
+              (throw MissingPluginException(call.method));
         },
       );
       addTearDown(() {
@@ -318,7 +301,6 @@ void main() {
       expect(rig.app.retirementBusy, isTrue);
       expect(find.bySemanticsLabel('Removing vault…'), findsOneWidget);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
       expect(find.bySemanticsIdentifier(VaultSemanticIds.toast), findsNothing);
       await captureDesignSurface(
@@ -343,7 +325,6 @@ void main() {
       expect(find.text('Removal cancelled'), findsNothing);
       expect(find.text('Your vault remains on this phone.'), findsNothing);
       expect(find.text('Remove this vault?'), findsOneWidget);
-      expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text('Slide to remove').hitTestable(), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.retirementKeep).hitTestable(),
@@ -420,19 +401,21 @@ void main() {
           devicePixelRatio: 3,
         );
 
-        await tester.scrollUntilVisible(
-          vaultControl(VaultSemanticIds.retirementEntry),
-          180,
+        final exposed = topic == RecoveryTopic.phraseExposure;
+        await tester.ensureVisible(find.text('Keep recovery words offline'));
+        await tester.pumpAndSettle();
+        expect(find.text('Danger'), findsNothing);
+        expect(
+          vaultControl(VaultSemanticIds.retirementEntry).hitTestable(),
+          exposed ? findsOneWidget : findsNothing,
         );
-        await tester.pump(const Duration(milliseconds: 300));
-        expect(find.text('Danger'), findsOneWidget);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
           scenario: '$scenario-bottom',
           viewport: viewport,
-          primaryControls: const ['Back', 'Remove vault from this phone'],
-          evidence: {'topic': topic.name, 'scroll': 'danger-visible'},
+          primaryControls: ['Back', if (exposed) 'Remove this vault'],
+          evidence: {'topic': topic.name, 'scroll': 'note-visible'},
           devicePixelRatio: 3,
         );
       });

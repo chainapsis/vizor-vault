@@ -1,10 +1,15 @@
+import 'support/wallet_display_lookup_fake.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 
 import 'dart:async';
 
+import 'package:flutter/services.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/widgets.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
@@ -24,21 +29,54 @@ void main() {
   late PassphraseFake passphrase;
   late MemoryVaultService vault;
   late EditorStore names;
+  late RecordingAccountService accounts;
   var disposed = false;
   setUp(() {
     disposed = false;
     passphrase = PassphraseFake();
     names = EditorStore();
+    accounts = RecordingAccountService();
     signer = VaultController(CustodyObservationNative());
     vault = MemoryVaultService(
       state: VaultState.locked,
       profile: 'android-strongbox',
     );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.keplr.vizor.vault/native'),
+          (call) async => switch (call.method) {
+            'appVersion' => {
+              'version': 1,
+              'name': 'Fixture',
+              'build': '1',
+              'supportedNetworkUpgrade': 'Test',
+            },
+            'securityLogRead' => {
+              'version': 1,
+              'session': '0100000000000000',
+              'events': [],
+            },
+            'walletSelectionSession' => {
+              'version': 1,
+              'session': '0100000000000000',
+            },
+            'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
+            'selectedWalletDisplayIdentity' => DisplayProjectionFixture(
+              shortId: 'ABCD EF01',
+              avatar: 3,
+              name: passphrase.selected == WalletContextKind.passphrase
+                  ? 'Valiant Pioneer'
+                  : 'Moonlit Envoy',
+            ).wire,
+            _ => throw MissingPluginException(call.method),
+          },
+        );
     app = AppController(
       signer,
       vaultService: vault,
-      passphraseService: passphrase,
-      accountService: RecordingAccountService(),
+
+      passphraseService: passphrase..sessions = vault.sessions,
+      accountService: accounts,
       addressService: RecordingAddressService(),
       sharedSpendService: RecordingSharedSpendService(),
       accountDisplayNameStore: names,
@@ -47,6 +85,65 @@ void main() {
   tearDown(() {
     if (!disposed) app.dispose();
     signer.dispose();
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('com.keplr.vizor.vault/native'),
+          null,
+        );
+  });
+
+  for (final hidden in [false, true]) {
+    test('Settings prepares independent reads for hidden=$hidden', () async {
+      await app.refreshInventory();
+      if (hidden) await app.openPassphraseWallet();
+      expect(app.hasPassphraseWallet, hidden);
+      final session = app.securityLogSession;
+      final unlock = Completer<VaultUnlockSettings>();
+      vault.onReadUnlockSettings = () => unlock.future;
+      final opening = app.openSettings();
+      expect(vault.unlockSettingsReads, 1);
+      expect(vault.signingSettingsReads, hidden ? 0 : 1);
+      expect(app.settingsPresentation, isNull);
+      unlock.complete(vault.unlockSettings);
+      await opening;
+
+      final presentation = app.settingsPresentation!;
+      expect(presentation.unlock, same(vault.unlockSettings));
+      expect(
+        presentation.signing,
+        hidden ? isNull : same(vault.signingSettings),
+      );
+      expect(presentation.version?.name, 'Fixture');
+      expect(presentation.securityLogSession, session);
+      expect(presentation.securityEvents, isEmpty);
+    });
+  }
+
+  test('closing a hidden vault discards its pending Settings entry', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    expect(app.hasPassphraseWallet, isTrue);
+    final unlock = Completer<VaultUnlockSettings>();
+    vault.onReadUnlockSettings = () => unlock.future;
+    final opening = app.openSettings();
+    expect(vault.unlockSettingsReads, 1);
+    await app.closePassphraseWallet();
+    expect(app.hasPassphraseWallet, isFalse);
+    unlock.complete(vault.unlockSettings);
+    await opening;
+    expect(app.section, AppSection.home);
+    expect(app.settingsPresentation, isNull);
+    expect(vault.signingSettingsReads, 0);
+  });
+
+  test('failed unlock metadata leaves signing settings available', () async {
+    await app.refreshInventory();
+    vault.onReadUnlockSettings = () async =>
+        throw const NativeFailure('vault_unavailable');
+    await app.openSettings();
+    final presentation = app.settingsPresentation!;
+    expect(presentation.unlock, isNull);
+    expect(presentation.signing, same(vault.signingSettings));
   });
 
   test('opening and closing preserve account zero and require no Dart credential read', () async {
@@ -66,6 +163,7 @@ void main() {
     expect(app.homeShowsPassphraseBadge, isFalse);
     expect(app.homeAccountLabel, 'Account 0');
     expect(passphrase.closures, hasLength(1));
+    expect(app.returnVaultName, isNull);
     expect(vault.authenticatedInspections, protectedReads);
   });
 
@@ -75,9 +173,10 @@ void main() {
     expect(app.homeAccountLabel, 'Daily spending');
     expect(app.homeShowsPassphraseBadge, isFalse);
     await app.openPassphraseWallet();
-    expect(app.accountDisplayName, AccountDisplayName.defaultAccount0);
+    expect(app.accountDisplayName.customLabel, 'Valiant Pioneer');
     expect(app.homeAccountLabel, 'Account 0');
-    expect(app.signingAccountLabel, 'Account 0');
+    expect(app.signingAccountLabel, 'Valiant Pioneer');
+    expect(app.returnVaultName, 'Daily spending');
     expect(app.homeShowsPassphraseBadge, isTrue);
     await app.closePassphraseWallet();
     expect(app.homeAccountLabel, 'Daily spending');
@@ -111,7 +210,6 @@ void main() {
     await app.openPassphraseWallet();
     await app.refreshInventory();
     await app.openRequestReview();
-    app.openPhraseView();
     expect(app.busy, isTrue);
     expect(app.stage, AppStage.shell);
     expect(vault.inspections, reads);
@@ -144,7 +242,7 @@ void main() {
     () async {
       await app.refreshInventory();
       await app.openPassphraseWallet();
-      expect(AppCopy.optional(app.passphraseMessage), 'Hidden vault opened.');
+      expect(app.passphraseMessage, isNull);
       app.setActive(false);
       // The platform owns actual lifecycle close/drain. This fake supplies its
       // terminal native selection; Dart never derives or retains a viewing key.
@@ -153,10 +251,7 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       await app.refreshInventory();
       expect(app.hasPassphraseWallet, isFalse);
-      expect(
-        AppCopy.optional(app.passphraseMessage),
-        isNot('Hidden vault opened.'),
-      );
+      expect(app.passphraseMessage, isNull);
       expect(vault.authenticatedInspections, 1);
     },
   );
@@ -189,6 +284,36 @@ void main() {
   );
 
   test(
+    'a busy close refusal leaves no fault and the close can be retried',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      passphrase.onClose = () =>
+          Future.error(const NativeFailure('vault_busy'));
+      await app.closePassphraseWallet();
+      expect(app.stage, AppStage.shell);
+      expect(app.custodyFault, isNull);
+      expect(app.busy, isFalse);
+      expect(app.hasPassphraseWallet, isTrue);
+      expect(app.hasViewingContext, isTrue);
+      expect(app.homeWalletName, 'Valiant Pioneer');
+      expect(app.canManagePassphraseWallet, isTrue);
+      expect(
+        AppCopy.optional(app.passphraseMessage),
+        'The wallet could not be changed. Try again.',
+      );
+
+      passphrase.onClose = null;
+      await app.closePassphraseWallet();
+      expect(passphrase.closures, hasLength(2));
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.stage, AppStage.shell);
+      expect(app.homeWalletName, 'Moonlit Envoy');
+      expect(app.passphraseMessage, isNull);
+    },
+  );
+
+  test(
     'ambiguous global close cannot be retried against a replacement',
     () async {
       await app.refreshInventory();
@@ -215,6 +340,62 @@ void main() {
     expect(passphrase.cancellations, passphrase.launches);
   });
 
+  test(
+    'background during account credential retires the hidden label',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      final pending = Completer<AccountDisplay>();
+      accounts.onReveal = () => pending.future;
+      app.openAccountReveal();
+      app.acknowledgeAccount(true);
+      final reveal = app.revealAccount();
+      await Future<void>.delayed(Duration.zero);
+      passphrase.selected = WalletContextKind.base;
+      app.onLifecycle(AppLifecycleState.paused);
+      final retainedHiddenLabel = app.hasPassphraseWallet;
+      pending.completeError(const NativeFailure('vault_cancelled'));
+      await reveal;
+      expect(retainedHiddenLabel, isFalse);
+    },
+  );
+
+  test('refused account read refreshes its native wallet context', () async {
+    await app.refreshInventory();
+    await app.openPassphraseWallet();
+    accounts.onReveal = () async {
+      passphrase.selected = WalletContextKind.base;
+      throw const NativeFailure('vault_cancelled');
+    };
+    app.openAccountReveal();
+    app.acknowledgeAccount(true);
+    await app.revealAccount();
+    expect(app.hasPassphraseWallet, isFalse);
+    expect(app.hasViewingContext, isTrue);
+    expect(app.stage, isNot(AppStage.storageBlocked));
+  });
+
+  test(
+    'refused My address read refreshes context before another Home action',
+    () async {
+      await app.refreshInventory();
+      await app.openPassphraseWallet();
+      accounts.onReceiveAddressReveal = () async {
+        passphrase.selected = WalletContextKind.base;
+        throw const NativeFailure('vault_cancelled');
+      };
+      app.openReceiveAddress();
+      for (var n = 0; n < 4; n++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.hasViewingContext, isTrue);
+      expect(app.stage, isNot(AppStage.storageBlocked));
+      await app.closeAccountReveal();
+      expect(app.stage, AppStage.shell);
+    },
+  );
+
   test('empty or unavailable storage never offers passphrase entry', () async {
     vault.state = VaultState.empty;
     vault.profile = null;
@@ -239,8 +420,7 @@ void main() {
       app.openAccountReveal();
       expect(app.stage, AppStage.shell);
       expect(app.requests.hasOwner, isFalse);
-      passphrase.onContext = () =>
-          Future.error(const NativeFailure('passphrase_unavailable'));
+      passphrase.sessions.publish(selection: SessionSelection.open);
       await app.refreshInventory();
       expect(app.hasViewingContext, isFalse);
       expect(app.homeAccountLabel, isNull);
@@ -262,26 +442,22 @@ void main() {
     );
   });
 
-  test('pre-background status cannot replace the context checked after warm return', () async {
+  test('an old hidden snapshot cannot replace the native base snapshot after warm return', () async {
     await app.refreshInventory();
     await app.openPassphraseWallet();
-    final stale = Completer<WalletContextKind>();
-    var reads = 0;
-    passphrase.onContext = () async {
-      if (++reads == 1) return stale.future;
-      return passphrase.selected;
-    };
-    final oldRefresh = app.refreshInventory();
-    await Future<void>.delayed(Duration.zero);
+    final stale = passphrase.sessions.current!;
     app.onLifecycle(AppLifecycleState.paused);
     passphrase.selected = WalletContextKind.base;
     app.onLifecycle(AppLifecycleState.resumed);
     await Future<void>.delayed(Duration.zero);
     expect(app.hasPassphraseWallet, isFalse);
-    stale.complete(WalletContextKind.passphrase);
-    await oldRefresh;
+    passphrase.sessions.events.add(stale);
     expect(app.hasViewingContext, isTrue);
     expect(app.homeAccountLabel, 'Account 0');
-    expect(vault.authenticatedInspections, 2);
+    expect(
+      vault.authenticatedInspections,
+      1,
+      reason: 'The native grace snapshot retains the selected session without another credential',
+    );
   });
 }

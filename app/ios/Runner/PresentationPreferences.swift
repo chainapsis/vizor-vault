@@ -2,40 +2,101 @@ import Darwin
 import Foundation
 import UIKit
 
-enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
-
-enum IOSQrAutoClosePolicy: Equatable { case untimed, timed }
-
-struct IOSQrAutoClosePreferenceObservation: Equatable {
-  let policy: IOSQrAutoClosePolicy
-  let retryRequired: Bool
-  var enabled: Bool { policy == .timed }
-
-  static let off = IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: false)
-  static let on = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: false)
-  static let unavailable = IOSQrAutoClosePreferenceObservation(policy: .timed, retryRequired: true)
-}
-
-enum IOSQrAutoCloseCommitDurability: Equatable { case confirmed, uncertain }
-
-enum IOSQrAutoClosePreferenceCommit: Equatable {
-  case committed(IOSQrAutoClosePreferenceObservation, IOSQrAutoCloseCommitDurability)
-  case unchanged(IOSQrAutoClosePreferenceObservation)
-  case unresolved(IOSQrAutoClosePreferenceObservation)
-
-  var observation: IOSQrAutoClosePreferenceObservation {
-    switch self {
-    case let .committed(value, _), let .unchanged(value), let .unresolved(value): value
-    }
+/// Canonical current namespaces. Mainnet retains its existing paths.
+enum IOSVaultNamespace {
+  static func directory(_ root: URL, name: String) -> URL {
+    root.appendingPathComponent(name, isDirectory: true)
   }
 }
 
-enum IOSQrAutoCloseStoreFaultPoint: Equatable { case beforeUnlink, afterUnlink, beforeDirectorySync }
+enum IOSPresentationFailure: Error, Equatable { case invalid, unavailable, storage, busy }
 
-enum IOSOneTimeAddressVerificationCommitDurability: Equatable { case confirmed, uncertain }
-enum IOSOneTimeAddressVerificationStoreFaultPoint: Equatable {
-  case beforePendingWrite, afterPendingRename, afterValueRename
-  case beforeCommitUnlink, beforeCommitDirectorySync
+/// Reports lifecycle, Lock and hidden close to their one Rust owner and runs
+/// what it returns: effects from the lowest bit up, one timer, one worker step.
+/// Everything here belongs to the main thread except an admission check.
+final class IOSLifecycleDriver {
+  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
+  typealias Report = (_ event: UInt32, _ nowMs: UInt64, _ facts: UInt32, _ arg: UInt64) -> VaultLifecycleResult
+  private let now: () -> UInt64
+  private let schedule: Schedule
+  private let report: Report
+  var worker: DispatchQueue
+  var deviceSafe: () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+  var facts: () -> UInt32 = { 0 }
+  var effect: (UInt32) -> Void = { _ in }
+  var dirtyOwner: (UInt32) -> Void = { _ in }
+  /// Runs on main after each worker `DRAIN` result has been applied.
+  var drainApplied: () -> Void = {}
+  private var cancelTimer: (() -> Void)?
+  /// The callers each waiting ticket still owes an answer.
+  private var replies: [UInt64: [(UInt32) -> Void]] = [:]
+  /// A worker step, or the wake that settles it, is still due.
+  private(set) var draining = false
+  #if DEBUG
+  /// Runs on the worker before the first step of a Lock.
+  var testBeforeLock: (() -> Void)?
+  #endif
+
+  init(worker: DispatchQueue, now: @escaping () -> UInt64 = IOSMonotonicClock.milliseconds,
+       schedule: @escaping Schedule = { delay, callback in
+         let work = DispatchWorkItem(block: callback)
+         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+         return { work.cancel() }
+       },
+       report: @escaping Report = { vault_lifecycle_event($0, $1, $2, $3) }) {
+    self.worker = worker; self.now = now; self.schedule = schedule; self.report = report
+  }
+  deinit { cancelTimer?() }
+
+  func admitsProtectedWork() -> Bool { send(VAULT_LIFECYCLE_ADMISSION).flags & VAULT_LIFECYCLE_FLAG_ADMITTED != 0 }
+  /// `screenLost`: this process can no longer show private work.
+  func lockImmediately(screenLost: Bool = false) { send(VAULT_LIFECYCLE_LOCK_NOW, screenLost ? 1 : 0) }
+  func didEnterBackground() { send(VAULT_LIFECYCLE_BACKGROUND) }
+
+  @discardableResult
+  func send(_ event: UInt32, _ arg: UInt64 = 0, facts own: UInt32? = nil,
+            within barrier: (() -> VaultLifecycleResult) -> VaultLifecycleResult = { $0() }) -> VaultLifecycleResult {
+    // Any thread may ask for an admission, so it reads only the device.
+    let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | (own ?? (event == VAULT_LIFECYCLE_ADMISSION ? 0 : facts()))
+    let result = barrier { report(event, now(), seen, arg) }
+    let ticket = event == VAULT_LIFECYCLE_WAKE ? arg : 0
+    if Thread.isMainThread { apply(result, ticket) } else { DispatchQueue.main.async { self.apply(result, ticket) } }
+    return result
+  }
+
+  /// Answers now, or when Rust answers the ticket it granted.
+  func answer(_ result: VaultLifecycleResult, _ callback: @escaping (UInt32) -> Void) {
+    if result.reply != 0 { callback(result.reply) } else { replies[result.ticket, default: []].append(callback) }
+  }
+
+  func apply(_ result: VaultLifecycleResult, _ ticket: UInt64 = 0) {
+    // First, because an effect may report again and its timer is the newer one.
+    if result.wake_ms > 0 {
+      cancelTimer?()
+      cancelTimer = schedule(Double(result.wake_ms) / 1_000) { [weak self] in self?.wake() }
+    }
+    for bit in 0..<UInt32.bitWidth where result.effects & 1 << bit != 0 { effect(1 << bit) }
+    for bit in 0..<UInt32.bitWidth where result.dirty_owners & 1 << bit != 0 { dirtyOwner(1 << bit) }
+    if result.flags & VAULT_LIFECYCLE_FLAG_DRAIN != 0 {
+      #if DEBUG
+      if result.effects != 0, let testBeforeLock { worker.async(execute: testBeforeLock) }
+      #endif
+      draining = true
+      worker.async { [self] in
+        let step = report(VAULT_LIFECYCLE_DRAIN, now(), 0, 0)
+        DispatchQueue.main.async {
+          self.apply(step, 0)
+          self.drainApplied()
+        }
+      }
+    }
+    if result.reply != 0 { replies.removeValue(forKey: ticket)?.forEach { $0(result.reply) } }
+  }
+
+  private func wake() {
+    draining = false
+    for ticket in replies.isEmpty ? [0] : replies.keys.sorted() { send(VAULT_LIFECYCLE_WAKE, ticket) }
+  }
 }
 
 enum IOSVaultSetupMonth {
@@ -46,113 +107,96 @@ enum IOSVaultSetupMonth {
     precondition(parts.year != nil && parts.month != nil)
     return String(format: "%04d-%02d", parts.year!, parts.month!)
   }
-  static func isCanonical(_ value: String) -> Bool {
-    let bytes = Array(value.utf8)
-    guard bytes.count == 7, bytes[4] == 45,
-          bytes.enumerated().allSatisfy({ index, byte in
-            index == 4 || (byte >= 48 && byte <= 57)
-          }),
-          let year = Int(value.prefix(4)), let month = Int(value.suffix(2)) else { return false }
-    return (1...9999).contains(year) && (1...12).contains(month)
-  }
 }
 
+/// Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content.
 enum IOSVaultAccountName {
-  static let maxUTF8Bytes = 128
-  static func canonical(_ value: String) -> String? {
-    if value.isEmpty { return "" }
-    guard value == value.trimmingCharacters(in: .whitespacesAndNewlines),
-          !value.allSatisfy({ $0.isWhitespace }),
-          value.precomposedStringWithCanonicalMapping == value,
-          value.lengthOfBytes(using: .utf8) <= maxUTF8Bytes else { return nil }
-    let rejected = CharacterSet.controlCharacters
-      .union(.illegalCharacters).union(.nonBaseCharacters)
-    guard value.unicodeScalars.allSatisfy({ scalar in
-      !rejected.contains(scalar) && scalar.properties.generalCategory != .format
-        && scalar.properties.generalCategory != .privateUse
-        && scalar.properties.generalCategory != .unassigned
-    }) else { return nil }
-    return value
+  static let maxUTF8Bytes = Int(VAULT_LIMIT_VAULT_NAME_BYTES)
+  static func withinTransportBounds(_ value: String) -> String? {
+    value.utf8.count <= maxUTF8Bytes ? value : nil
   }
 }
 
-enum IOSVaultAvatar: String, CaseIterable {
-  case profile01 = "01", profile02 = "02", profile03 = "03", profile04 = "04", profile05 = "05"
-  case profile06 = "06", profile07 = "07", profile08 = "08", profile09 = "09", profile10 = "10"
-  case profile11 = "11", profile12 = "12", profile13 = "13", profile14 = "14", profile15 = "15"
+/// The profile image's two-digit channel name and Rust's number for it.
+enum IOSVaultAvatar {
+  static func name(_ number: UInt8) -> String { String(format: "%02d", number) }
+  static func number(_ name: String) -> UInt8? { (1...UInt8(VAULT_LIMIT_AVATARS)).first { Self.name($0) == name } }
 }
 
 /// App-wide presentation preferences that contain no wallet identity or name.
-final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTimeAddressVerificationPreferenceStoring {
+final class IOSVaultPresentationStore {
   private let directory: URL
-  private let removeItem: (URL) throws -> Void
-  private let qrFault: (IOSQrAutoCloseStoreFaultPoint) throws -> Void
-  private let oneTimeFault: (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void
-  private var qrAutoCloseURL: URL { directory.appendingPathComponent("qr-auto-close.v1") }
-  private var oneTimeAddressVerificationURL: URL {
-    directory.appendingPathComponent("one-time-address-verification.v1")
+  private let themeAfterRename: () throws -> Void
+  private var appThemeURL: URL { directory.appendingPathComponent("app-theme.v1") }
+
+  init(directory: URL, themeAfterRename: @escaping () throws -> Void = {}) {
+    self.directory = directory
+    self.themeAfterRename = themeAfterRename
   }
 
-  private var oneTimePendingURL: URL { directory.appendingPathComponent("one-time-address-verification.pending") }
-  private static let oneTimePending = Data("VZOTPND1".utf8)
-
-  init(directory: URL,
-       removeItem: @escaping (URL) throws -> Void = { try FileManager.default.removeItem(at: $0) },
-       qrFault: @escaping (IOSQrAutoCloseStoreFaultPoint) throws -> Void = { _ in },
-       oneTimeFault: @escaping (IOSOneTimeAddressVerificationStoreFaultPoint) throws -> Void = { _ in }) {
-    self.directory = directory; self.removeItem = removeItem; self.qrFault = qrFault
-    self.oneTimeFault = oneTimeFault
-  }
-
-  func readOneTimeAddressVerification() throws -> Bool {
+  func pinShuffle(writing enabled: Bool? = nil, setupMarker: Bool = false) throws -> Bool {
+    let defaultValue = !setupMarker
+    let pinShuffleURL = directory.appendingPathComponent(
+      setupMarker ? "pin-shuffle-setup.v1" : "pin-shuffle.v1"
+    )
+    if let enabled {
+      try write(pinShuffleURL, bytes: Data([1, enabled ? 1 : 0]))
+    }
     var info = stat()
     if lstat(directory.path, &info) != 0 {
-      if errno == ENOENT { return false }
+      if errno == ENOENT && enabled == nil { return defaultValue }
       throw IOSPresentationFailure.storage
     }
-    try validateDirectoryForQrPreference()
-    if try read(oneTimePendingURL, maximum: Self.oneTimePending.count) != nil {
-      throw IOSPresentationFailure.unavailable
+    try validateDirectory()
+    guard let bytes = try read(pinShuffleURL, maximum: 2) else {
+      if enabled == nil { return defaultValue }
+      throw IOSPresentationFailure.storage
     }
-    return try readOneTimeAddressVerificationValue()
-  }
-
-  private func readOneTimeAddressVerificationValue() throws -> Bool {
-    guard let bytes = try read(oneTimeAddressVerificationURL, maximum: 2) else { return false }
     guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
       throw IOSPresentationFailure.storage
     }
     return bytes[1] == 1
   }
 
-  func beginOneTimeAddressVerificationMutation() throws {
-    try oneTimeFault(.beforePendingWrite)
-    try write(oneTimePendingURL, bytes: Self.oneTimePending,
-              afterRename: { try self.oneTimeFault(.afterPendingRename) })
-  }
-
-  func writeOneTimeAddressVerification(_ enabled: Bool) throws {
-    guard try read(oneTimePendingURL, maximum: Self.oneTimePending.count) == Self.oneTimePending else {
+  func readAppTheme() throws -> AppTheme {
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT { return .system }
       throw IOSPresentationFailure.storage
     }
-    try write(oneTimeAddressVerificationURL, bytes: Data([1, enabled ? 1 : 0]),
-              afterRename: { try self.oneTimeFault(.afterValueRename) })
-    guard try readOneTimeAddressVerificationValue() == enabled else { throw IOSPresentationFailure.storage }
+    try validateDirectory()
+    guard let bytes = try read(appThemeURL, maximum: 2) else { return .system }
+    guard bytes.count == 2, bytes[0] == 1,
+          let theme = AppTheme(storedValue: bytes[1]) else { throw IOSPresentationFailure.storage }
+    return theme
   }
 
-  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability {
-    guard try read(oneTimePendingURL, maximum: Self.oneTimePending.count) == Self.oneTimePending else {
+  func writeAppTheme(_ theme: AppTheme) throws {
+    try write(appThemeURL, bytes: Data([1, theme.storedValue]), afterRename: themeAfterRename)
+    guard try readAppTheme() == theme else { throw IOSPresentationFailure.storage }
+  }
+
+  func vaultKeyboard(writing enabled: Bool? = nil) throws -> Bool {
+    let vaultKeyboardURL = directory.appendingPathComponent(
+      "vault-keyboard.v1"
+    )
+    if let enabled {
+      try write(vaultKeyboardURL, bytes: Data([1, enabled ? 1 : 0]))
+    }
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT && enabled == nil { return true }
       throw IOSPresentationFailure.storage
     }
-    try oneTimeFault(.beforeCommitUnlink)
-    guard unlink(oneTimePendingURL.path) == 0 else { throw IOSPresentationFailure.storage }
-    // Unlink is the commit point. A later fsync error may restore PENDING on
-    // reboot (safe OFF), but must not falsely acknowledge failed/current OFF.
-    do {
-      try oneTimeFault(.beforeCommitDirectorySync)
-      try syncDirectory()
-      return .confirmed
-    } catch { return .uncertain }
+    try validateDirectory()
+    guard let bytes = try read(vaultKeyboardURL, maximum: 2) else {
+      if enabled == nil { return true }
+      throw IOSPresentationFailure.storage
+    }
+    guard bytes.count == 2, bytes[0] == 1, bytes[1] <= 1 else {
+      throw IOSPresentationFailure.storage
+    }
+    return bytes[1] == 1
   }
 
   static func forApp() -> IOSVaultPresentationStore {
@@ -161,77 +205,13 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
       support, name: "vault-presentation-v1"))
   }
 
-  func readQrAutoClosePreference() -> IOSQrAutoClosePreferenceObservation {
-    switch readQrAutoCloseRaw() {
-    case .absent: return .off
-    case .canonicalOn: return .on
-    case .unavailable: return .unavailable
-    }
-  }
-
-  func enableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
-    if readQrAutoCloseRaw() == .canonicalOn { return .unchanged(.on) }
-    do {
-      try write(qrAutoCloseURL, bytes: Self.qrAutoCloseOn)
-      return .committed(.on, .confirmed)
-    } catch {
-      switch readQrAutoCloseRaw() {
-      case .canonicalOn: return .committed(.on, .uncertain)
-      case .absent: return .unchanged(.off)
-      case .unavailable: return .unresolved(.unavailable)
-      }
-    }
-  }
-
-  func disableQrAutoClose() -> IOSQrAutoClosePreferenceCommit {
-    switch readQrAutoCloseRaw() {
-    case .absent: return .unchanged(.off)
-    case .unavailable: return .unresolved(.unavailable)
-    case .canonicalOn: break
-    }
-    do {
-      try validateDirectoryForQrPreference()
-      try qrFault(.beforeUnlink)
-      try removeItem(qrAutoCloseURL)
-      try qrFault(.afterUnlink)
-      try qrFault(.beforeDirectorySync)
-      try syncDirectory()
-      return .committed(.off, .confirmed)
-    } catch {
-      return resolveQrDisableFailure()
-    }
-  }
-
-  private func resolveQrDisableFailure() -> IOSQrAutoClosePreferenceCommit {
-    switch readQrAutoCloseRaw() {
-    case .absent:
-      return .committed(
-        IOSQrAutoClosePreferenceObservation(policy: .untimed, retryRequired: true),
-        .uncertain
-      )
-    case .canonicalOn: return .unchanged(.on)
-    case .unavailable: return .unresolved(.unavailable)
-    }
-  }
-
-  private func validateDirectoryForQrPreference() throws {
+  private func validateDirectory() throws {
     let descriptor = open(directory.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard descriptor >= 0 else { throw IOSPresentationFailure.storage }
     defer { close(descriptor) }
     var info = stat()
     guard fstat(descriptor, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
       throw IOSPresentationFailure.storage
-    }
-  }
-
-  private func readQrAutoCloseRaw() -> QrAutoCloseRaw {
-    do {
-      guard let bytes = try read(qrAutoCloseURL, maximum: Self.qrAutoCloseOn.count) else {
-        return .absent
-      }
-      return bytes == Self.qrAutoCloseOn ? .canonicalOn : .unavailable
-    } catch {
-      return .unavailable
     }
   }
 
@@ -309,9 +289,148 @@ final class IOSVaultPresentationStore: IOSQrAutoClosePreferenceStoring, IOSOneTi
     }
   }
 
-  private enum QrAutoCloseRaw { case absent, canonicalOn, unavailable }
-  private static let qrAutoCloseOn = Data("VZQRAUTO1".utf8)
+}
 
+func iosPolicyProtectionVerify(
+  _: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
+) -> UInt32 {
+  guard let path else { return 1 }
+  let item = String(cString: path), permissions = directory != 0 ? 0o700 : 0o600
+  do {
+    let attributes = try FileManager.default.attributesOfItem(atPath: item)
+    // 2 is a confirmed mismatch after the attributes were read; 1 stays a
+    // failed check that could not establish mismatch.
+    guard let observed = attributes[.posixPermissions] as? NSNumber,
+          observed.intValue & 0o777 == permissions else { return 2 }
+    // Simulator-only test/E2E builds explicitly substitute the protection
+    // observation: Foundation reports no NSFileProtectionKey even after the
+    // real setter succeeds. Permissions, backup exclusion and every filesystem
+    // operation remain real; device and release builds keep the strict check.
+    #if !(DEBUG && targetEnvironment(simulator))
+    let protection = (attributes[.protectionKey] as? FileProtectionType)?.rawValue
+      ?? (attributes[.protectionKey] as? String)
+    guard protection == FileProtectionType.complete.rawValue else { return 2 }
+    #endif
+    let values = try URL(fileURLWithPath: item, isDirectory: directory != 0)
+      .resourceValues(forKeys: [.isExcludedFromBackupKey])
+    return values.isExcludedFromBackup == true ? 0 : 2
+  } catch { return 1 }
+}
+
+func iosStorageApplyFailure(_ error: NSError) -> UInt32 {
+  if (error.domain == NSPOSIXErrorDomain && error.code == Int(ENOSPC)) ||
+     (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteOutOfSpaceError) {
+    return 3
+  }
+  return 1
+}
+
+func iosPolicyProtectionApply(
+  _ context: UnsafeMutableRawPointer?, _ path: UnsafePointer<CChar>?, _ directory: UInt32
+) -> UInt32 {
+  guard let path else { return 1 }
+  let item = String(cString: path), permissions = directory != 0 ? 0o700 : 0o600
+  do {
+    try FileManager.default.setAttributes([
+      .protectionKey: FileProtectionType.complete, .posixPermissions: permissions,
+    ], ofItemAtPath: item)
+    var target = URL(fileURLWithPath: item, isDirectory: directory != 0), values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try target.setResourceValues(values)
+    target.removeAllCachedResourceValues()
+  } catch { return iosStorageApplyFailure(error as NSError) }
+  return iosPolicyProtectionVerify(context, path, directory)
+}
+
+/// Installs Rust's wallet storage area once per process on the native worker.
+/// Pending means this process already installed the same area; keep it installed.
+final class IOSWalletStorage {
+  static let shared = IOSWalletStorage()
+  static var defaultDirectory: URL {
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    return IOSVaultNamespace.directory(support, name: "vault-root-v1")
+  }
+  private let lock = NSLock()
+  private var installed = false
+  #if DEBUG
+  private var testPath: URL?
+  var testBeforeInstall: (() -> Void)?
+  #endif
+  private init() {}
+
+  func ensureInstalled() -> Bool {
+    lock.lock()
+    if installed { lock.unlock(); return true }
+    lock.unlock()
+    // File I/O and install belong to the Rust worker. A main-thread observation
+    // before that bootstrap fails closed as unavailable instead of installing.
+    guard !Thread.isMainThread else { return false }
+    #if DEBUG
+    testBeforeInstall?()
+    #endif
+    lock.lock(); defer { lock.unlock() }
+    if installed { return true }
+    #if DEBUG
+    let directory = testPath ?? Self.defaultDirectory
+    #else
+    let directory = Self.defaultDirectory
+    #endif
+    var path = Array(directory.path.utf8)
+    var protection = VaultStorageProtection(
+      context: nil, apply: iosPolicyProtectionApply, verify: iosPolicyProtectionVerify)
+    let status = path.withUnsafeBufferPointer { buffer in
+      withUnsafePointer(to: &protection) {
+        vault_storage_install(VAULT_STORAGE_AREA_VAULT, buffer.baseAddress, buffer.count, $0)
+      }
+    }
+    installed = status == 0 || status == UInt32(VAULT_STATUS_PENDING)
+    return installed
+  }
+
+  #if DEBUG
+  /// RunnerTests install temporary Rust areas directly and mark the shared
+  /// installer ready; the worker-thread install path has its own tests.
+  func testMarkInstalled() {
+    lock.lock(); installed = true; testPath = nil; lock.unlock()
+  }
+  func testResetInstalled(path: URL? = nil) {
+    lock.lock(); installed = false; testPath = path; lock.unlock()
+  }
+  #endif
+}
+
+/// Thin relay to Rust's settings policy; native stores no setting state.
+final class IOSPolicySettings {
+  static let shared = IOSPolicySettings()
+  private let lock = NSLock()
+  private var installed = false
+  private init() {}
+
+  func ensureInstalled() -> Bool {
+    lock.lock(); defer { lock.unlock() }
+    if installed { return true }
+    let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    var path = Array(IOSVaultNamespace.directory(support, name: "vault-policy-v1").path.utf8)
+    var protection = VaultStorageProtection(context: nil, apply: iosPolicyProtectionApply, verify: iosPolicyProtectionVerify)
+    let status = path.withUnsafeBufferPointer { buffer in
+      withUnsafePointer(to: &protection) {
+        vault_storage_install(VAULT_STORAGE_AREA_POLICY, buffer.baseAddress, buffer.count, $0)
+      }
+    }
+    installed = status == 0
+    return installed
+  }
+
+  func call(_ setting: UInt32, _ op: UInt32, _ value: UInt32,
+            facts: UInt32, localDay: UInt32 = IOSWalletSecurityLog.localEpochDayU32()) -> (UInt32, UInt32) {
+    assert(!Thread.isMainThread, "Policy storage must run on the Rust worker")
+    guard ensureInstalled() else { return (UInt32(VAULT_STATUS_UNAVAILABLE), 0) }
+    let result = vault_policy_setting_logged(setting, op, value, facts, localDay)
+    if result.status == UInt32(VAULT_STATUS_OK), result.flags & VAULT_SECURITY_FLAG_LOG_FLUSH != 0 {
+      IOSWalletSecurityLog.shared.scheduleFlush()
+    }
+    return (result.status, result.value)
+  }
 }
 
 protocol IOSQrPresentationEffects {
@@ -322,39 +441,15 @@ protocol IOSQrPresentationEffects {
 
 final class IOSIdlePreferenceController {
   static let shared = IOSIdlePreferenceController()
-  typealias Schedule = (TimeInterval, @escaping () -> Void) -> () -> Void
   private let read: () -> Bool
   private let write: (Bool) -> Void
-  private let clock: () -> TimeInterval
-  private let schedule: Schedule
-  private let foreground: () -> Bool
   private var prior: Bool?
   private var owners = Set<String>()
   private var secretOwners = Set<String>()
-  private var lastActivity: TimeInterval
-  private var cancelTimer: (() -> Void)?
-  private var timerGeneration: UInt64 = 0
-  static let activityWindow: TimeInterval = 120
 
   init(read: @escaping () -> Bool = { UIApplication.shared.isIdleTimerDisabled },
-       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 },
-       clock: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-       schedule: @escaping Schedule = { delay, callback in
-         let task = DispatchWorkItem(block: callback)
-         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: task)
-         return { task.cancel() }
-       },
-       foreground: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }) {
-    self.read = read; self.write = write; self.clock = clock
-    self.schedule = schedule; self.foreground = foreground
-    lastActivity = clock()
-  }
-
-  func noteUserActivity() {
-    precondition(Thread.isMainThread)
-    guard foreground() else { return }
-    lastActivity = clock()
-    refreshGrant()
+       write: @escaping (Bool) -> Void = { UIApplication.shared.isIdleTimerDisabled = $0 }) {
+    self.read = read; self.write = write
   }
 
   func begin(owner: String) -> Bool {
@@ -373,6 +468,13 @@ final class IOSIdlePreferenceController {
     return true
   }
 
+  /// Visual revocation is immediate even if native QR cleanup is still draining.
+  func revokePresentations() {
+    precondition(Thread.isMainThread)
+    owners.removeAll()
+    refreshGrant()
+  }
+
   func beginSecret(owner: String) {
     precondition(Thread.isMainThread)
     guard secretOwners.insert(owner).inserted else { return }
@@ -388,24 +490,12 @@ final class IOSIdlePreferenceController {
   }
 
   private func refreshGrant() {
-    timerGeneration &+= 1
-    cancelTimer?(); cancelTimer = nil
-    let remaining = owners.isEmpty ? 0 : lastActivity + Self.activityWindow - clock()
-    guard !secretOwners.isEmpty || remaining > 0 else { releaseGrant(); return }
+    guard !secretOwners.isEmpty || !owners.isEmpty else { releaseGrant(); return }
     if prior == nil { prior = read() }
     if !read() { write(true) }
-    // Secret-display ownership never changes the timed owners' activity clock.
-    guard remaining > 0 else { return }
-    let generation = timerGeneration
-    cancelTimer = schedule(remaining) { [weak self] in
-      guard let self, self.timerGeneration == generation else { return }
-      self.refreshGrant()
-    }
   }
 
   private func releaseGrant() {
-    timerGeneration &+= 1
-    cancelTimer?(); cancelTimer = nil
     if let prior {
       self.prior = nil
       if read() != prior { write(prior) }
@@ -472,8 +562,13 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
     observe(.began(boostBrightness: boostBrightness))
     return snapshot
   }
+  static func shouldRestoreBrightness(current: CGFloat, applied: CGFloat) -> Bool {
+    abs(current - applied) < 0.01
+  }
+
   func end(_ snapshot: IOSSceneQrPresentationSnapshot) {
-    if let applied = snapshot.appliedBrightness, snapshot.screen.brightness == applied {
+    if let applied = snapshot.appliedBrightness,
+       Self.shouldRestoreBrightness(current: snapshot.screen.brightness, applied: applied) {
       snapshot.screen.brightness = snapshot.priorBrightness
     }
     _ = idle.end(owner: snapshot.idleOwner)
@@ -481,17 +576,18 @@ final class IOSSceneQrPresentationEffects: IOSQrPresentationEffects {
   }
 }
 
+/// Holds the lease and the brightness to restore. Rust decides who may show.
 final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
   private struct Lease { let id: String; let snapshot: Effects.Snapshot }
   private let effects: Effects
   private var lease: Lease?
   init(effects: Effects) { self.effects = effects }
 
-  func begin(id: String, boostBrightness: Bool, authorized: (String) -> Bool) throws -> Bool {
+  func begin(id: String, facts: UInt32) throws -> Bool {
     precondition(Thread.isMainThread)
-    if let lease { return lease.id == id && authorized(id) }
-    guard authorized(id) else { return false }
-    lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: boostBrightness))
+    let shown = vault_qr_display(facts | (lease.map { $0.id != id } == true ? VAULT_QR_HELD : 0))
+    guard shown & VAULT_QR_SHOW != 0 else { return false }
+    if lease == nil { lease = Lease(id: id, snapshot: try effects.begin(id: id, boostBrightness: shown & VAULT_QR_BRIGHT != 0)) }
     return true
   }
   func end(id: String) -> Bool {
@@ -508,102 +604,68 @@ final class IOSQrPresentationController<Effects: IOSQrPresentationEffects> {
   }
 }
 
-protocol IOSOneTimeAddressVerificationPreferenceStoring {
-  func readOneTimeAddressVerification() throws -> Bool
-  func beginOneTimeAddressVerificationMutation() throws
-  func writeOneTimeAddressVerification(_ enabled: Bool) throws
-  func commitOneTimeAddressVerificationMutation() throws -> IOSOneTimeAddressVerificationCommitDurability
-}
-
-/// The bridge holds its admission barrier across bootstrap and each write.
-/// A setting fault is local to this optional feature, never custody admission.
-final class IOSOneTimeAddressVerificationSettings {
-  private let store: IOSOneTimeAddressVerificationPreferenceStoring
-  private let publish: (Bool) -> UInt32
-  private var cached: Result<Bool, IOSPresentationFailure>?
-  var isInitialized: Bool { cached != nil }
-
-  init(store: IOSOneTimeAddressVerificationPreferenceStoring, publish: @escaping (Bool) -> UInt32) {
-    self.store = store; self.publish = publish
-  }
-
-  func read() -> Result<Bool, IOSPresentationFailure> {
-    if let cached { return cached }
-    guard publish(false) == 0 else { return remember(.failure(.unavailable)) }
-    do {
-      let enabled = try store.readOneTimeAddressVerification()
-      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
-      return remember(.success(enabled))
-    } catch {
-      _ = publish(false)
-      return remember(.failure(.unavailable))
-    }
-  }
-
-  func set(_ enabled: Bool) -> Result<Bool, IOSPresentationFailure> {
-    _ = read()
-    // Revoke first: an uncertain write or failed ON publication cannot retain ON.
-    let admission = publish(false)
-    guard admission == 0 else {
-      return .failure(admission == 4 ? .busy : .unavailable)
-    }
-    do {
-      try store.beginOneTimeAddressVerificationMutation()
-      try store.writeOneTimeAddressVerification(enabled)
-      if enabled, publish(true) != 0 { throw IOSPresentationFailure.unavailable }
-      _ = try store.commitOneTimeAddressVerificationMutation()
-      return remember(.success(enabled))
-    } catch {
-      _ = publish(false)
-      // PENDING remains durable across a failed value/publication/commit. It
-      // blocks ON bootstrap even if the canonical value was already renamed.
-      return remember(.failure(.unavailable))
-    }
-  }
-
-  private func remember(_ value: Result<Bool, IOSPresentationFailure>) -> Result<Bool, IOSPresentationFailure> {
-    cached = value
-    return value
-  }
-}
-
 enum IOSPresentationRequest {
+  static func networkSwitch(_ value: Any?) -> (IOSVaultNetwork, IOSWalletSelectionSession)? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "target", "session"],
+          isVersionTwo(source["version"]), let number = source["target"] as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(), !CFNumberIsFloatType(number),
+          let raw = UInt32(exactly: number.int64Value), let target = IOSVaultNetwork(rawValue: raw),
+          target != .selected, let wire = source["session"] as? String,
+          let session = IOSWalletSelectionSession(wire: wire) else { return nil }
+    return (target, session)
+  }
+
+  static func lockWallet(_ value: Any?) -> Bool? {
+    if read(value) { return false }
+    guard var source = value as? [String: Any], Set(source.keys) == ["version", "publicFramePainted"],
+          let painted = strictBoolean(source.removeValue(forKey: "publicFramePainted")), read(source) else { return nil }
+    return painted
+  }
+
   static func read(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],
           isVersionOne(source["version"]) else { return false }
     return true
   }
-  static func oneTimeAddressVerificationSet(_ value: Any?) -> Bool? {
+  static func experimentalSet(_ value: Any?) -> Bool? {
     guard let source = value as? [String: Any], Set(source.keys) == ["version", "enabled"],
           isVersionOne(source["version"]) else { return nil }
     return strictBoolean(source["enabled"])
+  }
+  static func autoLockSet(_ value: Any?) -> Int? {
+    guard let source = value as? [String: Any], Set(source.keys) == ["version", "delaySeconds"],
+          isVersionOne(source["version"]), let number = source["delaySeconds"] as? NSNumber,
+          CFGetTypeID(number) != CFBooleanGetTypeID(),
+          ["c", "s", "i", "l", "q", "C", "S", "I", "L", "Q"].contains(String(cString: number.objCType)),
+          autoLockDelays.contains(number.intValue) else { return nil }
+    return number.intValue
   }
   static func selectedRead(_ value: Any?) -> Bool {
     guard let source = value as? [String: Any], Set(source.keys) == ["version"],
           isVersionTwo(source["version"]) else { return false }
     return true
   }
-  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession, IOSVaultAvatar?)? {
+  static func selectedWrite(_ value: Any?) -> (String, IOSWalletSelectionSession, UInt8?)? {
     guard let source = value as? [String: Any],
           Set(source.keys) == ["version", "session", "name"] ||
             Set(source.keys) == ["version", "session", "name", "avatar"],
           isVersionTwo(source["version"]), let name = source["name"] as? String,
-          let canonical = IOSVaultAccountName.canonical(name),
+          let canonical = IOSVaultAccountName.withinTransportBounds(name),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
-    var avatar: IOSVaultAvatar?
+    var avatar: UInt8?
     if source.keys.contains("avatar") {
       guard let raw = source["avatar"] as? String,
-            let parsed = IOSVaultAvatar(rawValue: raw) else { return nil }
+            let parsed = IOSVaultAvatar.number(raw) else { return nil }
       avatar = parsed
     }
     return (canonical, session, avatar)
   }
-  static func selectedAvatarWrite(_ value: Any?) -> (IOSVaultAvatar, IOSWalletSelectionSession)? {
+  static func selectedAvatarWrite(_ value: Any?) -> (UInt8, IOSWalletSelectionSession)? {
     guard let source = value as? [String: Any],
           Set(source.keys) == ["version", "session", "avatar"],
           isVersionTwo(source["version"]), let raw = source["avatar"] as? String,
-          let avatar = IOSVaultAvatar(rawValue: raw),
+          let avatar = IOSVaultAvatar.number(raw),
           let session = (source["session"] as? String).flatMap(IOSWalletSelectionSession.init(wire:))
     else { return nil }
     return (avatar, session)
@@ -613,6 +675,14 @@ enum IOSPresentationRequest {
           isVersionTwo(source["version"]), let wire = source["session"] as? String
     else { return nil }
     return IOSWalletSelectionSession(wire: wire)
+  }
+  static func selectedDisplayIdentity(_ value: Any?) -> (IOSWalletSelectionSession, UInt64)? {
+    guard var source = value as? [String: Any],
+          Set(source.keys) == ["version", "session", "viewingGeneration"],
+          let wire = source.removeValue(forKey: "viewingGeneration") as? String,
+          wire.utf8.count <= 20, let generation = UInt64(wire), generation > 0,
+          String(generation) == wire, let session = selectedSummary(source) else { return nil }
+    return (session, generation)
   }
 
   static func beginQR(_ value: Any?) -> (String, Bool)? {
@@ -649,7 +719,6 @@ enum IOSPresentationRequest {
     id.count == 64 && id.unicodeScalars.allSatisfy { (48...57).contains($0.value) || (97...102).contains($0.value) }
   }
 }
-
 
 struct IOSAvatarContext: Equatable {
   enum Kind: Equatable { case base, hidden }

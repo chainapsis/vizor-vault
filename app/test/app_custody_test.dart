@@ -28,20 +28,20 @@ void main() {
   late MemoryVaultService vault;
   late RecordingRecoveryService recovery;
   late AppController app;
-  late RecordingWalletSelectionEvents walletSelections;
+  late RecordingSessionStates walletSelections;
 
   setUp(() {
     native = CustodyObservationNative();
     signer = VaultController(native);
     vault = MemoryVaultService();
     recovery = RecordingRecoveryService();
-    walletSelections = RecordingWalletSelectionEvents();
+    walletSelections = vault.sessions;
     app = AppController(
       signer,
-      passphraseService: PassphraseFake(),
+      passphraseService: PassphraseFake(sessions: vault.sessions),
       addressService: RecordingAddressService(),
       vaultService: vault,
-      walletSelectionEvents: walletSelections,
+
       recoveryService: recovery,
       accountService: RecordingAccountService(),
       sharedSpendService: RecordingSharedSpendService(),
@@ -135,11 +135,6 @@ void main() {
         expect(app.canAttemptRecovery, isFalse);
         await app.begin();
         app.inspectProtection();
-        app.openPhraseView();
-        if (profile != null) {
-          expect(app.stage, AppStage.phraseView);
-          await app.closePhraseView();
-        }
         app.openAccountReveal();
         await launchRecoveryThroughLock(app, RecoveryMode.create);
         expect(app.stage, AppStage.storageBlocked);
@@ -453,10 +448,10 @@ void main() {
       app.dispose();
       app = AppController(
         signer,
-        passphraseService: PassphraseFake(),
+        passphraseService: PassphraseFake(sessions: vault.sessions),
         addressService: RecordingAddressService(),
         vaultService: vault,
-        walletSelectionEvents: walletSelections,
+
         recoveryService: recovery,
         accountService: RecordingAccountService(),
         sharedSpendService: RecordingSharedSpendService(),
@@ -552,7 +547,8 @@ void main() {
     expect(app.stage, AppStage.storageBlocked);
     expect(app.hasLockedVault, isFalse);
     expect(vault.authenticatedInspections, 1);
-    expect(vault.walletLocks, 1);
+    // Native retirement is authoritative; Dart does not replay that Lock.
+    expect(vault.walletLocks, 0);
     expect(vault.inspections, 2);
   });
 

@@ -127,13 +127,13 @@
   "files": [
     {
       "path": "app/test/fixtures/account-display.json",
-      "bytes": 12003,
-      "sha256": "a809ca9e881e8173e3847367b77b84be6f617f15a9a248c78d6742cfc333ce35"
+      "bytes": 12004,
+      "sha256": "d4caa050f8b90b78e9abe12d18c40487aa6aad638a5b47e2348dc752a52fb3fa"
     },
     {
       "path": "app/test/fixtures/spend_v2_review.json",
-      "bytes": 4769,
-      "sha256": "29e871f118de39b88a43aec3a4dc5701d9c170b6aa3c189b3611a0381cf759c9"
+      "bytes": 4773,
+      "sha256": "ba33dd225e2cbc68a7b670ab119a8774178e7cd721f262d0b32c353f15f3fedb"
     },
     {
       "path": "crates/vault-mobile/test-fixtures/spend-v2-review.json",
@@ -147,48 +147,43 @@
     },
     {
       "path": "app/test/fixtures/signing_round_schema2_review.json",
-      "bytes": 6588,
-      "sha256": "21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b"
+      "bytes": 6592,
+      "sha256": "28497d694040cb5f55e9cc6571dd46bfe3d2b326de0a9d0c320ef1031ae1411b"
     },
     {
       "path": "app/android/app/src/test/resources/round-review-schema2.json",
-      "bytes": 6588,
-      "sha256": "21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b"
-    },
-    {
-      "path": "app/ios/RunnerTests/round-review-schema2.json",
-      "bytes": 6588,
-      "sha256": "21d2bf8efdc2ecb23bc43312eca1ed764189abda5e3be08409570d490695c55b"
+      "bytes": 6592,
+      "sha256": "28497d694040cb5f55e9cc6571dd46bfe3d2b326de0a9d0c320ef1031ae1411b"
     },
     {
       "path": "app/test/fixtures/signing_round_owned_transparent_review.json",
-      "bytes": 3331,
-      "sha256": "8b5d0e60033c5350d1185a6a08c89ee40bcd1a96e88044e67f075918ce63ff31"
+      "bytes": 3335,
+      "sha256": "dad743353839a469b22ddac1d114e99835265cfa1f08a92778db888952f5e238"
     },
     {
       "path": "app/test/fixtures/signing_round_one_time_mixed_review.json",
-      "bytes": 6324,
-      "sha256": "26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542"
+      "bytes": 6328,
+      "sha256": "5f6f1fa128fa942cd4862a815f880188c3bcc07f315052332b192b3574076656"
     },
     {
       "path": "app/ios/RunnerTests/one-time-mixed-round-review.json",
-      "bytes": 6324,
-      "sha256": "26eb8d3f120e934e53c986c4f95b82eb315092b51ec2e4538cf223aff6faf542"
+      "bytes": 6328,
+      "sha256": "5f6f1fa128fa942cd4862a815f880188c3bcc07f315052332b192b3574076656"
     },
     {
       "path": "app/test/fixtures/vault2084_opaque_native_review.json",
-      "bytes": 5411,
-      "sha256": "51f2fe7dc3a8175b8ea8df1b58463dc4566f98d7e7311c687f57f280e21906aa"
+      "bytes": 5415,
+      "sha256": "2d5b663ff3b2d070594f6aa2b76de095ac1bee63c1ceb9dd03636226268cd7c7"
     },
     {
-      "path": "app/test/fixtures/native_fee_reviews/nu6_3-high/round-request.cbor",
-      "bytes": 1718,
-      "sha256": "3a4403e418ed856ef5de3e6bab1b4a0b6308e976f10abfbf3a6a56231e7fe05b"
+      "path": "app/test/fixtures/native_fee_reviews/nu6_3-high/round-request.pb",
+      "bytes": 1488,
+      "sha256": "c7ebd3966d52624a5d67dbcd9625360d2d306b8cff55b082e14924ab43c397c6"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-high/round-review.json",
-      "bytes": 5953,
-      "sha256": "9eaac2ad743788c6d89312c7a7fe4878344865c1cd2d8bb05ca5664c36dcb3c2"
+      "bytes": 5957,
+      "sha256": "da08806bcbd8b872b60b93f4a634571aa1a023a44ae2615262d35ecc6df027db"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-high/signer.pczt",
@@ -197,18 +192,18 @@
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-high/spend-review.json",
-      "bytes": 4764,
-      "sha256": "d942455688664d001e2c8b8e196909a122938072ea18a53fe64d6025c73d287d"
+      "bytes": 4768,
+      "sha256": "77334c82264fbebe2756fa498ff9091d0f8ac0f36fbb9349719bb41f8f41f908"
     },
     {
-      "path": "app/test/fixtures/native_fee_reviews/nu6_3-low/round-request.cbor",
-      "bytes": 1717,
-      "sha256": "aaa033e88ea0162ccedc8c3420ca5c420695fb78e93512f0c55a6b0dc907e74d"
+      "path": "app/test/fixtures/native_fee_reviews/nu6_3-low/round-request.pb",
+      "bytes": 1487,
+      "sha256": "5b012ac3092a3ee84f5b9e472efd75742dd3f3fe09584c980d0269fe016f258a"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-low/round-review.json",
-      "bytes": 5948,
-      "sha256": "04bef974d4449ffa7b196b200e780cc75a740185f7735e3def3c8924db1b8c90"
+      "bytes": 5952,
+      "sha256": "3e8495e836d5d827ddf84517e13d717cb721eff5c4e0d56e75a54e691418fbdc"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-low/signer.pczt",
@@ -217,18 +212,18 @@
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-low/spend-review.json",
-      "bytes": 4759,
-      "sha256": "01a83d5a9f4746e1c2328f3ba644cb4f5b8b5160463ac31ed273294e4389cec2"
+      "bytes": 4763,
+      "sha256": "d5b33552a47541dd7ca87b7c8463b6f6793b835d15fe305287ac6fec2d22569a"
     },
     {
-      "path": "app/test/fixtures/native_fee_reviews/nu6_3-standard/round-request.cbor",
-      "bytes": 1717,
-      "sha256": "f415a6a2306d191dd13137e9c14232ed576b5820ed9c31a030edc32f29cec59c"
+      "path": "app/test/fixtures/native_fee_reviews/nu6_3-standard/round-request.pb",
+      "bytes": 1487,
+      "sha256": "8cbbc3e2d75649a45fff78d95543f5e2909682814cdac19223016f60284eb962"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-standard/round-review.json",
-      "bytes": 5951,
-      "sha256": "8e4a0f43629db72042066f08a4781a9041e4221a1fd9026c523cc0a3ad8183c5"
+      "bytes": 5955,
+      "sha256": "706a3b72380771b0ef7db6d2be614fdba432df1755ac68e261c6fb9cf7ba0970"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-standard/signer.pczt",
@@ -237,18 +232,18 @@
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu6_3-standard/spend-review.json",
-      "bytes": 4761,
-      "sha256": "358a186258b936f3dae9c747fb62bd540d1fd1a06e2f046d69876dbcfab80f2e"
+      "bytes": 4765,
+      "sha256": "e507908a8c219d345871cc363c53cb7b5913e5b76489b2de0f8d5e9633b5c1e0"
     },
     {
-      "path": "app/test/fixtures/native_fee_reviews/nu7-high/round-request.cbor",
-      "bytes": 1718,
-      "sha256": "c5459319eaf9829431908d80e0d01cf453442c68f45bf5762e3eebfd227655d3"
+      "path": "app/test/fixtures/native_fee_reviews/nu7-high/round-request.pb",
+      "bytes": 1488,
+      "sha256": "3cf79cc69a09a1a716a45796a359c665b09f8bf2dc99da95fd3f78a427c53c44"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-high/round-review.json",
-      "bytes": 5954,
-      "sha256": "7b258c28617a8224f054b364cb0298eabb5d860d20499b88ae5921aeec67fa6d"
+      "bytes": 5958,
+      "sha256": "cf1b69dadb3b71ee69d50ed8c1a8d19826d57beecfc2768830cf9447dee1a2a3"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-high/signer.pczt",
@@ -257,18 +252,18 @@
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-high/spend-review.json",
-      "bytes": 4765,
-      "sha256": "667468d21219ff5d59ad7c54ab478a3d9330a9d284eb6c54db7cad29e269feec"
+      "bytes": 4769,
+      "sha256": "ba3b4231b55d11775b474ea69b09e335e66cd055ab94c0b899317bc68f872d3a"
     },
     {
-      "path": "app/test/fixtures/native_fee_reviews/nu7-low/round-request.cbor",
-      "bytes": 1717,
-      "sha256": "e8f6789c76349182f4b241e210c17f3b277adfc579601080beccf5dbcaeca11d"
+      "path": "app/test/fixtures/native_fee_reviews/nu7-low/round-request.pb",
+      "bytes": 1487,
+      "sha256": "c3fa17dfaa5bbbafd9ed82ec7dd10d7fe626d388ca50e7d760f4df516ce23cb0"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-low/round-review.json",
-      "bytes": 5949,
-      "sha256": "ea4633f4d7857864e6ad97ffc3ced27937203541a5540bacea4f271a66ff0e1f"
+      "bytes": 5953,
+      "sha256": "f581687d8520d2b81e7741e7d6e942e071fe6bc1a952cd17e444904efcd1d00e"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-low/signer.pczt",
@@ -277,18 +272,18 @@
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-low/spend-review.json",
-      "bytes": 4760,
-      "sha256": "2ee39746b4e8ef2f7d58a985a39e0b6f8ffce5911063f9b0b0a3a9e739a65f17"
+      "bytes": 4764,
+      "sha256": "58552f9a022b0da3c2da634c871b2e7c143fcfb1d0f3fdcc131d5de5bf76c1d5"
     },
     {
-      "path": "app/test/fixtures/native_fee_reviews/nu7-standard/round-request.cbor",
-      "bytes": 1717,
-      "sha256": "c6c643a01d831e31df5c0ef80f8cbb24a3d5917edf99fe2d5ff58ed41f5f8004"
+      "path": "app/test/fixtures/native_fee_reviews/nu7-standard/round-request.pb",
+      "bytes": 1487,
+      "sha256": "75ced7246d2193afe4ec5eb3894b22745c45537e80aa5f428751ffa5c1006826"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-standard/round-review.json",
-      "bytes": 5952,
-      "sha256": "2c751bbf1c505a9cb05bbf767d3cb12a5716bc0b6b24bff068c7c71638c6f181"
+      "bytes": 5956,
+      "sha256": "a0d73611affb4b608196d15ed85292b987651bb5d1223965140c09565c23cea8"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-standard/signer.pczt",
@@ -297,13 +292,13 @@
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/nu7-standard/spend-review.json",
-      "bytes": 4762,
-      "sha256": "eef4f7ea34feaa6c8e1cffc347b6105f9b9292f692ce3ca7a498b033ffd2f4e2"
+      "bytes": 4766,
+      "sha256": "1ef8bdfe325c099f0017a73580e304c485134f86e8a8c570bbb9613d621282ae"
     },
     {
       "path": "app/test/fixtures/native_fee_reviews/provenance.json",
       "bytes": 4411,
-      "sha256": "0559f08cb47c193aeccde8dc9c49002c25ecd17c5ab81baca1e25737c05d7969"
+      "sha256": "eddec9fcaaeff895bfdeae2681507e14cbc56c0d0e81ecf798821ce416a77882"
     }
   ]
 }

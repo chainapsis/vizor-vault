@@ -98,6 +98,92 @@ void main() {
     },
   );
 
+  test(
+    'guide exit owns the deferred inventory read, not a later Face ID',
+    () async {
+      final rig = await opened();
+      rig.app.openRecoveryGuide();
+      expect(rig.app.stage, AppStage.recoveryGuide);
+      final beforeGuide = rig.vault.inspections;
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.vault.inspections, beforeGuide);
+      await rig.app.closeRecoveryGuide();
+      expect(rig.app.stage, AppStage.shell);
+      // The guide's exit owns the deferred post-background observation.
+      expect(rig.vault.inspections, beforeGuide + 1);
+      final inspections = rig.vault.inspections;
+
+      final inventory = Completer<VaultInventory>();
+      rig.vault.onInventory = () => inventory.future;
+      addTearDown(() {
+        if (!inventory.isCompleted) {
+          inventory.complete(
+            VaultInventory.fromNative({
+              'version': 1,
+              'state': 'locked',
+              'profile': 'android-strongbox',
+              'recoveryEligible': true,
+            }),
+          );
+        }
+      });
+      rig.vault.onConfigureSigningSettings = (_) async {
+        rig.app.onLifecycle(AppLifecycleState.inactive);
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        return VaultSigningConfigurationOutcome.cancelled;
+      };
+      expect(
+        await rig.app.configureVaultSigningSettings(
+          VaultSigningPolicy.credentialThenBiometrics,
+        ),
+        same(_credential),
+      );
+      expect(rig.app.inventoryBusy, isFalse);
+      expect(rig.vault.inspections, inspections);
+      expect(rig.vault.signingSettingsReads, 1);
+
+      // A subsequent real foreground still owns one fresh inventory read.
+      rig.vault.onInventory = null;
+      rig.app.onLifecycle(AppLifecycleState.hidden);
+      rig.app.onLifecycle(AppLifecycleState.resumed);
+      await settle();
+      expect(rig.vault.inspections, inspections + 1);
+    },
+  );
+
+  for (final returnToSettings in [false, true]) {
+    test(
+      'late settings reads after leaving Settings, return=$returnToSettings',
+      () async {
+        final rig = await opened();
+        final unlock = Completer<VaultUnlockSettings>();
+        final signing = Completer<VaultSigningSettings>();
+        rig.vault.onReadUnlockSettings = () => unlock.future;
+        rig.vault.onReadSigningSettings = () => signing.future;
+        final unlockRead = rig.app.readVaultUnlockSettings();
+        final signingRead = rig.app.readVaultSigningSettings();
+        expect(rig.vault.unlockSettingsReads, 1);
+        expect(rig.vault.signingSettingsReads, 1);
+
+        if (returnToSettings) {
+          rig.app.openRecoveryGuide();
+          expect(rig.app.stage, AppStage.recoveryGuide);
+          await rig.app.closeRecoveryGuide();
+          expect(rig.app.canReadWalletUnlockSettings, isTrue);
+          expect(rig.app.canManageWalletSecurity, isTrue);
+        } else {
+          rig.app.selectSection(AppSection.home);
+        }
+        unlock.complete(rig.vault.unlockSettings);
+        signing.complete(_credential);
+        expect(await unlockRead, isNull);
+        expect(await signingRead, isNull);
+      },
+    );
+  }
+
   test('late read is rejected after selected wallet retirement', () async {
     final rig = await opened();
     final pending = Completer<VaultSigningSettings>();
@@ -115,12 +201,17 @@ void main() {
       final rig = await opened();
       final pending = Completer<VaultSigningSettings>();
       rig.vault.onReadSigningSettings = () => pending.future;
+      final unlock = Completer<VaultUnlockSettings>();
+      rig.vault.onReadUnlockSettings = () => unlock.future;
+      final oldUnlock = rig.app.readVaultUnlockSettings();
       final oldRead = rig.app.readVaultSigningSettings();
       rig.vault.onConfigureBiometrics = () async {};
       final revision = rig.app.walletSecuritySettingsRevision;
       await rig.app.configureVaultBiometrics();
       expect(rig.app.walletSecuritySettingsRevision, greaterThan(revision));
       pending.complete(_credential);
+      unlock.complete(rig.vault.unlockSettings);
+      expect(await oldUnlock, isNull);
       expect(await oldRead, isNull);
     },
   );
@@ -184,10 +275,33 @@ void main() {
       expect(rig.app.canManageWalletSecurity, isTrue);
       expect(
         rig.app.walletSecurityMessage,
-        AppMessage.vaultBiometricsChangeFailed,
+        AppMessage.vaultSigningPolicyChangeFailed,
       );
     },
   );
+
+  for (final (code, expected) in [
+    ('vault_screen_capture_active', AppMessage.securityChangeCapture),
+    ('vault_screenshot_taken', AppMessage.securityChangeScreenshot),
+    ('vault_invalid_input', AppMessage.securityChangeInvalid),
+    ('vault_expired', AppMessage.securityChangeExpired),
+  ]) {
+    test('security refusal stays local: $code', () async {
+      final rig = await opened();
+      rig.vault.onConfigureSigningSettings = (_) async =>
+          throw NativeFailure(code);
+      await expectLater(
+        rig.app.configureVaultSigningSettings(VaultSigningPolicy.credential),
+        throwsA(isA<NativeFailure>()),
+      );
+      expect(rig.app.walletSecurityMessage, expected);
+      expect(rig.app.canManageWalletSecurity, isTrue);
+      rig.vault.onConfigureBiometrics = () async => throw NativeFailure(code);
+      await rig.app.configureVaultBiometrics();
+      expect(rig.app.walletSecurityMessage, expected);
+      expect(rig.app.canManageWalletSecurity, isTrue);
+    });
+  }
 
   test('unreadable state never falls back to credential-only', () async {
     final rig = await opened();

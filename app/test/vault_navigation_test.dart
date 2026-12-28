@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
@@ -33,6 +35,7 @@ void main() {
         addTearDown(signer.dispose);
         await tester.pumpWidget(
           VaultApp(
+            credentialClient: appCredentialClient(),
             passphraseService: PassphraseFake(),
             controller: signer,
             vaultService: MemoryVaultService(
@@ -50,8 +53,6 @@ void main() {
           find.bySemanticsIdentifier(VaultSemanticIds.screenSettings),
           findsNothing,
         );
-        expect(find.byType(NavigationBar), findsNothing);
-        expect(find.byType(BottomNavigationBar), findsNothing);
         await tester.ensureVisible(
           vaultControl(VaultSemanticIds.homeConnectWallet),
         );
@@ -95,10 +96,7 @@ void main() {
         );
         expect(find.text('Vault'), findsOneWidget);
         expect(find.text('Security'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.text('Show secret passphrase'),
-          140,
-        );
+        await tester.scrollUntilVisible(find.text('Passphrase account'), 140);
         expect(find.text('Secret passphrase'), findsNothing);
         expect(find.text('Protected by'), findsNothing);
         await tester.scrollUntilVisible(find.text('About & update guide'), 140);
@@ -128,7 +126,6 @@ void main() {
           vaultControl(VaultSemanticIds.settingsEntry).hitTestable(),
           findsOneWidget,
         );
-        expect(find.byType(NavigationBar), findsNothing);
         expect(tester.takeException(), isNull);
       } finally {
         semantics.dispose();
@@ -152,6 +149,7 @@ void main() {
           addTearDown(signer.dispose);
           await tester.pumpWidget(
             VaultApp(
+              credentialClient: appCredentialClient(),
               passphraseService: PassphraseFake(),
               controller: signer,
               vaultService: MemoryVaultService(

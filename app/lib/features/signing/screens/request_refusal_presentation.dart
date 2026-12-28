@@ -1,28 +1,34 @@
+import '../../../core/design/motion/vault_motion.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/controller_messages.dart';
 import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/distribution/android_distribution.dart';
 import '../../../core/design/widgets/result_badge.dart';
+import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/vault_logo.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
+import '../../../core/design/widgets/vault_text_action.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_button.dart';
-import '../../settings/screens/offline_update_screen.dart';
+import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/widgets/task_components.dart'
-    show VaultDetailsRow, VaultListRow, VaultInlineDetails;
+    show VaultInlineDetails;
+import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-enum RefusalAction { lock, settings, update, scanAgain }
+enum RefusalAction { settings, update, scanAgain }
 
 typedef RequestRefusalPresentation = ({
   String title,
   ResultTone tone,
   String? detail,
   RefusalAction? action,
-  bool showSupport,
+  bool homeActions,
 });
 
 RequestRefusalPresentation _refusal(
@@ -30,13 +36,13 @@ RequestRefusalPresentation _refusal(
   ResultTone tone, {
   String? detail,
   RefusalAction? action,
-  bool showSupport = false,
+  bool homeActions = false,
 }) => (
   title: title,
   tone: tone,
   detail: detail,
   action: action,
-  showSupport: showSupport,
+  homeActions: homeActions,
 );
 
 RequestRefusalPresentation? requestRefusalPresentation(
@@ -44,48 +50,53 @@ RequestRefusalPresentation? requestRefusalPresentation(
   String? walletName,
   String? walletNetwork,
   required bool ios,
+  AndroidDistribution android = buildAndroidDistribution,
 }) => switch (message?.code) {
+  ControllerMessageCode.requestMixedPurpose => _refusal(
+    ScreenCopy.requestVerificationFailed,
+    ResultTone.danger,
+    detail: '',
+  ),
   ControllerMessageCode.requestAccountMismatch => _refusal(
     ScreenCopy.otherWalletRefusal,
     ResultTone.danger,
     detail: ScreenCopy.otherWalletRefusalDetail,
-    action: RefusalAction.lock,
-    showSupport: false,
+    homeActions: true,
   ),
   ControllerMessageCode.signingNetworkUnverified => _refusal(
     ScreenCopy.requestVerificationFailed,
     ResultTone.danger,
     detail: controllerMessageText(message!),
-    showSupport: true,
   ),
   ControllerMessageCode.unifiedScanNetworkMismatch => _refusal(
     ScreenCopy.wrongNetwork,
     ResultTone.danger,
-    detail: message?.network != null && walletNetwork != null
-        ? ScreenCopy.wrongNetworkRefusal(
-            requestNetwork: message!.network!.name,
-            walletName: walletName ?? 'This vault',
-            walletNetwork: walletNetwork,
-          )
-        : null,
+    detail: switch (message?.network) {
+      null || ControllerNetworkLabel.unknown => ScreenCopy.wrongNetworkCause,
+      final network when walletNetwork != null =>
+        ScreenCopy.wrongNetworkRefusal(
+          requestNetwork: network.name,
+          walletName: walletName ?? 'This vault',
+          walletNetwork: walletNetwork,
+        ),
+      _ => ScreenCopy.wrongNetworkCause,
+    },
     action: RefusalAction.scanAgain,
-    showSupport: false,
+    homeActions: true,
   ),
   ControllerMessageCode.unsupportedRequestVersion => _refusal(
     ScreenCopy.updateRequestRefusal,
     ResultTone.danger,
-    detail: ios
-        ? ScreenCopy.iosUpdateRequestRefusalDetail
-        : ScreenCopy.androidUpdateRequestRefusalDetail,
+    detail: ScreenCopy.updateCopy(ios: ios, android: android).refusalDetail,
     action: RefusalAction.update,
-    showSupport: false,
+    homeActions: true,
   ),
   ControllerMessageCode.oneTimeAddressVerificationDisabled => _refusal(
     ScreenCopy.oneTimeOffRefusal,
     ResultTone.warn,
     detail: ScreenCopy.oneTimeOffRefusalDetail,
     action: RefusalAction.settings,
-    showSupport: false,
+    homeActions: true,
   ),
   ControllerMessageCode.requestMalformed => _refusal(
     ScreenCopy.unreadableQrRefusal,
@@ -93,16 +104,30 @@ RequestRefusalPresentation? requestRefusalPresentation(
     detail: ScreenCopy.unreadableQrRefusalDetail,
     action: RefusalAction.scanAgain,
   ),
+  ControllerMessageCode.unsupportedRequest => _refusal(
+    ScreenCopy.unsupportedRequestRefusal,
+    ResultTone.danger,
+    detail: ScreenCopy.prepareNewRequest,
+  ),
+  ControllerMessageCode.roundContinuationUnavailable => _refusal(
+    ScreenCopy.roundContinuationRefusal,
+    ResultTone.danger,
+    detail: controllerMessageText(message!),
+  ),
   ControllerMessageCode.requestResourceLimit => _refusal(
     ScreenCopy.requestSizeRefusal,
     ResultTone.danger,
     detail: ScreenCopy.requestSizeRefusalDetail,
   ),
+  ControllerMessageCode.unreviewableMemo => _refusal(
+    ScreenCopy.unreviewableMemoRefusal,
+    ResultTone.warn,
+    detail: ScreenCopy.unreviewableMemoRefusalDetail,
+  ),
   ControllerMessageCode.externalSaplingRecipient => _refusal(
     ScreenCopy.externalSaplingRecipientRefusal,
     ResultTone.warn,
     detail: ScreenCopy.externalSaplingRecipientRefusalDetail,
-    showSupport: false,
   ),
   ControllerMessageCode.orchardInflow => _refusal(
     ScreenCopy.orchardInflowRefusal,
@@ -115,14 +140,19 @@ RequestRefusalPresentation? requestRefusalPresentation(
     detail: ScreenCopy.saplingNewFundsRefusalDetail,
   ),
   ControllerMessageCode.saplingUnsupported => _refusal(
-    ScreenCopy.saplingRefusal,
+    ScreenCopy.saplingNewFundsRefusal,
     ResultTone.warn,
-    detail: ScreenCopy.saplingRefusalDetail,
+    detail: ScreenCopy.saplingNewFundsRefusalDetail,
   ),
   ControllerMessageCode.consensusBranchExpiry => _refusal(
     ScreenCopy.upgradeExpiryRefusal,
     ResultTone.warn,
     detail: ScreenCopy.upgradeExpiryRefusalDetail,
+  ),
+  ControllerMessageCode.expiryOutOfRange => _refusal(
+    ScreenCopy.expiryOutOfRangeRefusal,
+    ResultTone.warn,
+    detail: ScreenCopy.expiryOutOfRangeRefusalDetail,
   ),
   _ => null,
 };
@@ -133,148 +163,135 @@ class RequestRefusalPage extends StatelessWidget {
     required this.presentation,
     required this.detail,
     required this.close,
-    required this.closeIdentifier,
-    required this.homeIdentifier,
+    required this.exitIdentifier,
+    this.closeIdentifier = VaultSemanticIds.actionClose,
     this.onPrimary,
     this.onUpdate,
-    this.onOpenSupport,
-    this.support,
     this.shellHandlesBack = false,
+    this.hasRetainedResponse = false,
   });
 
   final RequestRefusalPresentation presentation;
   final String? detail;
   final VoidCallback close;
+  final String exitIdentifier;
   final String closeIdentifier;
-  final String homeIdentifier;
   final VoidCallback? onPrimary;
   final VoidCallback? onUpdate;
-  final VoidCallback? onOpenSupport;
-  final Widget? support;
   final bool shellHandlesBack;
+  final bool hasRetainedResponse;
+
+  String get _assurance => hasRetainedResponse
+      ? ScreenCopy.thisRequestWasNotSigned
+      : ScreenCopy.nothingWasSigned;
 
   @override
-  Widget build(BuildContext context) {
-    if (context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
-        null) {
-      return _currentBuild(context);
-    }
+  Widget build(BuildContext context) => VaultTaskFrame(
+    backgroundColor: context.colors.canvas,
+    // Reserve the bar, a two-action dock and one visible line of guidance.
+    minimum: VaultTaskMinimum.withContent(
+      context,
+      22,
+      fixedHeight: VaultTaskMinimum.barAndTwoActions,
+    ),
+    child: _buildRefusal(context),
+  );
+
+  Widget _buildRefusal(BuildContext context) {
     final action = presentation.action;
-    final primary = action == RefusalAction.update
+    if (action == RefusalAction.update) return _updateBuild(context);
+    final correction = action == RefusalAction.update
         ? onUpdate ?? () => _showUpdateGuide(context)
         : onPrimary;
-    final supportRow =
-        !presentation.showSupport || (onOpenSupport == null && support == null)
-        ? null
-        : ResultSupportAction(support: support, onOpen: onOpenSupport);
-    return ResultScaffold(
-      onClose: close,
-      handlesSystemBack: !shellHandlesBack,
-      hero: action == RefusalAction.update
-          ? const VaultLogoMetal(size: 176)
-          : ResultBadge(tone: presentation.tone),
+    return VaultResult(
+      variant: VaultResultVariant.preSignRefusal,
       title: presentation.title,
       detail: detail ?? '',
-      assurance: ScreenCopy.nothingWasSigned,
-      actions: [
-        ?supportRow,
-        if (action != null && primary != null)
-          ResultAction(
+      assurance: _assurance,
+      onClose: close,
+      handlesSystemBack: !shellHandlesBack,
+      primaryAction: VaultResultAction(
+        label: ScreenCopy.close,
+        identifier: exitIdentifier,
+        onPressed: close,
+      ),
+      secondaryActions: [
+        if (action != null && correction != null)
+          VaultResultAction(
             label: switch (action) {
-              RefusalAction.lock => ScreenCopy.lockVault,
               RefusalAction.settings => ScreenCopy.refusalOpenSettings,
               RefusalAction.update => ScreenCopy.howToUpdate,
               RefusalAction.scanAgain => ScreenCopy.scanAgain,
             },
             identifier: switch (action) {
-              RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
               RefusalAction.settings => VaultSemanticIds.settingsEntry,
               RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
               RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
             },
-            onPressed: primary,
+            onPressed: correction,
           ),
-        VaultButton.secondary(
-          label: ScreenCopy.close,
-          identifier: homeIdentifier,
+      ],
+    );
+  }
+
+  Widget _updateBuild(BuildContext context) {
+    final update = onUpdate ?? () => _showUpdateGuide(context);
+    if (context.dependOnInheritedWidgetOfExactType<VaultInlineDetails>() !=
+        null) {
+      return StepScaffold(
+        close: true,
+        closeIdentifier: closeIdentifier,
+        onClose: close,
+        handlesSystemBack: !shellHandlesBack,
+        centered: true,
+        hero: const Padding(
+          padding: EdgeInsets.only(top: 56),
+          child: VaultLogoMetal(size: 152),
+        ),
+        title: presentation.title,
+        subtitle: detail,
+        content: [_UnsignedRequestNote(_assurance)],
+        actions: [
+          VaultButton(
+            label: ScreenCopy.howToUpdate,
+            identifier: VaultSemanticIds.settingsOfflineUpdate,
+            onPressed: update,
+          ),
+          VaultTextAction(
+            label: ScreenCopy.backToHome,
+            identifier: exitIdentifier,
+            onPressed: close,
+          ),
+        ],
+      );
+    }
+    return ResultScaffold(
+      close: true,
+      closeIdentifier: closeIdentifier,
+      onClose: close,
+      handlesSystemBack: !shellHandlesBack,
+      hero: const VaultLogoMetal(size: 176),
+      title: presentation.title,
+      detail: detail ?? '',
+      assurance: _assurance,
+      actions: [
+        VaultButton(
+          label: ScreenCopy.howToUpdate,
+          identifier: VaultSemanticIds.settingsOfflineUpdate,
+          onPressed: update,
+        ),
+        VaultTextAction(
+          label: ScreenCopy.backToHome,
+          identifier: exitIdentifier,
           onPressed: close,
         ),
       ],
     );
   }
 
-  Widget _currentBuild(BuildContext context) {
-    final action = presentation.action;
-    final primary = action == RefusalAction.update
-        ? onUpdate ?? () => _showUpdateGuide(context)
-        : onPrimary;
-    return StepScaffold(
-      close: true,
-      closeIdentifier: closeIdentifier,
-      onClose: close,
-      handlesSystemBack: !shellHandlesBack,
-      centered: true,
-      hero: Padding(
-        padding: const EdgeInsets.only(top: 56),
-        child: action == RefusalAction.update
-            ? const VaultLogoMetal(size: 152)
-            : ResultBadge(tone: presentation.tone),
-      ),
-      title: presentation.title,
-      subtitle: detail,
-      content: [
-        const UnsignedRequestNote(),
-        if (presentation.showSupport && onOpenSupport != null)
-          VaultListRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            onTap: onOpenSupport,
-          )
-        else if (presentation.showSupport && support != null)
-          VaultDetailsRow(
-            label: ScreenCopy.detailsForSupport,
-            semanticsIdentifier: VaultSemanticIds.reviewSupportDetails,
-            child: support!,
-          ),
-      ],
-      actions: [
-        if (action != null && primary != null)
-          VaultButton(
-            label: switch (action) {
-              RefusalAction.lock => ScreenCopy.lockVault,
-              RefusalAction.settings => ScreenCopy.refusalOpenSettings,
-              RefusalAction.update => ScreenCopy.howToUpdate,
-              RefusalAction.scanAgain => ScreenCopy.scanAgain,
-            },
-            identifier: switch (action) {
-              RefusalAction.lock => VaultSemanticIds.settingsLockWallet,
-              RefusalAction.settings => VaultSemanticIds.settingsEntry,
-              RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
-              RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
-            },
-            onPressed: primary,
-          ),
-        if (action == null || primary == null)
-          VaultButton(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
-          )
-        else
-          VaultButton.plain(
-            label: ScreenCopy.backToHome,
-            identifier: homeIdentifier,
-            onPressed: close,
-          ),
-      ],
-    );
-  }
-
   void _showUpdateGuide(BuildContext context) {
     Navigator.of(context).push<void>(
-      PageRouteBuilder<void>(
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
+      VaultBackPageRoute(
         pageBuilder: (guideContext, _, _) => OfflineUpdateScreen(
           onDone: () => Navigator.of(guideContext).pop(),
           handlesSystemBack: true,
@@ -284,8 +301,10 @@ class RequestRefusalPage extends StatelessWidget {
   }
 }
 
-class UnsignedRequestNote extends StatelessWidget {
-  const UnsignedRequestNote({super.key});
+class _UnsignedRequestNote extends StatelessWidget {
+  const _UnsignedRequestNote(this.assurance);
+
+  final String assurance;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -303,7 +322,7 @@ class UnsignedRequestNote extends StatelessWidget {
             const SizedBox(width: 8),
             Flexible(
               child: Text(
-                ScreenCopy.nothingWasSigned,
+                assurance,
                 textAlign: TextAlign.center,
                 style: context.type.callout.copyWith(
                   color: context.colors.ink,

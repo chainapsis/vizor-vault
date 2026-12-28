@@ -2,13 +2,13 @@
 """Require the platform default getrandom backend in built mobile libraries.
 
 Run this on the unstripped cargo outputs that `scripts/build-mobile-native.sh`
-produces, `target/<triple>/release/libvault_mobile.{a,so}`, before packaging.
+produces, `target/<triple>/release/libvizor_vault_mobile.{a,so}`, before packaging.
 Custom-backend names are searched in the library bytes, which also covers
 archive members that this llvm-nm cannot read (the prebuilt Rust standard
 library carries newer LLVM bitcode than Xcode's llvm-nm). That search is only
 meaningful on unstripped outputs: Android packaging strips `.symtab` from the
 APK copy, so a packaged library can only supply the positive platform
-evidence. `crates/vault-mobile/build.rs` separately refuses any
+evidence. `crates/vizor-vault-mobile/build.rs` separately refuses any
 `getrandom_backend` cfg during the build itself. Only that build guard covers
 getrandom 0.4's `extern_impl` backend, whose symbols have no fixed name.
 """
@@ -77,6 +77,9 @@ def evaluate(platform, detected_format, symbols, data):
     """Return the evidence that proves the platform backend, or raise."""
     if detected_format != FORMATS[platform]:
         raise AssertionError(f"{platform} library is {detected_format}, not {FORMATS[platform]}")
+    # Inspect the unstripped library before Android packaging or iOS dead stripping.
+    if b"qr_bench" in data or any("qr_bench" in symbol for symbol, _ in symbols):
+        raise AssertionError(f"{platform} library contains a QR bench entry point")
     custom = sorted({symbol for symbol, _ in symbols
                      if any(forbidden in symbol for forbidden in FORBIDDEN_SYMBOLS)}
                     | {forbidden for forbidden in FORBIDDEN_SYMBOLS if forbidden.encode() in data})

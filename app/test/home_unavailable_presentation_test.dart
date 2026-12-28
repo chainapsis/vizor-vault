@@ -1,3 +1,5 @@
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/features/home/widgets/home_presentation.dart';
 import 'package:vizor_vault/features/home/screens/home_status_content.dart';
 import 'package:vizor_vault/features/home/screens/home_content.dart';
@@ -17,7 +19,6 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/app/product_shell.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
@@ -41,12 +42,15 @@ void main() {
     signer = VaultController(CustodyObservationNative());
     context = PassphraseFake()..selected = WalletContextKind.unavailable;
     vault = MemoryVaultService(
+      // Context observations share the real app's single native session owner.
+      sessions: context.sessions,
       state: VaultState.locked,
       profile: 'android-strongbox',
     );
     app = AppController(
       signer,
       vaultService: vault,
+
       networkService: RemovalNetworkService(),
       passphraseService: context,
       accountDisplayNameStore: EditorStore()
@@ -143,7 +147,7 @@ void main() {
   }
 
   testWidgets(
-    'retry keeps its label and geometry while pending, then restores healthy Home',
+    'retry keeps its action caption and geometry while pending, then restores healthy Home',
     (tester) async {
       await host(tester);
       final read = Completer<VaultInventory>();
@@ -158,11 +162,18 @@ void main() {
           of: retry,
           matching: find.byType(CircularProgressIndicator),
         ),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.text('Check wallet'), findsOneWidget);
+      expect(find.text('Check wallet…'), findsOneWidget);
       expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+        tester
+            .widget<Pressable>(
+              find.descendant(
+                of: find.byType(VaultButton),
+                matching: find.byType(Pressable),
+              ),
+            )
+            .onPressed,
         isNull,
       );
       context.selected = WalletContextKind.base;
@@ -201,23 +212,19 @@ void main() {
     },
   );
   testWidgets(
-    'loading action keeps its label geometry and resolved foreground',
+    'loading action keeps its caption geometry and resolved foreground',
     (tester) async {
-      final theme = buildAppTheme(Brightness.light).copyWith(
-        filledButtonTheme: FilledButtonThemeData(
-          style: FilledButton.styleFrom(
-            disabledBackgroundColor: const Color(0xff151b1d),
-            disabledForegroundColor: const Color(0xfff8f7f3),
-          ),
-        ),
-      );
+      final theme = buildAppTheme(Brightness.light);
       Widget subject(bool loading) => MaterialApp(
         theme: theme,
         home: Scaffold(
-          body: VaultButton(
-            label: 'Check wallet',
-            loading: loading,
-            onPressed: () {},
+          body: SizedBox(
+            width: 320,
+            child: VaultButton(
+              label: loading ? 'Check wallet…' : 'Check wallet',
+              busy: loading,
+              onPressed: () {},
+            ),
           ),
         ),
       );
@@ -226,18 +233,22 @@ void main() {
       await tester.pumpWidget(subject(true));
       await tester.pump(const Duration(milliseconds: 220));
       expect(tester.getRect(find.byType(VaultButton)), before);
-      expect(find.text('Check wallet'), findsOneWidget);
-      expect(
-        tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-        isNull,
-      );
+      expect(find.text('Check wallet…'), findsOneWidget);
       expect(
         tester
-            .widget<CircularProgressIndicator>(
-              find.byType(CircularProgressIndicator),
+            .widget<Pressable>(
+              find.descendant(
+                of: find.byType(VaultButton),
+                matching: find.byType(Pressable),
+              ),
             )
-            .color,
-        const Color(0xfff8f7f3),
+            .onPressed,
+        isNull,
+      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(
+        tester.widget<Text>(find.text('Check wallet…')).style!.color,
+        tester.element(find.text('Check wallet…')).colors.onPrimary,
       );
       expect(tester.takeException(), isNull);
     },

@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/setup/native/recovery_client.dart';
+import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
@@ -44,14 +45,12 @@ void main() {
       'gallery-preparation-ready',
       'gallery-restore-selection',
       'gallery-account-consent',
-      'gallery-phrase-warning',
       'gallery-recovery-device',
       'gallery-recovery-exposure',
       'gallery-address-ready',
     ]) {
       if (viewport.size.height == 568 &&
-          scenario != 'gallery-account-consent' &&
-          scenario != 'gallery-phrase-warning') {
+          scenario != 'gallery-account-consent') {
         continue;
       }
       testWidgets('$scenario ${viewport.name}', (tester) async {
@@ -77,7 +76,9 @@ void main() {
           ),
           accountService: RecordingAccountService(),
         );
-        addTearDown(() {
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await tester.pump(const Duration(milliseconds: 1500));
           app.dispose();
           signer.dispose();
         });
@@ -115,10 +116,18 @@ void main() {
             );
             await tester.pumpAndSettle();
             expect(find.text('Prepare this phone'), findsOneWidget);
+            // Optional lock advice must finish before confirming its fallback.
+            await tester.pump(const Duration(milliseconds: 1500));
+            await tester.pumpAndSettle();
             await confirmPreparationChecks(tester);
             final check = vaultControl(VaultSemanticIds.setupCheckProtection);
             await tester.ensureVisible(check);
             await tester.tap(check);
+            await tester.pump();
+            for (var category = 0; category < 3; category++) {
+              await tester.pump(const Duration(milliseconds: 420));
+            }
+            await tester.pump(const Duration(milliseconds: 1500));
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.setupRestore));
             await continueSetupLockThroughUi(tester);
@@ -128,9 +137,23 @@ void main() {
             expect(recovery!.calls, hasLength(1));
             expect(recovery.calls.single.$1, RecoveryMode.restore);
             expect(app.recoveryBusy, isTrue);
-            expect(app.recoveryPresentationCovered, isTrue);
-            // Native restore is pending. Capture its ground-colour underlay,
-            // not controls from the obsolete protection screen behind it.
+            expect(app.nativePresentationCovered, isTrue);
+            // Native restore retains the ordinary Lock paint. Its boundary
+            // blocks input without changing the controls' enabled appearance.
+            final held = tester.widget<SetupLockScreen>(
+              find.byType(SetupLockScreen),
+            );
+            expect(held.onContinue, isNotNull);
+            expect(held.onMethodChanged, isNotNull);
+            expect(held.onUseBiometricsChanged, isNotNull);
+            for (final id in [
+              VaultSemanticIds.setupLockContinue,
+              VaultSemanticIds.setupLockMethodPin,
+              VaultSemanticIds.setupLockMethodPassword,
+              VaultSemanticIds.setupLockBiometricsSwitch,
+            ]) {
+              expect(vaultControl(id).hitTestable(), findsNothing);
+            }
             expect(find.text('Restore vault'), findsNothing);
             expect(find.text('Create wallet'), findsNothing);
             for (final element in find.byType(Scrollable).evaluate()) {
@@ -144,8 +167,6 @@ void main() {
           switch (scenario) {
             case 'gallery-account-consent':
               app.openAccountReveal();
-            case 'gallery-phrase-warning':
-              app.openPhraseView();
             case 'gallery-recovery-device':
               app.openRecoveryGuide();
             case 'gallery-recovery-exposure':

@@ -73,9 +73,22 @@ void main() {
     expect(
       ConnectionObservation.fromNative({
         ...payload(),
-        'airplaneMode': 'off',
         'usbDebugging': 'on',
         'locationServices': 'unknown',
+      }).homeBlockingCauses,
+      isEmpty,
+    );
+    // Android Airplane Mode off can leave a cellular radio on that release
+    // cannot observe, so it blocks like an enabled radio.
+    expect(
+      ConnectionObservation.fromNative({...payload(), 'airplaneMode': 'off'})
+          .homeBlockingCauses,
+      {ConnectionWarningCause.airplaneModeOff},
+    );
+    expect(
+      ConnectionObservation.fromNative({
+        ...payload(),
+        'airplaneMode': 'unknown',
       }).homeBlockingCauses,
       isEmpty,
     );
@@ -86,11 +99,7 @@ void main() {
         'bluetooth': 'on',
         'locationServices': 'on',
       }).homeBlockingCauses,
-      {
-        ConnectionWarningCause.wifiOn,
-        ConnectionWarningCause.bluetoothOn,
-        ConnectionWarningCause.locationServicesOn,
-      },
+      {ConnectionWarningCause.wifiOn, ConnectionWarningCause.bluetoothOn},
     );
     expect(
       const ConnectionObservation.networkPath(
@@ -98,10 +107,7 @@ void main() {
         {ConnectionInterface.cellular},
         ConnectionSetting.on,
       ).homeBlockingCauses,
-      {
-        ConnectionWarningCause.networkDetected,
-        ConnectionWarningCause.locationServicesOn,
-      },
+      {ConnectionWarningCause.networkDetected},
     );
     for (final status in [
       NetworkConnectionStatus.unknown,
@@ -117,7 +123,7 @@ void main() {
           const {},
           ConnectionSetting.on,
         ).homeBlockingCauses,
-        {ConnectionWarningCause.locationServicesOn},
+        isEmpty,
       );
     }
     expect(
@@ -251,6 +257,40 @@ void main() {
     expect(fake.reads, 3);
   });
 
+  for (final state in [
+    AppLifecycleState.inactive,
+    AppLifecycleState.hidden,
+    AppLifecycleState.paused,
+  ]) {
+    testWidgets('Android waits for a fresh observation after $state', (
+      tester,
+    ) async {
+      final fake = ConnectionFake();
+      final controller = ConnectionStateController(fake);
+      addTearDown(controller.dispose);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(controller.hasObservation, isTrue);
+      final delayed = Completer<ConnectionObservation>();
+      fake.onRead = () => delayed.future;
+      controller.onLifecycle(state);
+      controller.onLifecycle(AppLifecycleState.resumed);
+      expect(controller.hasObservation, isFalse);
+      expect(
+        controller.observation.warningCauses,
+        contains(ConnectionWarningCause.settingsUnknown),
+      );
+      await tester.pump(const Duration(milliseconds: 1501));
+      expect(controller.hasObservation, isTrue);
+      delayed.complete(quietConnections);
+      await tester.pump();
+      expect(
+        controller.observation.warningCauses,
+        contains(ConnectionWarningCause.settingsUnknown),
+      );
+    });
+  }
+
   test('newest read wins; inactive and disposed replies are ignored', () async {
     final fake = ConnectionFake();
     final replies = <Completer<ConnectionObservation>>[];
@@ -274,17 +314,22 @@ void main() {
     expect(notices, 1);
     controller.onLifecycle(AppLifecycleState.resumed);
     controller.onLifecycle(AppLifecycleState.inactive);
-    replies[2].complete(
-      const ConnectionObservation.unknown(ConnectionSupport.observed),
-    );
-    await Future<void>.delayed(Duration.zero);
-    expect(notices, 1);
+    expect(notices, 2);
+    expect(controller.hasObservation, isFalse);
     controller.onLifecycle(AppLifecycleState.resumed);
+    replies[2].complete(quietConnections);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.hasObservation, isFalse);
+    expect(
+      controller.observation.warningCauses,
+      contains(ConnectionWarningCause.settingsUnknown),
+    );
+    expect(notices, 2);
     controller.dispose();
     replies[3].complete(quietConnections);
     controller.onLifecycle(AppLifecycleState.resumed);
     await Future<void>.delayed(Duration.zero);
-    expect(notices, 1);
+    expect(notices, 2);
     expect(fake.reads, 4);
   });
 
@@ -355,26 +400,30 @@ void main() {
     expect(fake.opens, 0);
     expect(controller.observation.warning, isNull);
   });
-  test('connection dispatch precedes QR preference and private busy checks', () {
-    final source = File(
-      'android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt',
-    ).readAsStringSync();
-    final channel = source.indexOf(
-      'MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL_NAME)',
-    );
-    expect(channel, greaterThanOrEqualTo(0));
-    final handler = source.substring(channel);
-    final dispatch = handler.indexOf(
-      'ConnectionSettings.handle(this, call, result)',
-    );
-    expect(dispatch, greaterThanOrEqualTo(0));
-    for (final gate in [
-      'if (!qrPreferencePolicyReady',
-      'if (qrPreferenceRequestId != null',
-    ]) {
-      expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
-    }
-  });
+  test(
+    'connection dispatch precedes QR preference and private busy checks',
+    () {
+      final source = File(
+        'android/app/src/main/kotlin/com/keplr/vizor/vault/MainActivity.kt',
+      ).readAsStringSync();
+      final channel = source.indexOf(
+        'MethodChannel(CredentialWorkMessenger(flutterEngine.dartExecutor.binaryMessenger, '
+        'registry::transportFailed), CHANNEL_NAME)',
+      );
+      expect(channel, greaterThanOrEqualTo(0));
+      final handler = source.substring(channel);
+      final dispatch = handler.indexOf(
+        'ConnectionSettings.handle(this, call, result)',
+      );
+      expect(dispatch, greaterThanOrEqualTo(0));
+      for (final gate in [
+        'if (handleExperimentalSettingCall',
+        'bootstrapExperimentalSettings()',
+      ]) {
+        expect(handler.indexOf(gate), greaterThan(dispatch), reason: gate);
+      }
+    },
+  );
 
   test(
     'Settings reply must be null, not an arbitrary success object',

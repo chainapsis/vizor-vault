@@ -10,6 +10,47 @@ import 'support/design_capture.dart' show loadCaptureFonts;
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'balancing preserves a product-name group that fits the viewport',
+    (tester) async {
+      const title = 'Check for a Vizor Vault update';
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: Builder(
+            builder: (context) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(1.5)),
+              child: Scaffold(
+                body: SizedBox(
+                  width: 272,
+                  child: BalancedText(
+                    title,
+                    style: context.type.title,
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(title), matching: find.byType(RichText)),
+      );
+      final text = paragraph.text.toPlainText();
+      const group = 'Vizor\u00a0Vault';
+      final start = text.indexOf(group);
+      expect(start, greaterThanOrEqualTo(0));
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + group.length),
+      );
+      expect(boxes, hasLength(1));
+      expect(boxes.single.left, greaterThanOrEqualTo(0));
+      expect(boxes.single.right, lessThanOrEqualTo(paragraph.size.width));
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets('an enlarged product name breaks between complete words', (
     tester,
   ) async {
@@ -24,7 +65,7 @@ void main() {
               body: SizedBox(
                 width: 272,
                 child: BalancedText(
-                  'Update Vizor Vault to read this request',
+                  'Check for a Vizor Vault update',
                   style: context.type.title,
                 ),
               ),

@@ -5,17 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import '../../copy/screen_copy.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import '../theme/design_tokens.dart';
-import 'vault_components.dart' show VaultChunkedValue;
 import '../theme/theme.dart';
 import '../theme/typography.dart' as typography;
-import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'grouped.dart';
 import 'balanced_text.dart';
 import 'pool_badge.dart';
 import 'pressable.dart';
-import '../../../features/signing/review/review_presentation.dart'
-    show reviewAddressGroups;
+import 'vault_icon.dart';
 
 enum ChipTone { neutral, warn }
 
@@ -88,6 +85,7 @@ class AmountHero extends StatelessWidget {
     this.chip,
     this.eyebrow,
     this.caption,
+    this.verticalPadding = 44,
   });
 
   /// As sent by Vizor, e.g. "1.25".
@@ -96,6 +94,7 @@ class AmountHero extends StatelessWidget {
   final Widget? chip;
   final String? eyebrow;
   final String? caption;
+  final double verticalPadding;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +116,7 @@ class AmountHero extends StatelessWidget {
 
     // Full width, so the heading is centred on the page whatever its parts.
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 44),
+      padding: EdgeInsets.symmetric(vertical: verticalPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -172,8 +171,12 @@ class DetailRow extends StatelessWidget {
     this.valueLeading,
     this.emphasis = false,
     this.valueColor,
+    this.textStyle,
     this.below,
     this.verticalPadding,
+    this.crossAxisAlignment = WrapCrossAlignment.end,
+    this.mergeSemantics = true,
+    this.spacing = 16,
   }) : assert(value == null || valueContent == null);
 
   final String label;
@@ -184,10 +187,14 @@ class DetailRow extends StatelessWidget {
   /// The row that matters most (total leaving).
   final bool emphasis;
   final Color? valueColor;
+  final TextStyle? textStyle;
 
   /// Shown under the line, full width (an address).
   final Widget? below;
   final double? verticalPadding;
+  final WrapCrossAlignment crossAxisAlignment;
+  final bool mergeSemantics;
+  final double spacing;
 
   @override
   Widget build(BuildContext context) {
@@ -195,143 +202,49 @@ class DetailRow extends StatelessWidget {
     final t = context.type;
     final labelStyle = emphasis
         ? t.headline.copyWith(color: c.ink)
-        : t.body.copyWith(color: c.inkSecondary);
+        : (textStyle ?? t.body).copyWith(color: c.inkSecondary);
     final valueStyle = emphasis
         ? t.headline.copyWith(
             color: valueColor ?? c.ink,
             fontWeight: FontWeight.w700,
           )
-        : t.body.copyWith(
+        : (textStyle ?? t.body).copyWith(
             color: valueColor ?? c.ink,
             fontWeight: FontWeight.w500,
           );
     final vertical = verticalPadding ?? (emphasis ? 15.0 : 13.0);
-    return MergeSemantics(
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: vertical),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 16,
-              runSpacing: 2,
-              children: [
-                Text(label, style: labelStyle),
-                if (value != null && valueLeading == null)
-                  Text(value!, style: valueStyle),
-                if (value != null && valueLeading != null)
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      valueLeading!,
-                      const SizedBox(width: 6),
-                      Flexible(child: Text(value!, style: valueStyle)),
-                    ],
-                  ),
-                if (valueContent != null)
-                  DefaultTextStyle(style: valueStyle, child: valueContent!),
-              ],
-            ),
-            if (below != null) ...[const SizedBox(height: 8), below!],
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// A caveated request type among the verified facts, below the payee.
-class KindRow extends StatelessWidget {
-  const KindRow(this.kind, {super.key, this.caveat});
-  final String kind;
-  final String? caveat;
-
-  @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    final value = context.type.body.copyWith(
-      color: c.ink,
-      fontWeight: FontWeight.w500,
-    );
-    final labelStyle = context.type.body.copyWith(color: c.inkSecondary);
-    final caveatStyle = value.copyWith(
-      color: c.warnInk,
-      fontWeight: FontWeight.w600,
-    );
-    double widthOf(String text, TextStyle style) {
-      final painter = TextPainter(
-        text: TextSpan(
-          text: text,
-          style: MediaQuery.boldTextOf(context)
-              ? style.copyWith(fontWeight: FontWeight.bold)
-              : style,
-        ),
-        textScaler: MediaQuery.textScalerOf(context),
-        textDirection: Directionality.of(context),
-        maxLines: 1,
-      )..layout();
-      final width = painter.width;
-      painter.dispose();
-      return width;
-    }
-
-    return MergeSemantics(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            final available = box.maxWidth - widthOf('Type', labelStyle) - 16;
-            final words = [
-              for (final word in kind.split(RegExp(r'\s+'))) (word, value),
-              if (caveat != null)
-                for (final word in caveat!.split(RegExp(r'\s+')))
-                  (word, caveatStyle),
-            ];
-            final stacked = words.any(
-              (word) => widthOf(word.$1, word.$2) > available,
-            );
-            Widget values() => Column(
-              crossAxisAlignment: stacked
-                  ? CrossAxisAlignment.start
-                  : CrossAxisAlignment.end,
-              children: [
-                Text(
-                  kind,
-                  textAlign: stacked ? TextAlign.start : TextAlign.end,
-                  style: value,
+    final content = Padding(
+      padding: EdgeInsets.symmetric(horizontal: 16, vertical: vertical),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: crossAxisAlignment,
+            spacing: spacing,
+            runSpacing: 2,
+            children: [
+              Text(label, style: labelStyle),
+              if (value != null && valueLeading == null)
+                Text(value!, style: valueStyle),
+              if (value != null && valueLeading != null)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    valueLeading!,
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(value!, style: valueStyle)),
+                  ],
                 ),
-                if (caveat != null)
-                  Text(
-                    caveat!,
-                    textAlign: stacked ? TextAlign.start : TextAlign.end,
-                    style: caveatStyle,
-                  ),
-              ],
-            );
-            if (stacked) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text('Type', style: labelStyle),
-                  const SizedBox(height: 2),
-                  values(),
-                ],
-              );
-            }
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Type', style: labelStyle),
-                const SizedBox(width: 16),
-                Expanded(child: values()),
-              ],
-            );
-          },
-        ),
+              if (valueContent != null)
+                DefaultTextStyle(style: valueStyle, child: valueContent!),
+            ],
+          ),
+          if (below != null) ...[const SizedBox(height: 8), below!],
+        ],
       ),
     );
+    return mergeSemantics ? MergeSemantics(child: content) : content;
   }
 }
 
@@ -342,13 +255,27 @@ class PayeeCard extends StatelessWidget {
     required this.kind,
     required this.address,
     required this.transparent,
+    this.transparentAlias,
     this.addressIdentifier,
     this.addressKey,
+    this.amount,
+    this.message,
+    this.postQuantum = false,
   });
   final String kind, address;
+  final String? transparentAlias;
   final bool transparent;
+
+  /// A post-quantum address: transparent on chain, marked with the pool icon.
+  final bool postQuantum;
   final String? addressIdentifier;
   final Key? addressKey;
+
+  /// What this address receives, where a review lists several.
+  final DetailRow? amount;
+
+  /// The memo this address receives, where a review lists several.
+  final Widget? message;
 
   @override
   Widget build(BuildContext context) => Section(
@@ -356,20 +283,61 @@ class PayeeCard extends StatelessWidget {
       DetailRow(
         label: ScreenCopy.to,
         value: kind,
-        valueLeading: PoolIcon(shielded: !transparent),
-        valueColor: transparent ? context.colors.warnInk : null,
+        valueLeading: postQuantum
+            ? const ExcludeSemantics(
+                child: VaultIcon(VaultGlyph.poolPostQuantum, size: 18),
+              )
+            : PoolIcon(shielded: !transparent),
+        valueColor: transparent && !postQuantum ? context.colors.warnInk : null,
         below: VaultIdentifiedSemantics(
           key: addressKey,
           identifier: addressIdentifier,
-          child: AddressBlock(address),
+          child: ReviewAddress(address, transparentAlias: transparentAlias),
         ),
       ),
+      ?amount,
+      ?message,
     ],
   );
 }
 
-/// A whole address, in groups of four in a fixed-width face, alternating
-/// shade, so it can be checked group by group against Vizor's screen.
+/// The two spellings identify one recipient and share the same payment amount.
+class ReviewAddress extends StatelessWidget {
+  const ReviewAddress(
+    this.address, {
+    super.key,
+    required this.transparentAlias,
+    this.semanticsLabel,
+  });
+
+  final String address;
+  final String? transparentAlias, semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = AddressBlock(address, semanticsLabel: semanticsLabel);
+    final alias = transparentAlias;
+    if (alias == null) return primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        primary,
+        const SizedBox(height: VaultSpace.xs),
+        Text(
+          ScreenCopy.sameRecipient,
+          style: context.type.callout.copyWith(
+            color: context.colors.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: VaultSpace.xxs),
+        AddressBlock(alias),
+      ],
+    );
+  }
+}
+
+/// A whole address as one wrapping string in a fixed-width face. It is never
+/// grouped, shaded or shortened. No selection or clipboard.
 class AddressBlock extends StatelessWidget {
   const AddressBlock(this.address, {super.key, this.semanticsLabel});
 
@@ -377,25 +345,17 @@ class AddressBlock extends StatelessWidget {
   final String? semanticsLabel;
 
   @override
-  Widget build(BuildContext context) {
-    final c = context.colors;
-    return VaultChunkedValue(
+  Widget build(BuildContext context) => Directionality(
+    textDirection: TextDirection.ltr,
+    child: Text(
       address,
-      groupBuilder: reviewAddressGroups,
+      textAlign: TextAlign.start,
+      softWrap: true,
+      overflow: TextOverflow.visible,
       semanticsLabel: semanticsLabel ?? ScreenCopy.fullAddress(address),
-      color: c.ink,
-      alternateColor: c.inkSecondary,
-      alignedColumns: true,
-      style: const TextStyle(
-        fontFamily: 'Menlo',
-        fontFamilyFallback: ['Courier', 'monospace'],
-        fontSize: 17,
-        height: 24 / 17,
-        fontWeight: FontWeight.w700,
-        letterSpacing: .2,
-      ),
-    );
-  }
+      style: VaultType.reviewCode.copyWith(color: context.colors.ink),
+    ),
+  );
 }
 
 /// A row that opens a detail screen.
@@ -510,11 +470,13 @@ class DetailsLink extends StatelessWidget {
     required this.onPressed,
     this.subtitle,
     this.identifier,
+    this.expanded,
   });
 
   final String label;
   final String? subtitle;
   final String? identifier;
+  final bool? expanded;
   final VoidCallback onPressed;
 
   @override
@@ -524,9 +486,10 @@ class DetailsLink extends StatelessWidget {
       child: Pressable(
         identifier: identifier,
         semanticLabel: label,
+        expanded: expanded,
         onPressed: onPressed,
         builder: (context, pressed) => ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
+          constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
@@ -545,10 +508,17 @@ class DetailsLink extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 2),
-                    Icon(
-                      VaultIcons.chevronRight,
-                      size: 22,
-                      color: pressed ? c.inkSecondary : c.inkTertiary,
+                    RotatedBox(
+                      quarterTurns: expanded == null
+                          ? 0
+                          : expanded!
+                          ? 3
+                          : 1,
+                      child: Icon(
+                        VaultIcons.chevronRight,
+                        size: 22,
+                        color: pressed ? c.inkSecondary : c.inkTertiary,
+                      ),
                     ),
                   ],
                 ),

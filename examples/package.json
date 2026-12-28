@@ -1,0 +1,29 @@
+{
+  "name": "vizor-vault-demo",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Level 1 Demo for Vizor Vault (App Store review & public trial)",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:wasm": "cd wasm && AR_wasm32_unknown_unknown=\"$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | awk '/host:/ {print $2}')/bin/llvm-ar\" CARGO_BUILD_JOBS=2 RUSTFLAGS='--cfg getrandom_backend=\"wasm_js\"' wasm-pack build --target web --out-dir ../src/wasm/pkg --release && rm -f ../src/wasm/pkg/.gitignore",
+    "preview": "vite preview",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@fontsource-variable/geist-mono": "5.3.1",
+    "@noble/curves": "^1.8.1",
+    "@noble/hashes": "^1.7.1",
+    "qrcode": "^1.5.4",
+    "zxing-wasm": "3.1.9"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "typescript": "^5.7.3",
+    "vite": "^6.2.0",
+    "vitest": "^4.0.0"
+  },
+  "packageManager": "pnpm@10.28.2"
+}

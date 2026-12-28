@@ -27,12 +27,16 @@ internal object HomePresentationRequest {
 }
 
 /** Fixed Home effects only. This object has no wallet or custody dependency. */
-internal class HomePresentationEffects(activity: Activity, messenger: BinaryMessenger) :
+internal class HomePresentationEffects(
+    activity: Activity,
+    messenger: BinaryMessenger,
+    private val backgroundHome: () -> Unit,
+) :
     MethodChannel.MethodCallHandler, EventChannel.StreamHandler {
     companion object {
         const val METHOD_CHANNEL = "com.keplr.vizor.vault/home_presentation"
         const val MOTION_CHANNEL = "com.keplr.vizor.vault/home_motion"
-        private const val SOUND_ASSET = "assets/home3d/sounds/unlock1.wav"
+        private const val SOUND_ASSET = "assets/home3d/sounds/unlock1.flac"
         private const val UNAVAILABLE = "home_presentation_unavailable"
         private const val UNAVAILABLE_MESSAGE = "Home presentation is unavailable."
     }
@@ -52,6 +56,7 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     private var soundId = 0
     private var streamId = 0
     private var soundReady = false
+    private var soundLoading = false
 
     init {
         methods.setMethodCallHandler(this)
@@ -79,7 +84,7 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
-        if (call.method !in setOf("prepare", "sound", "stop")) {
+        if (call.method !in setOf("prepare", "sound", "stop", "backgroundHome")) {
             result.notImplemented()
             return
         }
@@ -90,6 +95,10 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
         if (disposed) { unavailable(result); return }
         try {
             when (call.method) {
+                "backgroundHome" -> {
+                    if (active) backgroundHome()
+                    result.success(mapOf("version" to 1))
+                }
                 "stop" -> { stop(); result.success(mapOf("version" to 1)) }
                 "prepare" -> {
                     if (!active) { unavailable(result); return }
@@ -98,7 +107,10 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
                         (sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null)))
                 }
                 "sound" -> {
-                    if (!active || !soundReady) { unavailable(result); return }
+                    if (!active) { unavailable(result); return }
+                    // Drop a cue while decoding. Never replay it late or disable later unlocks.
+                    if (soundLoading) { result.success(mapOf("version" to 1)); return }
+                    if (!soundReady) { unavailable(result); return }
                     // Cosmetic audio must remain silent in vibrate/silent modes.
                     if (audio.ringerMode == AudioManager.RINGER_MODE_NORMAL) {
                         if (streamId != 0) soundPool?.stop(streamId)
@@ -189,10 +201,14 @@ internal class HomePresentationEffects(activity: Activity, messenger: BinaryMess
             pool = prepared
             soundPool = prepared
             prepared.setOnLoadCompleteListener { loadedPool, loadedId, status ->
-                if (!disposed && soundPool === loadedPool && soundId == loadedId) soundReady = status == 0
+                if (!disposed && soundPool === loadedPool && soundId == loadedId) {
+                    soundLoading = false
+                    soundReady = status == 0
+                }
             }
             val key = FlutterInjector.instance().flutterLoader().getLookupKeyForAsset(SOUND_ASSET)
             context.assets.openFd(key).use { soundId = prepared.load(it, 1) }
+            soundLoading = soundId != 0
         } catch (_: Exception) {
             pool?.release()
             soundPool = null

@@ -55,14 +55,7 @@ Future<void> loadCaptureFonts() async {
     ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
   final youngSerif = FontLoader('Young Serif')
     ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf'));
-  final materialIcons = FontLoader('MaterialIcons')
-    ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-  await Future.wait([
-    geist.load(),
-    geistMono.load(),
-    youngSerif.load(),
-    materialIcons.load(),
-  ]);
+  await Future.wait([geist.load(), geistMono.load(), youngSerif.load()]);
 }
 
 void configureCaptureViewport(
@@ -130,11 +123,12 @@ Future<void> captureDesignSurface(
       boundaryKey.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
     final image = await boundary.toImage(pixelRatio: devicePixelRatio);
+    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+    // Painting the surface is part of the test. Only a saved capture needs a PNG.
+    if (captureDirectory.isEmpty) return image.dispose();
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
     final bytes = png!.buffer.asUint8List();
     image.dispose();
-    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
-    if (captureDirectory.isEmpty) return;
     final directory = Directory(captureDirectory);
     directory.createSync(recursive: true);
     final stem = '$scenario-${viewport.name}';

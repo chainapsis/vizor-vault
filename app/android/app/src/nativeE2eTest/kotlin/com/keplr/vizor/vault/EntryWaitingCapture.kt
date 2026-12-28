@@ -30,14 +30,14 @@ internal class EntryWaitingCapture(
 
     init {
         check(activity.packageName == "com.keplr.vizor.vault.e2e")
-        check(activity.intent.getBooleanExtra("vaultPasswordCustodyCapture", false) && activity.multiWalletStoreMode)
+        check(activity.intent.getBooleanExtra("vaultPasswordCustodyCapture", false))
         check(activity.intent.getStringExtra("vaultE2ERootNamespace")?.matches(
             Regex("entry-waiting-[a-f0-9-]{36}")) == true)
     }
 
     private data class Snapshot(
-        val view: View, val owner: Any?, val lease: Any?, val request: Long,
-        val mutation: Long, val storage: Long, val rust: Long,
+        val view: View, val request: Long, val privacy: AppPrivacyTuple,
+        val selected: String?, val storage: Long, val rust: Long,
     )
 
     fun event(phase: String) {
@@ -55,64 +55,39 @@ internal class EntryWaitingCapture(
     private fun common(): Boolean = !activity.isDestroyed && activity.window === window &&
         activity.hasWindowFocus() && mainField("isForeground") == true &&
         AppAppearance.isDark(activity) == appearance.dark
-    private fun snapshot(view: View, owner: Any? = null, lease: Any? = null) = Snapshot(view, owner, lease,
-        mainField("vaultInspectEpoch") as Long, mainField("walletEntryMutationGeneration") as Long,
+    private fun privacy(): AppPrivacyCover = (mainField("appPrivacyCover\$delegate") as Lazy<*>).value as AppPrivacyCover
+    private fun privacyTuple() = field(field(privacy(), "gate")!!, "current") as AppPrivacyTuple
+    private fun snapshot(view: View) = Snapshot(view, mainField("vaultInspectEpoch") as Long,
+        privacyTuple(), if (privacyTuple().state == AppPrivacyState.OPEN) WalletPresentation.read().session else null,
         AndroidVaultStorageGate.process.presentationGeneration(), admission().ticket())
 
     private fun noPrivateOwner(): Boolean {
         val gate = AndroidVaultStorageGate.process
-        return common() && mainField("nativeScope") == null && mainField("walletFlow") == null &&
+        return common() && !WordDisplayUi(actor).isVisible() && !PassphraseAccountUi(actor, activity).isVisible() &&
+            (mainField("wordDisplay") as? WordDisplayOwner)?.borrowed != true && mainField("nativeScope") == null && mainField("walletFlow") == null &&
             !activity.nativeVault.isBusy && !activity.nativeVault.hasCleanupFault &&
             !gate.hasForeignOwner(null) && !gate.removalPending && !gate.hasCleanupFault &&
-            !mainFlag("getCustodyBusy") && !mainFlag("getCustodyFault") &&
-            views().none { it is WalletCredentialOverlay || it is AndroidRecoveryOverlay ||
-                it is AndroidPhraseOverlay || it is AndroidPassphraseOverlay || it is NativeSecretWordCell }
+            activity.admissionRefusal(Admit.START) == null && !mainFlag("getCustodyFault") &&
+            !privacy().held && (mainField("credentialOperations") as? CredentialOperationRegistry)?.hasPrivateWork != true &&
+            mainField("setupFlow") == null && !RecoveryInputUi(actor, activity).isVisible() &&
+            !PassphraseAccountUi(actor, activity).isVisible()
     }
 
     private fun publicSnapshot(): Snapshot? {
-        if (!noPrivateOwner() || mainField("walletEntryWaiting") != null ||
-            views().any { it is WalletEntryWaitingPlate }) return null
+        if (!noPrivateOwner() || CredentialUi(actor).isVisible()) return null
         val ticket = AndroidVaultStorageGate.process.observationTicket() ?: return null
         if (!AndroidVaultStorageGate.process.isObservationCurrent(ticket)) return null
         return snapshot(root())
     }
 
     private fun waitingSnapshot(): Snapshot? {
-        if (!noPrivateOwner()) return null
-        val lease = mainField("walletEntryWaiting") ?: return null
-        val plate = field(lease, "plate") as? WalletEntryWaitingPlate ?: return null
-        if (field(lease, "window") !== window || field(lease, "published") != true ||
-            field(lease, "requestEpoch") != mainField("vaultInspectEpoch") ||
-            field(lease, "mutationGeneration") != mainField("walletEntryMutationGeneration") ||
-            field(lease, "storageGeneration") != AndroidVaultStorageGate.process.presentationGeneration()) return null
-        val completed = field(lease, "completedRustTicket") as? Long ?: return null
-        val storage = field(lease, "homeStorageTicket") as? Long ?: return null
-        if (!admission().isCurrent(completed) || !AndroidVaultStorageGate.process.isObservationCurrent(storage) ||
-            field(field(lease, "gate")!!, "opened") != true) return null
-        if (plate.parent !== root() || !plate.isAttachedToWindow || !plate.isShown ||
-            plate.alpha != 1f || !plate.isOpaque || plate.childCount != 2 ||
-            plate.rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
-        val children = descendants(plate).drop(1)
-        if (children.count { it is TextView && it.isAccessibilityHeading } != 1 ||
-            children.count { it is ImageView } != 1 || children.any { it.isEnabled || it.hasOnClickListeners() } ||
-            children.any { it is EditText || it is Button || it is NativeSecretWordCell }) return null
-        val returns = field(NativeEntryMotion, "returns") as Map<*, *>
-        if (returns[root()] != null || mainField("walletEntryPrivacyCover") != null) return null
-        return snapshot(plate, lease = lease)
-    }
-
-    private fun credentialSnapshot(purpose: WalletPasscodePurpose): Snapshot? {
-        if (!common()) return null
-        val overlay = views().singleOrNull { it.isShown && if (pin) it is WalletPasscodeOverlay else it is WalletPasswordOverlay }
-            ?: return null
-        if (field(overlay, "purpose") != purpose || (overlay as WalletCredentialOverlay).blocksUserBack ||
-            (overlay as ViewGroup).getChildAt(0)?.alpha != 1f || views().any { it is NativeSecretWordCell }) return null
-        if (pin && (field(overlay, "input") as WalletPasscode).count != 0) return null
-        if (descendants(overlay).filterIsInstance<EditText>().any { it.text.isNotEmpty() }) return null
-        val owner = mainField("nativeScope") ?: return null
-        if (mainField("walletFlow") == null || mainField("walletFlowKind") != if (purpose == WalletPasscodePurpose.DELETE) 5 else 1)
-            return null
-        return snapshot(overlay, owner = owner)
+        if (!noPrivateOwner() || privacyTuple().state != AppPrivacyState.OPEN ||
+            !CredentialUi(actor).isWaitingVisible() || CredentialUi(actor).isVisible() ||
+            root().rootWindowInsets?.isVisible(android.view.WindowInsets.Type.ime()) != false) return null
+        val ticket = AndroidVaultStorageGate.process.observationTicket() ?: return null
+        if (!AndroidVaultStorageGate.process.isObservationCurrent(ticket) ||
+            activity.nativeVault.viewingInventoryFailure() != null) return null
+        return snapshot(root())
     }
 
     /** Predicate is rechecked before unsecuring, after compositor update and after the still. */
@@ -151,13 +126,19 @@ internal class EntryWaitingCapture(
         records.put(JSONObject().put("phase", phase).put("uptimeMs", started)
             .put("captureCompletedUptimeMs", SystemClock.uptimeMillis()).put("captured", true).put("image", name)
             .put("sameActivityWindowAndGeneration", true).put("secureFlagRestored", true)
-            .put("noPrivateNativeOwner", before.owner == null).put("actualWaitingLease", before.lease != null))
+            .put("noPrivateNativeOwner", true).put("actualFlutterWaitingObserved", CredentialUi(actor).isWaitingVisible()))
         return true
     }
 
-    fun requiredCredentialStill(phase: String, purpose: WalletPasscodePurpose) {
-        await { main { credentialSnapshot(purpose) != null } }
-        check(still(phase) { credentialSnapshot(purpose) }) { "Credential still predicate changed" }
+    fun observeProtectedCredential(phase: String, purpose: String) {
+        await { CredentialUi(actor).isVisible() }
+        check(main { common() && window.attributes.flags and secure != 0 })
+        // Native cannot inspect Flutter input emptiness. Never clear FLAG_SECURE
+        // for this form; visual fidelity belongs to the shared Flutter gallery.
+        records.put(JSONObject().put("phase", phase).put("purpose", purpose)
+            .put("uptimeMs", SystemClock.uptimeMillis()).put("captured", false)
+            .put("flagSecureRetained", true).put("actualFlutterCredentialVisible", true)
+            .put("reason", "Credential form keeps platform protection; shared Flutter gallery owns visual fidelity"))
     }
 
     fun requiredPublicStill(phase: String, visible: () -> Boolean) {

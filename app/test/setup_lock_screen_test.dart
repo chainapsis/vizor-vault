@@ -32,6 +32,8 @@ void main() {
     WidgetTester tester, {
     SetupCredentialMethod method = SetupCredentialMethod.pin,
     bool useBiometrics = false,
+    bool? shuffle,
+    GlobalKey? boundary,
     String biometricName = 'Face ID',
     SetupBiometricAvailability availability =
         SetupBiometricAvailability.available,
@@ -49,6 +51,10 @@ void main() {
       ..physicalSize = size
       ..devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    if (boundary != null) {
+      tester.view.padding = const FakeViewPadding(top: 24, bottom: 20);
+      tester.view.viewPadding = const FakeViewPadding(top: 24, bottom: 20);
+    }
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(brightness, platform: platform),
@@ -62,23 +68,66 @@ void main() {
           ),
           child: child!,
         ),
-        home: SetupLockScreen(
-          method: method,
-          useBiometrics: useBiometrics,
-          biometricName: biometricName,
-          biometricAvailability: availability,
-          onMethodChanged: enabled ? onMethodChanged ?? (_) {} : null,
-          onUseBiometricsChanged: enabled
-              ? onUseBiometricsChanged ?? (_) {}
-              : null,
-          onContinue: enabled ? onContinue ?? () {} : null,
-          onBack: enabled ? onBack ?? () {} : null,
+        home: RepaintBoundary(
+          key: boundary,
+          child: SetupLockScreen(
+            shuffle: shuffle,
+            onShuffleChanged: (_) {},
+            method: method,
+            useBiometrics: useBiometrics,
+            biometricName: biometricName,
+            biometricAvailability: availability,
+            onMethodChanged: enabled ? onMethodChanged ?? (_) {} : null,
+            onUseBiometricsChanged: enabled
+                ? onUseBiometricsChanged ?? (_) {}
+                : null,
+            onContinue: enabled ? onContinue ?? () {} : null,
+            onBack: enabled ? onBack ?? () {} : null,
+          ),
         ),
       ),
     );
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets('shuffle layout on first creation with PIN only', (tester) async {
+    final boundary = GlobalKey();
+    const size = Size(393, 852);
+    await mount(
+      tester,
+      shuffle: true,
+      boundary: boundary,
+      size: size,
+      platform: TargetPlatform.android,
+      biometricName: 'Fingerprint',
+    );
+    expect(vaultControl(VaultSemanticIds.setupPinShuffle), findsOneWidget);
+    if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isNotEmpty) {
+      await captureDesignSurface(
+        tester,
+        boundaryKey: boundary,
+        scenario: 'lock',
+        viewport: (
+          name: '393',
+          size: size,
+          textScale: 1,
+          brightness: Brightness.light,
+        ),
+        primaryControls: [_continue],
+      );
+    }
+    await mount(
+      tester,
+      shuffle: false,
+      availability: SetupBiometricAvailability.noHardware,
+      scale: 2,
+    );
+    expect(vaultControl(_biometrics), findsNothing);
+    expect(vaultControl(VaultSemanticIds.setupPinShuffle), findsOneWidget);
+    await mount(tester, shuffle: true, method: SetupCredentialMethod.password);
+    expect(vaultControl(VaultSemanticIds.setupPinShuffle), findsNothing);
+  });
 
   Future<void> reveal(WidgetTester tester, Finder finder) async {
     await Scrollable.ensureVisible(tester.element(finder), alignment: .5);
@@ -88,6 +137,116 @@ void main() {
 
   bool checked(WidgetTester tester, String id) =>
       tester.widget<Semantics>(vaultControl(id)).properties.checked!;
+
+  for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets(
+      '${platform.name} biometric row owns label taps and semantics',
+      (tester) async {
+        final semantics = tester.ensureSemantics();
+        try {
+          final optIns = <bool>[];
+          final haptics = <Object?>[];
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            SystemChannels.platform,
+            (call) async {
+              if (call.method == 'HapticFeedback.vibrate') {
+                haptics.add(call.arguments);
+              }
+              return null;
+            },
+          );
+          addTearDown(
+            () => tester.binding.defaultBinaryMessenger
+                .setMockMethodCallHandler(SystemChannels.platform, null),
+          );
+          await mount(
+            tester,
+            platform: platform,
+            onUseBiometricsChanged: optIns.add,
+          );
+          await reveal(tester, find.text('Face ID'));
+          await tester.tap(find.text('Face ID'));
+          await tester.pumpAndSettle();
+          expect(optIns, [true]);
+          expect(haptics, ['HapticFeedbackType.lightImpact']);
+          final row = tester.getSemantics(vaultControl(_biometrics));
+          expect(
+            row.getSemanticsData().flagsCollection.isToggled,
+            Tristate.isFalse,
+          );
+          var children = 0;
+          row.visitChildren((_) {
+            children++;
+            return true;
+          });
+          expect(children, 0);
+          await tester.tap(
+            find.text('An extra check after your PIN or password.'),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byType(Switch));
+          await tester.pumpAndSettle();
+          expect(optIns, [true, true, true]);
+          expect(haptics, List.filled(3, 'HapticFeedbackType.lightImpact'));
+          await mount(
+            tester,
+            platform: platform,
+            useBiometrics: true,
+            onUseBiometricsChanged: optIns.add,
+          );
+          await reveal(tester, find.text('Face ID'));
+          await tester.tap(find.text('Face ID'));
+          await tester.pumpAndSettle();
+          expect(optIns, [true, true, true, false]);
+          expect(haptics, List.filled(4, 'HapticFeedbackType.lightImpact'));
+        } finally {
+          semantics.dispose();
+        }
+      },
+    );
+
+    for (final availability in [
+      SetupBiometricAvailability.available,
+      SetupBiometricAvailability.notEnrolled,
+      SetupBiometricAvailability.lockedOut,
+      SetupBiometricAvailability.unavailable,
+    ]) {
+      testWidgets(
+        '${platform.name} disabled ${availability.name} row stays inert',
+        (tester) async {
+          final semantics = tester.ensureSemantics();
+          try {
+            final optIns = <bool>[];
+            await mount(
+              tester,
+              platform: platform,
+              availability: availability,
+              enabled: availability != SetupBiometricAvailability.available,
+              onUseBiometricsChanged: optIns.add,
+            );
+            await reveal(tester, find.text('Face ID'));
+            await tester.tap(find.text('Face ID'));
+            await tester.pumpAndSettle();
+            expect(optIns, isEmpty);
+            final row = tester
+                .getSemantics(vaultControl(_biometrics))
+                .getSemanticsData();
+            expect(row.hasAction(SemanticsAction.tap), isFalse);
+            expect(row.flagsCollection.isEnabled, Tristate.isFalse);
+            expect(
+              tester.widget<Switch>(find.byType(Switch)).onChanged,
+              isNull,
+            );
+            if (availability != SetupBiometricAvailability.available) {
+              expect(find.text(_later), findsOneWidget);
+            }
+          } finally {
+            semantics.dispose();
+          }
+        },
+      );
+    }
+  }
 
   testWidgets('method and opt-in changes wait for caller state', (
     tester,

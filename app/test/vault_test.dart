@@ -1,3 +1,4 @@
+import 'support/credential_terminal_fixture.dart';
 import 'support/design_capture.dart' show loadCaptureFonts;
 
 import 'dart:io';
@@ -125,6 +126,7 @@ void main() {
       RepaintBoundary(
         key: boundary,
         child: VaultApp(
+          credentialClient: appCredentialClient(),
           passphraseService: PassphraseFake(),
           controller: controller,
           vaultService: MemoryVaultService(
@@ -139,11 +141,11 @@ void main() {
         boundary.currentContext!.findRenderObject()! as RenderRepaintBoundary;
     await tester.runAsync(() async {
       final pixels = await rendered.toImage();
-      final png = await pixels.toByteData(format: ui.ImageByteFormat.png);
       const captureDirectory = String.fromEnvironment(
         'VAULT_CAPTURE_DIRECTORY',
       );
       if (captureDirectory.isNotEmpty) {
+        final png = await pixels.toByteData(format: ui.ImageByteFormat.png);
         final destination = File('$captureDirectory/vault-home.png');
         await destination.parent.create(recursive: true);
         await destination.writeAsBytes(png!.buffer.asUint8List());

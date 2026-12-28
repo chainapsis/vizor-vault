@@ -78,6 +78,8 @@ final class PlatformHomePresentationClient implements HomePresentationClient {
   @override
   Future<void> stop() => _command('stop');
 
+  Future<void> backgroundHome() => _command('backgroundHome');
+
   Future<void> _command(String method) async {
     final value = await channel.invokeMethod<Object?>(method, _version);
     if (value is! Map ||

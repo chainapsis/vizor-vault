@@ -7,8 +7,14 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  # Unicode 16.0 extended grapheme counts, matching Rust unicode-segmentation 1.12.0.
+  characters: 1.4.1
+  # SHA-256 for the transparent address checksum in TEX reviews.
+  crypto: 3.0.8
   # Official Material Design widgets for the Flutter app from flutter/packages.
   material_ui: 1.0.0
+  # Official iOS button behavior for the native-matched PIN delete control.
+  cupertino_ui: 1.1.6
   # Renders Home's bundled 3D padlock, studio lighting and articulated pose.
   # Requires Flutter GPU/Impeller; failure stays inside Home's visual slot.
   flutter_scene: 0.24.3
@@ -25,7 +31,6 @@ dev_dependencies:
   flutter_lints: ^6.0.0
 
 flutter:
-  uses-material-design: true
   shaders:
     - shaders/liquid_metal.frag
   assets:
@@ -34,11 +39,14 @@ flutter:
     - assets/home3d/sounds/
     - flutter_scene_generated/
     - shaders/APACHE-2.0.txt
-    - assets/brand/vault_mark_metal.png
-    - assets/brand/knob_ring_metal.png
-    - assets/brand/vizor_wallet_helmet.png
-    - assets/brand/vizor_shield.png
+    - assets/brand/vault_mark_metal.webp
+    - assets/brand/knob_ring_metal.webp
+    - assets/brand/vizor_wallet_helmet.webp
+    - assets/brand/vizor_shield.webp
     - assets/marks/vault-lock.webp
+    - assets/marks/privacy-policy.png
+    - assets/icons/pin-delete-ios-light.png
+    - assets/icons/pin-delete-ios-dark.png
     - assets/fonts/licenses/OFL-Geist.txt
     - assets/fonts/licenses/OFL-YoungSerif.txt
     - assets/fonts/licenses/Apache-2.0-MaterialSymbols.txt

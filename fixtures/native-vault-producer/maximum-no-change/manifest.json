@@ -1,10 +1,5 @@
 {
   "account_index": 0,
-  "account_pairing": {
-    "bytes": 481,
-    "path": "account-pairing.cbor",
-    "sha256": "bcb41bea0f45c2f0f00caf0940472f54d588fed566dd00e1bcce56d3cb83766a"
-  },
   "admission": "native shared kind2 preparation passes; paired device signing/proof/chain acceptance still separate",
   "authorization_check": "complete ordered public synthetic O/I signatures checked against retained original; missing, extra and corrupt sets rejected",
   "base_account_commitment": "275e8f875703f3e575376f44233cff14d7feb0e4f9ec18838b0587a2c4129d44",
@@ -31,11 +26,6 @@
   },
   "public_entropy_hex": "0000000000000000000000000000000000000000000000000000000000000000",
   "public_seed_kind": "BIP39 zero256 entropy,24 words,empty passphrase,64-byte derived seed",
-  "request": {
-    "bytes": 2052,
-    "path": "request.cbor",
-    "sha256": "7bc7eeb0cc85b8aff8d9e9ee54159a4b5612318bd656ece865cbeebf41a89d89"
-  },
   "request_kind": 2,
   "schema": "vizor.native-vault-matching-producer.fixture.v1",
   "shape_note": "exact unmodified ordinary/Max production proposal",

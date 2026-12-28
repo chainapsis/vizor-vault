@@ -3,12 +3,18 @@
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import tempfile
 import unittest
 
 V = runpy.run_path(str(Path(__file__).with_name('verify-android-byte-boundaries.py')))
-FIXTURE = Path(__file__).resolve().parents[1] / 'fixtures/byte-boundary'
-MANIFEST, _ = V['verify_fixture'](FIXTURE)
+ROOT = Path(__file__).resolve().parents[1]
+with tempfile.TemporaryDirectory() as generated:
+    FIXTURE = Path(generated) / "fixture"
+    subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
+                    "byte-boundary-fixtures", FIXTURE], cwd=ROOT, check=True,
+                   capture_output=True, text=True, timeout=300)
+    MANIFEST, _ = V['verify_fixture'](FIXTURE)
 
 def evidence():
     cases=[]
@@ -17,7 +23,7 @@ def evidence():
         item=MANIFEST['recovery'] if name.endswith('-recovery') else specs[name]
         review=item['expectedPacketCategory']=='review'
         cases.append(dict(id=name,ownerHandle=f'{index+1:064x}',nativeResponses=item['deliveredAttempts'],
-            acceptedAttempts=item['acceptedAttempts'],acceptedCumulativeBytes=item['acceptedCumulativeBytes'],
+            acceptedAttempts=item['acceptedAttempts'],acceptedCumulativeCost=item['acceptedCumulativeCost'],
             nativeTerminal='native' if item['expectedTerminal']=='invalid_input' else item['expectedTerminal'],nativeResponsesValidated=True,errorCopyObserved=not review,
             reviewMatchedExpected=review,expectedReviewSha256=item['expectedReviewSha256'],authenticationEvents=0,
             runtime=dict(requestOwnersAfter=0,cameraOwnersAfter=0,reviewProtectedReads=0,signProtectedReads=0,
@@ -29,6 +35,14 @@ def evidence():
 class VerifierTests(unittest.TestCase):
     def reject(self,value):
         with self.assertRaises(RuntimeError):V['verify_evidence'](value,MANIFEST)
+    def test_no_response_or_frame_can_survive_any_case(self):
+        for index in range(len(evidence()["cases"])):
+            for field in ("responseRetained", "frameRetained"):
+                with self.subTest(index=index, field=field):
+                    value = evidence()
+                    value["cases"][index]["runtime"][field] = True
+                    self.reject(value)
+
     def test_accepts_positive_and_three_rejection_recovery_pairs(self):
         self.assertEqual(V['verify_evidence'](evidence(),MANIFEST),evidence())
     def test_rejects_missing_case_or_reused_owner(self):
@@ -39,7 +53,7 @@ class VerifierTests(unittest.TestCase):
         value=evidence();value['cases'][3]['nativeTerminal']='invalid_input';self.reject(value)
         value=evidence();value['cases'][1]['nativeTerminal']='native';self.reject(value)
     def test_rejects_premature_terminal_or_incorrect_bytes(self):
-        for field in ('nativeResponses','acceptedAttempts','acceptedCumulativeBytes'):
+        for field in ('nativeResponses','acceptedAttempts','acceptedCumulativeCost'):
             value=evidence();value['cases'][1][field]-=1;self.reject(value)
     def test_rejects_protected_access_signing_render_or_leaked_owner_on_rejection(self):
         for field in ('requestOwnersAfter','cameraOwnersAfter','reviewProtectedReads','signProtectedReads','finishCalls','renderCalls'):

@@ -8,23 +8,11 @@ internal object AccountReveal {
         return id.takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } }
     }
 
-    fun validateOwnedDisplay(display: ByteArray, kind: String = "account"): ByteArray = try {
-        validateDisplay(display, kind)
-    } catch (failure: Throwable) {
-        display.fill(0)
-        throw failure
-    }
-
-    fun validateDisplay(display: ByteArray, kind: String = "account"): ByteArray {
-        // Rust serializes AccountDisplay deterministically with these first two
-        // fields. Keeping this check byte-exact avoids reparsing a native-owned
-        // QR frame array on the platform boundary and rejects error envelopes.
-        val prefix = "{\"ok\":true,\"kind\":\"$kind\",".encodeToByteArray()
-        if (display.size !in (prefix.size + 1)..(96 * 1024) ||
-            !display.copyOfRange(0, prefix.size).contentEquals(prefix) ||
-            display.last() != '}'.code.toByte()) {
-            throw VaultFailure(VaultFailureCode.NATIVE)
-        }
-        return display
-    }
+    /** The display Rust serialized, after its status. */
+    fun consumeDisplay(packet: ByteArray, failure: (Int) -> VaultFailureCode): ByteArray = try {
+        if (packet.size < 4) throw VaultFailure(VaultFailureCode.NATIVE)
+        val status = packet.packetReader().int
+        if (status != 0) throw VaultFailure(failure(status))
+        packet.copyOfRange(4, packet.size)
+    } finally { packet.fill(0) }
 }

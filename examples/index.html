@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Vizor Vault Demo</title>
+  <link rel="icon" type="image/svg+xml" href="/vault-logo.svg" />
+</head>
+<body>
+  <header class="topbar">
+    <a href="?step=1" class="brand" id="brandLink" aria-label="Vizor Vault Demo">
+      <svg class="brand-mark" viewBox="0 0 90 90" fill="none" aria-hidden="true">
+        <path
+          d="M72.6125 63.4934C72.6125 68.0089 69.8468 72.0718 65.6234 73.7614L45 82.0124L24.3766 73.7614C20.1533 72.0718 17.3875 68.0089 17.3875 63.4934V56.46L45 67.5067L72.6125 56.46V63.4934ZM72.6125 50.6224L45 61.6691L17.3875 50.6224V36.1167L45 47.1635L72.6125 36.1167V50.6224ZM45.921 7.3999C55.5791 7.3999 63.4084 14.8787 63.4087 24.1044V34.7776H56.608V24.1044C56.6077 18.4666 51.8231 13.8967 45.921 13.8967C40.0189 13.8967 35.2343 18.4666 35.234 24.1044V34.7776H28.4333V24.1044C28.4336 14.8787 36.2629 7.39992 45.921 7.3999Z"
+          fill="currentColor"
+        />
+      </svg>
+      <span class="brand-name">Vizor Vault</span>
+      <span class="brand-badge">Demo</span>
+    </a>
+
+    <nav class="stepper" aria-label="Progress">
+      <button type="button" class="step-btn" data-step="1">
+        <span class="step-num">1</span>
+        <span>Connect</span>
+      </button>
+      <span class="step-sep" aria-hidden="true">/</span>
+      <button type="button" class="step-btn is-locked" data-step="2" disabled>
+        <span class="step-num">2</span>
+        <span>Sign</span>
+        <svg class="step-lock" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <rect x="2.5" y="5.4" width="7" height="5" rx="1.2" stroke="currentColor" stroke-width="1.2" />
+          <path d="M4.2 5.4V4a1.8 1.8 0 0 1 3.6 0v1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
+      </button>
+      <span class="step-sep" aria-hidden="true">/</span>
+      <button type="button" class="step-btn is-locked" data-step="3" disabled>
+        <span class="step-num">3</span>
+        <span>Verify</span>
+        <svg class="step-lock" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+          <rect x="2.5" y="5.4" width="7" height="5" rx="1.2" stroke="currentColor" stroke-width="1.2" />
+          <path d="M4.2 5.4V4a1.8 1.8 0 0 1 3.6 0v1.4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+        </svg>
+      </button>
+    </nav>
+  </header>
+
+  <main class="stage-wrap">
+    <!-- Step 1: Connect Vault -->
+    <section class="stage stage-connect" id="stage-1" aria-label="Connect Vizor Vault">
+      <div class="stage-card split-card connect-split-card">
+        <div class="stage-guide connect-guide" id="accountGuide">
+          <h1 class="stage-title connect-title">Connect Vizor Vault</h1>
+          <p class="stage-subtitle connect-subtitle">
+            Pair your air-gapped device by scanning its account QR.
+          </p>
+
+          <ol class="connect-steps">
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">1</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Open Vizor Vault on your phone</p>
+                <p class="connect-step-desc">Unlock your vault to reach Home.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">2</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Tap Connect Vizor Wallet → Show QR</p>
+                <p class="connect-step-desc">On your phone, tap the QR to show it full screen.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">3</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Hold the QR in front of your camera</p>
+                <p class="connect-step-desc">If it looks blurry, move your phone back a little. Scans locally — keys never leave your phone.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="stage-guide connect-guide" id="postQuantumGuide" hidden>
+          <h1 class="stage-title connect-title">Connect post-quantum keys</h1>
+          <p class="stage-subtitle connect-subtitle">Add keys to your connected account.</p>
+          <ol class="connect-steps">
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">1</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Tap Connect Vizor Wallet</p>
+                <p class="connect-step-desc">Use the same account in Vizor Vault.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">2</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Select Shielded + post-quantum keys</p>
+                <p class="connect-step-desc">Tap Show QR and confirm on your phone.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">3</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Scan the new QR</p>
+                <p class="connect-step-desc">Hold it in view until the request appears.</p>
+              </div>
+            </li>
+          </ol>
+          <button type="button" class="guard-back-link" id="cancelPostQuantum">Back to Shielded Send</button>
+        </div>
+
+        <div class="stage-media connect-viewfinder-col">
+          <div class="viewfinder connect-viewfinder" role="region" aria-label="Camera viewfinder for Vizor Vault account QR">
+            <video class="viewfinder-video" id="connectVideo" playsinline muted></video>
+            <div class="viewfinder-live">
+              <span class="live-dot" id="connectDot" aria-hidden="true"></span>
+              <span id="connectStatus">Camera ready</span>
+            </div>
+            <div class="camera-pill-wrap" id="connectCameraWrap" hidden>
+              <svg class="camera-pill-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="4" width="9.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+                <path d="M11 6.7L14.5 4.8V11.2L11 9.3V6.7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              </svg>
+              <select class="viewfinder-camera-select" id="connectCameraSelect" aria-label="Select camera"></select>
+            </div>
+            <p class="viewfinder-hint">Keep the whole QR in view</p>
+            <div class="viewfinder-progress" id="connectProgress" hidden></div>
+            <p class="stage-error connect-viewfinder-error" id="connectError" role="alert" hidden></p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 2: Sign Request -->
+    <section class="stage" id="stage-2" aria-label="Sign Request QR">
+      <div class="stage-card split-card">
+        <div class="stage-guide request-guide">
+          <div class="context-bar" id="connectedAccountBar">
+            <span class="context-dot" aria-hidden="true"></span>
+            <span class="context-meta" id="connectedAccountMeta"></span>
+            <span class="context-divider" aria-hidden="true"></span>
+            <button type="button" class="context-action" id="switchAccountBtn">Switch account</button>
+          </div>
+
+          <h1 class="stage-title connect-title">Choose a scenario</h1>
+          <div class="pill-switcher" role="tablist" aria-label="Scenario">
+            <button type="button" class="pill-btn is-active" data-scenario="shielded" role="tab" aria-selected="true">
+              Shielded Send
+            </button>
+            <button type="button" class="pill-btn" data-scenario="postQuantum" role="tab" aria-selected="false">
+              Post-quantum
+            </button>
+            <button type="button" class="pill-btn" data-scenario="verify-addr" role="tab" aria-selected="false">
+              Verify Address
+            </button>
+            <button type="button" class="pill-btn" data-scenario="wrong-net" role="tab" aria-selected="false">
+              Wrong Network
+            </button>
+          </div>
+
+          <p class="step-instruction" id="stepInstruction"></p>
+
+          <button type="button" class="disclosure-btn" id="editDisclosureBtn" aria-controls="inlineEditor" aria-expanded="false">
+            <span id="editDisclosureLabel">Edit amount / memo</span>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+              <path
+                d="M3 4.5L6 7.5L9 4.5"
+                stroke="currentColor"
+                stroke-width="1.3"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+          <div class="inline-editor" id="inlineEditor">
+            <div class="editor-field">
+              <label for="amountInput">Amount (ZEC)</label>
+              <input id="amountInput" aria-describedby="requestError" type="text" value="0.25" inputmode="decimal" />
+            </div>
+            <div class="editor-field" id="memoField">
+              <label for="memoInput">Memo</label>
+              <input id="memoInput" type="text" value="Vizor Vault demo" maxlength="120" />
+            </div>
+            <p class="editor-note" id="memoNote" hidden>This post-quantum payment can’t carry a memo.</p>
+          </div>
+
+          <p class="stage-error" id="requestError" role="alert" hidden></p>
+
+          <button type="button" class="cta-primary" id="scanResponseBtn">
+            <span>Scan signed response</span>
+            <span aria-hidden="true">→</span>
+          </button>
+        </div>
+
+        <div class="stage-media request-media">
+          <!-- Guard / Error Card (post-quantum missing PQ keys or live WASM build failure) -->
+          <div class="guard-plate" id="stageGuardCard" hidden>
+            <div class="guard-emblem" aria-hidden="true">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
+                <path
+                  d="M12 3L5 6.2V11.8C5 16.3 7.98 19.78 12 20.8C16.02 19.78 19 16.3 19 11.8V6.2L12 3Z"
+                  stroke="currentColor"
+                  stroke-width="1.75"
+                  stroke-linejoin="round"
+                />
+                <path d="M12 8.7V12.5" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                <circle cx="12" cy="15.3" r="0.95" fill="currentColor" />
+              </svg>
+            </div>
+            <h2 class="guard-title" id="guardTitle">Connect post-quantum keys</h2>
+            <p class="guard-body" id="guardBody">
+              Only Shielded keys are connected. Scan a new QR from the same account to add post-quantum keys.
+            </p>
+            <div class="guard-actions">
+              <button type="button" class="cta-primary" id="guardSwitchBtn">Scan account QR</button>
+              <button type="button" class="guard-back-link" id="guardBackBtn">Back to Shielded Send</button>
+            </div>
+          </div>
+
+          <div class="qr-plate" id="qrPlate">
+            <svg class="qr-svg" id="requestQr" role="img" aria-label="Vizor Vault Request QR"></svg>
+          </div>
+
+          <div class="qr-readout" id="qrReadout">0.25 ZEC · Ironwood · Frame 1/5</div>
+
+          <div class="qr-controls" id="qrControls">
+            <div class="density-group" aria-label="QR Density">
+              <span>Density:</span>
+              <button type="button" class="density-btn" data-density="low" title="Low density (more frames, larger modules)">Low</button>
+              <span class="density-slash" aria-hidden="true">/</span>
+              <button type="button" class="density-btn is-active" data-density="med" title="Medium density">Med</button>
+              <span class="density-slash" aria-hidden="true">/</span>
+              <button type="button" class="density-btn" data-density="high" title="High density (fewer frames)">High</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Step 3: Verify Response (Scan sub-state -> Result sub-state) -->
+    <section class="stage stage-verified" id="stage-3" aria-label="Verify Signed Response">
+      <!-- 3A: Scan Signed Response -->
+      <div class="verify-substage stage-card split-card" id="verifyScanSubstage">
+        <div class="stage-guide">
+          <div class="context-bar" id="verifyContextBar">
+            <span class="context-meta" id="verifyContextMeta"></span>
+            <span class="context-divider" aria-hidden="true"></span>
+            <button type="button" class="context-action" id="backToRequestBtn">← Back to Request QR</button>
+          </div>
+
+          <h1 class="stage-title connect-title">Scan signed response</h1>
+          <p class="stage-subtitle connect-subtitle">Use the QR on your phone to verify this request offline.</p>
+
+          <ol class="connect-steps">
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">1</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Approve on Vizor Vault</p>
+                <p class="connect-step-desc">Review the details on your phone and slide to sign. Then tap the QR to show it full screen.</p>
+              </div>
+            </li>
+            <li class="connect-step">
+              <span class="connect-step-badge" aria-hidden="true">2</span>
+              <div class="connect-step-body">
+                <p class="connect-step-title">Hold the response QR in front of your camera</p>
+                <p class="connect-step-desc">If it looks blurry, move your phone back a little. Signatures verify locally in your browser.</p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div class="stage-media">
+          <div class="viewfinder connect-viewfinder" role="region" aria-label="Camera viewfinder for signed response QR">
+            <video class="viewfinder-video" id="verifyVideo" playsinline muted></video>
+            <div class="viewfinder-live">
+              <span class="live-dot" id="verifyDot" aria-hidden="true"></span>
+              <span id="verifyStatus">Camera ready</span>
+            </div>
+            <div class="camera-pill-wrap" id="verifyCameraWrap" hidden>
+              <svg class="camera-pill-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <rect x="1.5" y="4" width="9.5" height="8" rx="1.8" stroke="currentColor" stroke-width="1.35" />
+                <path d="M11 6.7L14.5 4.8V11.2L11 9.3V6.7Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+              </svg>
+              <select class="viewfinder-camera-select" id="verifyCameraSelect" aria-label="Select camera"></select>
+            </div>
+            <p class="viewfinder-hint">Keep the whole QR in view</p>
+            <div class="viewfinder-progress" id="verifyProgress" hidden></div>
+            <p class="stage-error connect-viewfinder-error" id="verifyScanError" role="alert" hidden></p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 3B: Verification Result -->
+      <div class="verify-substage stage-card result-card" id="verifyResultSubstage" hidden>
+        <div class="verified-emblem" id="resultEmblem" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" id="resultIcon">
+            <path
+              d="M5.5 12.5L10 17L18.5 7.5"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </div>
+
+        <h1 class="stage-title" id="resultTitle">Signature verified</h1>
+        <p class="stage-subtitle" id="resultSubtitle">
+          Cryptographic proof matched the exact PCZT request.
+        </p>
+
+        <dl class="kv-list">
+          <div class="kv-row">
+            <dt class="kv-key">Request binding</dt>
+            <dd class="kv-val" id="kvBinding"></dd>
+          </div>
+          <div class="kv-row">
+            <dt class="kv-key">Signature digest</dt>
+            <dd class="kv-val" id="kvDigest"></dd>
+          </div>
+          <div class="kv-row">
+            <dt class="kv-key">Account &amp; Network</dt>
+            <dd class="kv-val" id="kvAccount"></dd>
+          </div>
+        </dl>
+
+        <p class="verified-footnote" id="resultFootnote">
+          Offline verification complete. Real broadcasting happens in Vizor Wallet.
+        </p>
+
+        <button type="button" class="cta-secondary" id="tryAnotherBtn">Try another scenario</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

@@ -1,3 +1,5 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -11,7 +13,8 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
-import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show VaultSupportDetails;
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
 import 'support/vault_semantic_finders.dart';
@@ -87,15 +90,18 @@ void main() {
       const channel = MethodChannel('com.keplr.vizor.vault/native');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-      final service = PlatformRetirementClient();
+      addTearDown(() => mockCredentialMethods(messenger, channel, null));
+      final service = PlatformRetirementClient(
+        credentialOperations: const TerminalCredentialRunner(),
+      );
       for (final code in [
         'vault_storage',
         'vault_cancelled',
         'vault_busy',
         'provider-private',
       ]) {
-        messenger.setMockMethodCallHandler(
+        mockCredentialMethods(
+          messenger,
           channel,
           (_) async => throw PlatformException(
             code: code,
@@ -116,7 +122,8 @@ void main() {
           ),
         );
       }
-      messenger.setMockMethodCallHandler(
+      mockCredentialMethods(
+        messenger,
         channel,
         (_) async => throw PlatformException(
           code: 'vault_storage',
@@ -258,7 +265,7 @@ void main() {
           ),
         ),
       );
-      expect(find.byType(ResultSupportAction), findsOneWidget);
+      expect(find.byType(VaultSupportDetails), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(VaultSemanticIds.actionClose),
         findsOneWidget,

@@ -7,12 +7,15 @@ import 'package:vizor_vault/app/storage/vault_problem.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
+import 'package:vizor_vault/core/design/widgets/task_components.dart'
+    show VaultSupportDetails;
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/core/native/native_support_diagnostic.dart';
@@ -27,10 +30,11 @@ Set<String> _resultTitles({required bool ios}) => {
   ScreenCopy.requestMalformed,
   ScreenCopy.requestAccountMismatch,
   ScreenCopy.requestSigningFailed,
+  ScreenCopy.postQuantumAddressNotOwnedTitle,
   ScreenCopy.requestExceedsLimits,
   ScreenCopy.expiryTooEarly,
+  ScreenCopy.expiryOutOfRange,
   ScreenCopy.signedResponseUnavailable,
-  ScreenCopy.signedResponseExpired,
   ScreenCopy.reviewExpired,
   ScreenCopy.requestNotApproved,
   ScreenCopy.signingNotApproved,
@@ -85,6 +89,51 @@ Set<String> _resultTitles({required bool ios}) => {
 };
 
 void main() {
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final safeBottom in [0.0, 24.0, 48.0]) {
+      testWidgets(
+        'undocked result clears navigation $platform safe=$safeBottom',
+        (t) async {
+          t.view.devicePixelRatio = 1;
+          t.view.physicalSize = const Size(320, 400);
+          t.view.padding = FakeViewPadding(top: 24, bottom: safeBottom);
+          t.view.viewPadding = FakeViewPadding(top: 24, bottom: safeBottom);
+          addTearDown(t.view.reset);
+          await t.pumpWidget(
+            MaterialApp(
+              theme: buildAppTheme(Brightness.light, platform: platform),
+              home: ResultScaffold(
+                hero: const ResultBadge(tone: ResultTone.warn),
+                title: 'Public result',
+                detail: List.filled(30, 'Public explanation.').join(' '),
+                assurance: 'Nothing was signed.',
+                actions: const [],
+              ),
+            ),
+          );
+          await t.pumpAndSettle();
+          final scroll = t.state<ScrollableState>(
+            find.byType(Scrollable).first,
+          );
+          expect(scroll.position.maxScrollExtent, greaterThan(0));
+          scroll.position.jumpTo(scroll.position.maxScrollExtent);
+          await t.pump();
+          final row = find
+              .ancestor(
+                of: find.text('Nothing was signed.'),
+                matching: find.byType(Row),
+              )
+              .first;
+          final viewport = t.getRect(find.byType(SingleChildScrollView));
+          final expected = platform == TargetPlatform.android
+              ? (safeBottom == 48 ? 64.0 : 40.0)
+              : 36.0;
+          expect(viewport.bottom - t.getRect(row).bottom, expected);
+          expect(t.takeException(), isNull);
+        },
+      );
+    }
+  }
   setUpAll(() async {
     await loadCaptureFonts();
     if (iosCaptureFontPath.isEmpty) {
@@ -174,6 +223,103 @@ void main() {
           lessThanOrEqualTo(272),
           reason: '$widestTitle: $widestWord',
         );
+      },
+    );
+  }
+
+  for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    testWidgets(
+      'update refusal body remains readable above the dock at 320pt/200% on $platform',
+      (tester) async {
+        tester.view
+          ..physicalSize = const Size(320, 740)
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final presentation = requestRefusalPresentation(
+          const ControllerMessage(
+            ControllerMessageCode.unsupportedRequestVersion,
+          ),
+          ios: platform == TargetPlatform.iOS,
+        )!;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light, platform: platform),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: const TextScaler.linear(2)),
+              child: child!,
+            ),
+            home: RequestRefusalPage(
+              presentation: presentation,
+              detail: presentation.detail,
+              close: () {},
+              exitIdentifier: VaultSemanticIds.actionCloseRequest,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final layout = tester.widget<StepScaffold>(find.byType(StepScaffold));
+        final viewport = tester.getRect(find.byWidget(layout.body!));
+        final dock = find.byType(Dock);
+        final dockBefore = tester.getRect(dock);
+        expect(viewport.bottom, lessThanOrEqualTo(dockBefore.top));
+        expect(viewport.overlaps(dockBefore), isFalse);
+        final paragraph = tester.renderObject<RenderParagraph>(
+          find.descendant(
+            of: find.text(presentation.detail!),
+            matching: find.byType(RichText),
+          ),
+        );
+        expect(paragraph.didExceedMaxLines, isFalse);
+        expect(paragraph.textScaler.scale(20), 40);
+        final text = paragraph.text.toPlainText();
+        expect(
+          text.replaceAll('\u00a0', ' ').replaceAll('\n', ' '),
+          presentation.detail,
+        );
+        final lines = paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: text.length),
+        );
+        expect(lines, isNotEmpty);
+        for (final line in lines) {
+          expect(line.bottom, lessThanOrEqualTo(paragraph.size.height + .1));
+        }
+        Rect onScreen(TextBox line) => MatrixUtils.transformRect(
+          paragraph.getTransformTo(null),
+          line.toRect(),
+        );
+        for (final line in lines) {
+          var rect = onScreen(line);
+          if (rect.top < viewport.top || rect.bottom > viewport.bottom) {
+            final scroll = find.descendant(
+              of: find.byWidget(layout.body!),
+              matching: find.byType(Scrollable),
+            );
+            expect(
+              scroll,
+              findsOneWidget,
+              reason: 'Clipped body line $rect must be reachable in $viewport',
+            );
+            final position = tester.state<ScrollableState>(scroll).position;
+            expect(position.maxScrollExtent, greaterThan(0));
+            position.jumpTo(
+              (position.pixels + rect.top - viewport.top).clamp(
+                position.minScrollExtent,
+                position.maxScrollExtent,
+              ),
+            );
+            await tester.pump();
+            rect = onScreen(line);
+          }
+          expect(rect.top, greaterThanOrEqualTo(viewport.top - .1));
+          expect(rect.bottom, lessThanOrEqualTo(viewport.bottom + .1));
+          expect(rect.left, greaterThanOrEqualTo(viewport.left - .1));
+          expect(rect.right, lessThanOrEqualTo(viewport.right + .1));
+        }
+        expect(tester.getRect(dock), dockBefore);
+        expect(find.text(ScreenCopy.howToUpdate).hitTestable(), findsOneWidget);
+        expect(find.text(ScreenCopy.backToHome).hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   }
@@ -313,7 +459,7 @@ void main() {
 
   for (final brightness in Brightness.values) {
     testWidgets(
-      'support Close retires only its floating sheet in ${brightness.name}',
+      'support toggles inline without closing the result in ${brightness.name}',
       (tester) async {
         tester.view
           ..physicalSize = const Size(320, 740)
@@ -329,7 +475,7 @@ void main() {
               detail: ScreenCopy.prepareNewRequest,
               onClose: () => exits++,
               actions: [
-                const ResultSupportAction(support: Text('Code: synthetic')),
+                VaultSupportDetails(details: const Text('Code: synthetic')),
                 VaultButton.secondary(
                   label: ScreenCopy.close,
                   onPressed: () => exits++,
@@ -342,19 +488,11 @@ void main() {
         expect(find.text('Code: synthetic'), findsNothing);
         await tester.tap(find.text(ScreenCopy.detailsForSupport));
         await tester.pumpAndSettle();
-        expect(find.byType(VaultFloatingSheet), findsOneWidget);
-        expect(
-          find.byKey(const ValueKey('vault-sheet-close-circle')),
-          findsOneWidget,
-        );
+        expect(find.byType(VaultFloatingSheet), findsNothing);
         expect(find.text('Code: synthetic'), findsOneWidget);
-        final close = find.descendant(
-          of: find.byType(VaultFloatingSheet),
-          matching: find.text(ScreenCopy.close),
-        );
-        await tester.ensureVisible(close);
-        await tester.tap(close);
+        await tester.tap(find.text(ScreenCopy.detailsForSupport));
         await tester.pumpAndSettle();
+        expect(find.text('Code: synthetic'), findsNothing);
         expect(find.byType(VaultFloatingSheet), findsNothing);
         expect(find.byType(ResultScaffold), findsOneWidget);
         expect(exits, 0);

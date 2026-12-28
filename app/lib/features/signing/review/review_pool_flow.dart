@@ -1,0 +1,236 @@
+import '../../../core/design/widgets/review_currency.dart';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../../core/copy/screen_copy.dart';
+import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/vault_icons.dart';
+import '../../../core/design/widgets/pool_badge.dart';
+import '../../../core/design/widgets/review_parts.dart';
+import '../../../core/design/widgets/task_components.dart';
+import '../../../core/design/widgets/vault_sheet.dart';
+import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/review/native_signing_round_review.dart';
+import '../../../core/review/spend_review.dart';
+
+String reviewPoolName(SpendPool pool) => switch (pool) {
+  SpendPool.transparent => ScreenCopy.transparent,
+  SpendPool.sapling => ScreenCopy.sapling,
+  SpendPool.orchard => ScreenCopy.orchard,
+  SpendPool.ironwood => ScreenCopy.ironwood,
+};
+
+String reviewSourceName(SpendPool pool, CoinFunding? funding) =>
+    pool == SpendPool.transparent
+    ? switch (funding) {
+        CoinFunding.quantumSafe => ScreenCopy.postQuantumAddressKind,
+        CoinFunding.mixed => ScreenCopy.mixed,
+        CoinFunding.transparent || null => ScreenCopy.transparent,
+      }
+    : reviewPoolName(pool);
+
+CoinFunding? reviewTransparentOutputFunding(Iterable<SpendOutput> outputs) {
+  var postQuantum = false;
+  var transparent = false;
+  for (final output in outputs) {
+    if (output.pool != SpendPool.transparent) continue;
+    if (output.receiverKind == SpendReceiverKind.quantumSafe ||
+        output.addressKind == SpendAddressKind.quantumSafe) {
+      postQuantum = true;
+    } else {
+      transparent = true;
+    }
+  }
+  return switch ((postQuantum, transparent)) {
+    (true, true) => CoinFunding.mixed,
+    (true, false) => CoinFunding.quantumSafe,
+    (false, true) => CoinFunding.transparent,
+    (false, false) => null,
+  };
+}
+
+/// The two sides use the same native per-member pool values on both pages.
+/// Repeated pools retain each member's value; this widget computes no totals.
+class ReviewPoolFlow extends StatefulWidget {
+  const ReviewPoolFlow({
+    super.key,
+    required this.reviews,
+    this.round,
+    this.memberCoinFunding,
+  });
+  final NativeSigningRoundReview? round;
+  final CoinFunding? memberCoinFunding;
+  final List<SpendReview> reviews;
+
+  @override
+  State<ReviewPoolFlow> createState() => _ReviewPoolFlowState();
+}
+
+class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
+  ModalRoute<void>? _sheetRoute;
+  NavigatorState? _sheetNavigator;
+
+  @override
+  void dispose() {
+    final route = _sheetRoute;
+    final navigator = _sheetNavigator;
+    // Retiring the bound review must also retire this read-only child sheet.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (route?.isActive == true && navigator?.mounted == true) {
+        navigator!.removeRoute(route!);
+      }
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reviews = widget.reviews;
+    final from = {
+      for (final review in reviews)
+        for (final pool in review.poolBalances)
+          if (pool.inputZat > 0) pool.pool,
+    };
+    final to = {
+      for (final review in reviews)
+        for (final pool in review.poolBalances)
+          if (pool.outputZat > 0) pool.pool,
+    };
+    String poolLabel(int index, SpendPool pool, bool input) {
+      final name = input
+          ? reviewSourceName(
+              pool,
+              widget.round?.members[index].coinFunding ??
+                  widget.memberCoinFunding,
+            )
+          : reviewSourceName(
+              pool,
+              reviewTransparentOutputFunding(reviews[index].outputs),
+            );
+      return reviews.length > 1
+          ? '${ScreenCopy.transactionOf(index + 1, reviews.length)} · $name'
+          : name;
+    }
+
+    void open() async {
+      if (_sheetRoute != null) return;
+      await showVaultSheet<void>(
+        context,
+        builder: (sheetContext, close) {
+          _sheetRoute = ModalRoute.of<void>(sheetContext);
+          _sheetNavigator = Navigator.of(sheetContext);
+          return VaultSheetContents(
+            title: 'Pools',
+            onClose: close,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final input in [true, false]) ...[
+                  Section(
+                    label: input ? 'From' : ScreenCopy.to,
+                    children: [
+                      for (final (index, review) in reviews.indexed)
+                        for (final pool in review.poolBalances)
+                          if ((input ? pool.inputZat : pool.outputZat) > 0)
+                            DetailRow(
+                              label: poolLabel(index, pool.pool, input),
+                              value: review.network.amount(
+                                input ? pool.inputZat : pool.outputZat,
+                              ),
+                            ),
+                    ],
+                  ),
+                  if (input) sectionGap,
+                ],
+              ],
+            ),
+          );
+        },
+      );
+      _sheetRoute = null;
+      _sheetNavigator = null;
+    }
+
+    Widget side(
+      Set<SpendPool> pools,
+      String direction, {
+      CoinFunding? funding,
+    }) {
+      final multiple = pools.length > 1;
+      final transparent = pools.contains(SpendPool.transparent);
+      final label = multiple
+          ? transparent
+                ? ScreenCopy.mixed
+                : 'Shielded'
+          : pools.isEmpty
+          ? '—'
+          : reviewSourceName(pools.single, funding);
+      final tag = DecoratedBox(
+        decoration: ShapeDecoration(
+          color: transparent
+              ? context.colors.warnSoft
+              : context.colors.surfaceSunken,
+          shape: RoundedSuperellipseBorder(
+            borderRadius: BorderRadius.circular(10),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: PoolBadge(shielded: !transparent, label: label),
+              ),
+              if (multiple) ...[
+                const SizedBox(width: 4),
+                VaultIcon(
+                  VaultGlyph.chevronDown,
+                  size: 16,
+                  color: context.colors.inkSecondary,
+                ),
+              ],
+            ],
+          ),
+        ),
+      );
+      if (!multiple) return tag;
+      return Semantics(
+        label: '$direction pools, $label. Show pool amounts',
+        button: true,
+        enabled: true,
+        onTap: open,
+        excludeSemantics: true,
+        child: VaultRowPress(
+          onTap: open,
+          excludeFromSemantics: true,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+            child: Center(widthFactor: 1, heightFactor: 1, child: tag),
+          ),
+        ),
+      );
+    }
+
+    final funding =
+        widget.round?.presentation.coinFunding ?? widget.memberCoinFunding;
+    final outputFunding = reviewTransparentOutputFunding(
+      reviews.expand((review) => review.outputs),
+    );
+    return Wrap(
+      spacing: 4,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        side(from, 'From', funding: funding),
+        const Icon(
+          key: ValueKey('review-pool-direction'),
+          VaultIcons.arrowForward,
+          size: 20,
+          semanticLabel: ScreenCopy.to,
+        ),
+        side(to, ScreenCopy.to, funding: outputFunding),
+      ],
+    );
+  }
+}

@@ -1,5 +1,10 @@
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
+
+import 'support/account_display_native_fake.dart';
+
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:vizor_vault/core/copy/vault_copy.dart';
-import 'package:vizor_vault/core/qr/qr_lifetime.dart';
 
 import 'dart:convert';
 import 'dart:io';
@@ -52,15 +57,15 @@ void main() {
       ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf'));
     final mono = FontLoader('Geist Mono')
       ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf'));
-    final icons = FontLoader('MaterialIcons')
-      ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await Future.wait([geist.load(), mono.load(), icons.load()]);
+    await Future.wait([geist.load(), mono.load()]);
   });
   setUp(() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('com.keplr.vizor.vault/native'),
       (call) async {
+        final display = accountDisplayNativeReply(call);
+        if (display != null) return display;
         final arguments = Map<String, dynamic>.from(call.arguments as Map);
         return switch (call.method) {
           'beginQrPresentation' => {
@@ -106,6 +111,7 @@ void main() {
     await tester.scrollUntilVisible(
       find.text(AppCopy.message(AppMessage.accountRevealActive)),
       120,
+      scrollable: find.byType(Scrollable).first,
     );
     await tester.pump();
 
@@ -130,10 +136,7 @@ void main() {
     'authoritative multipart account display exposes playback controls',
     (tester) async {
       final source = fixture();
-      final display = AccountDisplay.fromNative(
-        source,
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      final display = AccountDisplay.fromNative(source);
       final account = RecordingAccountService()..onReveal = () async => display;
       final signer = VaultController(CustodyObservationNative());
       final controller = AppController(
@@ -168,18 +171,27 @@ void main() {
         find.byType(QrFramePlayer).last,
       );
       expect(player.showControls, isTrue);
-      expect(find.byKey(const ValueKey('qr-frame-controls')), findsOneWidget);
-      expect(find.textContaining('of 2'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('account-qr-controls-slot')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('of 2'), findsNothing);
+      final help = find.text('Scan not working?');
+      if (help.hitTestable().evaluate().isEmpty) {
+        await tester.ensureVisible(help);
+      }
+      await tester.tap(help);
+      await tester.pumpAndSettle();
       final pause = vaultControl(VaultSemanticIds.qrPause);
       final next = find.byKey(const ValueKey('qr-frame-next'));
       expect(pause, findsOneWidget);
-      expect(next, findsNothing);
+      expect(next, findsOneWidget);
       await tester.ensureVisible(pause);
       await tester.pump();
       await tester.tap(pause);
       await tester.pumpAndSettle();
       expect(next, findsOneWidget);
-      final part = find.text('Part 1 of 2');
+      final part = find.text('Part 1 of 4');
       final wasFirst = part.evaluate().isNotEmpty;
       await tester.ensureVisible(next);
       await tester.pump();
@@ -197,10 +209,7 @@ void main() {
       tester,
     ) async {
       final source = fixture();
-      final display = AccountDisplay.fromNative(
-        source,
-        lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-      );
+      final display = AccountDisplay.fromNative(source);
       addTearDown(display.close);
       final key = GlobalKey();
       for (var index = 0; index < display.frames.length; index++) {
@@ -231,7 +240,7 @@ void main() {
           await path.parent.create(recursive: true);
           await File('${path.parent.path}/metadata.json').writeAsString(
             jsonEncode({
-              'network': source['network'],
+              'network': kSignerNetwork,
               'frameCount': display.frames.length,
             }),
           );
@@ -269,10 +278,7 @@ void main() {
               ? (size.height == 568 ? '320-short-200-light' : '320-200-light')
               : '390-dark';
           final account = RecordingAccountService();
-          final display = AccountDisplay.fromNative(
-            fixture(),
-            lifetime: const TimedQrLifetime(Duration(seconds: 120)),
-          );
+          final display = AccountDisplay.fromNative(fixture());
           account.onReveal = () async => display;
           final signer = VaultController(CustodyObservationNative());
           addTearDown(signer.dispose);
@@ -280,6 +286,7 @@ void main() {
             RepaintBoundary(
               key: captureKey,
               child: VaultApp(
+                credentialClient: appCredentialClient(),
                 passphraseService: PassphraseFake(),
                 controller: signer,
                 accountService: account,
@@ -304,6 +311,7 @@ void main() {
           await tester.scrollUntilVisible(
             find.textContaining("Vizor Wallet will see this vault's balance"),
             150,
+            scrollable: find.byType(Scrollable).first,
           );
           await tester.pump();
           expect(
@@ -313,19 +321,25 @@ void main() {
             findsOneWidget,
           );
           expect(find.text('Unified full viewing key'), findsNothing);
-          expect(find.byType(CheckboxListTile), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
-          final reveal = vaultControl(VaultSemanticIds.accountExportApprove);
+          final reveal = vaultControl(
+            VaultSemanticIds.accountExportShieldedOnly,
+          );
+          await tester.ensureVisible(reveal);
+          await tester.pumpAndSettle();
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
-          final before = tester.getRect(reveal);
+          await tester.tap(reveal);
+          await tester.pumpAndSettle();
+          final primary = vaultControl(VaultSemanticIds.accountExportApprove);
+          final before = tester.getRect(primary);
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, -240),
           );
           await tester.pumpAndSettle();
-          expect(tester.getRect(reveal), before);
-          await tester.tap(reveal);
+          expect(tester.getRect(primary), before);
+          await tester.tap(primary);
           await tester.pumpAndSettle();
           expect(account.reveals, hasLength(1));
           expect(find.byType(QrFramePlayer), findsOneWidget);
@@ -365,24 +379,17 @@ void main() {
           );
           expect(plateRect.size, qrRect.size);
           expect(
-            find.byKey(const ValueKey('qr-frame-controls')),
+            find.byKey(const ValueKey('account-qr-controls-slot')),
             findsOneWidget,
           );
-          expect(find.textContaining('of 2'), findsOneWidget);
-          expect(
-            find.text(
-              'Use your wallet app to scan this QR and connect your account.',
-              skipOffstage: false,
-            ),
-            findsNothing,
-          );
+          expect(find.textContaining('of 2'), findsNothing);
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, 1000),
           );
           await tester.pumpAndSettle();
           await _captureScreen(tester, captureKey, 'account-display-$suffix');
-          expect(find.byKey(const ValueKey('account-birthdate')), findsNothing);
+          expect(find.text('Created'), findsNothing);
           expect(find.text('Viewing key · shielded account'), findsNothing);
           await tester.scrollUntilVisible(find.text('Done'), 200);
           await tester.tap(

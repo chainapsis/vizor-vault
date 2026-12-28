@@ -1,0 +1,57 @@
+{
+  "display": {
+    "all_members_internal_move": false,
+    "all_members_shielding": false,
+    "change_index_unusual": false,
+    "discloses_sapling_viewing": false,
+    "external_outgoing_zat": 100000,
+    "fee_above_standard": false,
+    "fee_zat": 15000,
+    "has_external_payment": true,
+    "has_payment_recipient": true,
+    "internal_output_zat": 135000,
+    "members": [
+      {
+        "change_index_unusual": false,
+        "change_zat": 135000,
+        "destination_zat": 100000,
+        "external_debit_zat": 115000,
+        "external_payment_zat": 100000,
+        "fee_above_standard": false,
+        "fee_zat": 15000,
+        "internal_outputs": [
+          {
+            "action_index": 0,
+            "address": "u1essp5mc0hj69x0pwy3akdhxs78vusd79upcx0xslwnqyrzl3n092y85scml6wr5u3mkg63k6yhttjxqmgl6t34xspv3n59kenq4d4ghk",
+            "address_kind": "unified",
+            "amount_zat": 135000,
+            "memo_kind": "empty",
+            "pool": "ironwood",
+            "role": "owned_internal"
+          }
+        ],
+        "moves_between_pools": true,
+        "orchard_to_ironwood_zat": null,
+        "ordinal": 0,
+        "recipients": [
+          {
+            "action_index": 0,
+            "address": "t1bfC5T5w28d1JiUGC5anW4g4riMNswUyKH",
+            "address_kind": "transparent",
+            "amount_zat": 100000,
+            "memo_kind": "none",
+            "pool": "transparent",
+            "role": "external_payment"
+          }
+        ],
+        "sapling_move": false,
+        "sapling_spends": false,
+        "unlisted_change_zat": 135000
+      }
+    ],
+    "shielded_value_increase_zat": 135000,
+    "total_leaving_zat": 115000,
+    "unlisted_change_zat": 135000
+  },
+  "review_path": "independent-native-reviews/plain-t-mainnet.json"
+}

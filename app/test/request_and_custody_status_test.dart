@@ -1,5 +1,4 @@
-import 'dart:convert';
-import 'dart:io';
+import 'support/packed_qr.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -18,30 +17,18 @@ import 'package:vizor_vault/features/signing/state/request_phase.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/features/signing/state/shared_request_controller.dart';
 import 'package:vizor_vault/features/signing/screens/shared_request_screen.dart';
-import 'package:vizor_vault/features/signing/review/spend_review_body.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 
+import 'support/independent_adapter_fixtures.dart';
 import 'support/custody_fakes.dart';
 
 import 'support/visual_capture_helpers.dart';
 import 'support/passphrase_fakes.dart';
-import 'support/phrase_fakes.dart';
 import 'support/request_fakes.dart';
 import 'support/vault_semantic_finders.dart';
+import 'support/wallet_context_fixture.dart';
 import 'support/shared_spend_fixture_service.dart';
-import 'support/spend_review_fixtures.dart';
-
-Map<String, dynamic> _mainnetMemberReview() {
-  final round = jsonDecode(
-    File('../fixtures/app/signing_round_schema2_review.json')
-        .readAsStringSync(),
-  ) as Map<String, dynamic>;
-  return Map<String, dynamic>.from(
-    ((round['content'] as Map)['members'] as List).first['review'] as Map,
-  );
-}
 
 const _phoneViewports = <CaptureViewport>[
   (
@@ -80,14 +67,6 @@ Future<Object?> _catalogMetadataCall(MethodCall call) async {
   }
   if (call.method == 'oneTimeAddressVerificationRead') {
     return {'version': 1, 'enabled': false};
-  }
-  if (call.method == 'qrAutoCloseRead') {
-    return {
-      'version': 1,
-      'enabled': false,
-      'revision': 1,
-      'retryRequired': false,
-    };
   }
   if (call.method == 'networkState' && call.arguments == null) {
     return {
@@ -139,35 +118,6 @@ Widget _frame(
   ),
 );
 
-Widget _reviewFrame(
-  CaptureViewport viewport,
-  GlobalKey boundary, {
-  required String title,
-  required Widget body,
-}) => _frame(
-  viewport,
-  boundary,
-  Scaffold(
-    appBar: AppBar(title: Text(title)),
-    body: SingleChildScrollView(padding: const EdgeInsets.all(24), child: body),
-  ),
-);
-
-Widget _longAmountDetailsFrame(CaptureViewport viewport, GlobalKey boundary) =>
-    _reviewFrame(
-      viewport,
-      boundary,
-      title: 'Review migration',
-      body: VaultDetailsRow(
-        label: 'Transaction details',
-        semanticsIdentifier: VaultSemanticIds.reviewTransactionDetails,
-        child: SpendReviewBody(
-          review: spendReviewFixture('migration-full-precision'),
-          accountName: AccountDisplayName.defaultAccount0,
-        ),
-      ),
-    );
-
 Future<Widget> _remainingRequestsFrame(
   WidgetTester tester,
   CaptureViewport viewport,
@@ -177,14 +127,9 @@ Future<Widget> _remainingRequestsFrame(
   await _selectCatalogNetwork(1);
   late final RecordingSharedSpendService service;
   service = RecordingSharedSpendService(
-    review: _mainnetMemberReview(),
+    review: firstPaymentMember('ordinary-send-review.json'),
     canonicalRound: true,
-    autoClose: false,
-    roundReviewBuilder: (id) => {
-      ...service.defaultRoundReview(id),
-      'roundCount': 2,
-      'final_round': false,
-    },
+    roundReviewBuilder: (id) => {...service.defaultRoundReview(id)},
   )..installChannel();
   final signer = VaultController(CustodyObservationNative());
   final app = AppController(
@@ -220,50 +165,47 @@ Future<Widget> _remainingRequestsFrame(
   });
   await app.requests.approve();
   expect(app.requests.phase, RequestPhase.responded);
-  final frame =
-      (jsonDecode(
-            File('../fixtures/native-vault/response-display.json')
-                .readAsStringSync(),
-          ) as Map)['frames'][0]
-          as Map;
-  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-      .setMockMethodCallHandler(AppVersionClient.channel, (call) async {
-        final args = Map<String, dynamic>.from(call.arguments as Map);
-        return switch (call.method) {
-          'beginQrPresentation' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'active',
-          },
-          'endQrPresentation' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'ended',
-          },
-          'sharedSpendResponseFrame' => {
-            'version': 1,
-            'id': args['id'],
-            'displayId': args['displayId'],
-            'index': args['index'],
-            'count': 2,
-            'size': frame['size'],
-            'modules': Uint8List.fromList(
-              (frame['modules'] as String).codeUnits,
-            ),
-          },
-          'concealSharedSpendResponse' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'hidden',
-          },
-          'terminateSigningOperation' || 'acknowledgeSharedSpendHidden' => {
-            'version': 1,
-            'id': args['id'],
-            'status': 'closed',
-          },
-          _ => throw StateError('Unexpected capture method ${call.method}'),
-        };
-      });
+  mockWalletMethods(
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger,
+    AppVersionClient.channel,
+    (call) async {
+      final args = Map<String, dynamic>.from(call.arguments as Map);
+      return switch (call.method) {
+        'beginQrPresentation' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'active',
+        },
+        'endQrPresentation' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'ended',
+        },
+        'sharedSpendResponseFrame' => {
+          'version': 1,
+          'id': args['id'],
+          'displayId': args['displayId'],
+          'index': args['index'],
+          'count': 2,
+          // Match the bounded canonical-round fixture service. This test
+          // exercises retained ownership, not QR wire contents.
+          'size': 21,
+          'modules': packedQr(('0' * (21 * 21))),
+        },
+        'concealSharedSpendResponse' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'hidden',
+        },
+        'terminateSigningOperation' || 'acknowledgeSharedSpendHidden' => {
+          'version': 1,
+          'id': args['id'],
+          'status': 'closed',
+        },
+        _ => throw StateError('Unexpected capture method ${call.method}'),
+      };
+    },
+  );
   return _frame(viewport, boundary, ProductShell(controller: app));
 }
 
@@ -283,7 +225,7 @@ void main() {
   );
 
   testWidgets(
-    'a round with remaining requests retains its response until exit confirmation',
+    'Done returns Home after retiring the independent response without a remaining-request modal',
     (tester) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await _selectCatalogNetwork(1);
@@ -298,10 +240,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final requests = tester
+      final app = tester
           .widget<ProductShell>(find.byType(ProductShell))
-          .controller
-          .requests;
+          .controller;
+      final requests = app.requests;
       expect(
         requests.phase,
         RequestPhase.responded,
@@ -309,10 +251,26 @@ void main() {
             '${requests.responseFailureBoundary?.name}/${requests.responseFailureCode}/${requests.message?.code.name}',
       );
       expect(find.text('Show to Vizor Wallet'), findsOneWidget);
-      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      final reads = requests.protectedReadSerial;
+      expect(vaultControl(VaultSemanticIds.actionClose), findsNothing);
+      expect(
+        vaultControl(VaultSemanticIds.actionScanNextRequest),
+        findsNothing,
+      );
+      expect(vaultControl('vault.request.keep_signing'), findsNothing);
+      expect(vaultControl('vault.request.cancel_remaining'), findsNothing);
+      await tester.tap(vaultControl(VaultSemanticIds.responseDone));
       await tester.pumpAndSettle();
-      expect(find.text('Cancel remaining requests?'), findsOneWidget);
-      expect(vaultControl(VaultSemanticIds.requestKeepSigning), findsOneWidget);
+      expect(find.text('Cancel remaining requests?'), findsNothing);
+      expect(app.stage, AppStage.shell);
+      expect(requests.hasOwner, isFalse);
+      expect(requests.response, isNull);
+      expect(requests.canRedisplayResponse, isFalse);
+      expect(find.text('Show to Vizor Wallet'), findsNothing);
+      await app.completeRequestResponse();
+      expect(app.stage, AppStage.shell);
+      expect(requests.hasOwner, isFalse);
+      expect(requests.protectedReadSerial, reads);
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(cleanup);
       expect(requests.hasOwner, isFalse);
@@ -328,7 +286,7 @@ void main() {
     tester,
   ) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-    final service = RecordingSharedSpendService(autoClose: false)
+    final service = RecordingSharedSpendService()
       ..onStart = (_) async => throw const NativeFailure('cancelled');
     service.installChannel();
     final controller = SharedRequestController(
@@ -367,33 +325,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  for (final id in ['recovery-expired', 'vault-problem-network-mismatch']) {
+  for (final id in ['vault-problem-network-mismatch']) {
     testWidgets('support actions match the explained cause for $id', (
       tester,
     ) async {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       late final _Rig rig;
-      if (id == 'vault-problem-network-mismatch') {
-        rig = await _codedProblemRig('APP-I09');
-      } else {
-        final signer = VaultController(CustodyObservationNative());
-        final phrase = RecordingPhraseService()
-          ..onLaunch = () async => throw const NativeFailure('vault_expired');
-        final app = AppController(
-          signer,
-          phraseService: phrase,
-          passphraseService: PassphraseFake(),
-          vaultService: MemoryVaultService(
-            state: VaultState.locked,
-            profile: RecoveryProfile.androidStrongBox.wireId,
-          ),
-        );
-        await app.refreshInventory();
-        app.openPhraseView();
-        app.acknowledgePhrase(true);
-        await app.launchPhraseView();
-        rig = (app: app, signer: signer);
-      }
+      rig = await _codedProblemRig('APP-I09');
       addTearDown(() {
         rig.app.dispose();
         rig.signer.dispose();
@@ -406,37 +344,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        find.text(
-          id == 'recovery-expired'
-              ? 'Viewing stopped'
-              : 'Signing network mismatch',
-        ),
-        findsOneWidget,
-      );
+      expect(find.text('Signing network mismatch'), findsOneWidget);
       expect(find.byType(ResultScaffold), findsOneWidget);
       expect(find.text('Details for support'), findsNothing);
       expect(tester.takeException(), isNull);
     });
   }
-
-  testWidgets('long verified amount is visible in transaction details', (
-    tester,
-  ) async {
-    configureCaptureViewport(tester, _phoneViewports.first, safeArea: true);
-    await tester.pumpWidget(
-      _longAmountDetailsFrame(_phoneViewports.first, GlobalKey()),
-    );
-    await tester.pumpAndSettle();
-    final details = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-    await tester.ensureVisible(details);
-    await tester.tap(details);
-    await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
-    expect(
-      find.textContaining('142.22500001', findRichText: true),
-      findsWidgets,
-    );
-    expect(tester.takeException(), isNull);
-  });
 }

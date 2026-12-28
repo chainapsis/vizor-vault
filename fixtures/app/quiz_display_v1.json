@@ -1,0 +1,862 @@
+{
+  "schema": "vault.quiz-display.v1",
+  "syntheticOnly": true,
+  "fixtureNote": "Distinct non-mnemonic public canaries, not a recovery phrase. JSON integers use StandardMethodCodec integer fields.",
+  "channel": "com.keplr.vizor.vault/secret",
+  "maximumEnvelopeBytes": 4096,
+  "request": {
+    "version": 1,
+    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "generation": 7,
+    "revision": 10,
+    "round": 1
+  },
+  "publicFrame": {
+    "version": 1,
+    "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "generation": 7,
+    "revision": 10,
+    "round": 1,
+    "phase": "quizReady",
+    "triesLeft": 3
+  },
+  "choices": [
+    "fixture",
+    "sample",
+    "canary",
+    "public",
+    "marker"
+  ],
+  "failures": [
+    "invalidRequest",
+    "denied",
+    "staleRead",
+    "busy",
+    "inactive",
+    "capture",
+    "exposure",
+    "expired",
+    "unavailable",
+    "cleanupUncertain"
+  ],
+  "bounds": {
+    "version": 1,
+    "id": "64 lowercase hexadecimal characters",
+    "generation": [
+      1,
+      9223372036854775807
+    ],
+    "revision": [
+      1,
+      9223372036854775807
+    ],
+    "round": [
+      1,
+      24
+    ],
+    "slot": [
+      1,
+      5
+    ],
+    "choicesCount": 5,
+    "choiceAsciiBytes": [
+      1,
+      8
+    ],
+    "activeTriesLeft": [
+      1,
+      3
+    ],
+    "wrongTriesLeft": [
+      0,
+      2
+    ],
+    "advanceJoinMilliseconds": 5000
+  },
+  "exactFields": {
+    "advanceRequest": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "round"
+    ],
+    "chooseRequest": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "round",
+      "slot"
+    ],
+    "choicesReply": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "round",
+      "phase",
+      "triesLeft",
+      "status",
+      "choices"
+    ],
+    "answeredReply": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "round",
+      "status",
+      "feedback",
+      "triesLeft"
+    ],
+    "advancedReply": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "phase",
+      "status",
+      "cleanup"
+    ],
+    "failedReply": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "round",
+      "status",
+      "code"
+    ],
+    "quizTerminalReceipt": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "phase",
+      "quizEnd",
+      "cleanup"
+    ],
+    "quizFailedReceipt": [
+      "version",
+      "id",
+      "generation",
+      "revision",
+      "phase",
+      "code",
+      "quizEnd",
+      "cleanup"
+    ]
+  },
+  "validCases": [
+    {
+      "name": "first_read_keeps_revision",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "phase": "quizReady",
+        "triesLeft": 3,
+        "status": "choices",
+        "choices": [
+          "fixture",
+          "sample",
+          "canary",
+          "public",
+          "marker"
+        ]
+      }
+    },
+    {
+      "name": "correct_keeps_tuple_and_budget",
+      "method": "quizDisplay.setup.choose",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "slot": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "answered",
+        "feedback": "correct",
+        "triesLeft": 3
+      }
+    },
+    {
+      "name": "wrong_spends_shared_budget",
+      "method": "quizDisplay.setup.choose",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "slot": 5
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "answered",
+        "feedback": "wrong",
+        "triesLeft": 2
+      }
+    },
+    {
+      "name": "correct_successor",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 11,
+        "round": 2,
+        "phase": "quizReady",
+        "triesLeft": 3,
+        "status": "choices",
+        "choices": [
+          "fixture",
+          "sample",
+          "canary",
+          "public",
+          "marker"
+        ]
+      },
+      "afterAnswer": {
+        "feedback": "correct",
+        "triesLeft": 3
+      }
+    },
+    {
+      "name": "wrong_retry",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 11,
+        "round": 1,
+        "phase": "quizReady",
+        "triesLeft": 2,
+        "status": "choices",
+        "choices": [
+          "fixture",
+          "sample",
+          "canary",
+          "public",
+          "marker"
+        ]
+      },
+      "afterAnswer": {
+        "feedback": "wrong",
+        "triesLeft": 2
+      }
+    },
+    {
+      "name": "exhausted",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 11,
+        "phase": "backupExhausted",
+        "status": "advanced",
+        "cleanup": "settled"
+      },
+      "afterAnswer": {
+        "feedback": "wrong",
+        "triesLeft": 0
+      }
+    },
+    {
+      "name": "completed",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 24
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 11,
+        "phase": "backupConfirmed",
+        "status": "advanced",
+        "cleanup": "settled"
+      },
+      "afterAnswer": {
+        "feedback": "correct",
+        "triesLeft": 3
+      }
+    }
+  ],
+  "failureCases": [
+    {
+      "name": "invalidRequest",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "invalidRequest"
+      }
+    },
+    {
+      "name": "denied",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "denied"
+      }
+    },
+    {
+      "name": "staleRead",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "staleRead"
+      }
+    },
+    {
+      "name": "busy",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "busy"
+      }
+    },
+    {
+      "name": "inactive",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "inactive"
+      }
+    },
+    {
+      "name": "capture",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "capture"
+      }
+    },
+    {
+      "name": "exposure",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "exposure"
+      }
+    },
+    {
+      "name": "expired",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "expired"
+      }
+    },
+    {
+      "name": "unavailable",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "unavailable"
+      }
+    },
+    {
+      "name": "cleanupUncertain",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "reply": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "status": "failed",
+        "code": "cleanupUncertain"
+      }
+    }
+  ],
+  "rejectionCases": [
+    {
+      "name": "w_shape_at_quiz_phase",
+      "parentPhase": "quizReady",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9
+      },
+      "code": "invalidRequest",
+      "attemptDelta": 0
+    },
+    {
+      "name": "slot_zero",
+      "method": "quizDisplay.setup.choose",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "slot": 0
+      },
+      "code": "invalidRequest",
+      "attemptDelta": 0
+    },
+    {
+      "name": "slot_six",
+      "method": "quizDisplay.setup.choose",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "slot": 6
+      },
+      "code": "invalidRequest",
+      "attemptDelta": 0
+    },
+    {
+      "name": "stale_revision",
+      "method": "quizDisplay.setup.choose",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 9,
+        "round": 1,
+        "slot": 1
+      },
+      "code": "staleRead",
+      "attemptDelta": 0
+    },
+    {
+      "name": "duplicate_answer",
+      "method": "quizDisplay.setup.choose",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1,
+        "slot": 1
+      },
+      "answered": true,
+      "code": "staleRead",
+      "attemptDelta": 0
+    },
+    {
+      "name": "concurrent_advance",
+      "method": "wordDisplay.setup.advance",
+      "request": {
+        "version": 1,
+        "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "generation": 7,
+        "revision": 10,
+        "round": 1
+      },
+      "advancePending": true,
+      "code": "busy",
+      "attemptDelta": 0
+    }
+  ],
+  "malformedReplies": [
+    {
+      "name": "duplicate_choices",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "choices": [
+          "fixture",
+          "fixture",
+          "fixture",
+          "fixture",
+          "fixture"
+        ]
+      }
+    },
+    {
+      "name": "wrong_count",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "choices": [
+          "fixture",
+          "sample",
+          "canary",
+          "public"
+        ]
+      }
+    },
+    {
+      "name": "uppercase_word",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "choices": [
+          "Fixture",
+          "sample",
+          "canary",
+          "public",
+          "marker"
+        ]
+      }
+    },
+    {
+      "name": "oversized_word",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "choices": [
+          "oversized",
+          "sample",
+          "canary",
+          "public",
+          "marker"
+        ]
+      }
+    },
+    {
+      "name": "extra_correct_slot",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "correctSlot": 1
+      }
+    },
+    {
+      "name": "out_of_range_round",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "round": 25
+      }
+    },
+    {
+      "name": "wrong_budget_three",
+      "base": "wrong_spends_shared_budget",
+      "patch": {
+        "triesLeft": 3
+      }
+    },
+    {
+      "name": "unknown_feedback",
+      "base": "correct_keeps_tuple_and_budget",
+      "patch": {
+        "feedback": "verified"
+      }
+    },
+    {
+      "name": "unknown_failure",
+      "base": "failure",
+      "patch": {
+        "code": "provider_private"
+      }
+    },
+    {
+      "name": "extra_credential_value",
+      "base": "first_read_keeps_revision",
+      "patch": {
+        "value": {
+          "choices": [
+            "fixture",
+            "sample",
+            "canary",
+            "public",
+            "marker"
+          ]
+        }
+      }
+    }
+  ],
+  "sequencing": {
+    "firstRead": "same revision, same round and tries as admitted quizReady",
+    "choose": "exact outstanding tuple, delivered and unanswered; reserve once; slot minus one to Rust; public revision unchanged",
+    "laterAdvance": "retire choices and slot; close old read and join actual cleanup before one revision increment and successor borrow; preserve prepared Rust challenge",
+    "terminalAdoption": "only awaited terminal advance reply; never readSetupFlow",
+    "join": "await actual advance exchange finally/wipe, maximum 5000ms; cancel exact parent on timeout/error/uncertainty; no replay",
+    "observer": "one pre-existing awaitSetupTermination(id,generation), not per-round",
+    "busyOrStale": "no attempt, no other parent cancellation; unexpected route rejection cancels own parent"
+  },
+  "terminalReceipts": [
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "cancelled",
+      "quizEnd": "cancelled",
+      "cleanup": "settled"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_recovery_interrupted",
+      "quizEnd": "interrupted",
+      "cleanup": "settled"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_recovery_interrupted",
+      "quizEnd": "interrupted",
+      "cleanup": "uncertain"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_screen_capture_active",
+      "quizEnd": "capture",
+      "cleanup": "settled"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_screen_capture_active",
+      "quizEnd": "capture",
+      "cleanup": "uncertain"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_recovery_screenshot_exposure",
+      "quizEnd": "exposure",
+      "cleanup": "settled"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_recovery_screenshot_exposure",
+      "quizEnd": "exposure",
+      "cleanup": "uncertain"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_expired",
+      "quizEnd": "expired",
+      "cleanup": "settled"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_expired",
+      "quizEnd": "expired",
+      "cleanup": "uncertain"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_unavailable",
+      "quizEnd": "unavailable",
+      "cleanup": "settled"
+    },
+    {
+      "version": 1,
+      "id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "generation": 7,
+      "revision": 12,
+      "phase": "failed",
+      "code": "vault_unavailable",
+      "quizEnd": "unavailable",
+      "cleanup": "uncertain"
+    }
+  ],
+  "causeMappings": {
+    "capture": "vault_screen_capture_active",
+    "exposure": "vault_recovery_screenshot_exposure",
+    "interrupted": "vault_recovery_interrupted",
+    "expired": "vault_expired",
+    "unavailable": "vault_unavailable",
+    "cleanup": "actual native erase result before read settlement and parent end; uncertainty preserves quizEnd and unavailable fence"
+  },
+  "sourceAuthority": {
+    "dart": "8f8c25f22fb99f6f649cb86e012b8dac1f1f7242",
+    "ios": "451746fcc4a8674c47ba8baa0b2d021d0b76ada8",
+    "android": "280db45434242ac7c95ffd8d35df2983e3efcebc",
+    "rust": "backup_quiz.rs: Started0/Advanced1/Retry2/Exhausted3/Complete4; 24 positions, 5 slots, 3 shared mistakes; native 22-byte ABI is not this wire"
+  }
+}

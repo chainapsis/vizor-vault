@@ -7,6 +7,7 @@ abstract final class VaultSemanticIds {
   static const screenWelcome = 'vault.screen.welcome';
   static const screenHome = 'vault.screen.home';
   static const screenOfflineUpdate = 'vault.screen.offline_update';
+  static const settingsPrivacyPolicy = 'vault.settings.privacy_policy';
   static const settingsOfflineUpdate = 'vault.settings.offline_update';
   static const offlineUpdateDone = 'vault.offline_update.done';
   static const screenSettings = 'vault.screen.settings';
@@ -20,9 +21,31 @@ abstract final class VaultSemanticIds {
   static const screenRequestScan = 'vault.screen.request_scan';
   static const scanViewfinderHeading = 'vault.scan.viewfinder_heading';
   static const screenAccountExport = 'vault.screen.account_export';
-  static const screenPhrase = 'vault.screen.phrase';
+  static const screenWalletEntryWaiting = 'vault.screen.wallet_entry_waiting';
+  static const screenWalletLockFailure = 'vault.screen.wallet_lock_failure';
+  static const walletFailureRetry = 'vault.wallet.failure_retry';
+  static const screenCredential = 'vault.screen.credential';
+  static const credentialPasswordPrimary = 'vault.credential.password.primary';
+  static const credentialPasswordConfirmation =
+      'vault.credential.password.confirmation';
+  static const credentialSubmit = 'vault.credential.submit';
+  static const credentialPinDelete = 'vault.credential.pin.delete';
+  static const credentialPinKeys = [
+    'vault.credential.pin.key.0',
+    'vault.credential.pin.key.1',
+    'vault.credential.pin.key.2',
+    'vault.credential.pin.key.3',
+    'vault.credential.pin.key.4',
+    'vault.credential.pin.key.5',
+    'vault.credential.pin.key.6',
+    'vault.credential.pin.key.7',
+    'vault.credential.pin.key.8',
+    'vault.credential.pin.key.9',
+  ];
 
   static const screenSetupLock = 'vault.screen.setup_lock';
+  static const setupPinShuffle = 'vault.setup.lock.pin_shuffle';
+  static const settingsPinShuffle = 'vault.settings.pin_shuffle';
   static const setupLockMethodPin = 'vault.setup.lock.method.pin';
   static const setupLockMethodPassword = 'vault.setup.lock.method.password';
   static const setupLockBiometricsSwitch = 'vault.setup.lock.biometrics.switch';
@@ -56,6 +79,7 @@ abstract final class VaultSemanticIds {
 
   static const settingsEntry = 'vault.settings.entry';
   static const settingsName = 'vault.settings.name';
+  static const settingsTestnet = 'vault.settings.testnet';
   static const settingsNameInput = 'vault.settings.name.input';
   static const settingsProfileImage = 'vault.settings.profile_image';
   static const settingsProtection = 'vault.settings.protection';
@@ -70,6 +94,8 @@ abstract final class VaultSemanticIds {
   static const settingsSigning = 'vault.settings.signing';
   static const settingsSigningCredential = 'vault.settings.signing.credential';
   static const settingsSigningBiometrics = 'vault.settings.signing.biometrics';
+  static const settingsSigningUnlockMethod =
+      'vault.settings.signing.unlock_method';
   static const settingsSigningSave = 'vault.settings.signing.save';
   static const settingsSigningRetry = 'vault.settings.signing.retry';
   static const settingsChangePasscode = 'vault.settings.change_passcode';
@@ -77,7 +103,10 @@ abstract final class VaultSemanticIds {
   static const settingsLockWallet = 'vault.settings.lock_wallet';
   static const settingsAddWallet = 'vault.settings.add_wallet';
   static const settingsNameSave = 'vault.settings.name.save';
-  static const settingsQrAutoClose = 'vault.settings.qr_auto_close';
+  static const settingsTheme = 'vault.settings.theme';
+  static const settingsVaultKeyboard = 'vault.settings.vault_keyboard';
+  static const vaultKeyboard = 'vault.credential.keyboard';
+  static const settingsAutoLock = 'vault.settings.auto_lock';
   static const settingsOneTimeAddressVerification =
       'vault.settings.one_time_address_verification';
   static const settingsRecheck = 'vault.settings.recheck';
@@ -92,6 +121,9 @@ abstract final class VaultSemanticIds {
   static const homeShowMyAddress = 'vault.home.show_my_address';
   static const screenReceiveAddress = 'vault.screen.receive_address';
   static const receiveAddressRotate = 'vault.receive_address.rotate';
+  static const receiveAddressShielded = 'vault.receive.address.kind.shielded';
+  static const receiveAddressPostQuantum =
+      'vault.receive.address.kind.quantum_safe';
   static const receiveAddressQr = 'vault.receive_address.qr';
   static const receiveAddressValue = 'vault.receive_address.value';
   static const homeConnectWallet = 'vault.home.connect_wallet';
@@ -111,6 +143,8 @@ abstract final class VaultSemanticIds {
   static const actionContinue = 'vault.action.continue';
 
   static const accountExportApprove = 'vault.account_export.approve';
+  static const accountExportPostQuantum = 'vault.account_export.quantum_safe';
+  static const accountExportShieldedOnly = 'vault.account_export.shielded_only';
   static const accountExportHide = 'vault.account_export.hide';
   static const accountExportHowToConnect =
       'vault.account_export.how_to_connect';
@@ -120,31 +154,24 @@ abstract final class VaultSemanticIds {
   static const reviewTransactionDetails = 'vault.review.transaction_details';
   static const reviewDelegationDetails = 'vault.review.delegation_details';
   static const reviewTechnicalBindings = 'vault.review.technical_bindings';
-  static const reviewMemoExpand = 'vault.review.memo.expand';
   static const reviewSupportDetails = 'vault.review.support_details';
-  static const reviewLinkedTransactionDetails =
-      'vault.review.linked_transaction_details';
-  static const reviewFundingDetails = 'vault.review.funding_details';
 
   static const requestCancel = 'vault.request.cancel';
   static const responseDone = 'vault.response.done';
   static const responseHideHome = 'vault.response.hide_home';
-  static const requestKeepSigning = 'vault.request.keep_signing';
-  static const requestCancelRemaining = 'vault.request.cancel_remaining';
 
   static String qrAccountFrame(int position) =>
       'vault.qr.account.frame.$position';
   static String qrResponseFrame(int position) =>
       'vault.qr.response.frame.$position';
+  static const qrCloseFullscreen = 'vault.qr.close_fullscreen';
   static const qrPause = 'vault.qr.pause';
   static const qrPlay = 'vault.qr.play';
   static const qrNextFrame = 'vault.qr.next_frame';
+  static const qrPreviousFrame = 'vault.qr.previous_frame';
 
   static const passphraseEntry = 'vault.passphrase.entry';
   static const passphraseClose = 'vault.passphrase.close';
-  static const phraseEntry = 'vault.phrase.entry';
-  static const phraseApprove = 'vault.phrase.approve';
-  static const phraseClose = 'vault.phrase.close';
 
   static const retirementEntry = 'vault.retirement.entry';
   static const retirementKeep = 'vault.retirement.keep';
@@ -152,7 +179,6 @@ abstract final class VaultSemanticIds {
   static const retirementRecheck = 'vault.retirement.recheck';
   static const recoverySteps = 'vault.recovery.steps';
   static const recoveryExposure = 'vault.recovery.exposure';
-  static const recoveryDetails = 'vault.recovery.details';
   static const setupProtectionDetails = 'vault.setup.protection_details';
 
   static const reviewSource = 'vault.review.source';
@@ -162,9 +188,6 @@ abstract final class VaultSemanticIds {
       _reviewOutput(index, 'address');
   static String reviewOutputSummary(int index) =>
       _reviewOutput(index, 'summary');
-  static String reviewOutputPool(int index) => _reviewOutput(index, 'pool');
-  static String reviewOutputMemoExpand(int index) =>
-      _reviewOutput(index, 'memo_expand');
 
   static String settingsProfileImageOption(String id) => switch (id) {
     '01' ||

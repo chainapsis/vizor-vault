@@ -34,7 +34,6 @@ Future<void> launchRecoveryThroughLock(
     final frame = flow.publicFrame;
     if (frame == null || !issued.add(frame)) return;
     unawaited(() async {
-      await flow.acknowledgeFrame(frame);
       if (identical(flow.publicFrame, frame)) await flow.continueFlow();
     }());
   }

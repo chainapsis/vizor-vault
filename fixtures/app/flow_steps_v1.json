@@ -1,0 +1,651 @@
+{
+  "actions": [
+    {
+      "bit": 0,
+      "name": "PROMPT",
+      "value": 1
+    },
+    {
+      "bit": 1,
+      "name": "ROOT_READ",
+      "value": 2
+    },
+    {
+      "bit": 2,
+      "name": "POLICY_READ",
+      "value": 4
+    },
+    {
+      "bit": 4,
+      "name": "PROBE",
+      "value": 16
+    },
+    {
+      "bit": 6,
+      "name": "BIOMETRIC",
+      "value": 64
+    },
+    {
+      "bit": 7,
+      "name": "RETIRE_BIOMETRIC",
+      "value": 128
+    },
+    {
+      "bit": 8,
+      "name": "STEP",
+      "value": 256
+    },
+    {
+      "bit": 10,
+      "name": "CANCEL",
+      "value": 1024
+    },
+    {
+      "bit": 12,
+      "name": "REMOVE_ENROLLMENT",
+      "value": 4096
+    }
+  ],
+  "effectBits": [
+    {
+      "bit": 0,
+      "name": "CREDENTIAL_CHANGED",
+      "value": 1
+    }
+  ],
+  "flows": [
+    {
+      "kind": 5,
+      "name": "credential.account",
+      "purpose": 6,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "submit",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 2,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 1
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 16,
+            "outcome": 0,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "probe",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 4,
+            "outcome": 0,
+            "revision": 4,
+            "ticket": 1
+          },
+          "work": 2
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 5,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 6,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 1,
+            "revision": 7,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 1,
+            "revision": 7,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 2,
+      "name": "credential.delete",
+      "purpose": 5,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "submit",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 2,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 1
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 16,
+            "outcome": 0,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "probe",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 4,
+            "outcome": 0,
+            "revision": 4,
+            "ticket": 1
+          },
+          "work": 2
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 5,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 4096,
+            "outcome": 0,
+            "revision": 6,
+            "ticket": 1
+          },
+          "work": 7
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 7,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 2,
+            "revision": 8,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 2,
+            "revision": 8,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 3,
+      "name": "credential.setup",
+      "purpose": 3,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "submit",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "submit",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 2,
+            "outcome": 0,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 1
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 16,
+            "outcome": 0,
+            "revision": 4,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "probe",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 5,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 6,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 1,
+            "revision": 7,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 1,
+            "revision": 7,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 1,
+      "name": "credential.wrong_pin",
+      "purpose": 1,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "submit",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 2,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 1
+        },
+        {
+          "call": "work_done",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 16,
+            "outcome": 0,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "probe",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 4,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 256,
+            "outcome": 0,
+            "revision": 5,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "step",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 6,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 1,
+      "name": "credential.lock",
+      "purpose": 1,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "lock",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1024,
+            "outcome": 0,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "cancel",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 3,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    },
+    {
+      "kind": 5,
+      "name": "credential.cancel",
+      "purpose": 6,
+      "steps": [
+        {
+          "call": "begin",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 1,
+            "outcome": 0,
+            "revision": 1,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "cancel",
+          "effects": [
+            "CREDENTIAL_CHANGED"
+          ],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        },
+        {
+          "call": "ack_action",
+          "effects": [],
+          "facts": 1,
+          "snapshot": {
+            "action": 0,
+            "outcome": 5,
+            "revision": 2,
+            "ticket": 1
+          },
+          "work": 0
+        }
+      ]
+    }
+  ],
+  "schema": "vault.flow-steps.v1",
+  "syntheticOnly": true,
+  "work": [
+    {
+      "bytes": 0,
+      "name": "NONE",
+      "value": 0
+    },
+    {
+      "bytes": 64,
+      "name": "ROOT_READ",
+      "value": 1
+    },
+    {
+      "bytes": 2,
+      "name": "POLICY_READ",
+      "value": 2
+    },
+    {
+      "bytes": 0,
+      "name": "BIOMETRIC_RETIRE",
+      "value": 5
+    },
+    {
+      "bytes": 17,
+      "name": "ENROLLMENT_REMOVE",
+      "value": 7
+    }
+  ]
+}

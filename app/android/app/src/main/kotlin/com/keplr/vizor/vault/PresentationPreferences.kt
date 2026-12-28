@@ -1,42 +1,42 @@
 package com.keplr.vizor.vault
 
+import android.content.Context
+import android.os.Looper
 import android.view.Window
 import android.view.WindowManager
-import java.nio.ByteBuffer
+import java.nio.CharBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.NoSuchFileException
-import java.nio.file.OpenOption
-import java.nio.file.Path
-import java.nio.file.StandardCopyOption
-import java.nio.file.StandardOpenOption
-import java.text.Normalizer
 import java.time.Clock
 import java.time.YearMonth
+import java.util.concurrent.Executor
 
+/** Transport bounds only. Rust's vault-name rule (SECURITY.md) judges the content. */
 internal object VaultAccountName {
-    const val MAX_UTF8_BYTES = 128
+    const val MAX_UTF8_BYTES = VaultLimits.VAULT_NAME_BYTES
 
-    fun canonical(value: String): String? {
-        if (value.isEmpty()) return ""
-        if (value != value.trim() || value.isBlank()) return null
-        val normalized = Normalizer.normalize(value, Normalizer.Form.NFC)
-        if (normalized != value || value.toByteArray(StandardCharsets.UTF_8).size > MAX_UTF8_BYTES) return null
-        if (value.any(::isUnsafe)) return null
-        return value
-    }
-
-    private fun isUnsafe(character: Char): Boolean = when (Character.getType(character)) {
-        Character.CONTROL.toInt(), Character.FORMAT.toInt(), Character.LINE_SEPARATOR.toInt(),
-        Character.PARAGRAPH_SEPARATOR.toInt(), Character.SURROGATE.toInt(),
-        Character.PRIVATE_USE.toInt(), Character.UNASSIGNED.toInt() -> true
-        else -> false
+    fun withinTransportBounds(value: String): String? {
+        val encoded = try {
+            StandardCharsets.UTF_8.newEncoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .encode(CharBuffer.wrap(value))
+        } catch (_: CharacterCodingException) { return null }
+        return value.takeIf { encoded.remaining() <= MAX_UTF8_BYTES }
     }
 }
 
 internal object PresentationRequest {
     private val sessionPattern = Regex("^[0-9a-f]{16}$")
+
+    fun lockWallet(arguments: Any?): Boolean? {
+        if (read(arguments)) return false
+        val source = arguments as? Map<*, *> ?: return null
+        if (source.keys != setOf("version", "publicFramePainted") ||
+            !read(source - "publicFramePainted")) return null
+        return source["publicFramePainted"] as? Boolean
+    }
 
     fun read(arguments: Any?): Boolean {
         val source = arguments as? Map<*, *> ?: return false
@@ -48,12 +48,12 @@ internal object PresentationRequest {
         return source.keys == setOf("version") && source["version"] is Int && source["version"] == 2
     }
 
-    fun slotWrite(arguments: Any?): Triple<String, String, VaultAvatarId?>? {
+    fun slotWrite(arguments: Any?): Triple<String, String, Int?>? {
         val source = arguments as? Map<*, *> ?: return null
         if ((source.keys != setOf("version", "name", "session") &&
              source.keys != setOf("version", "name", "session", "avatar")) ||
             source["version"] !is Int || source["version"] != 2) return null
-        val name = (source["name"] as? String)?.let(VaultAccountName::canonical) ?: return null
+        val name = (source["name"] as? String)?.let(VaultAccountName::withinTransportBounds) ?: return null
         val session = (source["session"] as? String)?.takeIf(sessionPattern::matches) ?: return null
         val avatar = if (source.containsKey("avatar")) {
             VaultAvatarId.parse(source["avatar"] as? String ?: return null) ?: return null
@@ -69,6 +69,14 @@ internal object PresentationRequest {
 
     fun sessionBytes(value: String): ByteArray? = value.takeIf(sessionPattern::matches)?.let { hex ->
         ByteArray(8) { index -> hex.substring(index * 2, index * 2 + 2).toInt(16).toByte() }
+    }
+    fun displayIdentity(arguments: Any?): Pair<ByteArray, ULong>? {
+        val source = arguments as? Map<*, *> ?: return null
+        val session = session(source, setOf("version", "session", "viewingGeneration")) ?: return null
+        val wire = source["viewingGeneration"] as? String ?: return null
+        if (wire.length !in 1..20) return null
+        val generation = wire.toULongOrNull()?.takeIf { it > 0uL && it.toString() == wire } ?: return null
+        return (sessionBytes(session) ?: return null) to generation
     }
 
     fun beginQr(arguments: Any?): Pair<String, Boolean>? {
@@ -88,389 +96,83 @@ internal object PresentationRequest {
     private fun isId(id: String) = id.length == 64 && id.all { it in '0'..'9' || it in 'a'..'f' }
 }
 
-internal class VaultPresentationStorageException : Exception()
+/** Warm worker relay for the Rust-owned settings policy and its storage area. */
+internal object AndroidPolicySettings {
+    @Volatile private var installed = false
 
-internal enum class QrAutoClosePolicy { UNTIMED, TIMED }
+    fun directory(context: Context): ByteArray =
+        VaultNamespace.directory(context.applicationContext.noBackupFilesDir.toPath(), "vault-policy-v1")
+            .toString().toByteArray(Charsets.UTF_8)
 
-internal data class QrAutoClosePreferenceObservation(
-    val policy: QrAutoClosePolicy,
-    val retryRequired: Boolean,
-) {
-    val enabled: Boolean get() = policy == QrAutoClosePolicy.TIMED
-
-    companion object {
-        val OFF = QrAutoClosePreferenceObservation(QrAutoClosePolicy.UNTIMED, false)
-        val ON = QrAutoClosePreferenceObservation(QrAutoClosePolicy.TIMED, false)
-        val UNAVAILABLE = QrAutoClosePreferenceObservation(QrAutoClosePolicy.TIMED, true)
+    @Synchronized
+    private fun ensureInstalled(path: ByteArray): Boolean {
+        if (installed) return true
+        if (NativeBridge.storageInstall(StorageArea.POLICY, path) != VaultStatusCode.OK) return false
+        installed = true
+        return true
     }
-}
 
-internal enum class QrAutoCloseCommitDurability { CONFIRMED, UNCERTAIN }
+    private data class PolicyReply(val status: Int, val value: Int, val flags: Int)
 
-internal sealed interface QrAutoClosePreferenceCommit {
-    val observation: QrAutoClosePreferenceObservation
+    private fun decodePolicy(packet: ByteArray?): PolicyReply? {
+        val fields = PolicyResultPacket.decode(packet) ?: return null
+        return PolicyReply(fields.status, fields.value, fields.flags)
+    }
 
-    data class Committed(
-        override val observation: QrAutoClosePreferenceObservation,
-        val durability: QrAutoCloseCommitDurability,
-    ) : QrAutoClosePreferenceCommit
+    /** Runs on the existing Rust worker, never the main thread. */
+    fun callHere(
+        setting: Int,
+        op: Int,
+        value: Int,
+        facts: Int,
+        path: ByteArray,
+        localDay: Int = WalletSecurityLog.localEpochDayInt(),
+        onLogFlush: (() -> Unit)? = null,
+    ): Pair<Int, Int> {
+        check(Looper.myLooper() != Looper.getMainLooper()) { "Policy storage must run on the worker" }
+        if (!ensureInstalled(path)) return VaultStatusCode.UNAVAILABLE to 0
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, op, value, facts, localDay))
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        if (reply.status == VaultStatusCode.OK && (reply.flags and SecurityFlag.LOG_FLUSH) != 0) {
+            onLogFlush?.invoke()
+        }
+        return reply.status to reply.value
+    }
 
-    data class Unchanged(
-        override val observation: QrAutoClosePreferenceObservation,
-    ) : QrAutoClosePreferenceCommit
+    fun dispatch(
+        setting: Int,
+        op: Int,
+        value: Int,
+        facts: Int,
+        path: ByteArray,
+        worker: Executor,
+        main: Executor,
+        onLogFlush: (() -> Unit)? = null,
+        completion: (Int, Int) -> Unit,
+    ) {
+        val localDay = WalletSecurityLog.localEpochDayInt()
+        worker.execute {
+            val answer = runCatching { callHere(setting, op, value, facts, path, localDay, onLogFlush) }
+                .getOrDefault(VaultStatusCode.UNAVAILABLE to 0)
+            main.execute { completion(answer.first, answer.second) }
+        }
+    }
 
-    data class Unresolved(
-        override val observation: QrAutoClosePreferenceObservation =
-            QrAutoClosePreferenceObservation.UNAVAILABLE,
-    ) : QrAutoClosePreferenceCommit
-}
-
-internal enum class QrAutoCloseStoreFaultPoint { BEFORE_UNLINK, AFTER_UNLINK, BEFORE_DIRECTORY_SYNC }
-
-internal enum class OneTimeAddressVerificationStoreFaultPoint {
-    BEFORE_PENDING_RENAME,
-    BEFORE_PENDING_DIRECTORY_SYNC,
-    BEFORE_VALUE_RENAME,
-    BEFORE_VALUE_DIRECTORY_SYNC,
-    BEFORE_PENDING_UNLINK,
-    AFTER_PENDING_UNLINK,
-    BEFORE_COMMIT_DIRECTORY_SYNC,
+    /** Memory-only cached read for a main-thread observer; no file I/O. */
+    fun readCached(setting: Int): Pair<Int, Int> {
+        if (!installed) return VaultStatusCode.UNAVAILABLE to 0
+        val reply = decodePolicy(NativeBridge.policySettingLogged(setting, PolicyOp.READ_CACHED, 0, 0, 0))
+            ?: return VaultStatusCode.UNAVAILABLE to 0
+        return reply.status to reply.value
+    }
 }
 
 internal object VaultSetupMonth {
     fun local(clock: Clock = Clock.systemDefaultZone()): String = YearMonth.now(clock).toString()
-    fun isCanonical(value: String): Boolean =
-        value.matches(Regex("^[0-9]{4}-(0[1-9]|1[0-2])$")) && value.substring(0, 4).toInt() in 1..9999
-}
 
-/** App-wide QR and address-verification policies, independent of wallet metadata. */
-internal class AndroidVaultPresentationStore(
-    private val directory: Path,
-    private val qrFault: (QrAutoCloseStoreFaultPoint) -> Unit = {},
-    private val oneTimeAddressVerificationFault: (OneTimeAddressVerificationStoreFaultPoint) -> Unit = {},
-    private val deleteIfExists: (Path) -> Boolean = Files::deleteIfExists,
-) : QrAutoClosePreferenceStore {
-    private val qrAutoClosePath = directory.resolve("qr-auto-close.v1")
-    private val oneTimeAddressVerificationPath = directory.resolve("one-time-address-verification")
-    private val oneTimeAddressVerificationPendingPath =
-        directory.resolve("one-time-address-verification.pending")
-
-    @Synchronized
-    fun readOneTimeAddressVerification(): Boolean {
-        if (hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
-        val bytes = readOneTimeAddressVerificationBytes() ?: return false
-        return try { OneTimeAddressVerificationCodec.decode(bytes) }
-        finally { bytes.fill(0) }
-    }
-
-    @Synchronized
-    fun beginOneTimeAddressVerificationMutation() {
-        // An explicit retry may replace the same canonical pending marker.
-        hasOneTimeAddressVerificationPending()
-        writeAtomically(
-            oneTimeAddressVerificationPendingPath,
-            ONE_TIME_ADDRESS_VERIFICATION_PENDING.copyOf(),
-            beforeRename = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_RENAME,
-                )
-            },
-            beforeDirectorySync = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_DIRECTORY_SYNC,
-                )
-            },
-        )
-    }
-
-    @Synchronized
-    fun writeOneTimeAddressVerification(enabled: Boolean): Boolean {
-        if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
-        readOneTimeAddressVerificationBytes()?.fill(0)
-        writeAtomically(
-            oneTimeAddressVerificationPath,
-            OneTimeAddressVerificationCodec.encode(enabled),
-            beforeRename = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_RENAME,
-                )
-            },
-            beforeDirectorySync = {
-                oneTimeAddressVerificationFault(
-                    OneTimeAddressVerificationStoreFaultPoint.BEFORE_VALUE_DIRECTORY_SYNC,
-                )
-            },
-        )
-        return enabled
-    }
-
-    @Synchronized
-    fun commitOneTimeAddressVerificationMutation(): QrAutoCloseCommitDurability {
-        if (!hasOneTimeAddressVerificationPending()) throw VaultPresentationStorageException()
-        var unlinked = false
-        return try {
-            oneTimeAddressVerificationFault(
-                OneTimeAddressVerificationStoreFaultPoint.BEFORE_PENDING_UNLINK,
-            )
-            if (!deleteIfExists(oneTimeAddressVerificationPendingPath)) {
-                throw VaultPresentationStorageException()
-            }
-            unlinked = true
-            oneTimeAddressVerificationFault(
-                OneTimeAddressVerificationStoreFaultPoint.AFTER_PENDING_UNLINK,
-            )
-            oneTimeAddressVerificationFault(
-                OneTimeAddressVerificationStoreFaultPoint.BEFORE_COMMIT_DIRECTORY_SYNC,
-            )
-            syncDirectory()
-            QrAutoCloseCommitDurability.CONFIRMED
-        } catch (_: Exception) {
-            if (unlinked || pendingMarkerIsAbsent()) QrAutoCloseCommitDurability.UNCERTAIN
-            else throw VaultPresentationStorageException()
-        }
-    }
-
-    private fun readOneTimeAddressVerificationBytes(): ByteArray? =
-        readExactPresentationRecord(
-            oneTimeAddressVerificationPath,
-            OneTimeAddressVerificationCodec.BYTES,
-        )
-
-    private fun hasOneTimeAddressVerificationPending(): Boolean {
-        val bytes = readExactPresentationRecord(
-            oneTimeAddressVerificationPendingPath,
-            ONE_TIME_ADDRESS_VERIFICATION_PENDING.size,
-        ) ?: return false
-        return try {
-            if (!bytes.contentEquals(ONE_TIME_ADDRESS_VERIFICATION_PENDING)) {
-                throw VaultPresentationStorageException()
-            }
-            true
-        } finally {
-            bytes.fill(0)
-        }
-    }
-
-    private fun pendingMarkerIsAbsent(): Boolean = try {
-        !hasOneTimeAddressVerificationPending()
-    } catch (_: VaultPresentationStorageException) {
-        false
-    }
-
-    private fun readExactPresentationRecord(path: Path, expectedBytes: Int): ByteArray? {
-        val directoryAttributes = try {
-            Files.readAttributes(
-                directory,
-                java.nio.file.attribute.BasicFileAttributes::class.java,
-                LinkOption.NOFOLLOW_LINKS,
-            )
-        } catch (_: NoSuchFileException) {
-            return null
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-        if (!directoryAttributes.isDirectory || Files.isSymbolicLink(directory)) {
-            throw VaultPresentationStorageException()
-        }
-        val attributes = try {
-            Files.readAttributes(
-                path,
-                java.nio.file.attribute.BasicFileAttributes::class.java,
-                LinkOption.NOFOLLOW_LINKS,
-            )
-        } catch (_: NoSuchFileException) {
-            return null
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-        if (!attributes.isRegularFile || attributes.size() != expectedBytes.toLong() ||
-            Files.isSymbolicLink(path)) {
-            throw VaultPresentationStorageException()
-        }
-        return try {
-            val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            Files.newByteChannel(path, options).use { channel ->
-                val buffer = ByteBuffer.allocate(expectedBytes + 1)
-                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
-                buffer.flip()
-                if (buffer.remaining() != expectedBytes) {
-                    throw VaultPresentationStorageException()
-                }
-                ByteArray(buffer.remaining()).also(buffer::get)
-            }
-        } catch (failure: VaultPresentationStorageException) {
-            throw failure
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-    }
-
-    @Synchronized
-    override fun readQrAutoClosePreference(): QrAutoClosePreferenceObservation = when (readQrAutoCloseRaw()) {
-        QrAutoCloseRaw.ABSENT -> QrAutoClosePreferenceObservation.OFF
-        QrAutoCloseRaw.CANONICAL_ON -> QrAutoClosePreferenceObservation.ON
-        QrAutoCloseRaw.UNAVAILABLE -> QrAutoClosePreferenceObservation.UNAVAILABLE
-    }
-
-    @Synchronized
-    override fun enableQrAutoClose(): QrAutoClosePreferenceCommit {
-        if (readQrAutoCloseRaw() == QrAutoCloseRaw.CANONICAL_ON) {
-            return QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.ON)
-        }
-        return try {
-            writeAtomically(qrAutoClosePath, QR_AUTO_CLOSE_ON.copyOf())
-            QrAutoClosePreferenceCommit.Committed(
-                QrAutoClosePreferenceObservation.ON,
-                QrAutoCloseCommitDurability.CONFIRMED,
-            )
-        } catch (_: Exception) {
-            when (readQrAutoCloseRaw()) {
-                QrAutoCloseRaw.CANONICAL_ON -> QrAutoClosePreferenceCommit.Committed(
-                    QrAutoClosePreferenceObservation.ON,
-                    QrAutoCloseCommitDurability.UNCERTAIN,
-                )
-                QrAutoCloseRaw.ABSENT ->
-                    QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.OFF)
-                QrAutoCloseRaw.UNAVAILABLE -> QrAutoClosePreferenceCommit.Unresolved()
-            }
-        }
-    }
-
-    @Synchronized
-    override fun disableQrAutoClose(): QrAutoClosePreferenceCommit {
-        when (readQrAutoCloseRaw()) {
-            QrAutoCloseRaw.ABSENT ->
-                return QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.OFF)
-            QrAutoCloseRaw.UNAVAILABLE -> return QrAutoClosePreferenceCommit.Unresolved()
-            QrAutoCloseRaw.CANONICAL_ON -> Unit
-        }
-        return try {
-            validateDirectoryForQrPreference()
-            qrFault(QrAutoCloseStoreFaultPoint.BEFORE_UNLINK)
-            if (!deleteIfExists(qrAutoClosePath)) return resolveQrDisableFailure()
-            qrFault(QrAutoCloseStoreFaultPoint.AFTER_UNLINK)
-            qrFault(QrAutoCloseStoreFaultPoint.BEFORE_DIRECTORY_SYNC)
-            syncDirectory()
-            QrAutoClosePreferenceCommit.Committed(
-                QrAutoClosePreferenceObservation.OFF,
-                QrAutoCloseCommitDurability.CONFIRMED,
-            )
-        } catch (_: Exception) {
-            resolveQrDisableFailure()
-        }
-    }
-
-    private fun resolveQrDisableFailure(): QrAutoClosePreferenceCommit = when (readQrAutoCloseRaw()) {
-        QrAutoCloseRaw.ABSENT -> QrAutoClosePreferenceCommit.Committed(
-            QrAutoClosePreferenceObservation(QrAutoClosePolicy.UNTIMED, true),
-            QrAutoCloseCommitDurability.UNCERTAIN,
-        )
-        QrAutoCloseRaw.CANONICAL_ON ->
-            QrAutoClosePreferenceCommit.Unchanged(QrAutoClosePreferenceObservation.ON)
-        QrAutoCloseRaw.UNAVAILABLE -> QrAutoClosePreferenceCommit.Unresolved()
-    }
-
-    private fun validateDirectoryForQrPreference() {
-        val attributes = try {
-            Files.readAttributes(directory, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        }
-        if (!attributes.isDirectory || Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
-    }
-
-    private fun readQrAutoCloseRaw(): QrAutoCloseRaw {
-        val attributes = try {
-            Files.readAttributes(qrAutoClosePath, java.nio.file.attribute.BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
-        } catch (_: NoSuchFileException) {
-            return QrAutoCloseRaw.ABSENT
-        } catch (_: Exception) {
-            return QrAutoCloseRaw.UNAVAILABLE
-        }
-        if (!attributes.isRegularFile || attributes.size() != QR_AUTO_CLOSE_ON.size.toLong() ||
-            Files.isSymbolicLink(qrAutoClosePath)) return QrAutoCloseRaw.UNAVAILABLE
-        return try {
-            val options = setOf<OpenOption>(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)
-            Files.newByteChannel(qrAutoClosePath, options).use { channel ->
-                val buffer = ByteBuffer.allocate(QR_AUTO_CLOSE_ON.size + 1)
-                while (buffer.hasRemaining() && channel.read(buffer) > 0) { }
-                buffer.flip()
-                if (buffer.remaining() != QR_AUTO_CLOSE_ON.size) return QrAutoCloseRaw.UNAVAILABLE
-                val bytes = ByteArray(buffer.remaining()).also(buffer::get)
-                if (bytes.contentEquals(QR_AUTO_CLOSE_ON)) QrAutoCloseRaw.CANONICAL_ON
-                else QrAutoCloseRaw.UNAVAILABLE
-            }
-        } catch (_: NoSuchFileException) {
-            QrAutoCloseRaw.ABSENT
-        } catch (_: Exception) {
-            QrAutoCloseRaw.UNAVAILABLE
-        }
-    }
-
-    private fun writeAtomically(
-        path: Path,
-        bytes: ByteArray,
-        beforeRename: () -> Unit = {},
-        beforeDirectorySync: () -> Unit = {},
-    ) {
-        try {
-            if (Files.exists(directory) && (Files.isSymbolicLink(directory) || !Files.isDirectory(directory))) {
-                throw VaultPresentationStorageException()
-            }
-            Files.createDirectories(directory)
-            if (Files.isSymbolicLink(directory)) throw VaultPresentationStorageException()
-            val temporary = directory.resolve(".${path.fileName}.${java.util.UUID.randomUUID()}.tmp")
-            try {
-                java.nio.channels.FileChannel.open(
-                    temporary,
-                    StandardOpenOption.CREATE_NEW,
-                    StandardOpenOption.WRITE,
-                ).use { channel ->
-                    var source = ByteBuffer.wrap(bytes)
-                    while (source.hasRemaining()) channel.write(source)
-                    channel.force(true)
-                }
-                beforeRename()
-                Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-                beforeDirectorySync()
-                syncDirectory()
-            } finally { Files.deleteIfExists(temporary) }
-        } catch (failure: VaultPresentationStorageException) {
-            throw failure
-        } catch (_: Exception) {
-            throw VaultPresentationStorageException()
-        } finally { bytes.fill(0) }
-    }
-
-    private fun syncDirectory() {
-        java.nio.channels.FileChannel.open(directory, StandardOpenOption.READ).use { it.force(true) }
-    }
-
-    private enum class QrAutoCloseRaw { ABSENT, CANONICAL_ON, UNAVAILABLE }
-
-    private companion object {
-        val QR_AUTO_CLOSE_ON = "VZQRAUTO1".toByteArray(StandardCharsets.US_ASCII)
-        val ONE_TIME_ADDRESS_VERIFICATION_PENDING =
-            "VZOTAVP1".toByteArray(StandardCharsets.US_ASCII)
-    }
-
-    private object OneTimeAddressVerificationCodec {
-        private val magic = "VZOTAV1".toByteArray(StandardCharsets.US_ASCII)
-        const val BYTES = 8
-
-        fun encode(enabled: Boolean): ByteArray = magic + if (enabled) 1.toByte() else 0.toByte()
-
-        fun decode(bytes: ByteArray): Boolean {
-            if (bytes.size != BYTES || !bytes.copyOfRange(0, magic.size).contentEquals(magic)) {
-                throw VaultPresentationStorageException()
-            }
-            return when (bytes.last()) {
-                0.toByte() -> false
-                1.toByte() -> true
-                else -> throw VaultPresentationStorageException()
-            }
-        }
-    }
+    /** Command 14 setup metadata: origin (1 created or 2 restored) + YYYY-MM. */
+    fun setupCommand(origin: Int, month: String): ByteArray =
+        byteArrayOf(origin.toByte()) + month.toByteArray(Charsets.US_ASCII)
 }
 
 internal interface QrPresentationEffects {
@@ -484,17 +186,7 @@ internal interface QrPresentationEffects {
     fun end(snapshot: Snapshot)
 }
 
-internal fun notePresentationActivity(arguments: Any?, foreground: Boolean,
-    idle: AndroidIdlePreferenceController, result: io.flutter.plugin.common.MethodChannel.Result) {
-    when {
-        !PresentationRequest.read(arguments) -> result.error("invalid_argument", "Invalid presentation activity.", null)
-        else -> {
-            if (foreground) idle.noteUserActivity()
-            result.success(mapOf("version" to 1, "status" to "noted"))
-        }
-    }
-}
-
+/** Keeps the window awake until the last visible presentation owner leaves. */
 internal class AndroidIdlePreferenceController(
     private val read: () -> Boolean,
     private val write: (Boolean) -> Unit,
@@ -503,93 +195,43 @@ internal class AndroidIdlePreferenceController(
     private var prior: Boolean? = null
     private val owners = mutableSetOf<String>()
     private val secretOwners = mutableSetOf<Any>()
-    private var lastActivity = scheduler.now()
-    private var timer: AutoCloseable? = null
-    private var timerGeneration = 0L
-    private var granted = false
-
-    @Synchronized fun noteUserActivity() {
-        scheduler.requireMain()
-        lastActivity = scheduler.now()
-        cancelTimer()
-        if (owners.isNotEmpty()) grantIfCurrent()
-    }
 
     @Synchronized fun begin(owner: String): Boolean {
         scheduler.requireMain()
-        if (owner in owners) return true
-        owners += owner
-        cancelTimer()
-        grantIfCurrent()
+        if (owners.add(owner)) ensureGrant()
         return true
     }
 
     @Synchronized fun beginSecret(owner: Any) {
         scheduler.requireMain()
-        secretOwners += owner
-        ensureGrant()
+        if (secretOwners.add(owner)) ensureGrant()
     }
 
     @Synchronized fun endSecret(owner: Any): Boolean {
         scheduler.requireMain()
         if (!secretOwners.remove(owner)) return false
-        if (secretOwners.isEmpty()) {
-            cancelTimer()
-            if (owners.isEmpty()) restorePrior() else grantIfCurrent()
-        }
+        restoreIfUnowned()
         return true
     }
 
     @Synchronized fun end(owner: String): Boolean {
         scheduler.requireMain()
         if (!owners.remove(owner)) return false
-        if (owners.isEmpty()) {
-            cancelTimer()
-            restorePrior()
-        }
+        restoreIfUnowned()
         return true
     }
 
-    private fun grantIfCurrent() {
-        val remaining = IDLE_GRANT_MS - (scheduler.now() - lastActivity).coerceAtLeast(0)
-        if (remaining <= 0) { restorePrior(); return }
-        ensureGrant()
-        val generation = ++timerGeneration
-        timer = scheduler.timeout(remaining) {
-            synchronized(this) {
-                scheduler.requireMain()
-                if (generation != timerGeneration || owners.isEmpty()) return@synchronized
-                timer = null
-                if (scheduler.now() - lastActivity < IDLE_GRANT_MS) grantIfCurrent()
-                else {
-                    ++timerGeneration
-                    restorePrior()
-                }
-            }
-        }
-    }
-
     private fun ensureGrant() {
-        if (!granted) prior = read()
+        if (prior == null) prior = read()
         if (!read()) write(true)
-        granted = true
     }
 
-    private fun restorePrior() {
-        if (secretOwners.isNotEmpty()) { ensureGrant(); return }
+    private fun restoreIfUnowned() {
+        if (owners.isNotEmpty() || secretOwners.isNotEmpty()) return
         val captured = prior
         prior = null
-        granted = false
         captured?.let { if (read() != it) write(it) }
     }
-
-    private fun cancelTimer() {
-        ++timerGeneration
-        timer?.close()
-        timer = null
-    }
-
-    private companion object { const val IDLE_GRANT_MS = 120_000L }
 }
 
 internal class AndroidRequestKeepAwakeController(private val idle: AndroidIdlePreferenceController) {
@@ -639,17 +281,18 @@ internal class AndroidWindowQrPresentationEffects(
     }
 }
 
-internal class QrPresentationController(private val effects: QrPresentationEffects) {
+/** Holds the lease and the brightness to restore. Rust decides who may show. */
+internal class QrPresentationController(private val effects: QrPresentationEffects,
+    private val decide: (facts: Int) -> Int = { NativeBridge.qrDisplay(it) }) {
     private data class Lease(val id: String, val snapshot: QrPresentationEffects.Snapshot)
     private var lease: Lease? = null
 
     @Synchronized
-    fun begin(id: String, boostBrightness: Boolean, accountDisplayId: String? = null,
-              authorized: (String) -> Boolean): Boolean {
-        val existing = lease
-        if (existing != null) return existing.id == id && authorized(id)
-        if (!authorized(id)) return false
-        lease = Lease(id, effects.begin(id, boostBrightness && id != accountDisplayId))
+    fun begin(id: String, facts: Int): Boolean {
+        val held = lease
+        val shown = decide(if (held != null && held.id != id) facts or QrDisplay.HELD else facts)
+        if (shown and QrDisplay.SHOW == 0) return false
+        if (held == null) lease = Lease(id, effects.begin(id, shown and QrDisplay.BRIGHT != 0))
         return true
     }
 

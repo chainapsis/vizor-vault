@@ -1,9 +1,16 @@
+import 'support/credential_terminal_fixture.dart';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/native/credential_operation_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/custody_fault.dart';
 import 'package:vizor_vault/core/native/native_outcome.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/copy/app_copy.dart';
@@ -20,6 +27,9 @@ import 'support/passphrase_fakes.dart';
 
 const _captureMessage =
     "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.";
+
+const _screenshotMessage =
+    'The PIN or password screen closed because a screenshot was taken. Delete the screenshot, then try again.';
 
 const _locked = <String, Object>{
   'version': 1,
@@ -38,12 +48,114 @@ void main() {
   const channel = MethodChannel('com.keplr.vizor.vault/native');
   final messenger = binding.defaultBinaryMessenger;
   setUpAll(loadCaptureFonts);
-  tearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  tearDown(() => mockCredentialMethods(messenger, channel, null));
+
+  for (final (code, kind, title) in [
+    (
+      'custodyMissing',
+      CustodyFaultKind.missing,
+      'Protected storage is missing',
+    ),
+    (
+      'custodyCorrupt',
+      CustodyFaultKind.corrupt,
+      "Your wallet data didn't pass its check",
+    ),
+  ]) {
+    testWidgets('unlock keeps $code after a later locked inventory', (
+      tester,
+    ) async {
+      final client = PlatformCredentialOperationClient();
+      final credentials = CredentialRouteController(client);
+      final signer = VaultController(CustodyObservationNative());
+      final app = AppController(
+        signer,
+        credentialOperations: credentials,
+        passphraseService: PassphraseFake(),
+      );
+      const secret = MethodChannel(credentialChannelName);
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(secret, null);
+        app.dispose();
+        signer.dispose();
+        credentials.dispose();
+        client.dispose();
+      });
+      var observations = 0;
+      var inspections = 0;
+      late String operation;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        switch (call.method) {
+          case 'networkState':
+            return {'version': 1, 'network': 2, 'epoch': 2};
+          case 'vaultInventory':
+            observations++;
+            return _locked;
+          case 'vaultInspect':
+            inspections++;
+            operation = (call.arguments as Map)['operation'] as String;
+            return {
+              'version': 1,
+              'operation': operation,
+              'next': 'needCredential',
+              'purpose': 'unlock',
+              'method': 'pin',
+              'remainingDelayMs': 0,
+              'token': Uint8List.fromList(List.filled(32, 1)),
+              'feedback': 'none',
+            };
+          default:
+            throw StateError('Unexpected native command ${call.method}');
+        }
+      });
+      final commands = <String>[];
+      messenger.setMockMethodCallHandler(secret, (call) async {
+        commands.add(call.method);
+        expect((call.arguments as Map)['operation'], operation);
+        return {
+          'version': 1,
+          'operation': operation,
+          'next': 'failed',
+          'code': code,
+        };
+      });
+      final entry = app.refreshInventory();
+      await tester.pump();
+      expect(credentials.inputEnabled, isTrue);
+      await credentials.submit(
+        SecretPayload.pin(Uint8List.fromList([48, 49, 50, 51, 52, 53])),
+      );
+      await entry;
+      expect(app.custodyFault?.kind, kind);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.storageProblem.canInspect, isFalse);
+      expect(app.canOpenRecoveryGuide, isTrue);
+      await app.refreshInventory();
+      expect(observations, 2);
+      expect(app.inventory?.state, VaultState.locked);
+      expect(app.custodyFault?.kind, kind);
+      expect(app.stage, AppStage.storageBlocked);
+      expect(app.walletEntryState, WalletEntryState.closed);
+      expect(app.hasViewingContext, isFalse);
+      expect(inspections, 1);
+      expect(commands, ['verify']);
+      expect(credentials.frame, isNull);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(controller: app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(title), findsOneWidget);
+      expect(find.text(ScreenCopy.enterWalletPasscode), findsNothing);
+    });
+  }
 
   test(
     'the pad entry retains capture refusal and its strict diagnostic',
     () async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'vaultInspect');
         expect(call.arguments, {'version': 2});
         throw PlatformException(
@@ -52,7 +164,9 @@ void main() {
         );
       });
       await expectLater(
-        PlatformVaultClient().inspect(),
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inspect(),
         throwsA(
           isA<NativeFailure>()
               .having(
@@ -70,10 +184,31 @@ void main() {
     },
   );
 
+  for (final code in [
+    'vault_screen_capture_active',
+    'vault_screenshot_taken',
+    'vault_invalid_input',
+  ]) {
+    test(
+      'settings preserves $code without admitting it for passive inventory',
+      () {
+        final failure = NativeFailureInfo.fromPlatform(
+          PlatformException(code: code),
+          NativeOperation.passphrase,
+        );
+        expect(failure.code, code);
+        expect(
+          NativeFailureInfo(failure).terminalFor(NativeOperation.inventory),
+          isFalse,
+        );
+      },
+    );
+  }
+
   test(
     'capture is not a new generic terminal or passive inventory outcome',
     () async {
-      messenger.setMockMethodCallHandler(channel, (call) async {
+      mockCredentialMethods(messenger, channel, (call) async {
         expect(call.method, 'vaultInventory');
         throw PlatformException(
           code: 'vault_screen_capture_active',
@@ -81,7 +216,9 @@ void main() {
         );
       });
       await expectLater(
-        PlatformVaultClient().inventory(),
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inventory(),
         throwsA(
           isA<NativeFailure>().having(
             (failure) => failure.code,
@@ -108,11 +245,13 @@ void main() {
     test(
       'other entry refusal keeps its existing channel contract: $code',
       () async {
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           throw PlatformException(code: code);
         });
         await expectLater(
-          PlatformVaultClient().inspect(),
+          PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ).inspect(),
           throwsA(
             isA<NativeFailure>().having(
               (failure) => failure.code,
@@ -126,6 +265,42 @@ void main() {
       },
     );
   }
+
+  test(
+    'the pad entry retains screenshot refusal separately from capture',
+    () async {
+      mockCredentialMethods(messenger, channel, (call) async {
+        throw PlatformException(
+          code: 'vault_screenshot_taken',
+          details: _diagnostic,
+        );
+      });
+      await expectLater(
+        PlatformVaultClient(
+          credentialOperations: const TerminalCredentialRunner(),
+        ).inspect(),
+        throwsA(
+          isA<NativeFailure>().having(
+            (failure) => failure.code,
+            'code',
+            'vault_screenshot_taken',
+          ),
+        ),
+      );
+    },
+  );
+
+  test('screenshot copy never describes recording or mirroring', () {
+    for (final text in [
+      ModelCopy.passcodeScreenshotTaken,
+      ScreenCopy.screenshotTaken,
+      AppCopy.message(AppMessage.recoveryScreenshotTaken),
+    ]) {
+      expect(text, contains('creenshot'));
+      expect(text, isNot(contains('recording')));
+      expect(text, isNot(contains('mirroring')));
+    }
+  });
 
   test('existing recovery words capture copy is separate and unchanged', () {
     expect(
@@ -148,6 +323,7 @@ void main() {
   for (final (code, viewport) in [
     for (final viewport in captureViewports)
       ('vault_screen_capture_active', viewport),
+    ('vault_screenshot_taken', captureViewports[1]),
     ('vault_inactive', captureViewports[1]),
     ('vault_inventory_unavailable', captureViewports[1]),
     ('vault_storage', captureViewports[1]),
@@ -158,7 +334,7 @@ void main() {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
         configureCaptureViewport(tester, viewport, safeArea: true);
         final calls = <String>[];
-        messenger.setMockMethodCallHandler(channel, (call) async {
+        mockCredentialMethods(messenger, channel, (call) async {
           calls.add(call.method);
           switch (call.method) {
             case 'networkState':
@@ -186,7 +362,9 @@ void main() {
         final signer = VaultController(CustodyObservationNative());
         final app = AppController(
           signer,
-          vaultService: PlatformVaultClient(),
+          vaultService: PlatformVaultClient(
+            credentialOperations: const TerminalCredentialRunner(),
+          ),
           passphraseService: PassphraseFake(),
         );
         addTearDown(() {
@@ -230,6 +408,17 @@ void main() {
             viewport: viewport,
             primaryControls: const ['Check again'],
           );
+        } else if (code == 'vault_screenshot_taken') {
+          expect(find.text(_screenshotMessage), findsOneWidget);
+          expect(find.text(ScreenCopy.screenshotTaken), findsOneWidget);
+          expect(find.text(_captureMessage), findsNothing);
+          expect(
+            find.text(ScreenCopy.screenRecordingOrMirroringIsOn),
+            findsNothing,
+          );
+          expect(app.storageProblem.entryInspectionCode, code);
+          expect(app.storageProblem.requiresRestart, isFalse);
+          expect(find.text('Check again'), findsOneWidget);
         } else if (code == 'vault_inactive') {
           expect(find.text(ScreenCopy.enterWalletPasscode), findsOneWidget);
           expect(

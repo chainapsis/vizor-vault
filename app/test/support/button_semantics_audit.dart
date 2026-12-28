@@ -8,22 +8,8 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/widgets/pressable.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart' as task;
 import 'package:vizor_vault/features/setup/widgets/setup_commit_action.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
-
-// TODO: join these pre-existing Material button IDs to their action owners.
-// They predate this patch: task_components.dart is identical at 5992311e and
-// f69eb8e5; the R05 native gate passed with that unchanged component. Keep the
-// six observed screen/ID exceptions explicit rather than relaxing the guard.
-const _existingMaterialOwnerSplits = <String, String>{
-  'unavailable-home/dark': 'vault.settings.recheck',
-  'unavailable-home/light': 'vault.settings.recheck',
-  'device-guide/dark': 'vault.setup.back_to_check',
-  'device-guide/light': 'vault.setup.back_to_check',
-  'exposure-guide/dark': 'vault.setup.back_to_check',
-  'exposure-guide/light': 'vault.setup.back_to_check',
-};
 
 /// Checks the live accessibility tree rather than widget configuration.
 Future<void> expectIndependentControls(
@@ -90,7 +76,6 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
     String? identifier,
     bool? checked,
     bool? selected,
-    Finder? semanticTarget,
   }) {
     final finder = find.byElementPredicate(
       (candidate) => identical(candidate, element),
@@ -163,7 +148,7 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
       return;
     }
     final target = externalOwner == null
-        ? semanticTarget ?? finder
+        ? finder
         : find.byElementPredicate(
             (candidate) => identical(candidate, externalOwner),
           );
@@ -202,19 +187,7 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
       if (tester.getRect(ownerFinder) != bounds) continue;
       final identified = tester.getSemantics(ownerFinder);
       if (identified.id != node.id || data.identifier != ownerId) {
-        final ownerData = identified.getSemanticsData();
-        final existingMaterialSplit =
-            kind == 'Material VaultButton' &&
-            _existingMaterialOwnerSplits[screen] == ownerId &&
-            ownerData.label.isEmpty &&
-            !ownerData.hasAction(SemanticsAction.tap) &&
-            !ownerData.flagsCollection.isButton &&
-            ownerData.flagsCollection.isChecked == CheckedState.none;
-        if (existingMaterialSplit) {
-          existingOwnerSplits.add({'identifier': ownerId, 'control': name});
-        } else {
-          errors.add('$ownerId: identifier and action have different owners');
-        }
+        errors.add('$ownerId: identifier and action have different owners');
       }
     }
     if (checked == null && !flags.isButton) errors.add('missing button role');
@@ -276,22 +249,6 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
       selected: widget.selected,
     );
   }
-  for (final element in find.byType(task.VaultButton).evaluate()) {
-    final widget = element.widget as task.VaultButton;
-    final finder = find.byElementPredicate(
-      (candidate) => identical(candidate, element),
-    );
-    check(
-      element,
-      kind: 'Material VaultButton',
-      enabled: widget.onPressed != null && !widget.loading,
-      label: widget.label,
-      semanticTarget: find.descendant(
-        of: finder,
-        matching: find.byType(FilledButton),
-      ),
-    );
-  }
   for (final element in find.byType(SetupCommitAction).evaluate()) {
     if (!(element.widget as SetupCommitAction).busy) continue;
     check(
@@ -316,7 +273,6 @@ void _expectIndependentControls(WidgetTester tester, {required String screen}) {
     var belongsToAuditedWidget = false;
     element.visitAncestorElements((ancestor) {
       if (ancestor.widget is Pressable ||
-          ancestor.widget is task.VaultButton ||
           ancestor.widget is SetupCommitAction) {
         belongsToAuditedWidget = true;
         return false;

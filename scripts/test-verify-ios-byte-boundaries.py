@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import runpy
 import shutil
 import subprocess
@@ -19,11 +20,11 @@ LANE = runpy.run_path(str(ROOT / "scripts/verify-ios-byte-boundaries.py"))
 
 def response_progress(handle, unique, expected):
     return {"ok": True, "handle": handle, "status": "incomplete",
-            "uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+            "uniqueFragments": unique, "expectedFragments": expected}
 
 
 def event_progress(unique, expected):
-    return {"uniqueFragments": unique, "expectedFragments": expected, "remainingMs": 100_000}
+    return {"uniqueFragments": unique, "expectedFragments": expected}
 
 
 def review_owner(case, phase, handle, identifier, spec, review):
@@ -35,9 +36,9 @@ def review_owner(case, phase, handle, identifier, spec, review):
         "eventCount": count + 2,
         "phaseCounts": {"scanProgress": count - 1, "scanReady": 1, "review": 1, "revoked": 1},
         "firstProgress": event_progress(1, count), "lastProgress": event_progress(count - 1, count),
-        "scanReady": {"handle": handle, "remainingMs": 80_000},
-        "review": {"review": copy.deepcopy(review), "binding": binding, "remainingMs": 70_000},
-        "error": None, "revoked": {}, "nativeCompletions": count, "cameraEmissions": count,
+        "scanReady": {"handle": handle},
+        "review": {"review": copy.deepcopy(review), "binding": binding},
+        "error": None, "revoked": {"cause": "capture"}, "nativeCompletions": count, "cameraEmissions": count,
         "firstResponse": response_progress(handle, 1, count),
         "lastResponse": {"ok": True, "handle": handle, "status": "sharedSpendAccepted"},
         "terminalResponse": None, "terminal": True,
@@ -45,16 +46,16 @@ def review_owner(case, phase, handle, identifier, spec, review):
 
 
 def failure_owner(case, handle, identifier):
-    count = case["sourceParts"]
+    count = case["deliveredAttempts"]
     code = "native" if case["category"] == "invalid_input" else "resource_limit"
     return {
         "case": case["id"], "phase": "boundary", "category": case["category"],
         "handle": handle, "id": identifier, "eventCount": count,
-        "phaseCounts": {"scanProgress": count - 1, "error": 1},
-        "firstProgress": event_progress(1, count), "lastProgress": event_progress(count - 1, count),
+        "phaseCounts": {"scanProgress": count - 1, "error": 1} if count > 1 else {"error": 1},
+        "firstProgress": event_progress(1, count) if count > 1 else None, "lastProgress": event_progress(count - 1, count) if count > 1 else None,
         "scanReady": None, "review": None, "error": {"code": code}, "revoked": None,
         "nativeCompletions": count, "cameraEmissions": count - 1,
-        "firstResponse": response_progress(handle, 1, count),
+        "firstResponse": response_progress(handle, 1, count) if count > 1 else {"ok": False, "error": "camera_native"},
         "lastResponse": {"ok": False, "error": "camera_native"},
         "terminalResponse": {"ok": False, "error": "camera_native"}, "terminal": True,
     }
@@ -70,8 +71,9 @@ def evidence(manifest, boundary_review, recovery_review):
                                 LANE["RECOVERY"], recovery_review)]
     baseline = {"protectedReads": 7, "authenticationEvents": 3, "cameraStops": 2,
                 "renderEvents": 1, "runtimeEvents": 0}
+    # The app reports the sum of the owners' event counts; never hardcode it here.
     deltas = {"protectedReads": 4, "authenticationEvents": 8, "cameraStops": 4,
-              "renderEvents": 0, "runtimeEvents": 592}
+              "renderEvents": 0, "runtimeEvents": sum(owner["eventCount"] for owner in owners)}
     totals = {key: baseline[key] + deltas[key] for key in baseline}
     totals["nativeCreations"] = 1
     review_handles = [handles[index] for index in (0, 2, 4, 6)]
@@ -98,12 +100,10 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-byte-boundaries-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        shutil.copytree(ROOT / "fixtures/byte-boundary", cls.fixture)
-        cls.manifest, cls.boundary_review, cls.recovery_review = LANE["validate_fixture_root"](cls.fixture)
-        cls.current = Path(cls.generated.name) / "current"
-        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
-                        "byte-boundary-fixtures", cls.current], cwd=ROOT, check=True,
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
+                        "byte-boundary-fixtures", cls.fixture], cwd=ROOT, check=True,
                        capture_output=True, text=True, timeout=300)
+        cls.manifest, cls.boundary_review, cls.recovery_review = LANE["validate_fixture_root"](cls.fixture)
 
     @classmethod
     def tearDownClass(cls):
@@ -114,23 +114,26 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
                                 self.manifest, self.boundary_review, self.recovery_review)
 
     def test_current_generator_keeps_exact_identity_and_boundary_accounting(self):
-        raw = (self.current / "manifest.json").read_bytes()
+        raw = (self.fixture / "manifest.json").read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(),
-                         "a7e47f7e9b5d02b0ed13e466086f898b2ee394af616e9f2a6404036e7fdcfc60")
+                         "614c8d94098817eb225a5d40c93f06b75d05468d32cdf23a1f87623378af6a7f")
         manifest = json.loads(raw)
-        self.assertEqual(manifest["limits"], {"cumulativeUrBytes": 2097152,
-            "envelopeBytes": 71680, "fragmentDataBytes": 1024,
-            "fragmentTextBytes": 4096, "pcztBytes": 65536, "sourceParts": 180})
+        self.assertEqual(manifest["recovery"]["sourceParts"], 105)
+        self.assertEqual([case["expectedTerminal"] for case in manifest["cases"]],
+                         ["preflightComplete", "resource_limit", "invalid_input", "resource_limit"])
+        self.assertEqual(manifest["limits"], {"cumulativeFrameCost": 1572864,
+            "envelopeBytes": 131072, "fragmentDataBytes": 1024,
+            "frameBytes": 1568, "pcztBytes": 65536, "sourceParts": 256})
         self.assertEqual([record["pcztBytes"] for record in manifest["cases"]],
                          [65536, 65537, None, None])
         for record in [*manifest["cases"], manifest["recovery"]]:
-            payload = (self.current / record["payload"]).read_bytes()
-            frames = (self.current / record["frames"]).read_bytes()
+            payload = (self.fixture / record["payload"]).read_bytes()
+            frames = (self.fixture / record["frames"]).read_bytes()
             self.assertEqual((len(payload), hashlib.sha256(payload).hexdigest()),
                              (record["payloadBytes"], record["payloadSha256"]))
             self.assertEqual(hashlib.sha256(frames).hexdigest(), record["framesSha256"])
             if record["expectedReview"] is not None:
-                review = (self.current / record["expectedReview"]).read_bytes()
+                review = (self.fixture / record["expectedReview"]).read_bytes()
                 self.assertEqual(hashlib.sha256(review).hexdigest(), record["expectedReviewSha256"])
 
     def test_fee_warning_requires_boolean_even_when_expected_facts_agree(self):
@@ -145,6 +148,49 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Exact review evidence changed"):
             LANE["verify_evidence"](evidence(self.manifest, changed, self.recovery_review),
                 self.manifest, changed, self.recovery_review)
+
+    def test_runtime_event_aggregate_is_the_owner_sum_the_app_reports(self):
+        value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+        owner_sum = sum(owner["eventCount"] for owner in value["owners"])
+        self.assertEqual(LANE["expected_runtime_events"](), owner_sum)
+        self.assertEqual(value["deltas"]["runtimeEvents"], owner_sum)
+        source = (ROOT / "app/ios/AppE2E/IOSAppE2E.swift").read_text()
+        self.assertIn('owners.reduce(0) { $0 + $1.eventCount })', source)
+
+    def test_runtime_event_aggregate_drift_is_rejected(self):
+        for delta in (-1, 1, 592 - 710):
+            value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+            value["deltas"]["runtimeEvents"] += delta
+            value["totals"]["runtimeEvents"] += delta
+            with self.subTest(delta=delta), self.assertRaisesRegex(RuntimeError, "Unexpected byte-boundary custody or event counts"):
+                LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
+
+    def test_revoked_causes_are_the_ones_the_app_emits_and_flutter_parses(self):
+        causes = LANE["COMMON"]["ios_revocation_causes"]()
+        self.assertEqual(causes, {"capture", "other"})
+        dart = (ROOT / "app/lib/features/signing/native/signing_round_client.dart").read_text()
+        enum = re.search(r"enum SharedSpendRevocationCause \{([^}]*)\}", dart).group(1)
+        self.assertEqual(causes, set(re.findall(r"[a-z]\w*", enum)))
+        for cause in causes:
+            self.assertIn(f"'{cause}' => SharedSpendRevocationCause.", dart)
+
+    def test_every_emitted_revocation_cause_is_accepted(self):
+        for cause in sorted(LANE["COMMON"]["ios_revocation_causes"]()):
+            value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+            for owner in [o for o in value["owners"] if o["category"] == "review"]:
+                owner["revoked"] = {"cause": cause}
+            with self.subTest(cause=cause):
+                LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
+
+    def test_revoked_shape_drift_is_rejected(self):
+        # iOS always sends exactly one known cause; Android's empty map is not an iOS shape.
+        for bad in ({}, None, "capture", {"cause": "unknown"}, {"cause": None},
+                    {"cause": 1}, {"cause": "capture", "extra": True}, {"reason": "capture"}):
+            for index in range(4):
+                value = evidence(self.manifest, self.boundary_review, self.recovery_review)
+                [o for o in value["owners"] if o["category"] == "review"][index]["revoked"] = bad
+                with self.subTest(revoked=bad, owner=index), self.assertRaises(RuntimeError):
+                    LANE["verify_evidence"](value, self.manifest, self.boundary_review, self.recovery_review)
 
     def test_exact_pczt_limit_must_reach_the_boundary_review(self):
         value = evidence(self.manifest, self.boundary_review, self.recovery_review)

@@ -418,8 +418,13 @@ def assess_signing(profile, returncode, output, expected_certificate_sha256=None
     }
 
 
-def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, aapt2, apksigner):
+def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, aapt2, apksigner, expected_version=None):
     badging = run([aapt2, "dump", "badging", apk])
+    if expected_version is not None:
+        version = (match_one(r"^package: .* versionName='([^']+)'", badging, "version name"),
+                   match_one(r"^package: .* versionCode='([0-9]+)'", badging, "version code"))
+        if version != expected_version:
+            raise ValueError("Packaged Android version does not match the requested release")
     permissions_dump = run([aapt2, "dump", "permissions", apk])
     manifest_tree = run([aapt2, "dump", "xmltree", apk, "--file", "AndroidManifest.xml"])
     resources = run([aapt2, "dump", "resources", apk])
@@ -450,19 +455,29 @@ def collect_apk_report(apk, profile, expected_certificate_sha256, build_tools, a
         libraries = sorted(
             name for name in archive.namelist() if name.startswith("lib/") and name.endswith(".so")
         )
+        for name in archive.namelist():
+            if any(marker in name.lower() for marker in ("vaultbench", "qr_bench", "main_bench", "benchlibs")):
+                raise RuntimeError(f"QR bench file in APK: {name}")
+            if name.endswith((".so", ".dex")):
+                contents = archive.read(name)
+                if b"qr_bench" in contents or b"vaultbench" in contents:
+                    raise RuntimeError(f"QR bench marker in APK: {name}")
         test_components_absent = all(
             marker not in archive.read(name)
-            for name in archive.namelist() if re.fullmatch(r"classes[0-9]*\.dex", name)
+            for name in archive.namelist()
+            if re.fullmatch(r"classes[0-9]*\.dex", name)
+            or (name.startswith("lib/") and name.endswith(".so"))
             for marker in (
+                b"preseeded-wallet", b"vaultPreseededSigningProfile", b"root64.bin",
                 b"E2EMainActivity", b"E2EVaultKeys", b"E2EVaultAuthenticator",
                 b"E2EReviewQrViewFactory", b"E2EReviewQrView", b"E2EReviewCaptures", b"E2EAddressCaptures",
+                b"E2ESelectedMailbox", b"flowSelectedObservation",
                 b"RecoveryInstrumentation", b"Synthetic key access", b"e2e-recovery",
-                b"CreationFilesystemProbe", b"vault.android-creation-filesystem-probe.v1",
                 b"vault.custody-fault-ui.v1", b"flutterCustodyFaultCases",
                 b"observeAccountDisplay", b"publicAccountDisplay", b"accountQr",
             )
         )
-        test_assets_absent = not any(name.startswith("assets/native-vault/") for name in archive.namelist())
+        test_assets_absent = not any(name.startswith(("assets/native-vault/", "assets/preseeded-wallet/")) for name in archive.namelist())
     abis = sorted({name.split("/")[1] for name in libraries})
 
     legacy_domains, legacy_count = excluded_domains(backup_tree)
@@ -558,7 +573,11 @@ def main():
     parser.add_argument("--apk", help="APK to inspect; defaults to the selected profile output")
     parser.add_argument("--expected-certificate-sha256")
     parser.add_argument("--output", default=str(DEFAULT_OUTPUT), help="JSON report path")
+    parser.add_argument("--expected-version-name")
+    parser.add_argument("--expected-version-code")
     args = parser.parse_args()
+    if (args.expected_version_name is None) != (args.expected_version_code is None):
+        parser.error("Specify both the version name and code")
     if args.profile == "release" and args.expected_certificate_sha256 is None:
         parser.error("--expected-certificate-sha256 is required for release inspection")
     default_apk = DEFAULT_INSPECTION_APK if args.profile == "inspection" else DEFAULT_RELEASE_APK
@@ -578,6 +597,7 @@ def main():
                 build_tools,
                 aapt2,
                 apksigner,
+                (args.expected_version_name, args.expected_version_code) if args.expected_version_name else None,
             ),
         )
 

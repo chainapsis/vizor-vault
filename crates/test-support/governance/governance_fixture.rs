@@ -1,9 +1,10 @@
 use super::SigningAccountContext;
 use super::context_key;
 use super::support::context;
+use crate::current_account;
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
-use vault_protocol::{Message, UrMessageType};
+use vizor_vault_protocol::{Message, MessageKind};
 
 pub struct Fixture {
     pub manifest: &'static str,
@@ -15,7 +16,7 @@ pub struct Fixture {
 macro_rules! fixture {
     ($name:literal, $($index:literal),+) => { Fixture {
         manifest: include_str!(concat!("../../../fixtures/governance-v3/", $name, ".json")),
-        pairing: include_bytes!(concat!("../../../fixtures/governance-v3/", $name, "-account-export.cbor")),
+        pairing: include_bytes!(concat!("../../../fixtures/governance-v3/", $name, "-account-export.pb")),
         pczts: &[$(include_bytes!(concat!("../../../fixtures/governance-v3/", $name, "-", $index, ".pczt"))),+],
         signatures: &[$(include_bytes!(concat!("../../../fixtures/governance-v3/", $name, "-", $index, ".signature.bin"))),+],
     } };
@@ -33,14 +34,15 @@ pub const FIXTURES: [Fixture; 8] = [
 ];
 
 pub fn account(fixture: &Fixture) -> SigningAccountContext {
+    let current = current_account::encoded(fixture.pairing);
     let Message::AccountExport(export) =
-        Message::decode_for_ur_type(UrMessageType::Account.as_str(), fixture.pairing).unwrap()
+        Message::decode_for_kind(MessageKind::Account, &current).unwrap()
     else {
         panic!("pinned fixture must be a canonical account export");
     };
     assert_eq!(
         Message::AccountExport(export.clone()).encode().unwrap(),
-        fixture.pairing
+        current
     );
     SigningAccountContext::from_account_export(&export).unwrap()
 }

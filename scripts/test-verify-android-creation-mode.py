@@ -45,6 +45,10 @@ def raw_phase(phase, value=None):
 
 
 class PhaseEvidenceTests(unittest.TestCase):
+    def test_duplicate_phase_receipts_are_ambiguous(self):
+        with self.assertRaisesRegex(RuntimeError, "ambiguous"):
+            lane["parse_phase"](raw_phase("create") * 2, "create")
+
     def test_exact_phase_contracts_pass(self):
         for phase in lane["PHASES"]:
             with self.subTest(phase=phase):
@@ -112,18 +116,36 @@ class CurrentAccountEvidenceTests(unittest.TestCase):
             with self.subTest(raw=raw[:60]), self.assertRaises((RuntimeError, ValueError)):
                 lane["parse_account_export"](raw)
 
-    def test_restart_and_restore_have_distinct_exact_oracles(self):
-        generated = b"native generated account"
-        public = b"independent restored account"
-        lane["verify_phase_account"]("create", generated, public, None)
-        lane["verify_phase_account"]("relaunch", generated, public, generated)
-        lane["verify_phase_account"]("restore", public, public, generated)
-        for phase, account, created in (("relaunch", public, generated),
-                                         ("relaunch", generated, None),
-                                         ("restore", generated, generated),
-                                         ("unknown", generated, generated)):
+    def test_restart_and_restore_have_distinct_identity_and_exact_oracles(self):
+        public = (Path(__file__).resolve().parents[1] / "fixtures/native-vault/account-export.pb").read_bytes()
+        def named(identity, name):
+            raw = name.encode()
+            return identity + b"\xaa\x01" + bytes([len(raw)]) + raw
+        generated = named(public, "Moonlit Envoy")
+        restored = named(public, "Valiant Pioneer")
+        lane["verify_phase_account"]("create", generated, public, None, "Moonlit Envoy")
+        lane["verify_phase_account"]("relaunch", generated, public, generated, "Moonlit Envoy")
+        lane["verify_phase_account"]("restore", restored, public, generated, "Valiant Pioneer")
+        foreign = bytearray(public)
+        foreign[foreign.index(bytes([34, 32])) + 2] ^= 1
+        for phase, account, created, name in (
+            ("relaunch", restored, generated, "Valiant Pioneer"),
+            ("relaunch", generated, None, "Moonlit Envoy"),
+            ("restore", named(bytes(foreign), "Moonlit Envoy"), generated, "Moonlit Envoy"),
+            ("restore", restored, generated, "Wrong name"),
+            ("create", public, None, "Moonlit Envoy"),
+            ("unknown", generated, generated, "Moonlit Envoy"),
+        ):
             with self.subTest(phase=phase), self.assertRaises(RuntimeError):
-                lane["verify_phase_account"](phase, account, public, created)
+                lane["verify_phase_account"](phase, account, public, created, name)
+
+    def test_selected_name_is_one_independent_bounded_packet(self):
+        raw = "INSTRUMENTATION_STATUS: creationAccountName=" + base64.b64encode(b"Moonlit Envoy").decode()
+        self.assertEqual(lane["parse_account_name"](raw), "Moonlit Envoy")
+        for invalid in ("", raw + "\n" + raw, raw.replace("TW9v", "!W9v"),
+                        "INSTRUMENTATION_STATUS: creationAccountName=" + base64.b64encode(bytes(65)).decode()):
+            with self.subTest(raw=invalid), self.assertRaises((RuntimeError, ValueError)):
+                lane["parse_account_name"](invalid)
 
 
 class CapturePacketTests(unittest.TestCase):
@@ -167,12 +189,28 @@ class ArtifactBoundaryTests(unittest.TestCase):
         original_root = lane["verify_source_boundary"].__globals__["ROOT"]
         with tempfile.TemporaryDirectory() as directory:
             fixture_root = Path(directory)
-            paths = [lane["MAIN_SOURCE"], lane["E2E_SOURCE"], lane["INSTRUMENTATION_SOURCE"],
+            paths = [lane["MAIN_SOURCE"], lane["E2E_SOURCE"], lane["INSTRUMENTATION_SOURCE"], *lane["SETUP_SOURCES"],
                      "app/android/app/build.gradle.kts"]
             for name in paths:
                 destination = fixture_root / name
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_text((original_root / name).read_text())
+            with mock.patch.dict(lane["verify_source_boundary"].__globals__, ROOT=fixture_root):
+                lane["verify_source_boundary"]()
+                for name, tokens in lane["SETUP_SOURCES"].items():
+                    target = fixture_root / name
+                    original = target.read_text()
+                    for token in tokens:
+                        with self.subTest(source=name, missing=token), self.assertRaises(RuntimeError):
+                            target.write_text(original.replace(token, ""))
+                            lane["verify_source_boundary"]()
+                    target.write_text(original)
+                main = fixture_root / lane["MAIN_SOURCE"]
+                original = main.read_text()
+                with self.assertRaises(RuntimeError):
+                    main.write_text(original + "\nfun createRecoveryNative() {}")
+                    lane["verify_source_boundary"]()
+                main.write_text(original)
             adapter = fixture_root / lane["E2E_SOURCE"]
             source = adapter.read_text()
             # Removing the native-only relay or replacing generated creation by
@@ -220,7 +258,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
             root = Path(directory)
             good = root / "good.apk"
             with zipfile.ZipFile(good, "w") as archive:
-                archive.writestr("assets/native-vault/compiled-account-export.cbor", expected)
+                archive.writestr("assets/native-vault/compiled-account-export.pb", expected)
             lane["verify_compiled_account"](good, expected)
             for name, entries in (
                 ("missing", []), ("changed", [b"changed"]), ("duplicate", [expected, expected]),
@@ -230,7 +268,7 @@ class ArtifactBoundaryTests(unittest.TestCase):
                     warnings.simplefilter("ignore", UserWarning)
                     with zipfile.ZipFile(apk, "w") as archive:
                         for entry in entries:
-                            archive.writestr("assets/native-vault/compiled-account-export.cbor", entry)
+                            archive.writestr("assets/native-vault/compiled-account-export.pb", entry)
                 with self.subTest(name=name), self.assertRaises(RuntimeError):
                     lane["verify_compiled_account"](apk, expected)
 

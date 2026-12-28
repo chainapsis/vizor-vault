@@ -1,11 +1,11 @@
 import 'dart:convert';
-import 'dart:io';
+
+import 'payment_round_test_fixtures.dart';
+import 'synthetic_round_amounts.dart';
 
 Map<String, dynamic> publicSaplingPaymentReview(String destination) =>
-    jsonDecode(
-      File('../fixtures/app/sapling-payment-$destination-native-review.json')
-          .readAsStringSync(),
-    ) as Map<String, dynamic>;
+    jsonDecode(jsonEncode(currentPaymentRound('payments/$destination.json')))
+        as Map<String, dynamic>;
 
 Map<String, dynamic> _content(Map<String, dynamic> round) =>
     round['content'] as Map<String, dynamic>;
@@ -23,12 +23,11 @@ List<Map<String, dynamic>> _outputs(Map<String, dynamic> review) =>
 /// fixture represents display facts only and does not establish PCZT admission.
 Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
   final round = publicSaplingPaymentReview('external-ironwood');
-  final content = _content(round);
   final members = _members(round).toList();
   if (batch) {
     final second = _members(publicSaplingPaymentReview('owned-transparent'))
         .single;
-    members.add(second..['global_ordinal'] = 1);
+    members.add(second..['ordinal'] = 1);
   } else {
     final review = _review(members.single);
     _outputs(review)
@@ -66,6 +65,25 @@ Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
     }
   }
 
+  return _collection(round, members);
+}
+
+/// Combines two independent public projections without changing their outputs.
+Map<String, dynamic> mixedBatchForDisplay(
+  Map<String, dynamic> first,
+  Map<String, dynamic> second,
+) {
+  final round = jsonDecode(jsonEncode(first)) as Map<String, dynamic>;
+  final next =
+      jsonDecode(jsonEncode(_members(second).single)) as Map<String, dynamic>;
+  return _collection(round, [_members(round).single, next..['ordinal'] = 1]);
+}
+
+Map<String, dynamic> _collection(
+  Map<String, dynamic> round,
+  List<Map<String, dynamic>> members,
+) {
+  final content = _content(round);
   for (final pool in (content['pools'] as List).cast<Map<String, dynamic>>()) {
     final name = pool['pool'];
     var input = 0;
@@ -94,7 +112,18 @@ Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
       ..['external_output_zat'] = external
       ..['net_zat'] = '${input - owned}';
   }
-  round['end_ordinal'] = members.length;
+  final recipients = members
+      .expand((m) => _outputs(_review(m)))
+      .where((o) => o['role'] == 'external_payment' && o['amount_zat'] != 0);
+  content['presentation'] = {
+    'action': 'send',
+    'headline_zat': recipients.fold<int>(
+      0,
+      (sum, o) => sum + (o['amount_zat'] as int),
+    ),
+    'recipient_count': recipients.length,
+  };
+  round['member_count'] = members.length;
   content
     ..['members'] = members
     ..['fee_zat'] = members.fold<int>(
@@ -105,5 +134,5 @@ Map<String, dynamic> saplingCollectionForDisplay({required bool batch}) {
       0,
       (total, member) => total + (_review(member)['external_debit_zat'] as int),
     );
-  return round;
+  return withSyntheticRoundAmounts(round);
 }
