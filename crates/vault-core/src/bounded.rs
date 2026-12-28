@@ -32,16 +32,54 @@ pub(crate) enum PcztPurpose {
     Governance,
 }
 
-pub(crate) fn preflight_spend(bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
-    match inspect_purpose(bytes, max_bytes)? {
-        PcztPurpose::Payment => Ok(()),
-        PcztPurpose::Governance => Err(Error::Preflight(
-            "governance requires a purpose-aware review".to_owned(),
-        )),
+/// One bounded traversal, consumed in the same validation that requested it.
+/// Only v1 exposes a public conversion from its wire type. v2's into_logical
+/// is private and performs extra checks, so it still needs the pinned parser.
+pub(crate) struct Inspected<'a> {
+    bytes: &'a [u8],
+    pub(crate) purpose: PcztPurpose,
+    v1: Option<pczt::Pczt>,
+}
+
+impl Inspected<'_> {
+    pub(crate) fn into_legacy(self) -> Result<pczt::Pczt, Error> {
+        match self.v1 {
+            Some(pczt) => Ok(pczt),
+            None => pczt::Pczt::parse(self.bytes).map_err(|e| Error::Parse(format!("{e:?}"))),
+        }
+    }
+
+    pub(crate) fn payment(self, bytes: &[u8], max_bytes: usize) -> Result<pczt::Pczt, Error> {
+        self.check_payment(bytes, max_bytes)?;
+        self.into_legacy()
+    }
+
+    fn check_payment(&self, bytes: &[u8], max_bytes: usize) -> Result<(), Error> {
+        if bytes.len() > max_bytes {
+            return Err(Error::PcztTooLarge);
+        }
+        if !std::ptr::eq(self.bytes, bytes) {
+            return Err(Error::Preflight("different payment request".to_owned()));
+        }
+        if self.purpose != PcztPurpose::Payment {
+            return Err(Error::Preflight(
+                "governance requires a purpose-aware review".to_owned(),
+            ));
+        }
+        Ok(())
     }
 }
 
+#[cfg(test)]
+pub(crate) fn preflight_spend(bytes: &[u8], max_bytes: usize) -> Result<pczt::Pczt, Error> {
+    inspect(bytes, max_bytes)?.payment(bytes, max_bytes)
+}
+
 pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurpose, Error> {
+    Ok(inspect(bytes, max_bytes)?.purpose)
+}
+
+pub(crate) fn inspect(bytes: &[u8], max_bytes: usize) -> Result<Inspected<'_>, Error> {
     if bytes.len() > max_bytes {
         return Err(Error::PcztTooLarge);
     }
@@ -52,7 +90,11 @@ pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurp
     if version == 3 {
         // ZIP 374 version 3 carries only an ordinary Quantum-Safe payment here.
         crate::spend::v7::preflight_any_network(bytes, max_bytes)?;
-        return Ok(PcztPurpose::Payment);
+        return Ok(Inspected {
+            bytes,
+            purpose: PcztPurpose::Payment,
+            v1: None,
+        });
     }
     let mut deserializer = postcard::Deserializer::from_bytes(&bytes[HEADER_LEN..]);
     // Postcard collapses every custom deserialization failure into one variant.
@@ -60,15 +102,19 @@ pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurp
     // cannot be mistaken for allocation bounds.
     let state = PreflightState::default();
     let limited = Limited::new(&mut deserializer, &state);
-    match version {
-        1 => pczt::v1::Pczt::deserialize(limited)
-            .map(|_| ())
-            .map_err(|error| map_preflight_error(error, state.exceeded.get()))?,
-        2 => pczt::v2::Pczt::deserialize(limited)
-            .map(|_| ())
-            .map_err(|error| map_preflight_error(error, state.exceeded.get()))?,
+    let v1 = match version {
+        1 => Some(
+            pczt::v1::Pczt::deserialize(limited)
+                .map_err(|error| map_preflight_error(error, state.exceeded.get()))?,
+        ),
+        2 => {
+            pczt::v2::Pczt::deserialize(limited)
+                .map(|_| ())
+                .map_err(|error| map_preflight_error(error, state.exceeded.get()))?;
+            None
+        }
         _ => return Err(Error::UnsupportedPcztEncoding),
-    }
+    };
     let remaining = deserializer
         .finalize()
         .map_err(|e| Error::Preflight(e.to_string()))?;
@@ -80,10 +126,15 @@ pub(crate) fn inspect_purpose(bytes: &[u8], max_bytes: usize) -> Result<PcztPurp
             "one-time governance inputs are not supported".to_owned(),
         ));
     }
-    Ok(if state.governance.get() {
+    let purpose = if state.governance.get() {
         PcztPurpose::Governance
     } else {
         PcztPurpose::Payment
+    };
+    Ok(Inspected {
+        bytes,
+        purpose,
+        v1: v1.map(Into::into),
     })
 }
 

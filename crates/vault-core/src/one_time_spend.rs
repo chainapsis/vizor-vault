@@ -48,7 +48,10 @@ fn reserved(map: &std::collections::BTreeMap<String, Vec<u8>>) -> bool {
 }
 
 /// Capture only the exact permitted key/location before field resolution.
-pub(crate) fn input_hints(pczt: &pczt::Pczt) -> Result<Vec<Option<InputHint>>, SpendError> {
+pub(crate) fn input_hints<'a>(
+    pczt: &pczt::Pczt,
+    storage: &'a mut [Option<InputHint>],
+) -> Result<&'a [Option<InputHint>], SpendError> {
     if pczt
         .sapling()
         .spends()
@@ -85,20 +88,22 @@ pub(crate) fn input_hints(pczt: &pczt::Pczt) -> Result<Vec<Option<InputHint>>, S
             "one-time input metadata location",
         ));
     }
-    pczt.ironwood()
-        .actions()
-        .iter()
-        .map(|action| {
-            let fields = action.spend().proprietary();
-            if !reserved(fields) {
-                return Ok(None);
-            }
+    let actions = pczt.ironwood().actions();
+    let hints = storage
+        .get_mut(..actions.len())
+        .ok_or(SpendError::UnsupportedShape("one-time input count"))?;
+    for (slot, action) in hints.iter_mut().zip(actions) {
+        let fields = action.spend().proprietary();
+        *slot = if reserved(fields) {
             let bytes = fields
                 .get(key())
                 .ok_or(SpendError::UnsupportedShape("one-time input key"))?;
-            InputHint::decode(bytes).map(Some)
-        })
-        .collect()
+            Some(InputHint::decode(bytes)?)
+        } else {
+            None
+        };
+    }
+    Ok(hints)
 }
 
 #[cfg(test)]

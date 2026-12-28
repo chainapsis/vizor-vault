@@ -336,3 +336,76 @@ fn parse_rejects_non_account_packing_four_reserved_packings_and_misaligned_heade
         );
     }
 }
+
+#[test]
+fn table_free_crc_matches_iso_hdlc_at_word_boundaries() {
+    let bytes: Vec<u8> = (0..=255).chain((0..=255).rev()).collect();
+    let crc = Crc::<u32>::new(&CRC_32_ISO_HDLC);
+    for end in 0..=bytes.len() {
+        assert_eq!(super::crc32(&bytes[..end]), crc.checksum(&bytes[..end]));
+    }
+    let long: Vec<_> = (0..=MAX_SIGNING_ENVELOPE_BYTES)
+        .map(|i| ((i * 139 + 101) ^ (i >> 5)) as u8)
+        .collect();
+    for end in (0..=4099)
+        .step_by(7)
+        .chain([2047, 2048, 2049, 8193, 131072])
+    {
+        assert_eq!(super::crc32(&long[..end]), crc.checksum(&long[..end]));
+    }
+}
+
+#[test]
+fn direct_ingest_can_restart_after_each_post_restore_failure() {
+    // Call ingest directly. The public receive wrapper also resets on failure
+    // and would mask a slot map left pointing into the consumed buffer.
+    let family = MessageKind::RoundRequest;
+    let body = [0u8; 4]; // Invalid protobuf tag 0, three bytes plus padding.
+    let checksum = super::crc32(&body[..3]);
+    let mut bad_repair = Zeroizing::new([0u8; 4]);
+    erasure::parity(&body, 2, &mut bad_repair[..2]);
+    erasure::parity(&body, 3, &mut bad_repair[2..]);
+    bad_repair[3] ^= 1;
+
+    for (crc, first, final_payload, expected) in [
+        (checksum, 2, bad_repair.as_slice(), Error::MixedSession),
+        (checksum, 1, &[0, 1][..], Error::InvalidQrFrame),
+        (checksum ^ 1, 1, &[0, 0][..], Error::MixedSession),
+        (checksum, 1, &[0, 0][..], Error::InvalidProtobuf),
+    ] {
+        let mut rx = BoundedQrReassembler::new(ReassemblyLifetime::Untimed, family.codec_limits());
+        let start = craft_frame(family, 3, crc, 2, 0, &body[..2]);
+        let finish = craft_frame(family, 3, crc, 2, first, final_payload);
+        let decode = |bytes| protobuf::decode_frame(family, bytes);
+        for _ in 0..2 {
+            assert!(matches!(
+                rx.ingest(family, &start, decode),
+                Ok(BoundedReceiveStatus::Incomplete {
+                    unique_fragments: 1,
+                    ..
+                })
+            ));
+            assert_eq!(
+                rx.ingest(family, &finish, decode).err(),
+                Some(expected.clone())
+            );
+            assert!(rx.metadata.is_none());
+            assert_eq!((rx.rows.len(), rx.unique), (0, 0));
+        }
+        let clean = craft_frame(
+            family,
+            REQUEST.len(),
+            super::crc32(REQUEST),
+            3,
+            0,
+            &REQUEST[..REQUEST.len().div_ceil(6) * 2],
+        );
+        assert!(matches!(
+            rx.ingest(family, &clean, decode),
+            Ok(BoundedReceiveStatus::Incomplete {
+                unique_fragments: 1,
+                ..
+            })
+        ));
+    }
+}

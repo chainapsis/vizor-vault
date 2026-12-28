@@ -46,6 +46,7 @@ pub struct TransparentAccountContext {
     account_commitment: AccountCommitment,
     seed_fingerprint: zip32::fingerprint::SeedFingerprint,
     account_pubkey: AccountPubKey,
+    serialized_account_pubkey: [u8; 65],
 }
 
 impl TransparentAccountContext {
@@ -62,7 +63,7 @@ impl TransparentAccountContext {
         }
         let account_pubkey = AccountPubKey::deserialize(&serialized_account_pubkey)
             .map_err(|_| TransparentInputError::InvalidAccountPubkey)?;
-        if account_pubkey.serialize().as_slice() != serialized_account_pubkey {
+        if fixed_account_pubkey_encoding(account_pubkey.serialize()) != serialized_account_pubkey {
             return Err(TransparentInputError::InvalidAccountPubkey);
         }
         if serialized_account_pubkey != ordinary.transparent_account_pubkey() {
@@ -74,6 +75,7 @@ impl TransparentAccountContext {
             account_commitment: ordinary.account_commitment(),
             seed_fingerprint: zip32::fingerprint::SeedFingerprint::from_bytes(seed_fingerprint),
             account_pubkey,
+            serialized_account_pubkey,
         })
     }
 
@@ -94,7 +96,7 @@ impl TransparentAccountContext {
     }
 
     pub fn serialized_account_pubkey(&self) -> [u8; 65] {
-        fixed_account_pubkey_encoding(self.account_pubkey.serialize())
+        self.serialized_account_pubkey
     }
 }
 
@@ -214,6 +216,9 @@ pub fn validate_transparent_inputs(
     if context.network() != network {
         return Err(TransparentInputError::NetworkMismatch);
     }
+    if pczt.transparent().inputs().is_empty() {
+        return Ok(Vec::new());
+    }
     let wire = transparent_wire(pczt)?;
     let inputs = &wire.inputs;
     if inputs.len() > max_inputs {
@@ -221,9 +226,6 @@ pub fn validate_transparent_inputs(
             actual: inputs.len(),
             maximum: max_inputs,
         });
-    }
-    if inputs.is_empty() {
-        return Ok(Vec::new());
     }
 
     let mut resolved = pczt.clone();
@@ -530,9 +532,17 @@ struct Zip32Wire {
 }
 
 fn transparent_wire(pczt: &Pczt) -> Result<TransparentBundleWire, TransparentInputError> {
-    let bytes = postcard::to_allocvec(pczt.transparent())
-        .map_err(|error| TransparentInputError::Pczt(format!("transparent encoding: {error}")))?;
-    postcard::from_bytes(&bytes)
+    let mut scratch = zeroize::Zeroizing::new([0u8; 1024]);
+    let owned;
+    let bytes = if let Ok(slice) = postcard::to_slice(pczt.transparent(), &mut *scratch) {
+        &*slice
+    } else {
+        owned = zeroize::Zeroizing::new(postcard::to_allocvec(pczt.transparent()).map_err(
+            |error| TransparentInputError::Pczt(format!("transparent encoding: {error}")),
+        )?);
+        owned.as_slice()
+    };
+    postcard::from_bytes(bytes)
         .map_err(|error| TransparentInputError::Pczt(format!("transparent decoding: {error}")))
 }
 

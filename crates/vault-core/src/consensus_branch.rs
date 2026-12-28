@@ -29,13 +29,13 @@ impl SupportedConsensusBranch {
 
     pub fn from_pczt(bytes: &[u8], max_bytes: usize) -> Result<Self, Error> {
         // Never let branch discovery bypass the allocation-bounded parser.
-        bounded::inspect_purpose(bytes, max_bytes)?;
+        let inspected = bounded::inspect(bytes, max_bytes)?;
         if crate::spend::v7::is_v3(bytes) {
             let crate::spend::v7::SupportedBranchId(branch) =
                 crate::spend::v7::preflight_any_network(bytes, max_bytes)?;
             return Self::try_from(branch);
         }
-        let pczt = pczt::Pczt::parse(bytes).map_err(|e| Error::Parse(format!("{e:?}")))?;
+        let pczt = inspected.into_legacy()?;
         Self::try_from(*pczt.global().consensus_branch_id())
     }
 

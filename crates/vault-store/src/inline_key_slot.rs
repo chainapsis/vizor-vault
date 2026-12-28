@@ -21,6 +21,9 @@ mod sealed {
     // with no Drop, so each use would otherwise leave an unerased copy.
     impl InlineKey for orchard::keys::SpendingKey {}
 
+    // zip32 0.2.1 holds two inline [u8; 32] values and PhantomData.
+    impl InlineKey for zip32::hardened_only::HardenedOnlyKey<vault_core::OrchardZip32> {}
+
     // zakura-orchard 7.0.0 with backend-halo2: SpendAuthorizingKey wraps the
     // crate's redpallas SigningKey, an enum over the Copy zakura-reddsa 7.0.0
     // (pallas-pasta) SigningKey. Its Fq scalar ([u64; 4]), Ep point (three Fp
@@ -39,6 +42,9 @@ mod sealed {
 const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
 const _: () = assert!(!needs_drop::<sapling::keys::ExpandedSpendingKey>());
 const _: () = assert!(!needs_drop::<orchard::keys::SpendingKey>());
+const _: () = assert!(!needs_drop::<
+    zip32::hardened_only::HardenedOnlyKey<vault_core::OrchardZip32>,
+>());
 const _: () = assert!(!needs_drop::<orchard::keys::SpendAuthorizingKey>());
 const _: () = assert!(!needs_drop::<transparent::keys::AccountPrivKey>());
 
@@ -175,6 +181,37 @@ mod tests {
 
     fn orchard_authorizing(byte: u8) -> orchard::keys::SpendAuthorizingKey {
         orchard::keys::SpendAuthorizingKey::from(&orchard_spending(byte))
+    }
+
+    #[test]
+    fn orchard_path_erases_all_chain_codes_and_spending_keys() {
+        type Node = zip32::hardened_only::HardenedOnlyKey<vault_core::OrchardZip32>;
+        let ((), observed) = observe(|| {
+            drop(
+                crate::derive_spending_key(
+                    vault_core::NetworkId::Mainnet,
+                    vault_core::VaultAccountIndex::SELECTED,
+                    &[0x75; 64],
+                )
+                .unwrap(),
+            );
+        });
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|item| item.kind == type_name::<Node>())
+                .count(),
+            4
+        );
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|item| item.kind == type_name::<orchard::keys::SpendingKey>())
+                .count(),
+            4
+        );
+        assert!(observed.iter().all(|item| item.cleared));
+        check_error(Node::master(&[&[0x33; 64]]));
     }
 
     fn public_material() -> crate::native_vault::VaultMaterial {

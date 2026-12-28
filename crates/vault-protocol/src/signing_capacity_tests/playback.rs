@@ -56,7 +56,7 @@ fn playback<T: PartialEq>(
             for _ in 0..=usize::from(trial >= 2 && draw() % 100 < 5) {
                 attempts += 1;
                 spent += frame_cost(frame.len());
-                match rx.receive(frame, now, decode).unwrap() {
+                match rx.receive(frame, now, |body| decode(&body)).unwrap() {
                     BoundedReceiveStatus::Complete(value) => {
                         assert!(&value == expected);
                         complete = Some(slot + 1);

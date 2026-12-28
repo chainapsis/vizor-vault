@@ -100,6 +100,7 @@ fn member_review_payload_keeps_its_initial_allocation_for_multiple_members() {
         .unwrap();
     assert_eq!(prepared.member_reviews().len(), 2);
     let payload = prepared.encode_member_review_payload().unwrap();
+    assert_eq!(payload.capacity(), payload.len());
     assert_eq!(&payload[..9], b"SRVW\x02\x00\x00\x00\x02");
 }
 

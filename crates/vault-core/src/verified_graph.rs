@@ -145,14 +145,6 @@ pub(crate) fn check_verified_request(
         .transparent_outputs
         .try_reserve_exact(counts[3])
         .map_err(|_| GraphCheckError::GrowthOverflow)?;
-    graph
-        .consumed_outputs
-        .try_reserve_exact(
-            counts[0]
-                .checked_add(counts[2])
-                .ok_or(GraphCheckError::GrowthOverflow)?,
-        )
-        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for (ordinal, (member, child)) in members.iter().zip(request.children()).enumerate() {
         if member.ordinal as usize != ordinal || child.ordinal() as usize != ordinal {
             return Err(GraphCheckError::MemberOrder);
@@ -172,6 +164,10 @@ pub(crate) fn check_verified_request(
     }
     validate_unique_inputs(&graph)?;
     let edges = actual_edges_for_request(&graph, members.len() as u32)?;
+    graph
+        .consumed_outputs
+        .try_reserve_exact(edges.len())
+        .map_err(|_| GraphCheckError::GrowthOverflow)?;
     for edge in &edges {
         let coordinate = OutputCoordinate {
             ordinal: edge.parent_ordinal,
@@ -247,27 +243,21 @@ fn append_member(
 }
 
 fn validate_unique_inputs(facts: &VerifiedGraphFacts) -> Result<(), GraphCheckError> {
-    let mut nullifiers = Vec::new();
-    nullifiers
-        .try_reserve_exact(facts.shielded_inputs.len())
-        .map_err(|_| GraphCheckError::GrowthOverflow)?;
-    for input in &facts.shielded_inputs {
-        let key = (input.pool as u8, input.nullifier);
-        if nullifiers.contains(&key) {
+    for (index, input) in facts.shielded_inputs.iter().enumerate() {
+        if facts.shielded_inputs[..index]
+            .iter()
+            .any(|previous| previous.pool == input.pool && previous.nullifier == input.nullifier)
+        {
             return Err(GraphCheckError::DuplicateInput);
         }
-        nullifiers.push(key);
     }
-    let mut outpoints = Vec::new();
-    outpoints
-        .try_reserve_exact(facts.transparent_inputs.len())
-        .map_err(|_| GraphCheckError::GrowthOverflow)?;
-    for input in &facts.transparent_inputs {
-        let key = (input.fact.prevout_txid, input.fact.prevout_index);
-        if outpoints.contains(&key) {
+    for (index, input) in facts.transparent_inputs.iter().enumerate() {
+        if facts.transparent_inputs[..index].iter().any(|previous| {
+            previous.fact.prevout_txid == input.fact.prevout_txid
+                && previous.fact.prevout_index == input.fact.prevout_index
+        }) {
             return Err(GraphCheckError::DuplicateInput);
         }
-        outpoints.push(key);
     }
     Ok(())
 }
@@ -305,9 +295,12 @@ fn actual_edges_for_request(
         )
         .ok_or(GraphCheckError::GrowthOverflow)?;
     let mut edges = Vec::new();
-    edges
-        .try_reserve_exact(current_inputs.min(MAX_INTERMEDIATES))
-        .map_err(|_| GraphCheckError::GrowthOverflow)?;
+    // Self-edges still run the full check and are rejected before insertion.
+    if member_count > 1 {
+        edges
+            .try_reserve_exact(current_inputs.min(MAX_INTERMEDIATES))
+            .map_err(|_| GraphCheckError::GrowthOverflow)?;
+    }
     for input in facts
         .shielded_inputs
         .iter()

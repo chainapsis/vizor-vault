@@ -8,7 +8,7 @@ use crate::{
     signing_account::SigningAccountContext,
     spend::{
         SignatureLocation, SpendError, SpendPolicy, SpendReview, SpendScope, ValidatedSpend,
-        verify_spend_response,
+        ValidationTarget,
     },
 };
 use vault_protocol::{ReviewHash, SigningRequest, SigningResponse};
@@ -86,9 +86,10 @@ impl ValidatedSigningMember {
         context: &SigningAccountContext,
         policy: SpendPolicy,
         request: &SigningRequest,
+        target: ValidationTarget,
     ) -> Result<Self, MemberError> {
-        let purpose = bounded::inspect_purpose(request.pczt(), policy.max_signer_pczt_bytes)
-            .map_err(|error| {
+        let inspected =
+            bounded::inspect(request.pczt(), policy.max_signer_pczt_bytes).map_err(|error| {
                 MemberError::Voting(match error {
                     crate::Error::PcztTooLarge | crate::Error::CollectionTooLarge => {
                         GovernanceValidationError::Resource
@@ -96,11 +97,18 @@ impl ValidatedSigningMember {
                     _ => GovernanceValidationError::Structure,
                 })
             })?;
-        match purpose {
-            PcztPurpose::Payment => context
-                .validate_member(policy, request, SpendScope::Single)
-                .map(|value| Self::Payment(Box::new(value)))
-                .map_err(MemberError::Spend),
+        match inspected.purpose {
+            PcztPurpose::Payment => crate::spend::validate_spend_with_transparent_context(
+                policy,
+                request,
+                context.account_context(),
+                context.transparent_context(),
+                SpendScope::Single,
+                target,
+                Some(inspected),
+            )
+            .map(|value| Self::Payment(Box::new(value)))
+            .map_err(MemberError::Spend),
             PcztPurpose::Governance => validate_delegation(context, policy, request)
                 .map(|value| Self::VotingDelegation(Box::new(value)))
                 .map_err(MemberError::Voting),
@@ -175,11 +183,12 @@ impl ValidatedSigningMember {
             .checked_add(164)?
             .checked_add(self.required_signatures().len().checked_mul(5)?)
     }
-    pub(crate) fn verify_response(&self, response: &SigningResponse) -> Result<(), MemberError> {
+    pub(crate) fn verify_response(
+        &mut self,
+        response: &SigningResponse,
+    ) -> Result<(), MemberError> {
         match self {
-            Self::Payment(value) => {
-                verify_spend_response(value, response).map_err(MemberError::Spend)
-            }
+            Self::Payment(value) => value.verify_response(response).map_err(MemberError::Spend),
             Self::VotingDelegation(value) => {
                 value.verify_response(response).map_err(MemberError::Voting)
             }

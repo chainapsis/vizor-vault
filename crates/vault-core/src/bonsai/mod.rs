@@ -177,29 +177,46 @@ fn sign_pq_coins(
     if coins.is_empty() || coins.len() > vault_protocol::signing_limits::MAX_PQ_INPUTS {
         return Err(PqError::InputCount);
     }
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4)
-        .min(coins.len());
-    if workers == 1 {
+    let (mut permits, helpers) = crate::worker_budget::acquire_up_to(coins.len().saturating_sub(1));
+    if helpers == 0 {
         return sign_chunk(seed, params, coins, 0);
     }
     // Borrow the same secret owner. All workers join before any result
     // escapes, including on spawn failure or unwind. Each chunk checks its
     // canonical signatures and keeps the absolute input order.
-    let size = coins.len().div_ceil(workers);
+    let lanes = helpers + 1;
+    let size = coins.len().div_ceil(lanes);
     std::thread::scope(|scope| {
-        let mut jobs = Vec::with_capacity(workers);
-        for (i, chunk) in coins.chunks(size).enumerate() {
-            jobs.push(
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, move || sign_chunk(seed, params, chunk, i * size))
-                    .map_err(|_| PqError::Signing)?,
-            );
+        enum ChunkJob<'scope, 'a> {
+            Spawned(std::thread::ScopedJoinHandle<'scope, Result<Vec<ActionSignature>, PqError>>),
+            Inline(&'a [PqCoin], usize),
+        }
+        let mut chunks = coins.chunks(size).enumerate();
+        let (_, first) = chunks.next().expect("non-empty coins");
+        let mut jobs = Vec::with_capacity(helpers);
+        for (i, chunk) in chunks {
+            let offset = i * size;
+            let permit = permits.get_mut(i - 1).and_then(Option::take);
+            if let Some(permit) = permit {
+                match std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let _permit = permit;
+                    sign_chunk(seed, params, chunk, offset)
+                }) {
+                    Ok(handle) => jobs.push(ChunkJob::Spawned(handle)),
+                    Err(_) => jobs.push(ChunkJob::Inline(chunk, offset)),
+                }
+            } else {
+                jobs.push(ChunkJob::Inline(chunk, offset));
+            }
         }
         let mut signatures = Vec::with_capacity(coins.len());
+        signatures.extend(sign_chunk(seed, params, first, 0)?);
         for job in jobs {
-            signatures.extend(job.join().map_err(|_| PqError::Signing)??);
+            let part = match job {
+                ChunkJob::Spawned(handle) => handle.join().map_err(|_| PqError::Signing)??,
+                ChunkJob::Inline(chunk, offset) => sign_chunk(seed, params, chunk, offset)?,
+            };
+            signatures.extend(part);
         }
         Ok(signatures)
     })

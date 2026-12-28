@@ -6,6 +6,7 @@
 //! the adapter's responsibility, including draining work before context replacement.
 
 use orchard::keys::Scope;
+use std::sync::{Arc, OnceLock};
 use thiserror::Error;
 use transparent::{
     address::TransparentAddress,
@@ -414,8 +415,7 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
     }
     match ZcashAddress::try_from_encoded(encoded) {
         Ok(address) => {
-            let canonical = Zeroizing::new(address.encode());
-            if canonical.as_str() != encoded {
+            if Zeroizing::new(address.encode()).as_str() != encoded {
                 return Err(RecognitionCategory::Malformed);
             }
             address
@@ -493,18 +493,47 @@ fn checkpoint(
     }
 }
 
+// One fixed window per immutable account and scope. Prepare only public
+// points, in index order and only when visited. No scanned address, HASH160,
+// hit, verdict or cancellation state survives a call in this structure.
+type Slot = OnceLock<Zeroizing<[u8; 33]>>;
+const WINDOW: usize = TRANSPARENT_SEARCH_LIMIT as usize;
+
+#[derive(Clone, Default)]
+pub(super) struct PublicChildren(OnceLock<Arc<[Slot; WINDOW]>>);
+
 fn search_branch<K: IncomingViewingKey>(
-    key: &K,
+    derive: impl Fn() -> Result<K, AddressCheckError>,
+    children: &PublicChildren,
     target: [u8; 20],
     progress: &mut CheckProgress,
     current: &mut impl FnMut(CheckProgress) -> bool,
 ) -> Result<bool, AddressCheckError> {
-    for index in 0..TRANSPARENT_SEARCH_LIMIT {
-        let child =
-            NonHardenedChildIndex::from_index(index).ok_or(AddressCheckError::Unavailable)?;
-        let address = key
-            .derive_address(child)
-            .map_err(|_| AddressCheckError::Unavailable)?;
+    let window = children
+        .0
+        .get_or_init(|| Arc::new(std::array::from_fn(|_| OnceLock::new())));
+    // The branch is visited once even when all its public points are already
+    // prepared. Only a new point needs the branch IVK. Keep it call-local.
+    progress.branch_derivations += 1;
+    let mut branch = None;
+    for (index, slot) in window.iter().enumerate() {
+        let point = if let Some(bytes) = slot.get() {
+            secp256k1::PublicKey::from_slice(bytes.as_slice())
+                .map_err(|_| AddressCheckError::Unavailable)?
+        } else {
+            let key = match &branch {
+                Some(key) => key,
+                None => branch.insert(derive()?),
+            };
+            let child = NonHardenedChildIndex::from_index(index as u32)
+                .ok_or(AddressCheckError::Unavailable)?;
+            let point = key
+                .derive_pubkey(child)
+                .map_err(|_| AddressCheckError::Unavailable)?;
+            slot.get_or_init(|| Zeroizing::new(point.serialize()));
+            point
+        };
+        let address = TransparentAddress::from_pubkey(&point);
         progress.child_derivations += 1;
         if progress.child_derivations.is_multiple_of(CHECK_INTERVAL) {
             checkpoint(current, *progress)?;
@@ -627,33 +656,47 @@ pub fn verify_address_with_prepared_pq(
         if let Some(target) = parsed.transparent {
             let key = AccountPubKey::deserialize(public_key)
                 .map_err(|_| AddressCheckError::Unavailable)?;
-            let external = key
-                .derive_external_ivk()
-                .map_err(|_| AddressCheckError::Unavailable)?;
-            progress.branch_derivations += 1;
-            evidence.transparent_state =
-                if search_branch(&external, target, &mut progress, &mut current)? {
-                    ComponentState::OwnedReceive
+            evidence.transparent_state = if search_branch(
+                || {
+                    key.derive_external_ivk()
+                        .map_err(|_| AddressCheckError::Unavailable)
+                },
+                &account.transparent_children[0],
+                target,
+                &mut progress,
+                &mut current,
+            )? {
+                ComponentState::OwnedReceive
+            } else {
+                if search_branch(
+                    || {
+                        key.derive_internal_ivk()
+                            .map_err(|_| AddressCheckError::Unavailable)
+                    },
+                    &account.transparent_children[1],
+                    target,
+                    &mut progress,
+                    &mut current,
+                )? {
+                    ComponentState::OwnedChange
                 } else {
-                    let internal = key
-                        .derive_internal_ivk()
-                        .map_err(|_| AddressCheckError::Unavailable)?;
-                    progress.branch_derivations += 1;
-                    if search_branch(&internal, target, &mut progress, &mut current)? {
-                        ComponentState::OwnedChange
-                    } else {
-                        ComponentState::NotFoundInWindow
-                    }
-                };
+                    ComponentState::NotFoundInWindow
+                }
+            };
             evidence.search_limit = TRANSPARENT_SEARCH_LIMIT;
         }
     }
     checkpoint(&mut current, progress)?;
     let verdict = evidence.verdict()?;
+    let mut original = Zeroizing::new(String::new());
+    original
+        .try_reserve_exact(encoded.len())
+        .map_err(|_| AddressCheckError::ResourceLimit)?;
+    original.push_str(encoded);
     Ok(AddressVerification {
         evidence,
         verdict,
-        original: Zeroizing::new(encoded.to_owned()),
+        original,
     })
 }
 

@@ -788,3 +788,41 @@ fn expected_snapshot(
 ) -> serde_json::Value {
     serde_json::json!({"pools":pools,"fee":fee,"leaving":leaving,"fee_warning":fee_warning,"change":flags.iter().any(|f|*f),"flags":flags.iter().enumerate().map(|(i,f)|(i as u32,*f)).collect::<Vec<_>>(),"edges":edges})
 }
+
+#[test]
+fn small_parallel_members_report_the_first_wire_error() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/signing-round-v1/testnet/base-ordinary-ironwood");
+    let context = account(&root.join("account-export.pb"));
+    let export = context.account_export();
+    let mut policy = SpendPolicy::provisional(export.network);
+    policy.max_signer_pczt_bytes = 32;
+    let child = |ordinal, bytes| {
+        SigningRoundRequestChild::new(
+            ordinal,
+            SigningRequest::new(
+                RequestId::new([ordinal as u8 + 1; 32]),
+                export.network,
+                export.account_commitment,
+                vec![0u8; bytes],
+            )
+            .unwrap(),
+        )
+    };
+    for (first, second, error) in [
+        (33, 1, SigningRoundPrepareError::ResourceLimit),
+        (1, 33, SigningRoundPrepareError::Validation),
+    ] {
+        let request = SigningRoundRequest::new(
+            LogicalOperationId::new([7; 32]),
+            export.network,
+            export.account_commitment,
+            vec![child(0, first), child(1, second)],
+        )
+        .unwrap();
+        assert_eq!(
+            prepare_request(&context, policy, request, limits()).err(),
+            Some(error)
+        );
+    }
+}

@@ -31,7 +31,22 @@ impl ValidatedMember {
         policy: SpendPolicy,
         request: &SigningRequest,
     ) -> Result<Self, MemberError> {
-        ValidatedSigningMember::validate(context, policy, request).map(|inner| Self { inner })
+        Self::validate_for(
+            context,
+            policy,
+            request,
+            crate::spend::ValidationTarget::Review,
+        )
+    }
+
+    pub(crate) fn validate_for(
+        context: &SigningAccountContext,
+        policy: SpendPolicy,
+        request: &SigningRequest,
+        target: crate::spend::ValidationTarget,
+    ) -> Result<Self, MemberError> {
+        ValidatedSigningMember::validate(context, policy, request, target)
+            .map(|inner| Self { inner })
     }
 
     pub fn purpose(&self) -> SigningPurpose {
@@ -121,7 +136,7 @@ impl ValidatedMember {
     }
 
     pub(crate) fn verify_response(
-        &self,
+        &mut self,
         response: &vault_protocol::SigningResponse,
     ) -> Result<(), MemberError> {
         self.inner.verify_response(response)
@@ -187,7 +202,7 @@ pub fn prepare(
     request: SigningRoundRequest,
     limits: SigningRoundLimits,
 ) -> Result<ValidatedRound, SigningRoundPrepareError> {
-    crate::signing_round_verification::prepare_round(context, policy, request, limits)
+    crate::signing_round_verification::prepare_round(context, policy, request, limits, false)
         .map(|state| ValidatedRound { state })
 }
 pub fn recompute_candidate_review(

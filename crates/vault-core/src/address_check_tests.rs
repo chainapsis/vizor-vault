@@ -860,3 +860,94 @@ fn invalid_known_receiver_payloads_do_not_become_foreign_or_supported() {
         ));
     }
 }
+
+#[test]
+fn public_points_stop_at_cancellation_and_rehash_in_branch_order() {
+    let f = Fixture::new(NetworkId::Testnet, "address");
+    let boundary_hit = f.t(0, 7);
+    let result = verify_address(&f.account, &boundary_hit, |p| p.child_derivations < 8);
+    assert!(matches!(result, Err(AddressCheckError::Cancelled)));
+    let [outside, inside] = &f.account.transparent_children;
+    let keys = outside.0.get().unwrap();
+    assert!(keys[..8].iter().all(|k| k.get().is_some()));
+    assert!(keys[8..].iter().all(|k| k.get().is_none()));
+    assert!(inside.0.get().is_none());
+
+    for address in [f.t(1, 7), boundary_hit, f.t(0, 0), f.t(1, 7)] {
+        let mut trace = Vec::new();
+        let verified = verify_address(&f.account, &address, |p| {
+            trace.push((p.branch_derivations, p.child_derivations));
+            true
+        })
+        .unwrap();
+        let (branch, last, verdict) = if address == f.t(1, 7) {
+            (2, 264, AddressVerdict::OwnedChange)
+        } else if address == f.t(0, 7) {
+            (1, 8, AddressVerdict::OwnedReceive)
+        } else {
+            (1, 1, AddressVerdict::OwnedReceive)
+        };
+        let mut expected = vec![(0, 0)];
+        expected.extend(
+            (8..=last)
+                .step_by(8)
+                .map(|n| (if n <= 256 { 1 } else { 2 }, n)),
+        );
+        expected.push((branch, last));
+        assert_eq!(trace, expected);
+        assert_eq!(verified.verdict(), verdict);
+        assert_eq!(verified.original_address(), address);
+    }
+}
+
+#[test]
+fn every_cached_public_point_matches_pinned_derivation_in_both_windows_and_networks() {
+    for f in fixtures() {
+        let miss = f.t(0, TRANSPARENT_SEARCH_LIMIT);
+        let mut expected = vec![(0, 0)];
+        expected.extend(
+            (CHECK_INTERVAL..=2 * TRANSPARENT_SEARCH_LIMIT)
+                .step_by(CHECK_INTERVAL as usize)
+                .map(|n| (if n <= TRANSPARENT_SEARCH_LIMIT { 1 } else { 2 }, n)),
+        );
+        expected.push((2, 2 * TRANSPARENT_SEARCH_LIMIT));
+        for _ in 0..2 {
+            let mut trace = Vec::new();
+            let verified = verify_address(&f.account, &miss, |p| {
+                trace.push((p.branch_derivations, p.child_derivations));
+                true
+            })
+            .unwrap();
+            assert_eq!(verified.verdict(), AddressVerdict::Inconclusive);
+            assert_eq!(trace, expected);
+        }
+        for (scope, children) in f.account.transparent_children.iter().enumerate() {
+            let window = children.0.get().unwrap();
+            for (index, slot) in window.iter().enumerate() {
+                let point = secp256k1::PublicKey::from_slice(slot.get().unwrap().as_slice())
+                    .expect("cached compressed public key");
+                assert_eq!(
+                    TransparentAddress::from_pubkey(&point),
+                    TransparentAddress::PublicKeyHash(f.hash(scope as u32, index as u32))
+                );
+            }
+        }
+        // A warmed hit in any position must still end at its exact child index.
+        for scope in 0..2 {
+            for lane in 0..CHECK_INTERVAL {
+                let index = TRANSPARENT_SEARCH_LIMIT - CHECK_INTERVAL + lane;
+                let address = f.t(scope, index);
+                let mut trace = Vec::new();
+                verify_address(&f.account, &address, |p| {
+                    trace.push((p.branch_derivations, p.child_derivations));
+                    true
+                })
+                .unwrap();
+                let visited = scope * TRANSPARENT_SEARCH_LIMIT + index + 1;
+                let mut prefix = expected[..1 + (visited / CHECK_INTERVAL) as usize].to_vec();
+                prefix.push((scope + 1, visited));
+                assert_eq!(trace, prefix);
+            }
+        }
+    }
+}

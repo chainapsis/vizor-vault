@@ -18,7 +18,6 @@ mod wire_binding_vectors;
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 
-mod account_scopes;
 pub mod address_check;
 #[forbid(unsafe_code)]
 pub mod bonsai;
@@ -39,25 +38,23 @@ mod verified_graph;
 pub mod round_validation;
 mod signing_member;
 pub mod signing_round_verification;
+#[doc(hidden)]
+pub mod worker_budget;
 
-use account_scopes::AccountScopes;
 use orchard::{
     keys::{FullViewingKey, Scope},
     pczt::VerifyError,
 };
 use pczt::Pczt;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use thiserror::Error;
 use zcash_address::unified::{
     Address as RawUnifiedAddress, Encoding, Fvk, Receiver, Revision, Ufvk, Uitem,
 };
 use zcash_keys::{address::Address as ZcashAddress, keys::UnifiedFullViewingKey};
 use zcash_primitives::transaction::txid::{TxIdDigester, to_txid};
-use zcash_protocol::{
-    consensus::Parameters as _,
-    memo::{Memo, MemoBytes},
-};
+use zcash_protocol::consensus::Parameters as _;
 use zeroize::Zeroizing;
 
 pub use vault_protocol::{
@@ -104,6 +101,21 @@ pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewA
 
 use consensus_parameters::network_parameters as network_params;
 
+/// Domain parameters for the store's fixed Orchard account path. The store
+/// owns all secret inputs. Only this crate directly depends on zcash_spec.
+#[doc(hidden)]
+pub enum OrchardZip32 {}
+
+impl zip32::hardened_only::Context for OrchardZip32 {
+    const MKG_DOMAIN: [u8; 16] = *b"ZcashIP32Orchard";
+    const CKD_DOMAIN: zcash_spec::PrfExpand<(
+        [u8; 32],
+        [u8; 4],
+        [u8; 1],
+        zcash_spec::VariableLengthSlice,
+    )> = zcash_spec::PrfExpand::ORCHARD_ZIP32_CHILD;
+}
+
 /// ZIP 32 coin type shared by viewing and custody derivation.
 pub fn coin_type(network: NetworkId) -> u32 {
     match network {
@@ -136,14 +148,32 @@ impl From<NetworkId> for ReviewNetwork {
     }
 }
 
+// Derived only from the canonical account. Never retain request data here.
+// Orchard address derivation uses IncomingViewingKey, while Sapling trial
+// decryption takes a prepared key. Share the tables across context clones.
+struct FirstReceiver {
+    receiver: orchard::Address,
+    scope: Scope,
+    encoded: Zeroizing<String>,
+}
+
+struct ViewingKeys {
+    orchard: [orchard::keys::IncomingViewingKey; 2],
+    first_receivers: std::sync::OnceLock<[FirstReceiver; 2]>,
+    sapling: [sapling::keys::PreparedIncomingViewingKey; 2],
+    sapling_internal: sapling::keys::FullViewingKey,
+}
+
 #[derive(Clone)]
 pub struct AccountContext {
+    viewing: Arc<ViewingKeys>,
     account_index: VaultAccountIndex,
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
     sapling_dfvk: sapling::zip32::DiversifiableFullViewingKey,
     transparent_account_pubkey: [u8; 65],
+    transparent_children: [address_check::PublicChildren; 2],
     #[cfg(test)]
     fixture_seed_fingerprint: Option<[u8; 32]>,
 }
@@ -239,13 +269,24 @@ impl AccountContext {
                 "UFVK is not the canonical Orchard, Sapling and P2PKH profile".to_owned(),
             ));
         }
+        let scopes = [Scope::External, Scope::Internal];
+        let sapling_internal = sapling_dfvk.to_internal_fvk();
+        let viewing = Arc::new(ViewingKeys {
+            orchard: scopes.map(|scope| orchard_fvk.to_ivk(scope)),
+            first_receivers: std::sync::OnceLock::new(),
+            sapling: [sapling_dfvk.fvk(), &sapling_internal]
+                .map(|fvk| sapling::keys::PreparedIncomingViewingKey::new(&fvk.vk.ivk())),
+            sapling_internal,
+        });
         Ok(Self {
+            viewing,
             network,
             account_index,
             account_commitment: actual,
             orchard_fvk,
             sapling_dfvk,
             transparent_account_pubkey,
+            transparent_children: Default::default(),
             #[cfg(test)]
             fixture_seed_fingerprint: None,
         })
@@ -280,6 +321,53 @@ impl AccountContext {
         self.transparent_account_pubkey
     }
 
+    // Fixed index zero only, derived exclusively from the authenticated UFVK.
+    // No transaction or host-supplied address ever enters this account state.
+    fn first_receivers(&self) -> &[FirstReceiver; 2] {
+        self.viewing.first_receivers.get_or_init(|| {
+            self.viewing.orchard.each_ref().map(|ivk| {
+                let receiver = ivk.address_at(0u64);
+                let scope = if self.viewing.orchard[0].address(receiver.diversifier()) == receiver {
+                    Scope::External
+                } else {
+                    Scope::Internal
+                };
+                FirstReceiver {
+                    receiver,
+                    scope,
+                    encoded: Zeroizing::new(orchard_only_address(self.network, &receiver)),
+                }
+            })
+        })
+    }
+
+    fn owned_address(&self, recipient: &orchard::Address) -> String {
+        self.first_receivers()
+            .iter()
+            .find(|first| first.receiver == *recipient)
+            .map_or_else(
+                || orchard_only_address(self.network, recipient),
+                |first| first.encoded.to_string(),
+            )
+    }
+
+    // Match FullViewingKey::scope_for_address exactly, including precedence.
+    fn orchard_scope(&self, address: &orchard::Address) -> Option<Scope> {
+        if let Some(first) = self
+            .first_receivers()
+            .iter()
+            .find(|first| first.receiver == *address)
+        {
+            return Some(first.scope);
+        }
+        [Scope::External, Scope::Internal]
+            .into_iter()
+            .zip(&self.viewing.orchard)
+            .find_map(|(scope, ivk)| {
+                (ivk.address(address.diversifier()) == *address).then_some(scope)
+            })
+    }
+
     pub fn orchard_fvk_bytes(&self) -> [u8; 96] {
         self.orchard_fvk.to_bytes()
     }
@@ -306,19 +394,34 @@ struct GlobalWire {
 }
 
 fn decode_global(global: &pczt::common::Global) -> Result<GlobalWire, Error> {
-    let encoded = postcard::to_allocvec(global)
-        .map_err(|e| Error::Internal(format!("global encoding: {e}")))?;
-    postcard::from_bytes(&encoded).map_err(|e| Error::Internal(format!("global decoding: {e}")))
+    // Six u32s, one Option tag, flags and the empty map fit in 33 bytes.
+    let mut scratch = Zeroizing::new([0u8; 40]);
+    let owned;
+    let encoded = if global.proprietary().is_empty() {
+        &*postcard::to_slice(global, &mut *scratch)
+            .map_err(|e| Error::Internal(format!("global encoding: {e}")))?
+    } else {
+        owned = Zeroizing::new(
+            postcard::to_allocvec(global)
+                .map_err(|e| Error::Internal(format!("global encoding: {e}")))?,
+        );
+        owned.as_slice()
+    };
+    postcard::from_bytes(encoded).map_err(|e| Error::Internal(format!("global decoding: {e}")))
 }
 
 fn classify_memo(bytes: [u8; 512]) -> Result<MemoKind, &'static str> {
-    let memo = Memo::try_from(MemoBytes::from_bytes(&bytes).map_err(|_| "invalid memo")?)
-        .map_err(|_| "invalid memo encoding")?;
-    Ok(match memo {
-        Memo::Empty => MemoKind::Empty,
-        Memo::Text(_) => MemoKind::Text,
-        Memo::Future(_) | Memo::Arbitrary(_) => MemoKind::Arbitrary,
-    })
+    // Same ZIP 302 classification as Memo::try_from(MemoBytes), without
+    // allocating an owned 512-byte memo and a second owned text or data copy.
+    match bytes[0] {
+        0xf6 if bytes[1..].iter().all(|byte| *byte == 0) => Ok(MemoKind::Empty),
+        0..=0xf4 => {
+            // Removing trailing NUL padding cannot change UTF-8 validity.
+            std::str::from_utf8(&bytes).map_err(|_| "invalid memo encoding")?;
+            Ok(MemoKind::Text)
+        }
+        _ => Ok(MemoKind::Arbitrary),
+    }
 }
 
 fn verify_user_address(
@@ -330,6 +433,11 @@ fn verify_user_address(
         ReviewAddressInputError::ResourceLimit => "user address exceeds review limit",
         ReviewAddressInputError::InvalidInput => "invalid user address",
     })?;
+    // Exact equality to the canonical address constructed from the verified
+    // receiver establishes network, encoding and receiver in one comparison.
+    if encoded == Zeroizing::new(orchard_only_address(network, recipient)).as_str() {
+        return Ok(());
+    }
     let params = network_params(network);
     let decoded = ZcashAddress::decode(&params, encoded).ok_or("invalid user address")?;
     if decoded.encode(&params) != encoded {
@@ -344,7 +452,7 @@ fn verify_user_address(
 
 fn validate_external_review_addresses(
     pczt: &Pczt,
-    scopes: &AccountScopes<'_>,
+    account: &AccountContext,
 ) -> Result<(), ReviewAddressInputError> {
     for bundle in [pczt.orchard(), pczt.ironwood()] {
         for action in bundle.actions() {
@@ -354,11 +462,11 @@ fn validate_external_review_addresses(
             if *value == 0 {
                 continue;
             }
+            // A valid or absent string cannot cause an early refusal. Ownership
+            // and receiver matching are always checked during pool analysis.
             let Some(address) = action.output().user_address().as_deref() else {
                 continue;
             };
-            // Finding the owner costs far more than reading the text, and it only
-            // matters for an address this would refuse.
             let Err(error) = validate_review_address_input(address) else {
                 continue;
             };
@@ -369,7 +477,7 @@ fn validate_external_review_addresses(
             else {
                 continue;
             };
-            if scopes.scope_of(&recipient).is_none() {
+            if account.orchard_scope(&recipient).is_none() {
                 return Err(error);
             }
         }
@@ -475,3 +583,23 @@ extern crate self as vault_core;
 #[cfg(test)]
 #[path = "../../test-support/public_test_contexts.rs"]
 mod public_test_contexts;
+
+#[test]
+fn borrowed_memo_classification_matches_zip302() {
+    use zcash_protocol::memo::Memo;
+    for tag in 0..=255 {
+        for last in [0, 1, 0xff] {
+            let mut bytes = [0u8; 512];
+            bytes[0] = tag;
+            bytes[511] = last;
+            let expected = Memo::from_bytes(&bytes)
+                .map(|memo| match memo {
+                    Memo::Empty => MemoKind::Empty,
+                    Memo::Text(_) => MemoKind::Text,
+                    Memo::Arbitrary(_) | Memo::Future(_) => MemoKind::Arbitrary,
+                })
+                .map_err(|_| "invalid memo encoding");
+            assert_eq!(classify_memo(bytes), expected);
+        }
+    }
+}

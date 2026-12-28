@@ -6,10 +6,11 @@ use crate::{
     Error,
     sensitive::{CountingWriter, SensitiveWriter, Write},
 };
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 mod body;
-pub(crate) use body::{account, decode_pending, pq_keys, request, response};
+pub(crate) use body::{account, decode_frame, decode_pending, pq_keys, request, response};
 
 type Result<T> = std::result::Result<T, Error>;
 const INVALID: Error = Error::InvalidProtobuf;
@@ -33,6 +34,70 @@ pub fn encode(
     let mut sink = SensitiveWriter::try_with_capacity(size)?;
     emit(&mut Writer(&mut sink))?;
     sink.finish().map_err(|_| INVALID)
+}
+
+/// Hash the same bounded canonical stream as encode without collecting
+/// another copy of the message. Nested fields still use exact wire lengths.
+pub fn sha256(
+    domain: &[u8],
+    limit: usize,
+    emit: impl Fn(&mut Writer<'_>) -> Result<()>,
+) -> Result<[u8; 32]> {
+    struct Sink {
+        remaining: usize,
+        digest: Sha256,
+    }
+    impl Write for Sink {
+        type Error = ();
+        fn write_all(&mut self, bytes: &[u8]) -> std::result::Result<(), ()> {
+            self.remaining = self.remaining.checked_sub(bytes.len()).ok_or(())?;
+            self.digest.update(bytes);
+            Ok(())
+        }
+    }
+    let size = encoded_len(&emit)?;
+    if size > limit {
+        return Err(Error::EnvelopeTooLarge(size));
+    }
+    let mut sink = Sink {
+        remaining: size,
+        digest: Sha256::new().chain_update(domain),
+    };
+    emit(&mut Writer(&mut sink))?;
+    if sink.remaining != 0 {
+        return Err(INVALID);
+    }
+    Ok(sink.digest.finalize().into())
+}
+
+/// Stream a domain-separated canonical preimage into SHA-256. No second
+/// PCZT-sized buffer is allocated, even on the reject path.
+pub(crate) fn hash(
+    domain: &[u8],
+    limit: usize,
+    emit: impl FnOnce(&mut Writer<'_>) -> Result<()>,
+) -> Result<[u8; 32]> {
+    struct HashWriter {
+        state: Sha256,
+        length: CountingWriter,
+    }
+    impl Write for HashWriter {
+        type Error = ();
+        fn write_all(&mut self, bytes: &[u8]) -> std::result::Result<(), ()> {
+            self.length.write_all(bytes)?;
+            self.state.update(bytes);
+            Ok(())
+        }
+    }
+    let mut sink = HashWriter {
+        state: Sha256::new_with_prefix(domain),
+        length: CountingWriter::default(),
+    };
+    emit(&mut Writer(&mut sink))?;
+    if sink.length.len() > limit {
+        return Err(Error::EnvelopeTooLarge(sink.length.len()));
+    }
+    Ok(sink.state.finalize().into())
 }
 
 fn tag(field: u32, wire: u32) -> Result<u64> {

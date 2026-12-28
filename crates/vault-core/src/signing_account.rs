@@ -139,6 +139,8 @@ impl SigningAccountContext {
             &self.account,
             &self.transparent,
             scope,
+            crate::spend::ValidationTarget::Review,
+            None,
         )
     }
 }

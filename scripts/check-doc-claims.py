@@ -93,7 +93,8 @@ def transport(root):
     require(read(root, PROTOCOL), PROTOCOL,
             "The default request target is 800 bytes per QR.", "The hard frame payload cap is 1536 bytes.")
     frame = read(root, FRAME)
-    require(block(frame, FRAME, "fn build("), FRAME,
+    require(block(frame, FRAME, "fn build("), FRAME, "Self::build_with(")
+    require(block(frame, FRAME, "fn build_with("), FRAME,
             "if !(2..=MAX_FRAGMENT_DATA_BYTES).contains(&piece) { return Err(Error::FragmentDataLimit(piece)); }")
     require(block(frame, FRAME, "fn parse("), FRAME, "bytes == 0 || bytes > MAX_FRAGMENT_DATA_BYTES")
     reveal = read(root, REVEAL)

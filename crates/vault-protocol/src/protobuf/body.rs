@@ -180,6 +180,23 @@ pub(crate) fn decode_pending(
     body: &[u8],
     pending_bonsai: bool,
 ) -> Result<Message> {
+    decode(kind, Input::Borrowed(body), pending_bonsai)
+}
+
+pub(crate) fn decode_frame(kind: MessageKind, bytes: Zeroizing<Vec<u8>>) -> Result<Message> {
+    decode(kind, Input::Frame(bytes), false)
+}
+
+enum Input<'a> {
+    Borrowed(&'a [u8]),
+    Frame(Zeroizing<Vec<u8>>),
+}
+
+fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<Message> {
+    let body = match &input {
+        Input::Borrowed(bytes) => *bytes,
+        Input::Frame(bytes) => bytes.as_slice(),
+    };
     if kind == MessageKind::Unknown {
         return Err(Error::UnsupportedRequest);
     }
@@ -202,11 +219,30 @@ pub(crate) fn decode_pending(
     let network = NetworkId::try_from(narrow(r.number(3)?)?)?;
     let account_commitment = AccountCommitment::new(r.fixed(4)?);
     if kind == MessageKind::RoundRequest {
-        let items = r.repeated(9, signing_limits::MEMBERS)?;
+        let mut items = [(0, &[][..]); signing_limits::MEMBERS];
+        let mut count = 0;
+        while r.has_bytes(9)? {
+            let slot = items.get_mut(count).ok_or(Error::ResourceLimit)?;
+            let item = r.bytes(9)?;
+            *slot = (body.len() - r.0.len(), item);
+            count += 1;
+        }
         r.finish()?;
-        let mut children = Vec::with_capacity(items.len());
+        // An assembled body is uniquely owned. Keep its allocation for the
+        // largest child instead of also allocating that child's PCZT. Public
+        // borrowed decoders continue copying every payload.
+        let mut children = Vec::new();
+        children
+            .try_reserve_exact(count)
+            .map_err(|_| Error::ResourceLimit)?;
+        let largest = items[..count]
+            .iter()
+            .enumerate()
+            .max_by_key(|(_, (_, bytes))| bytes.len())
+            .map(|(i, _)| i);
+        let mut transfer = None;
         let mut total = 0usize;
-        for item in items {
+        for (index, &(end, item)) in items[..count].iter().enumerate() {
             let mut c = Reader::new(item);
             let ordinal = c.number(1)?;
             let id = RequestId::new(c.fixed(2)?);
@@ -215,6 +251,17 @@ pub(crate) fn decode_pending(
             total += pczt.len();
             if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
                 return Err(Error::ResourceLimit);
+            }
+            if matches!(&input, Input::Frame(_)) && Some(index) == largest {
+                let pczt_end = end - c.0.len();
+                let range = pczt_end - pczt.len()..pczt_end;
+                let digest = crate::compute_request_digest(id, network, account_commitment, pczt)?;
+                if &c.fixed(4)? != digest.as_bytes() {
+                    return Err(Error::RequestDigestMismatch);
+                }
+                c.finish()?;
+                transfer = Some((index, range, ordinal, id, digest));
+                continue;
             }
             let request = SigningRequest::new(
                 id,
@@ -228,6 +275,26 @@ pub(crate) fn decode_pending(
             c.finish()?;
             children.push(SigningRoundRequestChild::new(ordinal, request));
         }
+        if let (
+            Input::Frame(mut bytes),
+            Some((index, range, ordinal, request_id, request_digest)),
+        ) = (input, transfer)
+        {
+            let len = range.len();
+            bytes.copy_within(range, 0);
+            // A later into_pczt() transfers the allocation to another owner.
+            // Wipe the discarded envelope, including copies of the other children.
+            bytes[len..].zeroize();
+            bytes.truncate(len);
+            let request = SigningRequest {
+                request_id,
+                network,
+                account_commitment,
+                pczt: std::mem::take(&mut *bytes),
+                request_digest,
+            };
+            children.insert(index, SigningRoundRequestChild::new(ordinal, request));
+        }
         let request =
             SigningRoundRequest::new(operation_id, network, account_commitment, children)?;
         return Ok(Message::SigningRoundRequest(Box::new(request)));
@@ -236,7 +303,10 @@ pub(crate) fn decode_pending(
     let aggregate_review_hash = ReviewHash::new(r.fixed(8)?);
     let items = r.repeated(10, signing_limits::MEMBERS)?;
     let mut total = 0;
-    let mut children = Vec::with_capacity(items.len());
+    let mut children = Vec::new();
+    children
+        .try_reserve_exact(items.len())
+        .map_err(|_| Error::ResourceLimit)?;
     for item in items {
         children.push(SigningRoundResponseItem::new(read_signatures(
             Reader::new(item),
