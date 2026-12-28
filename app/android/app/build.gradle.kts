@@ -140,6 +140,7 @@ android {
     androidResources.noCompress += "flac"
     namespace = "com.keplr.vizor.vault"
     compileSdk = flutter.compileSdkVersion
+    buildToolsVersion = "36.0.0"
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
