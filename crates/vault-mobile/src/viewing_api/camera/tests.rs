@@ -472,6 +472,7 @@ fn lock_closes_frames_repeats_close_and_orders_hidden_release() {
 #[test]
 fn start_timeout_is_expired_ordinary_close_and_rearms_after_resume() {
     let _guard = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
     foreground_at(0);
     let work = live_work(VAULT_CAMERA_PURPOSE_UNIFIED);
     let camera = started(work, VAULT_CAMERA_PURPOSE_UNIFIED, 7);

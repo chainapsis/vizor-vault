@@ -686,6 +686,7 @@ pub extern "C" fn vault_protected_switch_begin(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         let source_network = selected_network();
         if target == source_network {
             return refused(VAULT_PROTECTED_OUTCOME_INVALID_REQUEST);
@@ -831,6 +832,7 @@ pub extern "C" fn vault_protected_switch_step(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(phase) = owner
             .flows
@@ -1209,6 +1211,7 @@ pub extern "C" fn vault_protected_switch_cancel(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         if !owner
             .flows
             .network
@@ -1258,6 +1261,7 @@ pub extern "C" fn vault_protected_switch_ack(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry) = owner
             .flows

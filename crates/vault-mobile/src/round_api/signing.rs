@@ -971,6 +971,7 @@ pub fn finish(
     protected_record: &[u8],
     now_ms: u64,
 ) -> Result<RoundFinishResult, VaultNativeStatus> {
+    validate_now_ms(now_ms)?;
     let acknowledgement = random_handle().map_err(|_| VaultNativeStatus::Unavailable)?;
     let (operation, marker, claim) = {
         let mut viewing = viewing_api::healthy_lock()?;

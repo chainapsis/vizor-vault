@@ -391,8 +391,37 @@ fn real_export_slot_order_table_up_to_three_events() {
 
 fn setup_active_lifecycle() {
     crate::viewing_api::reset_for_test();
+    crate::round_api::freeze_elapsed_time_for_test();
     reset_for_test();
     let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW, FOREGROUND, 0);
+}
+
+#[test]
+fn backward_begin_work_expires_at_the_deadline_reported_by_presentation() {
+    let _guard = crate::global_c_abi_test_guard();
+    setup_active_lifecycle();
+    let ticket = vault_work_begin(VAULT_WORK_CREDENTIAL);
+    let begun = vault_protected_begin(
+        ticket,
+        VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL,
+        NOW,
+        FOREGROUND,
+    );
+    assert_eq!(begun.reply, VAULT_PROTECTED_OUTCOME_NONE);
+    assert_eq!(vault_protected_snapshot(ticket).deadline_ms, DEADLINE);
+
+    // A presentation step updates the shared clock without a full lifecycle wake.
+    let _ = crate::vault_presentation_write_step(0, DEADLINE);
+    assert_eq!(
+        vault_protected_snapshot(ticket).phase,
+        VAULT_PROTECTED_PHASE_STARTING
+    );
+    let work = vault_protected_begin_work(ticket, 0, NOW);
+    assert_eq!(work.reply, VAULT_PROTECTED_OUTCOME_EXPIRED);
+    let snapshot = vault_protected_snapshot(ticket);
+    assert_eq!(snapshot.phase, VAULT_PROTECTED_PHASE_TERMINAL);
+    assert_eq!(snapshot.outcome, VAULT_PROTECTED_OUTCOME_EXPIRED);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 }
 
 #[test]

@@ -17,7 +17,7 @@ pub(super) fn copy_bounded(
     Ok(Zeroizing::new(source.to_vec()))
 }
 
-pub(super) fn invalid_input_result() -> VaultLifecycleResult {
+pub(in crate::viewing_api) fn invalid_input_result() -> VaultLifecycleResult {
     let mut result = VaultLifecycleResult::new(0, 0);
     result.status = VaultNativeStatus::InvalidInput;
     result.reply = VAULT_SETUP_OUTCOME_INVALID_REQUEST;

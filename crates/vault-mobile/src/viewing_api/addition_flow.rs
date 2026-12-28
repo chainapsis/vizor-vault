@@ -581,12 +581,13 @@ pub extern "C" fn vault_addition_begin(
         {
             return invalid_result();
         }
-        let Some(deadline_ms) = now_ms.checked_add(ACTION_TIMEOUT_MS) else {
-            return invalid_result();
-        };
         let mut owner = match healthy_lock() {
             Ok(value) => value,
             Err(_) => return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal),
+        };
+        let now_ms = owner.observe_clock(now_ms);
+        let Some(deadline_ms) = now_ms.checked_add(ACTION_TIMEOUT_MS) else {
+            return invalid_result();
         };
         if facts & VAULT_FACT_CLEANUP_FAULT != 0
             || owner.lifecycle.session_control.cleanup_faulted()
@@ -696,6 +697,7 @@ pub extern "C" fn vault_addition_step(
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let ViewingOwner {
                 lifecycle:
                     crate::viewing_api::SessionLifecycle {
@@ -777,6 +779,7 @@ pub extern "C" fn vault_addition_step(
                     let Ok(mut owner) = healthy_lock() else {
                         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                     };
+                    let now_ms = owner.observe_clock(now_ms);
                     let ViewingOwner {
                         lifecycle:
                             crate::viewing_api::SessionLifecycle {
@@ -841,6 +844,7 @@ pub extern "C" fn vault_addition_step(
                     let Ok(mut owner) = healthy_lock() else {
                         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                     };
+                    let now_ms = owner.observe_clock(now_ms);
                     let ViewingOwner {
                         lifecycle: crate::viewing_api::SessionLifecycle { private_work, .. },
                         flows: crate::viewing_api::FlowOwners { addition, .. },
@@ -874,6 +878,7 @@ pub extern "C" fn vault_addition_step(
                     let Ok(mut owner) = healthy_lock() else {
                         return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                     };
+                    let now_ms = owner.observe_clock(now_ms);
                     let ViewingOwner {
                         lifecycle:
                             crate::viewing_api::SessionLifecycle {
@@ -952,6 +957,7 @@ pub extern "C" fn vault_addition_cancel(ticket: u64, now_ms: u64) -> VaultLifecy
         let Ok(mut owner) = healthy_lock() else {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner
             .flows
             .addition
@@ -977,10 +983,14 @@ pub extern "C" fn vault_addition_ack(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     catch_unwind(|| {
+        if crate::round_api::validate_now_ms(now_ms).is_err() {
+            return invalid_result();
+        }
         let result = {
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner
                 .flows
                 .addition
@@ -1032,6 +1042,7 @@ pub extern "C" fn vault_addition_effects_done(
         let Ok(mut owner) = healthy_lock() else {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let ViewingOwner {
             lifecycle:
                 crate::viewing_api::SessionLifecycle {

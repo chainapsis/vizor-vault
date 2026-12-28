@@ -10,6 +10,7 @@ pub(super) fn work_done_root(
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let live = owner.lifecycle.private_work.live(ticket);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
@@ -74,7 +75,7 @@ pub(super) unsafe fn credential_probe_impl(
     credential_len: usize,
     candidate: *const u8,
     candidate_len: usize,
-    now_ms: u64,
+    mut now_ms: u64,
 ) -> VaultLifecycleResult {
     if crate::round_api::validate_now_ms(now_ms).is_err()
         || credential_len == 0
@@ -95,6 +96,7 @@ pub(super) unsafe fn credential_probe_impl(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
@@ -189,6 +191,7 @@ pub(super) unsafe fn credential_probe_impl(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             drop(owner);
             if reserved.code == steps::STEP_OK
@@ -287,6 +290,7 @@ pub(super) unsafe fn credential_probe_impl(
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         drop(owner);
         if reply.code == steps::STEP_PENDING && reply.token.len() == 32 {
@@ -342,6 +346,7 @@ pub(super) unsafe fn credential_probe_impl(
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner.flows.operation.current_mut(ticket) else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
             };
@@ -446,6 +451,7 @@ pub(super) unsafe fn credential_work_done_impl(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
@@ -566,6 +572,7 @@ pub(super) unsafe fn credential_work_done_impl(
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner.flows.operation.current_mut(ticket) else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
             };
@@ -581,6 +588,7 @@ pub(super) unsafe fn credential_work_done_impl(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };

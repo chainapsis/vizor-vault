@@ -328,6 +328,42 @@ fn presentation_write_rejects_invalid_name_avatar_and_non_live_ticket() {
 }
 
 #[test]
+fn appearance_uses_the_shared_clock_for_both_issue_and_expiry() {
+    let _guard = crate::lock_process_owner_for_test();
+    let _ = crate::vault_presentation_write_step(0, NOW);
+    let ticket = crate::vault_appearance_begin(NOW - 100);
+    assert_eq!(ticket.deadline_ms, NOW + 1_500);
+    let _ = crate::vault_presentation_write_step(0, ticket.deadline_ms);
+    let result = crate::vault_appearance_finish(
+        ticket.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        VAULT_APPEARANCE_THEME_LIGHT,
+        NOW,
+    );
+    assert_eq!(result.outcome, VAULT_APPEARANCE_OUTCOME_STALE);
+    assert_eq!(result.apply, 0);
+}
+
+#[test]
+fn appearance_expires_on_elapsed_time_despite_a_backward_report() {
+    let _guard = crate::lock_process_owner_for_test();
+    let ticket = crate::vault_appearance_begin(NOW);
+    assert_eq!(ticket.status, VaultNativeStatus::Ok);
+    assert_eq!(ticket.deadline_ms, NOW + 1_500);
+
+    std::thread::sleep(std::time::Duration::from_millis(1_650));
+    let result = crate::vault_appearance_finish(
+        ticket.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        VAULT_APPEARANCE_THEME_LIGHT,
+        500_000,
+    );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.outcome, VAULT_APPEARANCE_OUTCOME_STALE);
+    assert_eq!(result.apply, 0);
+}
+
+#[test]
 fn appearance_ticket_only_applies_the_current_in_budget_palette() {
     let _guard = crate::lock_process_owner_for_test();
     let first = crate::vault_appearance_begin(NOW);
@@ -375,18 +411,22 @@ fn appearance_ticket_only_applies_the_current_in_budget_palette() {
     assert_eq!(expired.outcome, VAULT_APPEARANCE_OUTCOME_STALE);
     assert_eq!(expired.apply, 0);
 
-    let fourth = crate::vault_appearance_begin(NOW + 600);
-    let bad =
-        crate::vault_appearance_finish(fourth.ticket, VAULT_APPEARANCE_WORK_OK, 99, NOW + 700);
+    let fourth = crate::vault_appearance_begin(third.deadline_ms + 100);
+    let bad = crate::vault_appearance_finish(
+        fourth.ticket,
+        VAULT_APPEARANCE_WORK_OK,
+        99,
+        third.deadline_ms + 200,
+    );
     assert_eq!(bad.outcome, VAULT_APPEARANCE_OUTCOME_UNAVAILABLE);
     assert_eq!(bad.apply, 0);
 
-    let fifth = crate::vault_appearance_begin(NOW + 800);
+    let fifth = crate::vault_appearance_begin(third.deadline_ms + 300);
     let success = crate::vault_appearance_finish(
         fifth.ticket,
         VAULT_APPEARANCE_WORK_OK,
         VAULT_APPEARANCE_THEME_LIGHT,
-        NOW + 900,
+        third.deadline_ms + 400,
     );
     assert_eq!(success.outcome, VAULT_APPEARANCE_OUTCOME_COMPLETED);
     assert_eq!(success.theme, VAULT_APPEARANCE_THEME_LIGHT);

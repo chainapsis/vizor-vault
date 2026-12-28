@@ -738,6 +738,7 @@ fn settle_ended_cancel_result(
     let Ok(mut owner) = healthy_lock() else {
         return None;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let flow = owner.settings.biometric_settings.current_mut(ticket)?;
     if flow.active() {
         return None;
@@ -998,6 +999,7 @@ fn begin_inner(
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     if owner.settings.biometric_settings.active()
         || owner.flows.operation.active()
         || owner.settings.presentation_write.active()
@@ -1220,6 +1222,7 @@ fn submit_inner(ticket: u64, supplied: &[u8], now_ms: u64) -> VaultLifecycleResu
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         return refused(
@@ -1305,6 +1308,7 @@ fn work_done_root(
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         return refused(
@@ -1462,6 +1466,7 @@ fn work_done_inner(
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
             Ok(current) => current,
@@ -1719,6 +1724,7 @@ pub extern "C" fn vault_settings_biometric_done(
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
         let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
@@ -1836,11 +1842,12 @@ pub extern "C" fn vault_settings_biometric_done(
     })
 }
 
-fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleResult {
+fn probe_inner(ticket: u64, credential: &[u8], mut now_ms: u64) -> VaultLifecycleResult {
     let (root, session, boot, generation) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
             Ok(current) => current,
@@ -1885,6 +1892,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
             let late = (reserved.code == steps::STEP_OK
@@ -1988,6 +1996,7 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         let cleanup = (reply.code == steps::STEP_PENDING && reply.token.len() == 32)
             .then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
@@ -2110,6 +2119,7 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
             Ok(current) => current,
@@ -2154,6 +2164,7 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let _ = cancel_wallet(Some(token));
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     if owner.settings.biometric_settings.current(ticket).is_none() {
         let result = refused(
             VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2238,6 +2249,7 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         return refused(
             VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2285,10 +2297,11 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
 }
 
 fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
-    let (token, generation, ack_timeout) = {
+    let (token, generation) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
             Ok(current) => current,
@@ -2325,7 +2338,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         };
         flow.generation = flow.generation.wrapping_add(1);
         flow.ack_in_flight = true;
-        (token, flow.generation, flow.expired(now_ms))
+        (token, flow.generation)
     };
     let reply = steps::acknowledge(token.as_slice());
     #[cfg(test)]
@@ -2337,6 +2350,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let late_grant = continuation_valid.then(|| Arc::new(Zeroizing::new(reply.token.to_vec())));
         let early = match healthy_lock() {
             Ok(mut owner) => {
+                let now_ms = owner.observe_clock(now_ms);
                 let value =
                     if let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) {
                         if !flow.active() {
@@ -2383,6 +2397,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
@@ -2483,6 +2498,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         return refused(
             VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2511,7 +2527,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
         ContinueOnClean,
         Complete(u32),
     }
-    let plan = if ack_timeout {
+    let plan = if flow.expired(now_ms) {
         AckPlan::Complete(VAULT_SETTINGS_OUTCOME_CLEANUP_UNCERTAIN)
     } else {
         match reply.code {
@@ -2557,6 +2573,7 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         return refused(
             VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
@@ -2640,6 +2657,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
             return refused(VAULT_SETTINGS_OUTCOME_ABSENT, VaultNativeStatus::Ok);
         };
@@ -2698,6 +2716,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
     let Ok(mut owner) = healthy_lock() else {
         return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
         return refused(VAULT_SETTINGS_OUTCOME_ABSENT, VaultNativeStatus::Ok);
     };
@@ -2750,9 +2769,13 @@ pub extern "C" fn vault_settings_ack_action(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     guarded(now_ms, || {
+        if crate::round_api::validate_now_ms(now_ms).is_err() {
+            return invalid_result();
+        }
         let Ok(mut owner) = healthy_lock() else {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
             return refused(VAULT_SETTINGS_OUTCOME_ABSENT, VaultNativeStatus::Ok);
         };

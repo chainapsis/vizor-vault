@@ -20,6 +20,7 @@ pub extern "C" fn vault_passphrase_account_begin(
             Ok(value) => value,
             Err(_) => return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal),
         };
+        let now_ms = owner.observe_clock(now_ms);
         if facts & VAULT_FACT_CLEANUP_FAULT != 0
             || owner.lifecycle.session_control.cleanup_faulted()
         {
@@ -157,11 +158,14 @@ pub unsafe extern "C" fn vault_passphrase_account_submit(
         }
         // SAFETY: Checked non-null and exact 32-byte length above.
         let supplied_token = unsafe { std::slice::from_raw_parts(token, CAPABILITY_BYTES) };
+        let submitted_at;
         let under_cover = {
             let mut owner = match healthy_lock() {
                 Ok(value) => value,
                 Err(_) => return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal),
             };
+            let now_ms = owner.observe_clock(now_ms);
+            submitted_at = now_ms;
             let live = owner.lifecycle.private_work.live(ticket);
             let admitted = owner.lifecycle.auto_lock.admitted();
             let Some(flow) = owner
@@ -212,6 +216,7 @@ pub unsafe extern "C" fn vault_passphrase_account_submit(
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner
                 .flows
                 .passphrase_account
@@ -269,7 +274,7 @@ pub unsafe extern "C" fn vault_passphrase_account_submit(
             }
             Err(_) => return enter_retry(VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_INVALID),
         };
-        let Some(deadline) = now_ms.checked_add(ATTEMPT_TIMEOUT_MS) else {
+        let Some(deadline) = submitted_at.checked_add(ATTEMPT_TIMEOUT_MS) else {
             return invalid_result();
         };
         let context_token = match passphrase_context::begin_and_install_authorization(passphrase) {
@@ -287,6 +292,7 @@ pub unsafe extern "C" fn vault_passphrase_account_submit(
                 let Ok(mut owner) = healthy_lock() else {
                     return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                 };
+                let now_ms = owner.observe_clock(now_ms);
                 let Some(flow) = owner
                     .flows
                     .passphrase_account
@@ -316,6 +322,7 @@ pub unsafe extern "C" fn vault_passphrase_account_submit(
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let live = owner.lifecycle.private_work.live(ticket);
             if let Some(flow) = owner
                 .flows
@@ -334,6 +341,16 @@ pub unsafe extern "C" fn vault_passphrase_account_submit(
                     flow.context_token = abort_token.take();
                     flow.context_drained = false;
                     flow.context_active = false;
+                    if now_ms >= deadline {
+                        flow.enter_cancelling(CancelReason::Expired, now_ms);
+                        drop(owner);
+                        drain_context_step(ticket, now_ms);
+                        return finalize_after_worker(
+                            ticket,
+                            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED,
+                            now_ms,
+                        );
+                    }
                     flow.feedback = VAULT_PASSPHRASE_ACCOUNT_FEEDBACK_NONE;
                     flow.attempt_deadline_ms = Some(deadline);
                     flow.now_ms = now_ms;
@@ -418,6 +435,7 @@ unsafe fn prepare_inner(
         let Ok(mut owner) = healthy_lock() else {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner
             .flows
@@ -469,6 +487,7 @@ unsafe fn prepare_inner(
         let Ok(mut owner) = healthy_lock() else {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner
             .flows
@@ -535,12 +554,11 @@ pub extern "C" fn vault_passphrase_account_commit(
         if ticket == 0 || crate::round_api::validate_now_ms(now_ms).is_err() {
             return invalid_result();
         }
-        let mut immediate = None;
-        let mut context_bytes = Zeroizing::new([0u8; HANDLE_BYTES]);
-        {
+        let commit = {
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let live = owner.lifecycle.private_work.live(ticket);
             let Some(flow) = owner
                 .flows
@@ -562,31 +580,31 @@ pub extern "C" fn vault_passphrase_account_commit(
                 return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE, now_ms);
             }
             if let Some(outcome) = cancel_worker_if_needed(flow, live, now_ms) {
-                immediate = Some(result_for(flow, outcome, now_ms));
+                Err(result_for(flow, outcome, now_ms))
             } else if flow.retry_at_ms > now_ms {
                 return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
             } else if let Some(token) = flow.context_token.as_ref() {
-                context_bytes = Zeroizing::new(**token);
+                // The deadline check and publication share Viewing: a newer
+                // native report cannot slip between them.
+                let handle = VaultNativeToken { bytes: **token };
+                Ok(passphrase_context::commit_locked(&mut owner, &handle))
             } else {
                 flow.enter_cancelling(CancelReason::CommitFailed, now_ms);
-                immediate = Some(result_for(
+                Err(result_for(
                     flow,
                     VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE,
                     now_ms,
-                ));
+                ))
             }
         };
-        if let Some(result) = immediate {
-            drain_context_step(ticket, now_ms);
-            maybe_advance_after_cleanup(ticket, now_ms);
-            let reply = result.reply;
-            return finalize_after_worker(ticket, reply, now_ms);
-        }
-        let mut handle = VaultNativeToken {
-            bytes: *context_bytes,
+        let status = match commit {
+            Ok(status) => status,
+            Err(result) => {
+                drain_context_step(ticket, now_ms);
+                maybe_advance_after_cleanup(ticket, now_ms);
+                return finalize_after_worker(ticket, result.reply, now_ms);
+            }
         };
-        let status = passphrase_context::commit_inner(&handle);
-        handle.zeroize();
         #[cfg(test)]
         AFTER_COMMIT_INNER.with(|hook| {
             if let Some(hook) = hook.borrow_mut().take() {
@@ -599,6 +617,7 @@ pub extern "C" fn vault_passphrase_account_commit(
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let live = owner.lifecycle.private_work.live(ticket);
             let Some(flow) = owner
                 .flows
@@ -610,6 +629,14 @@ pub extern "C" fn vault_passphrase_account_commit(
                 return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_ABSENT);
             };
             flow.now_ms = now_ms;
+            if flow.phase == Phase::Committing
+                && flow.revision == revision
+                && flow
+                    .attempt_deadline_ms
+                    .is_some_and(|deadline| now_ms >= deadline)
+            {
+                flow.enter_cancelling(CancelReason::Expired, now_ms);
+            }
             if flow.phase == Phase::Cancelling
                 || flow.retired
                 || !live
@@ -679,7 +706,7 @@ pub(super) fn finalize_after_worker(ticket: u64, reply: u32, now_ms: u64) -> Vau
     } else {
         flow.current_reply()
     };
-    result_for(flow, reply, now_ms)
+    result_for(flow, reply, now_ms.max(owner.scans.round.reported_ms()))
 }
 
 /// Reports an authentication/host failure (cancelled, denied, unavailable, or
@@ -710,6 +737,7 @@ fn fail_inner(ticket: u64, revision: u32, outcome: u32, now_ms: u64) -> VaultLif
         let Ok(mut owner) = healthy_lock() else {
             return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner
             .flows
             .passphrase_account
@@ -755,6 +783,7 @@ pub extern "C" fn vault_passphrase_account_cancel(
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner
                 .flows
                 .passphrase_account
@@ -815,6 +844,7 @@ pub extern "C" fn vault_passphrase_account_close(ticket: u64, now_ms: u64) -> Va
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             if owner.lifecycle.session_control.cleanup_faulted() {
                 return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE);
             }
@@ -854,6 +884,7 @@ pub extern "C" fn vault_passphrase_account_close(ticket: u64, now_ms: u64) -> Va
                 let Ok(mut owner) = healthy_lock() else {
                     return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                 };
+                let now_ms = owner.observe_clock(now_ms);
                 let (close_ticket, had_context) = match requested {
                     Ok(value) => value,
                     Err(_) => return refused_result(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_STORAGE),
@@ -912,10 +943,14 @@ pub extern "C" fn vault_passphrase_account_ack(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     catch_unwind(|| {
+        if crate::round_api::validate_now_ms(now_ms).is_err() {
+            return invalid_result();
+        }
         let outcome = {
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner
                 .flows
                 .passphrase_account
@@ -974,6 +1009,7 @@ pub extern "C" fn vault_passphrase_account_effects_done(
                 let Ok(mut owner) = healthy_lock() else {
                     return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
                 };
+                let now_ms = owner.observe_clock(now_ms);
                 let ViewingOwner {
                     lifecycle:
                         crate::viewing_api::SessionLifecycle {
@@ -1061,6 +1097,7 @@ pub extern "C" fn vault_passphrase_account_effects_done(
             let Ok(mut owner) = healthy_lock() else {
                 return VaultLifecycleResult::fail_closed(VaultNativeStatus::Internal);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner
                 .flows
                 .passphrase_account

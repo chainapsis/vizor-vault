@@ -6,6 +6,7 @@ pub fn redisplay(
     handle: &RoundResponseHandle,
     now_ms: u64,
 ) -> Result<RoundResponseSnapshot, VaultNativeStatus> {
+    validate_now_ms(now_ms)?;
     if expire_round_if_needed()? {
         return Err(VaultNativeStatus::Expired);
     }

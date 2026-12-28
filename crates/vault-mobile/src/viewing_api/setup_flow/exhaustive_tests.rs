@@ -281,6 +281,9 @@ fn setup_addition_every_release_order_up_to_four_events() {
         orders += 1;
         for phase in START_PHASES {
             scenarios += 1;
+            // Each independent sequence starts its native clock at START.
+            crate::viewing_api::reset_for_test();
+            crate::round_api::freeze_elapsed_time_for_test();
             install(phase, START);
             let mut sim = Sim {
                 now: START,

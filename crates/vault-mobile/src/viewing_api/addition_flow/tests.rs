@@ -295,29 +295,33 @@ fn expiry_on_sleep_inclusive_clock_and_lock_timeout_faults() {
     );
     assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
 
-    // Timeout during LOCKING latches CLEANUP_UNCERTAIN + fault.
+    // Start the second attempt after the first lock has settled.
+    let second_start = 122_000;
     let (_root2, _doc2) = test_wallet_root_and_doc(1);
-    let ticket2 = setup_active_ticket(2_000);
-    assert_eq!(vault_addition_begin(ticket2, 0, 2_000, FRONT).reply, 0);
+    let ticket2 = setup_active_ticket(second_start);
+    assert_eq!(
+        vault_addition_begin(ticket2, 0, second_start, FRONT).reply,
+        0
+    );
     let cap_rev2 = vault_addition_snapshot(ticket2).revision;
-    vault_addition_step(ticket2, cap_rev2, 2_001);
+    vault_addition_step(ticket2, cap_rev2, second_start + 1);
     healthy_lock().unwrap().selection.wallet = None;
     let tr_rev2 = vault_addition_snapshot(ticket2).revision;
-    vault_addition_step(ticket2, tr_rev2, 2_002);
-    assert_eq!(
-        vault_addition_snapshot(ticket2).phase,
-        VAULT_ADDITION_PHASE_LOCKING
-    );
+    vault_addition_step(ticket2, tr_rev2, second_start + 2);
+    let locking = vault_addition_snapshot(ticket2);
+    assert_eq!(locking.phase, VAULT_ADDITION_PHASE_LOCKING);
     // A sleep past the lock deadline asks for one lock attempt; when command 6
     // succeeds the outcome stays an ordinary storage failure with no fault.
-    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, 122_002, FRONT, 0);
+    let deadline = second_start + 2 + ACTION_TIMEOUT_MS;
+    let woke = vault_lifecycle_event(LIFECYCLE_WAKE, deadline, FRONT, 0);
     assert_ne!(
         woke.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_ADDITION,
         0
     );
     let late = vault_addition_snapshot(ticket2);
     assert_eq!(late.phase, VAULT_ADDITION_PHASE_LOCKING);
-    let locked = vault_addition_step(ticket2, late.revision, 122_003);
+    assert_eq!(late.revision, locking.revision + 1);
+    let locked = vault_addition_step(ticket2, late.revision, deadline + 1);
     assert_eq!(locked.reply, VAULT_ADDITION_OUTCOME_STALE);
     assert_eq!(
         vault_addition_snapshot(ticket2).phase,
@@ -728,7 +732,7 @@ fn two_pending_owners_are_acknowledged_independently() {
     );
     // Cleanup both owners through their own terminal retire confirmations.
     assert_eq!(
-        vault_addition_cancel(addition_ticket, 1_001).reply,
+        vault_addition_cancel(addition_ticket, 1_002).reply,
         VAULT_ADDITION_OUTCOME_CANCELLED
     );
     assert_eq!(

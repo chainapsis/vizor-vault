@@ -262,6 +262,7 @@ fn begin_account_read_flow_at(session: &[u8], now_ms: u64) -> u64 {
         session,
         now_ms,
     );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     ticket
 }
@@ -631,6 +632,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Unlock.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         assert_eq!(call(6, [&[]; 8]).code, OK);
         let (ticket, result) = begin(
@@ -648,6 +650,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Delete.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let (ticket, result) = begin(
             VAULT_CREDENTIAL_KIND_DELETE,
@@ -664,6 +667,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Signing approval.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let parent = signing_parent();
@@ -683,6 +687,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Account reveal.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let mut intent = account_read_intent();
@@ -702,6 +707,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Network switch.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let generation = [1u8; 32];
         // SAFETY: The fixture generation remains readable for this call.
@@ -5402,6 +5408,7 @@ fn cleanup_release_pending_with_a_free_gate_retries_off_main_and_succeeds() {
 #[test]
 fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_298s_away() {
     let _guard = crate::lock_process_owner_for_test();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (root, _session, ticket) = selected_account_read_flow();
     reach_account_read_commit(ticket, &root);
     let commit = crate::vault_credential_step(ticket, NOW + 2_000);

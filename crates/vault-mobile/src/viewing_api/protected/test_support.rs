@@ -129,6 +129,7 @@ pub(in crate::viewing_api) fn clock_bytes(ms: u64) -> [u8; 24] {
 /// commands (2 -> 3 -> 33 -> 4), and returns its protected root record bytes.
 pub(in crate::viewing_api) fn setup_real_wallet(now: u64, label: &str) -> Box<Zeroizing<[u8; 64]>> {
     crate::viewing_api::reset_for_test();
+    crate::round_api::freeze_elapsed_time_for_test();
     crate::viewing_api::protected::reset_for_test();
     crate::viewing_api::network::protected_switch::reset_for_test();
     crate::viewing_api::reveal_flow::reset_for_test();

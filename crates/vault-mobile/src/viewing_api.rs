@@ -301,6 +301,16 @@ pub(super) struct ScanOwners {
 }
 
 impl ViewingOwner {
+    /// Share one native high-water mark with signing across the lifetime of
+    /// this owner. Recheck under Viewing after any out-of-lock worker step.
+    pub(super) fn observe_clock(&mut self, now_ms: u64) -> u64 {
+        if crate::round_api::validate_now_ms(now_ms).is_err() {
+            // Ignore the invalid report without rewinding elapsed time.
+            return self.scans.round.now_ms();
+        }
+        self.scans.round.observe_clock(now_ms)
+    }
+
     fn blocks_passphrase_account(&self) -> bool {
         self.flows.passphrase_account.active()
             || self.flows.addition.active()

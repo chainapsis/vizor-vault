@@ -594,6 +594,7 @@ fn confirmation_typo_costs_no_attempt_and_keeps_continuation() {
 #[test]
 fn wrong_old_pin_is_charged_stays_alive_reports_wait_and_matching_retry_succeeds() {
     let _global = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (root, _current) = open_account_wallet(NetworkId::Mainnet);
     let ticket = begin_change_at(NOW);
     let mut attempts = 0u32;
@@ -650,9 +651,9 @@ fn wrong_old_pin_is_charged_stays_alive_reports_wait_and_matching_retry_succeeds
 
 #[test]
 fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_old_pin() {
-    let _global = crate::global_c_abi_test_guard();
     // Waiting at the initial Current prompt before any submission has no window.
     {
+        let _global = crate::global_c_abi_test_guard();
         let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let ticket = begin_change_at(NOW);
         let idle = vault_lifecycle_event(LIFECYCLE_WAKE, NOW + 120_000, FRONT, 0);
@@ -681,6 +682,7 @@ fn change_window_starts_at_current_submission_expires_at_every_phase_and_leaves_
         "ack-old",
     ];
     for phase in phases {
+        let _global = crate::global_c_abi_test_guard();
         let (root, _current) = open_seeded_wallet(NetworkId::Mainnet);
         let submitted_at = NOW + 5_000;
         let deadline = submitted_at + 300_000;

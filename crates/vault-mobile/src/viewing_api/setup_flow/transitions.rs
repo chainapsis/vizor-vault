@@ -174,6 +174,7 @@ pub(super) fn apply_addition_result(
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
+    let now_ms = owner.observe_clock(now_ms);
     owner.flows.setup.addition.finish_truth(truth);
     if owner.flows.setup.addition_ticket == Some(ticket) {
         owner.flows.setup.addition_ticket = None;
@@ -323,6 +324,7 @@ pub(super) fn poll_child(now_ms: u64) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
+    let now_ms = owner.observe_clock(now_ms);
     poll_child_locked(&mut owner, now_ms);
     drop(owner);
     crate::viewing_api::operation::release_pending_grants();
@@ -382,6 +384,7 @@ pub(super) fn setup_effects_done_inner(
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_SETUP_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.setup.flow.as_mut() else {
         return refused_result(VAULT_SETUP_OUTCOME_ABSENT);
     };
@@ -427,9 +430,6 @@ pub(in crate::viewing_api) fn event_locked(
     facts: u32,
     ticket: u64,
 ) -> VaultLifecycleResult {
-    if crate::round_api::validate_now_ms(now_ms).is_err() {
-        return invalid_input_result();
-    }
     match event {
         LIFECYCLE_SETUP_FLOW_END => {
             if facts & !KNOWN_FACTS != 0 {
@@ -675,11 +675,12 @@ pub(super) fn setup_begin_inner(
     }
     // Check all admission rules before touching the wallet entry.
     {
-        let Ok(owner) = healthy_lock() else {
+        let Ok(mut owner) = healthy_lock() else {
             let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
             result.status = VaultNativeStatus::Internal;
             return result;
         };
+        owner.observe_clock(now_ms);
         if let Some(reply) = setup_begin_refusal(&owner, ticket, facts) {
             return refused_result(reply);
         }
@@ -709,6 +710,7 @@ pub(super) fn setup_begin_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     if let Some(reply) = setup_begin_refusal(&owner, ticket, facts) {
         let addition = match entry {
             EntryKind::Addition(attempt) => Some(attempt),
@@ -775,12 +777,13 @@ pub(super) fn setup_action_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     }
-    poll_child(0);
+    poll_child(now_ms);
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_SETUP_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let (active, current_revision, outcome) = {
         let Some(flow) = owner
             .flows
