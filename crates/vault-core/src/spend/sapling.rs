@@ -396,7 +396,7 @@ pub(super) fn analyze(
 
 pub(super) fn require_payment_destinations(
     pczt: &Pczt,
-    account: &AccountContext,
+    scopes: &AccountScopes<'_>,
 ) -> Result<(), SpendError> {
     if pczt
         .transparent()
@@ -420,7 +420,7 @@ pub(super) fn require_payment_destinations(
             let bytes = action.output().recipient().ok_or_else(invalid)?;
             let recipient = Option::from(orchard::Address::from_raw_address_bytes(&bytes))
                 .ok_or_else(invalid)?;
-            if account.orchard_fvk.scope_for_address(&recipient).is_none() {
+            if scopes.scope_of(&recipient).is_none() {
                 return Err(invalid());
             }
         }

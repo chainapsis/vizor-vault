@@ -38,8 +38,9 @@ use crate::verified_facts::{
     VerifiedShieldedInputFact, VerifiedShieldedOutputFact, VerifiedSpendFacts,
 };
 use crate::{
-    AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
-    decode_global, network_params, orchard_only_address, pczt_verify, transaction_effect_hash,
+    AccountContext, MemoKind, ReviewNetwork, account_scopes::AccountScopes, bounded, classify_memo,
+    coin_type, custom, decode_global, network_params, orchard_only_address, pczt_verify,
+    transaction_effect_hash,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
@@ -649,9 +650,10 @@ struct PoolAnalysis {
 }
 
 #[derive(Clone, Copy)]
-struct PoolReviewContext {
+struct PoolReviewContext<'a> {
     sighash: [u8; 32],
     has_sapling_input: bool,
+    scopes: &'a AccountScopes<'a>,
 }
 
 struct TransparentOutputAnalysis {
@@ -742,13 +744,14 @@ fn spends_foreign_note(bytes: &[u8], fvk: &orchard::keys::FullViewingKey) -> boo
     if pczt.resolve_fields().is_err() {
         return false;
     }
+    let scopes = AccountScopes::new(fvk);
     let foreign = |spend: &orchard::pczt::Spend, hint: Option<crate::one_time_spend::InputHint>| {
         let (Some(value), Some(recipient)) = (spend.value(), spend.recipient()) else {
             return false;
         };
         value.inner() != 0
             && match hint.map(|hint| hint.derive(fvk)) {
-                None => fvk.scope_for_address(recipient).is_none(),
+                None => scopes.scope_of(recipient).is_none(),
                 Some(Ok(derived)) => *recipient != derived.address_at(0u64, Scope::External),
                 Some(Err(_)) => false,
             }
@@ -826,12 +829,11 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
 
     let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     validate_global(policy, &pczt)?;
-    crate::validate_external_review_addresses(&pczt, &account.orchard_fvk).map_err(|error| {
-        match error {
-            crate::ReviewAddressInputError::ResourceLimit => SpendError::ResourceAddress,
-            crate::ReviewAddressInputError::InvalidInput => {
-                SpendError::InvalidAddress("invalid user address".to_owned())
-            }
+    let scopes = AccountScopes::new(&account.orchard_fvk);
+    crate::validate_external_review_addresses(&pczt, &scopes).map_err(|error| match error {
+        crate::ReviewAddressInputError::ResourceLimit => SpendError::ResourceAddress,
+        crate::ReviewAddressInputError::InvalidInput => {
+            SpendError::InvalidAddress("invalid user address".to_owned())
         }
     })?;
     validate_shape_limits(policy, &pczt, &scope)?;
@@ -863,11 +865,12 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     let sighash = signer.shielded_sighash();
     let sapling = sapling_spend::analyze(policy, pczt, account.sapling_dfvk(), sighash)?;
     if sapling.input_zat != 0 {
-        sapling_spend::require_payment_destinations(&sapling.pczt, account)?;
+        sapling_spend::require_payment_destinations(&sapling.pczt, &scopes)?;
     }
     let pool_context = PoolReviewContext {
         sighash,
         has_sapling_input: sapling.input_zat != 0,
+        scopes: &scopes,
     };
 
     let orchard = analyze_pool(
@@ -1385,11 +1388,12 @@ fn analyze_pool(
     fvk: &orchard::keys::FullViewingKey,
     memos: &[Option<[u8; 512]>],
     one_time_inputs: &[Option<crate::one_time_spend::InputHint>],
-    context: PoolReviewContext,
+    context: PoolReviewContext<'_>,
 ) -> Result<PoolAnalysis, SpendError> {
     let PoolReviewContext {
         sighash,
         has_sapling_input,
+        scopes,
     } = context;
     let raw_bundle = match pool {
         ReviewPool::Orchard => pczt.orchard(),
@@ -1507,7 +1511,7 @@ fn analyze_pool(
                     let owned = if hint.is_some() {
                         recipient == input_fvk.address_at(0u64, orchard::keys::Scope::External)
                     } else {
-                        fvk.scope_for_address(&recipient).is_some()
+                        scopes.scope_of(&recipient).is_some()
                     };
                     if !owned {
                         return Err(refuse(SpendError::AccountMismatch));
@@ -1597,11 +1601,12 @@ fn analyze_pool(
                     has_delegation_action = true;
                 }
 
-                if pool == ReviewPool::Ironwood
-                    && action.output().recipient().is_some_and(|recipient| {
-                        fvk.scope_for_address(&recipient) == Some(orchard::keys::Scope::Internal)
-                    })
-                {
+                let output_scope = action
+                    .output()
+                    .recipient()
+                    .as_ref()
+                    .and_then(|recipient| scopes.scope_of(recipient));
+                if pool == ReviewPool::Ironwood && output_scope == Some(Scope::Internal) {
                     has_base_internal_marker = true;
                 }
                 if output_value == 0 {
@@ -1626,19 +1631,16 @@ fn analyze_pool(
                                 && hint.is_none()
                                 && action.spend().spend_auth_sig().is_none()
                                 && action.spend().recipient().is_some_and(|recipient| {
-                                    fvk.scope_for_address(&recipient) == Some(Scope::External)
+                                    scopes.scope_of(&recipient) == Some(Scope::External)
                                 })
-                                && action.output().recipient().is_some_and(|recipient| {
-                                    fvk.scope_for_address(&recipient).is_some()
-                                })
+                                && output_scope.is_some()
                                 && action.output().user_address().is_none();
                         }
                     }
                     let memo = supplied_memo.or_else(|| recovered_memo.as_ref().map(|memo| **memo));
                     let complete_review = (|| {
                         let recipient = action.output().recipient().as_ref()?;
-                        let owned_scope = fvk.scope_for_address(recipient);
-                        let (role, address) = match owned_scope {
+                        let (role, address) = match output_scope {
                             Some(Scope::External) => (
                                 OutputRole::OwnedExternalPayment,
                                 orchard_only_address(policy.network, recipient),
@@ -1729,8 +1731,7 @@ fn analyze_pool(
                     .recipient()
                     .as_ref()
                     .ok_or_else(|| custom(format!("action {index}: missing recipient")))?;
-                let owned_scope = fvk.scope_for_address(recipient);
-                let (role, address) = match owned_scope {
+                let (role, address) = match output_scope {
                     Some(Scope::External) => (
                         OutputRole::OwnedExternalPayment,
                         orchard_only_address(policy.network, recipient),

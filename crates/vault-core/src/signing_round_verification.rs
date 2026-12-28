@@ -4,6 +4,7 @@
 //! cryptography. It grants no native approval, signing, original-PCZT
 //! application, producer-completion, or publication authority.
 
+use std::panic::resume_unwind;
 use zeroize::Zeroize;
 mod coin_edges;
 mod review_binding;
@@ -12,7 +13,10 @@ use review_binding::independent_review_binding;
 use vault_protocol::{
     ActionSignature, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, PoolId, QrFrameEncoder, ReviewHash,
     SigningResponse,
-    signing_round::{SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem},
+    signing_round::{
+        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+        SigningRoundResponseItem,
+    },
 };
 
 struct BoundMemberResponse(SigningResponse);
@@ -436,16 +440,7 @@ pub(crate) fn prepare_round(
     {
         return Err(SigningRoundPrepareError::ResourceLimit);
     }
-    let mut members = Vec::new();
-    members
-        .try_reserve_exact(request.children().len())
-        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
-    for child in request.children() {
-        members.push(
-            ValidatedMember::validate(context, policy, child.request())
-                .map_err(map_member_prepare_error)?,
-        );
-    }
+    let members = validate_members(context, policy, request.children())?;
     let fact_count = members
         .iter()
         .try_fold(0usize, |sum, member| sum.checked_add(member.fact_count()?))
@@ -474,6 +469,50 @@ pub(crate) fn prepare_round(
         members,
         review,
         limits,
+    })
+}
+
+/// Validates members side by side, as signing revalidates them, and keeps request order:
+/// the first refused member decides the error.
+fn validate_members(
+    context: &SigningAccountContext,
+    policy: SpendPolicy,
+    children: &[SigningRoundRequestChild],
+) -> Result<Vec<ValidatedMember>, SigningRoundPrepareError> {
+    const WORKERS: usize = 4;
+    let validate = |child: &SigningRoundRequestChild| {
+        ValidatedMember::validate(context, policy, child.request())
+            .map_err(map_member_prepare_error)
+    };
+    let mut members = Vec::new();
+    members
+        .try_reserve_exact(children.len())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(WORKERS)
+        .min(children.len());
+    if workers < 2 {
+        for child in children {
+            members.push(validate(child)?);
+        }
+        return Ok(members);
+    }
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::with_capacity(workers);
+        for chunk in children.chunks(children.len().div_ceil(workers)) {
+            let checked = move || chunk.iter().map(validate).collect::<Result<Vec<_>, _>>();
+            jobs.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, checked)
+                    .map_err(|_| SigningRoundPrepareError::ResourceLimit)?,
+            );
+        }
+        for job in jobs {
+            // A panic still unwinds to the caller's boundary.
+            members.extend(job.join().unwrap_or_else(|panic| resume_unwind(panic))?);
+        }
+        Ok(members)
     })
 }
 
