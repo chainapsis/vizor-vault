@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
+from threading import Barrier
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import runpy
 import sys
@@ -506,7 +509,7 @@ class SigningUiGateTest(unittest.TestCase):
         self.assertEqual(len(observed), 1)
         self.assertNotIn("--", observed[0])
 
-    def exercise_preflight(self, directory, events, *, runner_exit=0, runner_artifact=True):
+    def exercise_preflight(self, directory, events, *, runner_exit=0, runner_artifact=True, overlap=None):
         configured = [
             {"id": case["id"], "adapterOutput": str(directory / case["id"]),
              "arguments": self.adapter_arguments(case)}
@@ -545,9 +548,12 @@ class SigningUiGateTest(unittest.TestCase):
 
         def run_case(args, case):
             self.assertEqual(args.prebuilt, output / "builds" / GATE["build_name"](case))
+            if overlap:
+                overlap(case)
             events.append(("runtime", case["id"]))
 
-        args = argparse.Namespace(config=config, output=output, manifest=GATE["DEFAULT_MANIFEST"])
+        args = argparse.Namespace(config=config, output=output, manifest=GATE["DEFAULT_MANIFEST"],
+                                  parallel=overlap is not None)
         with mock.patch.dict(GATE["run_all"].__globals__, {
             "source_identity": lambda: self.identity, "run_command": adapter_build,
             "run_case": run_case, "evaluate": lambda *_: events.append(("evaluate", None)),
@@ -566,6 +572,32 @@ class SigningUiGateTest(unittest.TestCase):
         self.assertEqual(events[3:], [("runtime", name) for name in sorted(self.cases)] + [("evaluate", None)])
         self.assertEqual({target for record in preflight["builds"].values() for target in record["targets"]},
                          {":app:assembleE2e", ":app:assembleE2eAndroidTest", "RunnerTests", "RunnerAppUITests"})
+
+    def test_parallel_gate_preserves_device_order_and_propagates_failure(self):
+        for fail in (False, True):
+            events = []
+            barrier = Barrier(2, timeout=5)
+
+            def overlap(case):
+                if case["flow"] == "batch":
+                    barrier.wait()
+                if fail and case["id"] == "android-ordinary-completion":
+                    raise GateError("failed adapter")
+
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as temporary, mock.patch.object(
+                runpy, "run_path", return_value={"parallel_bridge": lambda _: nullcontext()}
+            ):
+                if fail:
+                    with self.assertRaisesRegex(GateError, "failed adapter"):
+                        self.exercise_preflight(Path(temporary), events, overlap=overlap)
+                    self.assertNotIn(("evaluate", None), events)
+                else:
+                    self.exercise_preflight(Path(temporary), events, overlap=overlap)
+                    self.assertEqual(events[-1], ("evaluate", None))
+                    for platform in ("android", "ios"):
+                        self.assertEqual([name for phase, name in events if phase == "runtime"
+                                          and name.startswith(platform)],
+                                         sorted(k for k in self.cases if k.startswith(platform)))
 
     def test_collect_preflight_overlaps_android_with_sequential_ios_and_runner_tests(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -983,6 +1015,14 @@ class SigningUiGateTest(unittest.TestCase):
             path.write_text(json.dumps(manifest))
             with self.assertRaises(GateError):
                 GATE["load_manifest"](path)
+
+    def test_signing_verifier_uses_same_target_on_both_platforms(self):
+        for setting, target in (("", ROOT / "target"), ("artifacts/cargo", ROOT / "artifacts/cargo"),
+                                ("/tmp/isolated-cargo", Path("/tmp/isolated-cargo"))):
+            with self.subTest(setting=setting), mock.patch.dict(os.environ, {"CARGO_TARGET_DIR": setting}):
+                for platform in ("ios", "android"):
+                    adapter = runpy.run_path(str(ROOT / f"scripts/signing-ui-{platform}.py"))
+                    self.assertEqual(adapter["VERIFIER"], target / "debug/verify_signing_round_app_response")
 
     def test_ios_prebuilt_command_matches_accepts_other_simulator_uuid_only(self):
         ios = runpy.run_path(str(ROOT / "scripts/signing-ui-ios.py"))
