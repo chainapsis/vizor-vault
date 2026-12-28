@@ -553,7 +553,7 @@ fn ordinary_members(network: NetworkId, widest: bool) -> Vec<Planned> {
 }
 
 /// The shape and view of a version 7 payment, from what its wallet chose and
-/// the fee. The fixture attaches no user address and no spend key path.
+/// the fee, before adding the external Ironwood user address.
 fn planned_v7(payment: &QuantumSafePayment, fee: u64) -> (SpendShape, CompactSignerView) {
     let (coins, quantum_safe) = (payment.coins.len(), payment.inputs.len());
     let notes = usize::from(payment.note.is_some());
@@ -646,7 +646,14 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
             wallet.build(payment)
         }
         .unwrap();
-        let (shape, view) = planned_v7(payment, unsigned.fee);
+        let (shape, mut view) = planned_v7(payment, unsigned.fee);
+        if payment
+            .outputs
+            .iter()
+            .any(|o| matches!(o.to, Receiver::Ironwood))
+        {
+            view.user_address_bytes = wallet.ironwood_recipient().unwrap().len();
+        }
         v7(name, unsigned.pczt, shape, view)
     };
     for coins in [1, 4, 16] {

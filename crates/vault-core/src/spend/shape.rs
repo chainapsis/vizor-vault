@@ -194,8 +194,7 @@ pub struct CompactSignerView {
     /// knows.
     pub spend_key_paths_cleared: bool,
     /// UTF-8 bytes of the user addresses attached to outputs of every pool.
-    /// A coin-funded member attaches none to its Quantum-Safe and Ironwood
-    /// outputs.
+    /// Include the full entered address of a coin-funded Ironwood payment.
     pub user_address_bytes: usize,
     /// Bytes of the memos on `recoverable_outputs`, without trailing zeros.
     /// An empty memo has none. Other outputs keep their whole ciphertext,
@@ -1159,7 +1158,7 @@ mod tests {
         let quantum_safe = signing_limits::MAX_PQ_INPUTS;
         assert_eq!(
             (coin_limit, outputs, transparent, quantum_safe),
-            (8 * 1024, 16, 20, 16)
+            (8 * 1024 + 256, 16, 20, 16)
         );
         for (fits, over) in [
             (coins(quantum_safe), coins(quantum_safe + 1)),

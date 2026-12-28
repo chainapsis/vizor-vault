@@ -95,10 +95,18 @@ pub(super) fn check(
                 return Err(PqError::Unsupported);
             }
         }
+        let declared = action.output().user_address().as_deref();
         if value == 0 {
+            if declared.is_some() {
+                return Err(PqError::Unsupported);
+            }
             continue;
         }
         let output = funded.next().ok_or(PqError::Unsupported)?;
+        if let Some(address) = declared {
+            crate::verify_user_address(account.network, address, &output.recipient)
+                .map_err(|_| PqError::Unsupported)?;
+        }
         let kind = if owns_address(&ivks, &output.recipient) {
             // A failed scan of our own address cannot become a payment.
             let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
@@ -113,9 +121,10 @@ pub(super) fn check(
             if *memo != *MemoBytes::empty().as_array() {
                 return Err(PqError::Unsupported);
             }
+            declared.ok_or(PqError::Unsupported)?;
             PqOutputKind::ShieldedPayment
         };
-        review.push(reviewed(output, network, kind)?);
+        review.push(reviewed(output, network, kind, declared)?);
     }
     if funded.next().is_some() {
         return Err(PqError::Unsupported);
@@ -149,13 +158,20 @@ fn reviewed(
     output: &IronwoodOutput,
     network: NetworkType,
     kind: PqOutputKind,
+    declared: Option<&str>,
 ) -> Result<CoinOutput, PqError> {
-    let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
-    let address = unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
-        .map_err(|_| PqError::Unsupported)?;
+    let address = match declared {
+        Some(address) => address.to_owned(),
+        None => {
+            let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
+            unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
+                .map_err(|_| PqError::Unsupported)?
+                .encode(&network)
+        }
+    };
     Ok(CoinOutput {
         kind,
-        address: address.encode(&network),
+        address,
         value: output.value.into_u64(),
         claimed_own_key: false,
         unusual_index: false,

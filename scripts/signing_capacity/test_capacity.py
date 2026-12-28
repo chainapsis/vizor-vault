@@ -266,17 +266,17 @@ class PostQuantum(unittest.TestCase):
     def test_payment_and_move(self):
         for move, maximum in ((False, 16), (True, 20)):
             for n in range(1, maximum + 1):
-                children = [model.coin_child(8192, n, move)]
+                children = [model.coin_child(model.COIN_PCZT, n, move)]
                 sizes = vectors.wire_lengths(children)
                 self.assertEqual(model.wire_sizes(children), sizes)
                 member = 4 + (68 if move else 7817) * n
                 self.assertEqual(sizes[1], 138 + 1 + qr.varint(member) + member)
                 self.assertTrue(model.ordinary_fits(children, narrow=True))
             with self.assertRaises(ValueError):
-                model.coin_child(8192, maximum + 1, move)
-        full = model.coin_child(8192, 16)
-        linked = [full, model.coin_child(8192, 1, move=True)]
-        self.assertEqual(vectors.wire_lengths(linked), (16604, 125292))
+                model.coin_child(model.COIN_PCZT, maximum + 1, move)
+        full = model.coin_child(model.COIN_PCZT, 16)
+        linked = [full, model.coin_child(model.COIN_PCZT, 1, move=True)]
+        self.assertEqual(vectors.wire_lengths(linked), (17116, 125292))
         self.assertEqual(qr.response_schedule(model.wire_sizes(linked)[1]).primary, 143)
         self.assertTrue(model.ordinary_fits(linked))
         self.assertFalse(model.ordinary_fits([full, model.coin_child(1, 1)]))
@@ -288,7 +288,7 @@ class PostQuantum(unittest.TestCase):
                                ("order", (0, 0)), ("order", (1, 0))):
             with self.assertRaisesRegex(ValueError, error):
                 model.check_indices(indices)
-        for pczt in (0, 8193):
+        for pczt in (0, model.COIN_PCZT + 1):
             with self.assertRaises(ValueError):
                 model.coin_child(pczt, 16)
 

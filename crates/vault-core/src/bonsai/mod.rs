@@ -640,24 +640,34 @@ fn outputs(
     let network = account.params().network_type();
     let (mut reviewed, mut change) = (Vec::new(), Vec::new());
     for output in pczt.transparent().outputs() {
-        let address = match TransparentAddress::from_script_pubkey(output.script_pubkey())
-            .ok_or(PqError::Unsupported)?
-        {
-            TransparentAddress::PublicKeyHash(hash) => {
-                ZcashAddress::from_transparent_p2pkh(network, hash)
+        let receiver = TransparentAddress::from_script_pubkey(output.script_pubkey())
+            .ok_or(PqError::Unsupported)?;
+        let address = match output.user_address() {
+            Some(entered) => {
+                use zcash_keys::address::Address;
+                crate::validate_review_address_input(entered).map_err(|_| PqError::Unsupported)?;
+                let parsed =
+                    ZcashAddress::try_from_encoded(entered).map_err(|_| PqError::Unsupported)?;
+                if parsed.encode() != *entered {
+                    return Err(PqError::Unsupported);
+                }
+                match Address::decode(&account.params(), entered) {
+                    Some(Address::Transparent(t)) if t == receiver => (),
+                    Some(Address::Unified(ua)) if ua.transparent() == Some(&receiver) => (),
+                    _ => return Err(PqError::Unsupported),
+                }
+                entered.clone()
             }
-            TransparentAddress::ScriptHash(hash) => {
-                ZcashAddress::from_transparent_p2sh(network, hash)
+            None => match receiver {
+                TransparentAddress::PublicKeyHash(hash) => {
+                    ZcashAddress::from_transparent_p2pkh(network, hash)
+                }
+                TransparentAddress::ScriptHash(hash) => {
+                    ZcashAddress::from_transparent_p2sh(network, hash)
+                }
             }
-        }
-        .encode();
-        if output
-            .user_address()
-            .as_ref()
-            .is_some_and(|claimed| *claimed != address)
-        {
-            return Err(PqError::Unsupported);
-        }
+            .encode(),
+        };
         // Without a path it is a recipient. With one, the account's key must prove it.
         let own_key = if output.bip32_derivation().is_empty() {
             None
