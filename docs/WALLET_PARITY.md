@@ -51,6 +51,12 @@ pool or matrix row that differs between the two, naming it with both commits. A
 gap in `CLOSED_GAPS` or a row in `PENDING` is Wallet's own listed exception. It
 needs a Wallet clone, so the host lane does not run it.
 
+The comparator reads the crate-relative `MATRIX` path from Wallet's committed
+`rust/src/wallet/vault/support_matrix.rs`. Both the vendored path and a test
+fixture such as `rust/src/wallet/vault/fixtures/support-matrix/v1.json` work.
+When moving the file, also update the inputs exported by Wallet's SDK refresh
+script. A stale copy at the old path cannot satisfy the check.
+
 Wallet's SDK refresh runs the same comparison with `--refresh`, before the
 Vault matrix replaces the one Wallet imported. Row differences are then what
 the refresh brings in, so they are listed by row id and do not fail. Capability
