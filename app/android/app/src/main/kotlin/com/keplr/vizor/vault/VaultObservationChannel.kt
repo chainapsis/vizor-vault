@@ -18,15 +18,46 @@ internal class VaultObservationChannel(
     private val inventoryReply: (AndroidVaultInventory) -> Map<String, Any>,
     private val acknowledge: (Any?) -> Map<String, Any>?,
 ) {
+    private fun AndroidVaultInventory.privacy() = when (state) {
+        VaultInventoryState.EMPTY -> PrivacyInventory.EMPTY
+        VaultInventoryState.LOCKED -> PrivacyInventory.OCCUPIED
+        else -> PrivacyInventory.UNAVAILABLE
+    }
+
+    // The first Flutter inventory request can be refused before window focus. Flutter
+    // retries after cover release, so native must be able to supply this fact alone.
+    // A stale or busy observation is not evidence of unavailable storage.
+    fun readPrivacyInventory(deliver: (PrivacyInventory?) -> Unit) {
+        val denied = refusal(0)
+        if (denied != null) {
+            deliver(if (denied == VaultFailureCode.STORAGE) PrivacyInventory.UNAVAILABLE else null)
+            return
+        }
+        val ticket = admission.ticket()
+        val generation = storage.observationTicket() ?: return deliver(null)
+        fun current() = admission.isCurrent(ticket) && storage.isObservationCurrent(generation)
+        worker.execute {
+            val observed = if (!current()) null else try {
+                inventory().privacy()
+            } catch (_: Exception) {
+                PrivacyInventory.UNAVAILABLE
+            }
+            ui.execute {
+                val valid = current()
+                deliver(when (refusal(if (valid) 0 else AdmissionFact.STALE)) {
+                    null -> if (valid) observed else null
+                    VaultFailureCode.STORAGE -> PrivacyInventory.UNAVAILABLE
+                    else -> null
+                })
+            }
+        }
+    }
+
     fun handle(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
             "vaultInventory" -> observe("inventory", call, result, inventory) { value ->
                 // Privacy must observe the verified state before Dart can finish cold entry.
-                observePrivacy(when (value.state) {
-                    VaultInventoryState.EMPTY -> PrivacyInventory.EMPTY
-                    VaultInventoryState.LOCKED -> PrivacyInventory.OCCUPIED
-                    else -> PrivacyInventory.UNAVAILABLE
-                })
+                observePrivacy(value.privacy())
                 result.success(inventoryReply(value))
             }
             "vaultCapacityReached" -> observe("capacity", call, result, { runCatching { capacity() } }) { value ->
