@@ -254,10 +254,11 @@ extension IOSSigningRoundCoordinator {
     }
   }
 
-  /// A close that overtook this step answers the caller itself.
+  /// A close that overtook this step answers the caller itself. Rust can
+  /// already be idle while the terminal reply is still queued for main.
   private func preparing(_ current: Operation, _ scan: Scan) -> Bool {
     operation === current && current.scan === scan && scan.completion != nil && !hasCleanupFault &&
-      native.phase() != VAULT_ROUND_PHASE_CLOSING
+      !current.ending && native.phase() != VAULT_ROUND_PHASE_CLOSING
   }
 
   private func whenForeground(_ current: Operation, _ scan: Scan, _ body: @escaping () -> Void) {
