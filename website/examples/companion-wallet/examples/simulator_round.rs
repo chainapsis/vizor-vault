@@ -22,7 +22,6 @@ use vault_protocol::NetworkId;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
-// ANCHOR: simulator
 struct Simulator {
     child: Child,
     output: BufReader<ChildStdout>,
@@ -69,7 +68,6 @@ impl Simulator {
         Ok(serde_json::from_value(reply["frame"].take())?)
     }
 }
-// ANCHOR_END: simulator
 
 fn random_id() -> Result<[u8; 32]> {
     let mut id = [0; 32];
@@ -82,7 +80,6 @@ fn main() -> Result<()> {
     let mut vault = Simulator::start(&args.next().ok_or("pass the vault-sim path")?)?;
     let fixtures = PathBuf::from(args.next().ok_or("pass the fixture directory")?);
 
-    // ANCHOR: simulator_round
     // Pair with the simulated phone, including its post-quantum key.
     vault.send(
         json!({"op": "open", "account": "base", "pq_keys": true, "network": "testnet"}),
@@ -136,7 +133,6 @@ fn main() -> Result<()> {
         }
     };
     let verified = signing::verify(prepared, &response)?;
-    // ANCHOR_END: simulator_round
     println!(
         "response: {} signature(s) verified",
         verified.response().children()[0].signatures().len()

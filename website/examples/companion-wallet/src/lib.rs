@@ -1,9 +1,8 @@
 //! The wallet side of a Vizor Vault integration, in the smallest useful form.
 //!
-//! The integration book quotes this crate, so everything it shows compiles.
+//! The guide quotes this crate, so everything it shows compiles.
 
 pub mod pairing;
-pub mod quantum_safe;
 pub mod signing;
 pub mod transport;
 

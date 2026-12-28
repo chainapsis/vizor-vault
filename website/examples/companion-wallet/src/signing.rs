@@ -75,7 +75,6 @@ pub fn prepare(
 }
 // ANCHOR_END: prepare
 
-// ANCHOR: refusal
 fn refusal(error: SigningRoundPrepareError) -> RequestRefusal {
     use SigningRoundPrepareError as E;
     match error {
@@ -85,17 +84,12 @@ fn refusal(error: SigningRoundPrepareError) -> RequestRefusal {
         E::UnsupportedConsensusBranch | E::UnsupportedSapling | E::MixedPurpose => {
             RequestRefusal::Unsupported
         }
-        E::ExternalSaplingRecipient
-        | E::SaplingNewFunds
-        | E::OrchardInflow
-        | E::MultipleExternalRecipients => RequestRefusal::PoolPolicy,
-        E::InvalidTransaction(_) => RequestRefusal::Invalid,
-        E::Binding | E::Validation | E::Graph | E::Conservation | E::Arithmetic => {
-            RequestRefusal::Invalid
+        E::ExternalSaplingRecipient | E::SaplingNewFunds | E::OrchardInflow => {
+            RequestRefusal::PoolPolicy
         }
+        _ => RequestRefusal::Invalid,
     }
 }
-// ANCHOR_END: refusal
 
 // ANCHOR: response_scanner
 pub struct ResponseScanner {
@@ -157,7 +151,7 @@ pub fn apply_shielded_signatures(
         let pool = match signature.pool {
             PoolId::Orchard => orchard::ValuePool::Orchard,
             PoolId::Ironwood => orchard::ValuePool::Ironwood,
-            // Each needs its own signer call. See the Transaction Signing chapter.
+            // Each needs its own signer call.
             PoolId::Transparent | PoolId::Sapling | PoolId::QuantumSafe => {
                 return Err(Error::Request(RequestRefusal::Unsupported));
             }

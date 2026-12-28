@@ -7,7 +7,7 @@ use vault_protocol::{
     AccountExport, Message, MessageKind, NetworkId, QrReassembler, ReceiveStatus,
 };
 
-use crate::{Error, quantum_safe};
+use crate::Error;
 
 // ANCHOR: paired_account
 /// A Vault account that passed every check. Store the viewing key as private
@@ -26,8 +26,10 @@ impl PairedAccount {
         // with Orchard, Sapling and transparent parts for account zero.
         let context = SigningAccountContext::from_account_export(&export)
             .map_err(|_| Error::InvalidAccount)?;
-        // Decoding does not check this signature. Do it before using the key.
-        let quantum_safe_key = quantum_safe::verified_key(&export, &context)?;
+        // Importing the account does not check who signed the post-quantum key.
+        let quantum_safe_key = context
+            .verified_quantum_safe_key()
+            .map_err(|_| Error::InvalidQuantumSafeKey)?;
         Ok(Self {
             context,
             quantum_safe_key,

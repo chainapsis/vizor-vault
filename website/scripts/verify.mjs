@@ -14,9 +14,7 @@ const get = async (path) => {
   return response.text();
 };
 const full = await get("/llms-full.txt");
-assert.match(await get("/llms.txt"), /```rust/);
-assert.equal(pages.filter((p) => p.section === "Developers").length, 11);
-assert.equal(pages.length, 25);
+assert.equal(pages.length, 10);
 const index = await get("/llms.txt");
 let includes = 0,
   links = 0;
@@ -43,7 +41,7 @@ for (const { slug, raw } of pages) {
     includes++;
   }
 }
-assert.equal(includes, 16);
+assert.equal(includes, 11);
 
 const developers = await get("/developers.txt");
 for (const page of pages)
@@ -53,7 +51,7 @@ for (const page of pages)
     page.slug,
   );
 const map = await get("/sitemap.xml");
-assert.equal(map.match(/<loc>/g).length, 25);
+assert.equal(map.match(/<loc>/g).length, pages.length);
 assert(
   (await get("/robots.txt")).includes("Sitemap: " + origin + "/sitemap.xml"),
 );
@@ -113,21 +111,21 @@ for (const { slug, url, parts } of pages) {
     links++;
   }
 }
-assert.equal(cards.size, 25);
-assert.equal(descriptions.size, 25);
+assert.equal(cards.size, pages.length);
+assert.equal(descriptions.size, pages.length);
 const missing = await fetch("http://127.0.0.1:3880/unknown-page");
 assert.equal(missing.status, 404);
 assert((await missing.text()).includes("Page not found"));
 const queries = {
-  "lost phone": "/guide/troubleshooting#what-if-i-lose-a-phone",
-  "seed phrase": "/guide/backup-and-recovery#create-and-back-up",
+  "lost phone": "/guide/troubleshooting#i-lost-a-phone-or-the-backup",
   "scan failed": "/guide/troubleshooting#the-scan-is-stuck",
-  pairing: "/guide/connect-vizor-wallet#pair-the-phones",
-  restore: "/guide/backup-and-recovery#restore-a-vault",
-  "verify address": "/guide/receive-zcash#verify-the-receiving-qr",
-  "quantum safe": "/guide/quantum-safe-funds#enable-receiving",
-  "post-quantum": "/guide/quantum-safe-funds#enable-receiving",
-  vault_protocol: "/developers/api-reference#vault_protocol",
+  "seed phrase": "/guide/getting-started#create-or-restore-a-vault",
+  restore: "/guide/getting-started#create-or-restore-a-vault",
+  pairing: "/guide/getting-started#connect-vizor-wallet",
+  "verify address": "/guide/receive-and-send#check-your-address",
+  "quantum safe": "/guide/more-features#post-quantum-funds",
+  "post-quantum": "/guide/more-features#post-quantum-funds",
+  signing_limits: "/developers/reference#limits",
 };
 for (const [query, expected] of Object.entries(queries)) {
   const results = JSON.parse(
@@ -135,8 +133,6 @@ for (const [query, expected] of Object.entries(queries)) {
   );
   assert.equal(results[0].url, expected);
   assert(results[0].preview);
-  if (expected.startsWith(routes.bonsai + "#"))
-    assert.equal(results[0].title, "Post-quantum funds");
 }
 const filtered = JSON.parse(
   await get("/api/search?query=pairing&section=Developers"),
@@ -144,7 +140,7 @@ const filtered = JSON.parse(
 assert(filtered.length && filtered.every((r) => r.section === "Developers"));
 assert.equal(
   JSON.parse(await get("/api/search?query=pairing&current=Developers"))[0].url,
-  "/developers/account-pairing#scan-the-account",
+  "/developers/pairing#scan-the-account",
 );
 console.log({
   pages: pages.length,
@@ -180,7 +176,7 @@ assert.equal(
   200,
 );
 assert(!landing.includes('id="nd-docs-layout"'));
-for (const url of [routes.prepare, routes.introduction, routes.security]) {
+for (const url of [routes.start, routes.introduction, routes.security]) {
   assert(landing.includes('href="' + url + '"'));
   assert(docs.get(url).includes('id="nd-docs-layout"'));
 }

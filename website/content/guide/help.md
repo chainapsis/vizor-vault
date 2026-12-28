@@ -1,31 +1,32 @@
-# QR troubleshooting and FAQ
+# Troubleshooting
 
 ## The scan is stuck
 
-1. **Showing phone** · Keep the original QR open. Use **Show full screen** when available. Reduce reflections and avoid covering any edge.
-2. **Scanning phone** · Check camera permission. Center the entire code, adjust distance and wait for multiple frames. A screenshot captures only one frame.
-3. **Both phones** · Check direction. Wallet scans account and response codes. Vault scans receiving addresses and signing requests. Use the correct scanner for each.
-4. **Wallet** · For an expired or unreadable request, check the transaction status first. If nothing was sent, create a fresh request and repeat the [full review](send.md). Never combine responses from different requests.
+- Keep the whole QR in view. If it keeps changing, hold still until the scan finishes. One photo of a changing QR holds only part of it.
+- On the phone that shows the QR, avoid reflections. On Vault, tap the QR for full screen or **Scan not working?** for codes that are easier to scan.
+- On the phone that scans, check the camera permission and change the distance.
+- Wallet scans account and response QR codes. Vault scans addresses and signing requests.
 
-## Why was the request refused?
+## Vault refused the request
 
-**Vault** · Check the selected vault and network. **Wallet** · Confirm the paired account and supported payment type. Rebuild the request if necessary. Never approve an unexpected action just to clear a warning.
+Nothing was signed. Check that the right vault and network are open and that Wallet uses the same account. Then create a new request. If Vault asks for an update, open **How to update**.
 
-## Vault asks for an update
+Never approve an action you did not expect just to clear a warning.
 
-1. **Vault** · If Vault cannot check the request format, it leaves the request unsigned. Open **How to update** for guidance.
-2. **Wallet** · Check that your builds are compatible before preparing a new request.
+## The payment was interrupted
 
-![Unsupported request format on Android](../../public/screenshots/gallery-update-light.png "Nothing was signed. Check compatibility before retrying.")
+Check the payment in Wallet first. If it was not sent, create a new request and review it again.
 
-## Can I use Testnet?
+## I lost a phone or the backup
 
-**Vault** · Open **Settings → Experimental → Testnet** and authorize the change. **Wallet** · Connect the matching Testnet account. Testnet and Mainnet derive from the same vault backup. Regtest is unsupported.
+- **Everyday phone** · Your keys are safe, but someone may see your balance and activity. Connect Vault to a new phone.
+- **Offline phone** · [Restore the vault](start.md#create-or-restore-a-vault) on another offline phone with the 24 words and any passphrase.
+- **Paper backup** · Treat the words as exposed. Create a new vault and move your funds to it.
 
-## What if I lose a phone?
+## Vault reports a storage problem
 
-If you lose **Wallet**, protect the exposed viewing information and pair a trusted replacement. If you lose **Vault**, [restore offline](backup.md#restore-a-vault) with the 24 words and any extra word. Treat a lost backup as potentially exposed. If Vault reports a storage problem, keep the original device intact. Do not uninstall or clear app data.
+Keep the phone as it is. Do not uninstall Vizor Vault or clear its data.
 
-## Can I share a QR with support?
+## Ask for help safely
 
-No. Describe the failing step and the generic error. Keep words, credentials, addresses, account names, memos and QR images private.
+Describe the step and the error message. Never share your 24 words, passphrase, PIN, password, addresses, account names, memos or QR codes.

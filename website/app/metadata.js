@@ -1,52 +1,22 @@
 import { origin } from "../routes.js";
 export const summaries = {
   home: "Turn a spare phone into an offline Zcash signer. Set up Vizor Vault, connect Vizor Wallet and review payments by QR code.",
-  prepare:
-    "Prepare an offline phone for Vizor Vault and a connected phone for Vizor Wallet. Check your settings before creating or restoring a vault.",
-  backup:
-    "Create or restore a vault, write down your 24 words and check your backup on the offline phone.",
-  connect:
-    "Connect Vizor Wallet to Vizor Vault by QR code and choose what account information to share.",
-  receive:
-    "Check a Zcash receiving address on the offline phone before sharing it with a sender.",
-  send: "Prepare a Zcash payment, review the recipient and fee on Vault, then return the signed response to Wallet.",
-  bonsai:
-    "Learn how experimental post-quantum funds work, which transfers are supported and what becomes public.",
-  voting:
-    "Review the voting round and delegated voting power before approving a request on Vizor Vault.",
-  vaults:
-    "Manage separate vaults and open a passphrase account with an extra word.",
-  unlock:
-    "Choose a PIN or password, enable biometrics and adjust when Vizor Vault locks.",
-  help: "Troubleshoot QR scans, refused requests and version mismatches, and find answers to common setup questions.",
+  start:
+    "Prepare a spare phone, create or restore a vault and connect Vizor Wallet by QR code.",
+  use: "Check a receiving address offline, then review, sign and send a Zcash payment.",
+  features:
+    "Use post-quantum funds, voting, several vaults, passphrase accounts and locking, and see what this build supports.",
+  help: "Fix a stuck scan or a refused request, and find out what to do after losing a phone or backup.",
   security:
-    "Understand what Vizor Vault verifies offline and which risks still depend on the phone, the backup and your review.",
-  offline:
-    "See what crosses the QR connection and which data stays on each phone.",
-  protection:
-    "Learn how Vizor Vault protects local keys, authorizes sensitive actions and covers private screens.",
+    "See what the QR codes carry, what Vizor Vault checks and which risks still depend on you.",
   introduction:
-    "Integrate your wallet with Vizor Vault. Pair an account, exchange QR frames and verify signatures with the Rust SDK.",
-  "getting-started":
-    "Run a recorded Testnet payment locally and add the Vizor Vault SDK crates to your Rust wallet.",
-  "account-pairing":
-    "Import a Vault account from its QR code and check the viewing material before using it.",
-  "address-verification":
-    "Display an address QR in your wallet and interpret verification results on Vizor Vault.",
-  "qr-transport":
-    "Display and receive multipart QR messages with the Vizor Vault transport API.",
-  "transaction-signing":
-    "Prepare and validate a signing request, verify the response and finish a Zcash transaction.",
-  "quantum-safe":
-    "Verify post-quantum public keys and implement supported payment flows.",
-  "error-handling":
-    "Handle scan errors, signing refusals, invalid responses and interrupted requests.",
-  testing:
-    "Test an integration with recorded fixtures and the Vault simulator, then check device-specific behavior.",
-  "security-considerations":
-    "Review wallet responsibilities, design limits and the security checklist for a Vault integration.",
-  "api-reference":
-    "Look up the Rust APIs for Vault account import, QR transport, address checks and transaction signing.",
+    "Run the Rust sample and add the Vizor Vault SDK crates to your wallet.",
+  pairing:
+    "Import a Vault account from its QR code, verify it and check the first address on the phone.",
+  signing:
+    "Prepare a signing request, show it as QR codes, verify the response and finish the transaction.",
+  reference:
+    "Handle scan and signing errors, look up size limits and test without a phone.",
 };
 
 export function pageMetadata({ slug, title: chapter, url }) {

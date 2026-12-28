@@ -19,8 +19,6 @@ vault-core = { path = "../../../crates/vault-core" }
 # Match the exact versions that vault-core uses.
 pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer"] }
 orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false }
-transparent = { package = "zakura-transparent", version = "=7.0.0", default-features = false, features = ["transparent-inputs"] }
-secp256k1 = "=0.33.1"
 zeroize = "1.9.1"
 # ANCHOR_END: dependencies
 

@@ -9,7 +9,7 @@ export default function Home() {
   return (
     <>
       <Structured page={page} />
-      <Landing features={page.html.slice(page.html.indexOf("<table>"))} />
+      <Landing />
     </>
   );
 }

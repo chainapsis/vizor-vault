@@ -91,7 +91,7 @@ md.renderer.rules.fence = (tokens, i) => {
     lang,
     themes: { light: "github-light", dark: "github-dark" },
   });
-  return `<figure class="sample"><figcaption>${lang === "text" && current === "transaction-signing" ? "Pseudocode" : lang}<button type="button" data-copy>Copy</button></figcaption>${code}</figure>`;
+  return `<figure class="sample"><figcaption>${lang === "text" && current === "signing" ? "Pseudocode" : lang}<button type="button" data-copy>Copy</button></figcaption>${code}</figure>`;
 };
 const diagram = `<div class="sequence">
 <b>Your wallet<small>Online</small></b><b>Vizor Vault<small>Offline</small></b>
@@ -103,30 +103,9 @@ let toc, current;
 const pages = [];
 
 const sections = [
-  ["User Guide", "Overview", ["home"]],
-  ["User Guide", "Set up", ["prepare", "backup", "connect"]],
-  ["User Guide", "Use your vault", ["receive", "send", "bonsai", "voting"]],
-  ["User Guide", "Manage and troubleshoot", ["vaults", "unlock", "help"]],
-  ["Security", "Security", ["security", "offline", "protection"]],
-  ["Developers", "Overview", ["introduction"]],
-  [
-    "Developers",
-    "Build the integration",
-    [
-      "getting-started",
-      "account-pairing",
-      "address-verification",
-      "qr-transport",
-      "transaction-signing",
-      "quantum-safe",
-    ],
-  ],
-  [
-    "Developers",
-    "Ship it",
-    ["error-handling", "testing", "security-considerations"],
-  ],
-  ["Developers", "Reference", ["api-reference"]],
+  ["User Guide", ["home", "start", "use", "features", "help"]],
+  ["Security", ["security"]],
+  ["Developers", ["introduction", "pairing", "signing", "reference"]],
 ];
 
 function extractSample(file, name) {
@@ -142,7 +121,7 @@ function extractSample(file, name) {
   return code;
 }
 
-function addPage(slug, group, section) {
+function addPage(slug, section) {
   current = slug;
   toc = [];
   const folder = section === "User Guide" ? "guide" : section.toLowerCase();
@@ -199,19 +178,10 @@ function addPage(slug, group, section) {
         }),
       );
     }
-  let html = md.renderer.render(tokens, md.options, {});
-  if (slug === "home") {
-    html = html
-      .replace(/<ol>[\s\S]*?<\/ol>/, diagram)
-      .replace(
-        '<p><a href="' + routes.prepare + '">',
-        '<p class="launch"><a href="/prepare">',
-      );
-  }
+  const html = md.renderer.render(tokens, md.options, {});
   pages.push({
     title,
     slug,
-    group,
     section,
     toc,
     html,
@@ -223,8 +193,8 @@ function addPage(slug, group, section) {
   });
 }
 
-for (const [section, label, slugs] of sections)
-  for (const slug of slugs) addPage(slug, label, section);
+for (const [section, slugs] of sections)
+  for (const slug of slugs) addPage(slug, section);
 const developers = pages.filter((p) => p.section === "Developers");
 const developerGuide =
   [
@@ -272,13 +242,9 @@ writeFileSync(
     "/developers.txt)\n\n" +
     index +
     "\n\n## Quickstart\n\n" +
-    chapter("getting-started").replace(/^# .*\n/, ""),
+    chapter("introduction").replace(/^# .*\n/, ""),
 );
 copyFileSync(
   "../app/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@2x.png",
   "public/vault.png",
 );
-const sample = chapter("qr-transport").match(/```rust[^\n]*\n[\s\S]*?```/)[0];
-writeFileSync("public/llms.txt", "\n## QR frame cycle\n\n" + sample + "\n", {
-  flag: "a",
-});

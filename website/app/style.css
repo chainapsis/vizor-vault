@@ -30,9 +30,7 @@
 .brand,
 .tools,
 .actions,
-.actions button,
-.launch,
-.launch a {
+.actions button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -49,7 +47,6 @@
   color: var(--color-fd-primary);
 }
 .actions,
-.launch a,
 .sample,
 .sequence {
   border: 1px solid var(--line);
@@ -83,26 +80,9 @@
   width: 172px;
   z-index: 5;
 }
-.actions :is(button, a, summary):hover,
-.launch a:hover {
+.actions :is(button, a, summary):hover {
   background: var(--wash);
   color: var(--color-fd-primary);
-}
-.launch {
-  margin: 6px 0 14px;
-  flex-wrap: wrap;
-}
-.launch a {
-  padding: 10px 15px;
-  font-size: 14px;
-  font-weight: 600;
-}
-.launch a:first-child {
-  background: #a83861;
-  color: white;
-}
-.launch a:first-child:hover {
-  background: #862d4e;
 }
 .guide {
   overflow-wrap: anywhere;
@@ -124,34 +104,6 @@
   border-radius: 12px;
   font-size: 14px;
   font-style: normal;
-}
-.introduction ol {
-  list-style: none;
-  counter-reset: step;
-  padding: 0;
-}
-.introduction ol li {
-  position: relative;
-  padding: 0 0 21px 42px;
-  margin: 0;
-  border-left: 1px solid var(--line);
-  margin-left: 14px;
-}
-.introduction ol li:last-child {
-  border-color: transparent;
-  padding-bottom: 0;
-}
-.introduction ol li:before {
-  counter-increment: step;
-  content: counter(step);
-  position: absolute;
-  left: -15px;
-  background: var(--wash);
-  color: var(--color-fd-primary);
-  border-radius: 50%;
-  width: 30px;
-  text-align: center;
-  font-weight: 600;
 }
 .sample {
   overflow: hidden;
@@ -338,10 +290,6 @@ html:not(.dark) .guide .capture-dark,
   color: var(--color-fd-foreground);
   text-wrap: pretty;
 }
-.home .shot {
-  max-width: 46%;
-}
-
 .guide:has(.illustrated) {
   display: flow-root;
 }
@@ -362,6 +310,10 @@ html:not(.dark) .guide .capture-dark,
     width: min(35%, 255px);
     margin: 0 0 22px 28px;
     padding: 16px;
+  }
+  /* Two screenshots side by side would squeeze the steps between them. */
+  .guide h2:has(+ .illustrated) {
+    clear: right;
   }
 }
 .viewer {
@@ -400,17 +352,6 @@ body:has(.viewer[open]) {
   margin: 0 0 8px auto;
   cursor: pointer;
 }
-.home .launch a {
-  text-decoration: none;
-  white-space: nowrap;
-}
-.home .launch a:first-child {
-  color: white;
-}
-.home > p:first-child {
-  font-size: 18px;
-  line-height: 1.65;
-}
 .guide ol li > strong:first-child {
   color: var(--color-fd-primary);
 }
@@ -420,9 +361,6 @@ body:has(.viewer[open]) {
 @media (max-width: 480px) {
   .sections {
     font-size: 13px;
-  }
-  .home .launch a {
-    padding: 9px 11px;
   }
   .tools {
     font-size: 12px;
@@ -436,7 +374,6 @@ body:has(.viewer[open]) {
 .viewer-nav,
 .query,
 .filters,
-.page-end > div,
 .next-pages,
 .missing nav {
   display: flex;
@@ -456,7 +393,6 @@ body:has(.viewer[open]) {
 }
 .crumbs span,
 .crumbs a:hover,
-.page-end button:hover,
 .missing nav a {
   color: var(--color-fd-primary);
 }
@@ -545,49 +481,20 @@ body:has(.viewer[open]) {
   }
 }
 .section-tools button:hover,
-.page-end button[aria-pressed="true"],
 .filters button[aria-pressed="true"] {
   background: var(--wash);
   color: var(--color-fd-primary);
 }
-.page-end {
-  border-top: 1px solid var(--line);
-  margin-top: 28px;
-  padding: 20px 0;
-  font-size: 14px;
-  color: var(--color-fd-muted-foreground);
-}
-.page-end > div {
-  flex-wrap: wrap;
-  margin-bottom: 14px;
-}
-.page-end time {
-  margin-right: auto;
-  font-size: 13px;
-}
-.page-end button,
 .finder button,
 .missing button {
   cursor: pointer;
 }
-.page-end button {
-  padding: 8px;
-  border-radius: 8px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-.page-end button[aria-pressed],
-.page-end aside button {
-  border: 1px solid var(--line);
-}
-.page-end aside {
-  padding: 14px;
-  background: var(--color-fd-muted);
-  border-radius: 12px;
-}
-.page-end aside p {
-  margin-bottom: 10px;
+.updated {
+  border-top: 1px solid var(--line);
+  margin-top: 28px;
+  padding: 16px 0;
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
 }
 .next-pages {
   justify-content: space-between;

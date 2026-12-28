@@ -4,11 +4,9 @@ import Structured from "../../components/structured";
 import Viewer from "../../components/viewer";
 import Shell from "../../components/shell";
 import { DocsPage, DocsTitle, DocsBody } from "fumadocs-ui/page";
-import { ArrowRight, Workflow } from "lucide-react";
 import chapters from "../../chapters.json";
-import { routes, trail } from "../../routes";
+import { trail } from "../../routes";
 import Actions from "../../components/actions";
-import PageEnd from "../../components/page-end";
 
 export const dynamicParams = false;
 export function generateStaticParams() {
@@ -26,7 +24,6 @@ export async function generateMetadata({ params }) {
 export default async function Page({ params }) {
   const page = await chapter(params);
   const { title, toc, slug, html, section, minutes, updated, parts } = page;
-  const intro = slug === "introduction";
   const siblings = chapters.filter(
     (p) => p.section === section && p.slug !== "home",
   );
@@ -54,23 +51,14 @@ export default async function Page({ params }) {
           </nav>
           <Actions slug={slug} parts={parts} />
         </div>
-        <DocsTitle>{intro ? "Integrate Vizor Vault" : title}</DocsTitle>
+        <DocsTitle>{title}</DocsTitle>
         <div className="read-info">
           <span>
-            {section} · {index + 1} of {siblings.length}
+            {section}
+            {siblings.length > 1 && ` · ${index + 1} of ${siblings.length}`}
           </span>
           <span>{minutes} min read</span>
         </div>
-        {intro && (
-          <div className="launch">
-            <a href={routes["getting-started"] + "#run-a-complete-round"}>
-              Run the sample <ArrowRight size={16} />
-            </a>
-            <a href="#how-a-payment-works">
-              <Workflow size={16} /> QR flow
-            </a>
-          </div>
-        )}
         <DocsBody>
           <div
             className={"guide " + slug}
@@ -78,7 +66,9 @@ export default async function Page({ params }) {
           />
         </DocsBody>
         {html.includes("data-zoom") && <Viewer />}
-        <PageEnd title={title} updated={updated} url={page.url} />
+        <p className="updated">
+          Updated <time dateTime={updated}>{updated}</time>
+        </p>
         <nav className="next-pages" aria-label="More in this section">
           {previous && (
             <a rel="prev" href={previous.url}>

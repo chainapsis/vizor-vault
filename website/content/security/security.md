@@ -1,23 +1,32 @@
-# Security model
+# Security
 
-Vizor Vault separates the phone that prepares a payment from the phone that authorizes it. This reduces the authority of a compromised online wallet. It still matters what you approve.
+Your keys stay on the offline phone, so a compromised everyday phone cannot spend your funds. It can still ask you to sign the wrong payment. Check every request on Vault.
 
-## What Vault checks
+## What the QR codes carry
 
-Vault treats Wallet and every scanned payload as untrusted. It parses the request, checks ownership where required and builds the review from the transaction itself. Approval applies to that exact request. Unsupported or incompletely verified requests are refused.
-
-| Threat | Remaining risk and what to do |
+| Direction | Contents |
 | --- | --- |
-| Wallet substitutes a recipient | A valid payment can still be malicious. Compare the full address and amount on Vault with independent instructions. |
-| Wallet misreports a deposit | Vault has no chain view. [Verify the address](../guide/receive.md) offline and check settlement independently. |
-| Someone scans the account QR | They can learn wallet activity. Pair privately and protect the online phone. |
-| Someone takes the offline phone | Local encryption and attempt delays limit access. Physical custody and a strong credential still matter. |
-| Someone copies the backup | They can restore the base vault elsewhere. The device PIN does not protect a paper backup. |
+| Vault → Wallet, when you connect | Account name and viewing keys, plus a post-quantum public key if you include it |
+| Wallet → Vault | An address to check, or a payment or vote to sign |
+| Vault → Wallet, after you approve | Signatures. When you spend Sapling funds, also keys that reveal your Sapling activity. |
 
-![Review payment with a higher than usual fee warning](../../public/screenshots/gallery-fee-light.png "This example flags a high fee. Check Total leaving before approving.")
+The 24 words and spending keys never leave Vault. QR codes are its only channel. It does not sync, broadcast, send analytics or use Bluetooth, NFC, USB or the clipboard to exchange wallet data.
 
-## What you must trust
+## What Vault does
 
-The initial installation, operating system, boot chain, system randomness, Vault code and review screen must be trustworthy. A compromised offline phone can lie or leak information. Vault cannot prevent coercion, an external camera or approval of the wrong transaction.
+- Reads the amount, recipient and fee from the transaction itself and refuses what it cannot verify.
+- Signs only the exact request you approved.
+- Encrypts each vault with your PIN or password and the phone’s secure key storage, and slows down repeated wrong attempts.
+- Covers private screens in the background and blocks screenshots where the system allows it.
 
-Read about the [offline boundary](offline.md) and [local protections](protection.md).
+## What you need to do
+
+| Risk | How to protect yourself |
+| --- | --- |
+| A wrong address or amount | Compare both on Vault with a source you trust. |
+| Someone scans your account QR or a response | Connect and sign in private. The account QR shows your balance and activity. |
+| Someone finds your backup | Hide the paper. The 24 words restore the base vault without your PIN. |
+| Someone takes the offline phone | Use a strong PIN or password and keep the phone somewhere safe. |
+| The offline phone is compromised | Install only a build you can trust. Vault cannot protect you if the phone itself lies. |
+
+**Offline check** looks for active connections. It cannot prove that the phone is isolated.

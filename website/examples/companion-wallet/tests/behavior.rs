@@ -1,4 +1,4 @@
-//! The behavior the book promises, checked with public synthetic fixtures.
+//! The behavior the guide promises, checked with public synthetic fixtures.
 
 use std::{fs, path::PathBuf, time::Duration};
 
@@ -241,7 +241,6 @@ fn a_garbage_transaction_is_refused_before_it_is_shown() {
     );
 }
 
-// ANCHOR: own_address
 #[test]
 fn the_wallet_can_check_its_own_address_first() {
     let account = account();
@@ -250,4 +249,3 @@ fn the_wallet_can_check_its_own_address_first() {
     let check = verify_address(keys, &address, |_| true).unwrap();
     assert_eq!(check.verdict(), AddressVerdict::OwnedReceive);
 }
-// ANCHOR_END: own_address

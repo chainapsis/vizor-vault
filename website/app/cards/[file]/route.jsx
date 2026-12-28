@@ -116,12 +116,10 @@ function Engraving({ section, number }) {
 }
 
 const breaks = {
-  backup: 2,
-  receive: 3,
-  send: 2,
-  unlock: 2,
-  help: 2,
-  protection: 3,
+  use: 2,
+  pairing: 2,
+  signing: 2,
+  reference: 2,
 };
 function lines(page) {
   if (page.slug === "home")
@@ -144,18 +142,12 @@ export async function GET(request, { params }) {
   const number = group.indexOf(page) + 1;
   const title = lines(page);
   // Wide words need extra room even when their character counts are short.
-  const displaySizes = {
-    home: 56,
-    bonsai: 72,
-    "quantum-safe": 82,
-    protection: 76,
-  };
-  const size =
-    displaySizes[page.slug] ??
-    Math.min(
-      94,
-      Math.floor(1140 / Math.max(...title.map((line) => line.length))),
-    );
+  const size = home
+    ? 56
+    : Math.min(
+        94,
+        Math.floor(1140 / Math.max(...title.map((line) => line.length))),
+      );
   const asset = (name) => readFile(join(process.cwd(), "public", name));
   const [font, serif, mono, logo] = await Promise.all([
     asset("Geist-SemiBold.ttf"),
