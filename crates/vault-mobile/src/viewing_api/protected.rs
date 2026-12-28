@@ -130,6 +130,7 @@ pub struct VaultProtectedSnapshot {
     pub revision: u32,
     pub outcome: u32,
     pub flags: u32,
+    /// Zero while awaiting an unverified credential.
     pub deadline_ms: u64,
     pub retry_delay_ms: u64,
 }
@@ -579,7 +580,7 @@ impl ProtectedSlot {
             if entry.phase == Phase::Terminal && !entry.release_pending() {
                 return false;
             }
-            if now_ms < entry.deadline_ms {
+            if entry.deadline_ms == 0 || now_ms < entry.deadline_ms {
                 return false;
             }
             let first_expiry = !entry.expiry_handled;
@@ -765,6 +766,16 @@ impl ProtectedSlot {
         Ok(())
     }
 
+    pub(super) fn authorization_deadline(&mut self, ticket: u64, deadline_ms: u64) {
+        if let Some(entry) = self.entry.as_mut()
+            && entry.ticket == ticket
+            && entry.phase == Phase::Starting
+            && entry.cancel_reason.is_none()
+        {
+            entry.deadline_ms = deadline_ms;
+        }
+    }
+
     pub(super) fn begin_work_locked(
         owner: &mut ViewingOwner,
         ticket: u64,
@@ -791,6 +802,9 @@ impl ProtectedSlot {
         }
         if entry.work_in_flight {
             return Err(VAULT_PROTECTED_OUTCOME_BUSY);
+        }
+        if entry.deadline_ms == 0 {
+            entry.deadline_ms = now_ms.saturating_add(PROTECTED_TIMEOUT_MS);
         }
         entry.phase = Phase::Running;
         entry.work_in_flight = true;

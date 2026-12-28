@@ -752,8 +752,6 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
                 release_credential_grants_off_main(ticket, dropped);
                 return result;
             }
-            let old_change_current = flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
-                && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT;
             let feedback = if reply.code == steps::STEP_DUPLICATE {
                 VAULT_CREDENTIAL_FEEDBACK_DUPLICATE
             } else {
@@ -772,11 +770,6 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
             flow.commit_in_flight = false;
             flow.ack_timeout_dispatched = false;
             flow.challenge_token = None;
-            if old_change_current {
-                // A wrong current credential returns to Current with a fresh
-                // candidate window on the next submission.
-                flow.deadline_started = false;
-            }
             let delay = reply.wait.min(3_600_000);
             flow.delay_ms = delay;
             flow.delay_until = now_ms.saturating_add(delay);
@@ -785,7 +778,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
                 .unwrap_or(VAULT_CREDENTIAL_PURPOSE_UNLOCK);
             let purpose = flow.prompt_purpose;
             flow.set_prompt(purpose, feedback);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+            attempt_result(&mut owner, ticket, now_ms)
         }
         steps::STEP_STALE => {
             let outcome = if flow.settlement_changed {

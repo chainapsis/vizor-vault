@@ -41,23 +41,29 @@ internal class CredentialOperationAdmission(
         return registry.admitSetup(operation, ::step, current, cancelParent).also { setupOwner = it }
     }
 
-    /** Admits a general Rust-owned operation sharing the single exclusive slot. */
-    fun <T : CredentialRegistrySlot> admitSlot(
+    fun admitSettings(
         create: (
             workEffects: PrivateWorkEffects,
             effects: NativeCredentialEffects,
             current: () -> Boolean,
-            settled: (T) -> Unit,
+            settled: (NativeSettingsOperation) -> Unit,
             reply: (CredentialOperationStep) -> Unit,
-        ) -> T,
-    ): T {
+            settingsFinished: (CredentialOperationStep, String?) -> Unit,
+        ) -> NativeSettingsOperation,
+    ): NativeSettingsOperation {
         check(nativeOwner == null && slotOwner == null && setupOwner == null && !finished)
-        return registry.admitSlot<T> { workEffects, effects, current, settled ->
-            create(workEffects, effects, current, settled, ::step)
+        return registry.admitSlot<NativeSettingsOperation> { workEffects, effects, current, settled ->
+            create(workEffects, effects, current, settled, ::step, registry::settingsFinished)
         }.also { slotOwner = it }
     }
 
+    private var slotReplied = false
     private fun step(value: CredentialOperationStep) {
+        // Purpose completion still runs its observers after a prompt consumed the start reply.
+        if (slotOwner != null) {
+            if (slotReplied) return
+            slotReplied = true
+        }
         val fields = value.fields()
         try { reply.success(fields) } finally {
             // The normal work messenger also wipes its own encoded response after JNI copies it.

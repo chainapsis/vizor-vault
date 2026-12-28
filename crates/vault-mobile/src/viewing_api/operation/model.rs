@@ -303,7 +303,6 @@ impl CredentialFlow {
         clock_boot: [u8; 16],
         verification_only: bool,
     ) -> Self {
-        let deadline_started = kind != VAULT_CREDENTIAL_KIND_CHANGE;
         let mut flow = Self {
             ticket,
             kind,
@@ -321,7 +320,7 @@ impl CredentialFlow {
             delay_ms: 0,
             delay_until: 0,
             deadline_ms: now_ms.saturating_add(FLOW_TIMEOUT_MS),
-            deadline_started,
+            deadline_started: true,
             now_ms,
             policy: None,
             expected_policy,
@@ -514,6 +513,11 @@ impl CredentialFlow {
     }
 
     pub(super) fn set_prompt(&mut self, purpose: u32, feedback: u32) {
+        // A verified change continuation keeps its original deadline through
+        // Set, Confirm and retries. An empty prompt holds no such authority.
+        if self.grant.is_none() && self.kind != VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL {
+            self.deadline_started = false;
+        }
         self.prompt_purpose = purpose;
         self.feedback = feedback;
         self.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);

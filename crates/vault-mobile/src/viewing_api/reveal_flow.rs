@@ -102,6 +102,7 @@ pub struct VaultRevealSnapshot {
     pub revision: u32,
     pub outcome: u32,
     pub flags: u32,
+    /// Zero while awaiting an unverified credential.
     pub deadline_ms: u64,
     pub retry_delay_ms: u64,
 }
@@ -359,6 +360,23 @@ fn binding_matches(owner: &ViewingOwner, entry: &RevealEntry) -> bool {
         && super::selected_identity(owner).is_some()
 }
 
+pub(in crate::viewing_api) fn authorization_deadline(
+    owner: &mut ViewingOwner,
+    ticket: u64,
+    deadline_ms: u64,
+) {
+    if let Some(entry) = owner.flows.reveal.entry.as_mut()
+        && entry.ticket == ticket
+        && entry.phase == RevealPhase::Authorizing
+    {
+        entry.deadline_ms = deadline_ms;
+        owner
+            .flows
+            .protected
+            .authorization_deadline(ticket, deadline_ms);
+    }
+}
+
 fn abort_entry(owner: &mut ViewingOwner, reason: u32, now_ms: u64) -> bool {
     let (ticket, changed) = {
         let Some(entry) = owner.flows.reveal.entry.as_mut() else {
@@ -418,7 +436,9 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
             .as_ref()
             .map_or((false, false, 0), |e| {
                 (
-                    e.phase != RevealPhase::Terminal && now_ms >= e.deadline_ms,
+                    e.phase != RevealPhase::Terminal
+                        && e.deadline_ms != 0
+                        && now_ms >= e.deadline_ms,
                     e.render_in_flight,
                     e.ticket,
                 )
@@ -642,6 +662,7 @@ pub extern "C" fn vault_protected_reveal_begin(
             entry.render_in_flight = true;
         }
         owner.flows.reveal.entry = Some(entry);
+        authorization_deadline(&mut owner, ticket, 0);
         let result = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);
         merge_result(now_ms, result)
@@ -751,6 +772,15 @@ pub extern "C" fn vault_protected_reveal_step(
                     );
                     VAULT_PROTECTED_OUTCOME_DENIED
                 } else {
+                    // Direct wallet proofs can arrive without a credential child.
+                    // Never renew a window already opened by submission.
+                    if owner.flows.reveal.entry.as_ref().unwrap().deadline_ms == 0 {
+                        authorization_deadline(
+                            &mut owner,
+                            ticket,
+                            now_ms.saturating_add(PROTECTED_TIMEOUT_MS),
+                        );
+                    }
                     let is_active = owner.lifecycle.auto_lock.is_foreground();
                     let started = !is_active
                         || ProtectedSlot::begin_work_locked(&mut owner, ticket, false, now_ms)

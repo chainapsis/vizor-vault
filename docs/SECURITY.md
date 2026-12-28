@@ -14,7 +14,7 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 
 ## Wallet custody and authorization
 
-Interactive credential, signing approval, settings authorization, protected reveal and submitted passphrase-account attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
+Credential and passphrase-account attempts have a five-minute (300,000 ms) limit from submission. Foreground input and retry delays before verification are untimed. Setup PIN entry starts the timer on confirmation. A verified credential change keeps its deadline through Set and Confirm. Account reveal and Testnet activation share the submitted credential deadline through rendering or staging and commit. Settings policy reads and biometric work remain timed. Signing approval retains its original post-Approve window. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
 
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).

@@ -357,6 +357,7 @@ fn setup_test_flow(ticket: u64, parent: u64, kind: u32) -> CredentialFlow {
         [1u8; 16],
         false,
     );
+    flow.deadline_started = true;
     flow.deadline_ms = 1_000 + 120_000;
     flow
 }
@@ -657,6 +658,7 @@ mod exhaustive_release_orders {
         flow.revision = 1;
         flow.unacked = true;
         flow.generation = 1;
+        flow.deadline_started = true;
         flow.deadline_ms = now + FLOW_TIMEOUT_MS;
         flow.identity = Some([3u8; 17]);
         flow.commit_sent = matches!(

@@ -4,6 +4,7 @@ import org.robolectric.util.ReflectionHelpers
 
 /** Test-only Rust I/O double for OS adapter tests; never selected by production. */
 internal class TestPrivacyDriver(initial: AppPrivacyState = AppPrivacyState.LOCKED,
+    deferred: Boolean = false,
     private val pending: () -> Boolean = { false }) : PrivacyTransitionDriver {
     var selected = initial
     var cover = 1L
@@ -16,7 +17,7 @@ internal class TestPrivacyDriver(initial: AppPrivacyState = AppPrivacyState.LOCK
     private var exhausted = false
     private var releasing: AppPrivacyTuple? = null
     private var currentState = AppPrivacyState.UNAVAILABLE
-    private var inventory = when (initial) {
+    private var inventory = if (deferred) 0 else when (initial) {
         AppPrivacyState.EMPTY -> 1
         AppPrivacyState.UNAVAILABLE -> 3
         else -> 2
@@ -27,6 +28,7 @@ internal class TestPrivacyDriver(initial: AppPrivacyState = AppPrivacyState.LOCK
     override fun call(event: Int, owner: Long, facts: Int, tuple: AppPrivacyTuple?): PrivacyTransitionResult? {
         if (intercept?.invoke(event) == true) return null
         if (event != 1 && owner != currentOwner) return null
+        val resolved = inventory == 0 && event != 10 && facts and 3 != 0
         if (event != 10 && facts and 3 != 0) inventory = facts and 3
         val next = if (event == 10) currentState else when {
             facts and 32 != 0 || inventory == 3 -> AppPrivacyState.UNAVAILABLE
@@ -50,7 +52,7 @@ internal class TestPrivacyDriver(initial: AppPrivacyState = AppPrivacyState.LOCK
                 exhausted = true; attached = false; effects = 8
             }
         }
-        val safe = facts and 12 == 12 && facts and 16 == 0
+        val safe = inventory != 0 && facts and 12 == 12 && facts and 16 == 0
         val changed = next != currentState
         val retired = facts and 128 != 0
         var reply = 0
@@ -58,7 +60,7 @@ internal class TestPrivacyDriver(initial: AppPrivacyState = AppPrivacyState.LOCK
             1 -> { currentOwner = ++serial; attached = facts and 512 != 0; waiting = false
                 protect(retired || changed && next != AppPrivacyState.OPEN, true) }
             2 -> protect(retired || changed && next != AppPrivacyState.OPEN, facts and 64 != 0)
-            3 -> if (changed || retired) {
+            3 -> if (changed || retired || resolved) {
                 if (!retired && currentState == AppPrivacyState.LOCKED && next == AppPrivacyState.OPEN) {
                     releasing = null
                     currentState = next; effects = if (attached) 4 else 0

@@ -19,12 +19,16 @@ internal class AppPrivacyCover(
     private val driver: PrivacyTransitionDriver = RustPrivacyTransitionDriver,
     private val faulted: () -> Boolean = { false },
     private val coverReleased: () -> Unit = {},
+    private val readInitialInventory: ((PrivacyInventory?) -> Unit) -> Unit,
 ) {
     private val window = activity.window
     private val main = Handler(Looper.getMainLooper())
     private var engine: Any? = null
     private var publisher: ((AppPrivacyTuple) -> Unit)? = null
     private var destroyed = false
+    private var attached = false
+    private var inventoryObserved = false
+    private var pendingInventory: Any? = null
     private var cover: View? = null
     private val siblings = mutableMapOf<View, Int>()
     private val gate = AppPrivacyCoverGate(
@@ -33,6 +37,9 @@ internal class AppPrivacyCover(
     val held: Boolean get() = gate.held || cover?.parent != null
 
     fun bind(engine: Any, publish: (AppPrivacyTuple) -> Unit) {
+        attached = false
+        inventoryObserved = false
+        pendingInventory = null
         this.engine = engine
         publisher = publish
         gate.bindWindow()
@@ -41,13 +48,35 @@ internal class AppPrivacyCover(
     fun attach(engine: Any, reply: (CredentialOperationReply) -> Unit) {
         reply(CredentialOperationReply.Attached)
         // Registration has returned before the first event can run on the engine.
-        main.post { if (current(engine)) gate.attach() }
+        main.post {
+            if (!current(engine)) return@post
+            gate.attach()
+            attached = true
+            ensureInitialInventory()
+        }
+    }
+
+    // Attach and the first admitted foreground can arrive in either order. Only
+    // the current request may publish, and Rust still requires a fresh Ready.
+    fun ensureInitialInventory() {
+        val owner = engine ?: return
+        if (!attached || inventoryObserved || pendingInventory != null || !current(owner) || !osSafe()) return
+        val request = Any()
+        pendingInventory = request
+        readInitialInventory { observed ->
+            if (pendingInventory !== request) return@readInitialInventory
+            pendingInventory = null
+            if (observed != null && current(owner) && osSafe()) observeInventory(observed)
+        }
     }
 
     fun ready(engine: Any, tuple: AppPrivacyTuple): CredentialOperationReply = gate.ready(tuple,
         { current(engine) }, { osSafe() && window.decorView.isAttachedToWindow }, secretSurfacesSafe, wordBorrowOpen)
 
-    fun protectForOsTransition() = gate.requireProtection(force = true)
+    fun protectForOsTransition() {
+        pendingInventory = null
+        gate.requireProtection(force = true)
+    }
     fun wordBorrowSettled() {
         if (!destroyed) gate.wordBorrowSettled()
     }
@@ -57,12 +86,24 @@ internal class AppPrivacyCover(
         else if (nativeSecretSurface() == null) restoreAccessibility(null)
     }
     fun observeInventory(inventory: PrivacyInventory, selectionRetired: Boolean = false) {
+        recordInventory(inventory)
         gate.observeInventory(inventory, selectionRetired)
         if (gate.current?.state == AppPrivacyState.UNAVAILABLE) showGuidance()
     }
 
-    fun selectionTransition(selectionRetired: Boolean = false) = gate.selectionTransition(selectionRetired)
-    fun observeOperationSettlement(inventory: PrivacyInventory) = gate.observeOperationSettlement(inventory, osSafe())
+    fun selectionTransition(selectionRetired: Boolean = false) {
+        pendingInventory = null
+        gate.selectionTransition(selectionRetired)
+    }
+    fun observeOperationSettlement(inventory: PrivacyInventory) {
+        recordInventory(inventory)
+        gate.observeOperationSettlement(inventory, osSafe())
+    }
+
+    private fun recordInventory(inventory: PrivacyInventory) {
+        pendingInventory = null
+        if (inventory != PrivacyInventory.DEFERRED) inventoryObserved = true
+    }
 
     /** Reinstall after Activity.setContentView; this runs before the first app frame. */
     fun ensureProtected() {
@@ -73,6 +114,7 @@ internal class AppPrivacyCover(
 
     fun detach(engine: Any) {
         if (this.engine !== engine) return
+        pendingInventory = null
         publisher = null
         this.engine = null
         gate.detach()
@@ -80,6 +122,7 @@ internal class AppPrivacyCover(
 
     fun destroy() {
         destroyed = true
+        pendingInventory = null
         publisher = null
         engine = null
         gate.detach()

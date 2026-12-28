@@ -547,7 +547,7 @@ fn r1_reveal_cancelled_while_render_held_ends_without_worker() {
                 let _ = vault_protected_reveal_cancel(t, VAULT_PROTECTED_REASON_USER, NOW + 30);
             }
             1 => {
-                let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 1, FOREGROUND, 0);
+                let _ = vault_lifecycle_event(LIFECYCLE_WAKE, held.deadline_ms, FOREGROUND, 0);
             }
             2 => {
                 assert_eq!(vault_work_end(t), VaultNativeStatus::Ok);
@@ -563,7 +563,7 @@ fn r1_reveal_cancelled_while_render_held_ends_without_worker() {
         }
         // Only WAKE afterwards must not change the terminal result.
         let after = if end_event == 1 {
-            DEADLINE + 2
+            held.deadline_ms + 1
         } else {
             NOW + 30
         };

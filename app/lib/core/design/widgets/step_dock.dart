@@ -7,11 +7,13 @@ class Dock extends StatelessWidget {
     required this.children,
     this.below,
     this.horizontalPadding = VaultSpace.page,
+    this.restingBottom,
   });
 
   final List<Widget> children;
   final Widget? below;
   final double horizontalPadding;
+  final double? restingBottom;
 
   static const gap = VaultSpace.sm;
   static const belowGap = VaultSpace.xl;
@@ -30,10 +32,8 @@ class Dock extends StatelessWidget {
   Widget build(BuildContext context) {
     // The resized scaffold places the last action 12pt above a docked IME,
     // matching Vizor's mobile footer. At rest also clear Android navigation.
-    final restingBottom = restingBottomFor(context);
-    final bottom =
-        restingBottom +
-        (12 - restingBottom) * KeyboardInsetScope.progressOf(context);
+    final rest = restingBottom ?? restingBottomFor(context);
+    final bottom = rest + (12 - rest) * KeyboardInsetScope.progressOf(context);
     return VaultToastAnchor(
       edge: VaultToastEdge.dock,
       child: Padding(

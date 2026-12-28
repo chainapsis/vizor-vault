@@ -7,7 +7,7 @@
 //!
 //! Mainnet return needs no credential or biometric prompt. Hidden wallet and
 //! network switch refuse each other in both directions. Transient `Inactive`
-//! waits inside the original 300-second sleep-inclusive deadline; `Background`,
+//! preserves any submitted attempt deadline; `Background`,
 //! `Lock`, expiry and replacement cancel and keep the former network selected
 //! unless commit already switched it.
 //!
@@ -30,7 +30,7 @@ use crate::viewing_api::{
     auto_lock::AutoLockEvent,
     lifecycle::VaultLifecycleResult,
     protected::{
-        ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_NETWORK_SWITCH,
+        PROTECTED_TIMEOUT_MS, ProtectedSlot, RETRY_FIRST_MS, VAULT_PROTECTED_INTENT_NETWORK_SWITCH,
         VAULT_PROTECTED_OUTCOME_ABSENT, VAULT_PROTECTED_OUTCOME_BUSY,
         VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN, VAULT_PROTECTED_OUTCOME_COMPLETED,
         VAULT_PROTECTED_OUTCOME_DENIED, VAULT_PROTECTED_OUTCOME_FAILED,
@@ -92,6 +92,7 @@ pub struct VaultSwitchSnapshot {
     pub revision: u32,
     pub outcome: u32,
     pub flags: u32,
+    /// Zero while awaiting an unverified credential.
     pub deadline_ms: u64,
     pub retry_delay_ms: u64,
 }
@@ -179,7 +180,7 @@ impl SwitchEntry {
             custody_generation: binding.custody_generation,
             phase,
             outcome: VAULT_PROTECTED_OUTCOME_NONE,
-            deadline_ms: now_ms.saturating_add(crate::viewing_api::protected::PROTECTED_TIMEOUT_MS),
+            deadline_ms: now_ms.saturating_add(PROTECTED_TIMEOUT_MS),
             last_now_ms: now_ms,
             requires_read: false,
             proof_required,
@@ -292,6 +293,12 @@ impl SwitchEntry {
 }
 
 impl SwitchFlowState {
+    pub(super) fn waiting_for_credential(&self) -> bool {
+        self.entry
+            .as_ref()
+            .is_some_and(|e| e.phase == SwitchPhase::Authorizing && e.deadline_ms == 0)
+    }
+
     pub(in crate::viewing_api) fn pending_effect(&self) -> bool {
         self.entry.as_ref().is_some_and(|e| e.core.unacked)
     }
@@ -329,6 +336,28 @@ fn drop_unused_network_state(owner: &mut ViewingOwner, source_epoch: u64) {
         .is_some_and(|p| p.source_epoch == source_epoch && !p.preparing)
     {
         owner.flows.network.pending = None;
+    }
+}
+
+pub(in crate::viewing_api) fn authorization_deadline(
+    owner: &mut ViewingOwner,
+    ticket: u64,
+    deadline_ms: u64,
+) {
+    if let Some(entry) = owner.flows.network.switch_flow.entry.as_mut()
+        && entry.ticket == ticket
+        && entry.phase == SwitchPhase::Authorizing
+    {
+        entry.deadline_ms = deadline_ms;
+        owner
+            .flows
+            .protected
+            .authorization_deadline(ticket, deadline_ms);
+        if let Some(auth) = owner.flows.network.authorization.as_mut()
+            && !auth.verified
+        {
+            auth.opened_at = (deadline_ms != 0).then(std::time::Instant::now);
+        }
     }
 }
 
@@ -544,7 +573,10 @@ fn expire_if_due(owner: &mut ViewingOwner, now_ms: u64) -> bool {
         .entry
         .as_ref()
         .is_some_and(|e| {
-            e.phase != SwitchPhase::Terminal && !e.commit_completed && now_ms >= e.deadline_ms
+            e.phase != SwitchPhase::Terminal
+                && !e.commit_completed
+                && e.deadline_ms != 0
+                && now_ms >= e.deadline_ms
         });
     if !due {
         return false;
@@ -716,6 +748,7 @@ pub extern "C" fn vault_protected_switch_begin(
             now_ms,
         );
         owner.flows.network.switch_flow.entry = Some(entry);
+        authorization_deadline(&mut owner, ticket, 0);
         let result = result_for(&owner, ticket, VAULT_PROTECTED_OUTCOME_NONE, now_ms);
         drop(owner);
         merge_result(now_ms, result)
@@ -876,6 +909,15 @@ pub extern "C" fn vault_protected_switch_step(
                         );
                         VAULT_PROTECTED_OUTCOME_DENIED
                     } else {
+                        // Direct wallet proofs can arrive without a credential child.
+                        // Never renew a window already opened by submission.
+                        if owner.flows.network.switch_flow.waiting_for_credential() {
+                            authorization_deadline(
+                                &mut owner,
+                                ticket,
+                                now_ms.saturating_add(PROTECTED_TIMEOUT_MS),
+                            );
+                        }
                         let is_active = owner.lifecycle.auto_lock.is_foreground();
                         let entry = owner.flows.network.switch_flow.entry.as_mut().unwrap();
                         entry.last_now_ms = now_ms;

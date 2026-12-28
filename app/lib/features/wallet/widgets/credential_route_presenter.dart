@@ -242,6 +242,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                       excluding: checking,
                       child: _CredentialPresentation(
                         key: _presentation,
+                        allowSwitch: _allowed && !concealed && !checking,
                         controller: credentials,
                         frame: frame,
                       ),
@@ -309,9 +310,11 @@ class _CredentialPresentation extends StatefulWidget {
     super.key,
     required this.controller,
     required this.frame,
+    required this.allowSwitch,
   });
   final CredentialRouteController controller;
   final CredentialFormState frame;
+  final bool allowSwitch;
   @override
   State<_CredentialPresentation> createState() =>
       _CredentialPresentationState();
@@ -344,17 +347,22 @@ class _CredentialPresentationState extends State<_CredentialPresentation> {
             CredentialFeedback.mismatch,
             CredentialFeedback.delayed,
           }.contains(widget.frame.feedback);
-      // Native switches the empty controls directly. Their layout follows the
-      // OS keyboard inset; a second fade would hide that movement. Keep only
-      // public geometry to continue the logo's position through a closing IME.
+      // Follow an offered local switch only. A new challenge, restoration or
+      // privacy interruption must not replay the incoming control entrance.
+      final action = widget.frame.method == CredentialMethod.pin
+          ? CredentialAction.switchToPin
+          : CredentialAction.switchToPassword;
       _methodOrigin =
-          oldWidget.frame.flow == CredentialFlow.unlock &&
+          widget.allowSwitch &&
+              identical(oldWidget.frame.context, widget.frame.context) &&
+              oldWidget.frame.purpose == widget.frame.purpose &&
               oldWidget.frame.method != widget.frame.method &&
-              !VaultMotion.reduced(context)
+              oldWidget.frame.actions.contains(action)
           ? _shape?.call()
           : null;
       _shape = null;
     }
+    if (!widget.allowSwitch) _methodOrigin = null;
   }
 
   @override

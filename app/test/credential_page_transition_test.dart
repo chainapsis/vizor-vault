@@ -13,6 +13,7 @@ import 'package:vizor_vault/core/design/motion/credential_page_motion.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
+import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
@@ -198,7 +199,7 @@ Future<void> _frames(
     }
     if (leaving) {
       expect(form, findsNothing);
-      expect(find.byType(CredentialMethodShape), findsNothing);
+      expect(find.byType(VaultRetiredSecretField), findsNothing);
       expect(find.byType(VaultPinKeypad), findsNothing);
       expect(find.byType(VaultSecretTextField), findsNothing);
       expect(tester.testTextInput.hasAnyClients, isFalse);

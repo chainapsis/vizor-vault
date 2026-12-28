@@ -119,7 +119,7 @@ internal class NativeSettingsOperation(
     private val current: () -> Boolean,
     private val safe: () -> Boolean,
     private val protect: () -> Unit,
-    private val revoked: (String, String) -> Unit,
+    private val settingsFinished: (CredentialOperationStep, String?) -> Unit,
     private val cancelParent: () -> Unit,
     private val settled: (NativeSettingsOperation) -> Unit,
     effects: NativeCredentialEffects,
@@ -135,6 +135,7 @@ internal class NativeSettingsOperation(
     private var promptOpen: AutoCloseable? = null
     private var promptRevision = -1
     private var issuedToken: ByteArray? = null
+    private var promptSent = false
     private var pendingStepReply: ((CredentialOperationStep) -> Unit)? = null
     private val credential = ByteBuffer.allocateDirect(64)
     private var credentialLength = 0
@@ -210,7 +211,14 @@ internal class NativeSettingsOperation(
         } else {
             CredentialOperationStep.Failed(operationId, settingsFailure(outcome))
         }
-        pendingStepReply?.also { pendingStepReply = null }?.invoke(step)
+        val pending = pendingStepReply.also { pendingStepReply = null }
+        val reason = when {
+            !promptSent || pending != null || outcome == SettingsOutcome.COMPLETED -> null
+            outcome == SettingsOutcome.EXPIRED -> "expired"
+            else -> "user"
+        }
+        settingsFinished(step, reason)
+        pending?.invoke(step)
         onTerminal(outcome)
     }
 
@@ -298,7 +306,9 @@ internal class NativeSettingsOperation(
         val step = CredentialOperationStep.Need(operationId, "authorize", method, prompt.delayMs, tok.copyOf(), feedback)
         val ack = try { backend.ackAction(ticket, revision, effects.now()) } catch (_: Exception) { LifecycleResult.lost }
         relay.apply(ack)
-        (pendingStepReply.also { pendingStepReply = null } ?: initialReply)(step)
+        val reply = pendingStepReply.also { pendingStepReply = null } ?: initialReply
+        promptSent = true
+        reply(step)
     }
 
     private fun clearToken() { issuedToken?.fill(0); issuedToken = null }

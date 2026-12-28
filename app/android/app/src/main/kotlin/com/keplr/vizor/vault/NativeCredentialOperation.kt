@@ -288,6 +288,16 @@ private fun cancelReasonCode(reason: String): Int = when (reason) {
     else -> throw IllegalArgumentException("unknown credential reason")
 }
 
+internal fun revocationReasonName(reason: Int?): String = when (reason) {
+    CredentialReason.BACKGROUND -> "background"
+    CredentialReason.LOCK -> "lock"
+    CredentialReason.EXPIRED -> "expired"
+    CredentialReason.SELECTION_REPLACED -> "selectionReplaced"
+    CredentialReason.DETACHED -> "detached"
+    CredentialReason.CAPTURE -> "capture"
+    else -> "user"
+}
+
 private class DirectSecretBuffer {
     val buffer: ByteBuffer = ByteBuffer.allocateDirect(64)
     var length = 0
@@ -345,6 +355,7 @@ internal class NativeCredentialOperation(
     private var ownedValue: Map<String, Any?>? = null
     private var disposed = false
     private var retiring = false
+    private var revocationNotified = false
     private var request: NativeCredentialRequest? = null
     private var started = false
     private var issuedToken: ByteArray? = null
@@ -634,6 +645,7 @@ internal class NativeCredentialOperation(
         retiring = true
         if (!relay.workerBusy) { credential.clear(); candidate.clear() }
         try { protect() } finally {
+            revocationNotified = true
             try { revoked(operation, reason) } finally {
                 if (pendingUnlockInspection != null) {
                     resolveUnlockInspection(false)
@@ -1067,6 +1079,17 @@ internal class NativeCredentialOperation(
         val delivered = checkNotNull(terminal)
         val observers = listOfNotNull(pending, cancellationReply)
         pending = null; cancellationReply = null
+        val isCompleted = delivered is CredentialOperationStep.Done && delivered.outcome == "completed"
+        if (observers.isEmpty() && !revocationNotified && !isCompleted) {
+            revocationNotified = true
+            val reason = when {
+                (delivered as? CredentialOperationStep.Failed)?.code == CredentialOperationFailure.EXPIRED ||
+                    cancelHint == CredentialReason.EXPIRED || retireReason == "expired" -> "expired"
+                retireReason != null -> retireReason!!
+                else -> revocationReasonName(cancelHint)
+            }
+            runCatching { revoked(operation, reason) }
+        }
         observers.forEach { observer -> runCatching { observer(delivered) } }
         settled(this)
     }

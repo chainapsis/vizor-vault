@@ -406,13 +406,13 @@ fn inactive_waits_background_cancels_and_sleep_skipping_deadline_expires() {
         vault_protected_switch_begin(t1, NetworkId::Testnet as u32, NOW, FOREGROUND).reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
-    // Transient Inactive (OS prompt) keeps switch live inside original deadline.
+    // Transient Inactive keeps an idle authorization unarmed.
     let _ = vault_lifecycle_event(LIFECYCLE_INACTIVE, NOW + 1_000, VAULT_FACT_DEVICE_SAFE, 0);
     assert_eq!(
         vault_protected_switch_snapshot(t1).phase,
         VAULT_SWITCH_PHASE_AUTHORIZING
     );
-    assert_eq!(vault_protected_switch_snapshot(t1).deadline_ms, DEADLINE);
+    assert_eq!(vault_protected_switch_snapshot(t1).deadline_ms, 0);
     let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, NOW + 2_000, FOREGROUND, 0);
 
     // Background cancels immediately and leaves Mainnet selected.
@@ -432,7 +432,17 @@ fn inactive_waits_background_cancels_and_sleep_skipping_deadline_expires() {
         VAULT_PROTECTED_OUTCOME_NONE
     );
     let _ = authorize_testnet_via_wallet(&root_bytes[..], &custody_gen, NOW + 4_010);
-    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 4_000, FOREGROUND, 0);
+    assert_eq!(
+        vault_protected_switch_step(
+            t2,
+            VAULT_SWITCH_STEP_AUTHORIZED,
+            VAULT_SWITCH_STEP_STATUS_OK,
+            NOW + 4_020
+        )
+        .reply,
+        VAULT_PROTECTED_OUTCOME_NONE
+    );
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 4_020, FOREGROUND, 0);
     assert_eq!(
         vault_protected_switch_snapshot(t2).outcome,
         VAULT_PROTECTED_OUTCOME_EXPIRED
@@ -1176,7 +1186,7 @@ fn apply_switch_order_event(event: OrderEvent, ticket: u64, now_ms: u64) -> bool
             let _ = vault_lifecycle_event(LIFECYCLE_BACKGROUND, now_ms, VAULT_FACT_DEVICE_SAFE, 0);
         }
         OrderEvent::Deadline => {
-            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 10, FOREGROUND, 0);
         }
         OrderEvent::TicketEnd => {
             let _ = vault_work_end(ticket);
@@ -1364,7 +1374,7 @@ fn run_switch_order_case(phase: SwitchOrderPhase, event: OrderEvent) {
         "phase={phase:?} event={event:?}"
     );
     // Drive lost native work to the one total limit with WAKE only.
-    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 10, FOREGROUND, 0);
     let snap = vault_protected_switch_snapshot(ticket);
     assert_eq!(
         snap.phase, VAULT_SWITCH_PHASE_TERMINAL,
@@ -1430,7 +1440,7 @@ fn apply_reveal_order_event(event: OrderEvent, ticket: u64, now_ms: u64) -> bool
             let _ = vault_lifecycle_event(LIFECYCLE_BACKGROUND, now_ms, VAULT_FACT_DEVICE_SAFE, 0);
         }
         OrderEvent::Deadline => {
-            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+            let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 20, FOREGROUND, 0);
         }
         OrderEvent::TicketEnd => {
             let _ = vault_work_end(ticket);
@@ -1552,15 +1562,25 @@ fn run_reveal_order_case(phase: RevealOrderPhase, event: OrderEvent) {
     }
     let event_now = NOW + 40;
     let ended = apply_reveal_order_event(event, ticket, event_now);
+    if matches!(phase, RevealOrderPhase::Authorizing) && matches!(event, OrderEvent::Deadline) {
+        let idle = crate::vault_protected_reveal_snapshot(ticket);
+        assert_eq!(
+            idle.phase,
+            crate::viewing_api::reveal_flow::VAULT_REVEAL_PHASE_AUTHORIZING
+        );
+        assert_eq!(idle.deadline_ms, 0);
+        assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+        return;
+    }
     let label = format!("phase={phase:?} event={event:?}");
     let after = if matches!(event, OrderEvent::Deadline) {
-        DEADLINE + 1
+        DEADLINE + 21
     } else {
         event_now + 1
     };
     assert_reveal_read_has_no_bytes(ticket, after, label.clone());
     // End any native work that never reported at the one total limit.
-    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 20, FOREGROUND, 0);
     let snap = crate::viewing_api::reveal_flow::vault_protected_reveal_snapshot(ticket);
     assert_eq!(
         snap.phase,
@@ -1714,7 +1734,7 @@ fn switch_lost_native_work_at_total_limit_ends_uncertain_locks_and_frees_slot() 
         .reply,
         VAULT_PROTECTED_OUTCOME_NONE
     );
-    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE, FOREGROUND, 0);
+    let _ = vault_lifecycle_event(LIFECYCLE_WAKE, DEADLINE + 10, FOREGROUND, 0);
     let snap = vault_protected_switch_snapshot(t);
     assert_eq!(snap.phase, VAULT_SWITCH_PHASE_TERMINAL);
     assert_eq!(snap.outcome, VAULT_PROTECTED_OUTCOME_CLEANUP_UNCERTAIN);

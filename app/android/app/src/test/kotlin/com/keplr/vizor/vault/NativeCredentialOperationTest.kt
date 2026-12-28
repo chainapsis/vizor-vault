@@ -1539,6 +1539,34 @@ class NativeCredentialOperationTest {
         }
     }
 
+    @Test fun idlePromptExpirySendsExpiredRevocationEvent() {
+        val f = Fixture()
+        val owner = f.owner()
+        f.start(owner) { code, grant ->
+            grant?.fill(0)
+            assertEquals(CredentialOutcome.EXPIRED, code)
+            owner.settledFailure(CredentialOperationFailure.EXPIRED)
+        }
+        assertEquals(1, f.replies.size)
+        assertTrue(f.replies.single() is CredentialOperationStep.Need)
+        assertTrue(f.revocations.isEmpty())
+
+        // Simulate Rust's 300s deadline wake while Flutter is idle on the prompt.
+        f.backend.snap = NativeCredentialSnapshot(owner.ticket, CredentialAction.CANCEL, 2, CredentialOutcome.NONE)
+        f.backend.cancelBehavior = { ticket, reason, _ ->
+            assertEquals(CredentialReason.EXPIRED, reason)
+            f.backend.snap = NativeCredentialSnapshot(ticket, 0, 3, CredentialOutcome.EXPIRED)
+            LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+        }
+        owner.nativeChanged()
+        f.drain()
+
+        assertEquals(listOf(CredentialOutcome.EXPIRED), f.terminals)
+        assertEquals(listOf("expired"), f.revocations)
+        assertTrue(f.work.pending.isEmpty())
+        owner.close()
+    }
+
     @Test fun lockAndBackgroundWipeBuffersBeforeCancelCompletes() {
         for ((reason, expected) in listOf(
             "lock" to CredentialReason.LOCK,

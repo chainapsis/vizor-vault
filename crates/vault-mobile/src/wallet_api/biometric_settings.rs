@@ -1,7 +1,7 @@
 //! Biometric settings, enrollment changes and the signing-policy write.
 //!
 //! Rust owns the toggle order, the policy write and its mandatory readback, the
-//! 300-second sleep-inclusive deadline from admission, the explicit outcome and
+//! 300-second sleep-inclusive work deadline, the explicit outcome and
 //! the action revision. Native keeps the OS biometric prompt/enrollment,
 //! Keychain/Keystore record reads and writes, the credential prompt buffers and
 //! protected-root reads. An unreadable or missing record never selects the
@@ -234,6 +234,7 @@ struct SettingsFlow {
     retry_at_ms: u64,
     retry_delay_ms: u64,
     deadline_ms: u64,
+    deadline_started: bool,
     now_ms: u64,
     policy: Option<PolicyRecord>,
     readback: Option<ReadbackKind>,
@@ -284,6 +285,7 @@ impl SettingsFlow {
             retry_at_ms: 0,
             retry_delay_ms: 0,
             deadline_ms: now_ms.saturating_add(FLOW_TIMEOUT_MS),
+            deadline_started: true, // The initial policy read is native work.
             now_ms,
             policy: None,
             readback: None,
@@ -326,7 +328,7 @@ impl SettingsFlow {
     }
 
     fn expired(&self, now_ms: u64) -> bool {
-        now_ms >= self.deadline_ms
+        self.deadline_started && now_ms >= self.deadline_ms
     }
 
     fn request_policy_write(&mut self, foreground: bool) {
@@ -366,6 +368,9 @@ impl SettingsFlow {
     }
 
     fn advance(&mut self, phase: Phase, action: u32) {
+        if phase == Phase::CredentialPrompt {
+            self.deadline_started = false;
+        }
         self.phase = phase;
         self.action = action;
         self.retry_at_ms = 0;
@@ -397,7 +402,7 @@ impl SettingsFlow {
         if self.release.running() {
             return Some(self.release.pending_wait_ms(now_ms));
         }
-        if !self.active() || now_ms >= self.deadline_ms {
+        if !self.active() || !self.deadline_started || self.expired(now_ms) {
             return None;
         }
         let deadline = self.deadline_ms - now_ms;
@@ -1265,6 +1270,8 @@ fn submit_inner(ticket: u64, supplied: &[u8], now_ms: u64) -> VaultLifecycleResu
     }
     flow.delay_ms = 0;
     flow.delay_until = 0;
+    flow.deadline_ms = now_ms.saturating_add(FLOW_TIMEOUT_MS);
+    flow.deadline_started = true;
     flow.advance(Phase::RootRead, VAULT_SETTINGS_ACTION_ROOT_READ);
     result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
 }

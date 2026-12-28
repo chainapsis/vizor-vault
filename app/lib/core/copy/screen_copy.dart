@@ -109,7 +109,7 @@ abstract final class ScreenCopy {
       : 'Approving ${amountWithUnit(amount, unit: unit)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
-  static const retryWalletPasscode = 'Enter wallet passcode';
+  static const retryWalletPasscode = 'Unlock vault';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const offlineUpdate = 'Update Vizor Vault';
 
