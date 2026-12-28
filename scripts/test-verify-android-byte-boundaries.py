@@ -11,7 +11,7 @@ V = runpy.run_path(str(Path(__file__).with_name('verify-android-byte-boundaries.
 ROOT = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as generated:
     FIXTURE = Path(generated) / "fixture"
-    subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+    subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                     "byte-boundary-fixtures", FIXTURE], cwd=ROOT, check=True,
                    capture_output=True, text=True, timeout=300)
     MANIFEST, _ = V['verify_fixture'](FIXTURE)

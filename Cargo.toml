@@ -1,6 +1,6 @@
 [workspace]
-members = ["crates/vault-protocol", "crates/vault-core", "crates/vault-store", "crates/vault-test-host", "crates/vault-mobile", "crates/vault-simulator"]
-default-members = ["crates/vault-protocol", "crates/vault-core"]
+members = ["crates/vizor-vault-protocol", "crates/vizor-vault-core", "crates/vizor-vault-store", "crates/vizor-vault-test-host", "crates/vizor-vault-mobile", "crates/vizor-vault-simulator"]
+default-members = ["crates/vizor-vault-protocol", "crates/vizor-vault-core"]
 # Guarded assemblies under the ignored artifacts directory keep their own workspace.
 exclude = ["artifacts"]
 resolver = "2"

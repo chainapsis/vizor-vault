@@ -1,5 +1,5 @@
 /**
- * Vizor Vault wire protocol (`crates/vault-protocol`) in TypeScript.
+ * Vizor Vault wire protocol (`crates/vizor-vault-protocol`) in TypeScript.
  *
  * Implements exact canonical Protobuf codecs, SHA-256 domain separation hashes,
  * Vault/Wallet capacity & structural bounds, binary QR framing, PQ key binding

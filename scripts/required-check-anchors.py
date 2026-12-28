@@ -417,8 +417,8 @@ COMPARISONS = {
     "": ("decoded review presents the Rust review values",
          "expect(_presented(review), file['display']);"),
 }
-PRODUCERS = "crates/vault-mobile/src/round_api/tests/review_display.rs"
-REFERENCED_PRODUCERS = "crates/vault-mobile/src/round_api/tests/independent_native_reviews.rs"
+PRODUCERS = "crates/vizor-vault-mobile/src/round_api/tests/review_display.rs"
+REFERENCED_PRODUCERS = "crates/vizor-vault-mobile/src/round_api/tests/independent_native_reviews.rs"
 # Each step from a producer test's call down to the byte comparison.
 CHAIN = {
     "referenced": [

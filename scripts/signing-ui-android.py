@@ -272,7 +272,7 @@ VERIFIER = TARGET / "debug/verify_signing_round_app_response"
 
 def prepare_build(output: Path, identity: dict) -> tuple[dict, Path, Path]:
     build, app, test = run_build(output)
-    command(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+    command(["cargo", "build", "--locked", "--offline", "-p", "vizor-vault-test-host",
              "--bin", VERIFIER.name, "--target-dir", TARGET], timeout=1800)
     build["verifierSha256"] = digest(VERIFIER)
     if source_identity() != identity:

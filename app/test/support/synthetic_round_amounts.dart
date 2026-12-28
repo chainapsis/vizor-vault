@@ -2,7 +2,7 @@
 ///
 /// Production reads these values from Rust's round review projection
 /// (`member_amounts` and the presentation in
-/// crates/vault-mobile/src/spend_api/presentation.rs), and the review display
+/// crates/vizor-vault-mobile/src/spend_api/presentation.rs), and the review display
 /// fixtures pin the decoded values to Rust's typed-model projection. A
 /// hand-built or edited fixture never passed through that projection, so this
 /// mirror fills in what Rust would emit for the same facts. Unmodified Rust

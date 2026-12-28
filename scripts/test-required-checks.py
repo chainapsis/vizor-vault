@@ -139,7 +139,7 @@ class ExecutionReceipts(unittest.TestCase):
     def test_real_registry_covers_current_check_entry_points(self):
         registry = checks.load_registry(Path(__file__).resolve().parents[1])
         rows = {row["id"]: row for row in registry["checks"]}
-        self.assertEqual(rows["host.wire-protocol"]["argv"], ["cargo", "test", "--locked", "-p", "vault-protocol"])
+        self.assertEqual(rows["host.wire-protocol"]["argv"], ["cargo", "test", "--locked", "-p", "vizor-vault-protocol"])
         self.assertEqual(rows["host.name-boundary"]["argv"], ["python3", "-I", "-B", "scripts/test-account-qr-name-boundary.py", "-v"])
         self.assertEqual(rows["android.jvm.debug"]["format"], "junit")
         self.assertEqual(rows["android.jvm.e2e"]["format"], "junit")
@@ -178,9 +178,9 @@ class ExecutionReceipts(unittest.TestCase):
         spec = rows["host.doc-vault-mobile"]
         self.assertEqual(spec["format"], "rust")
         for count, ignored in [(0, 0), (1, 1), (1, 0)]:
-            text = f"Doc-tests vault_mobile\nrunning {count} tests\n"
+            text = f"Doc-tests vizor_vault_mobile\nrunning {count} tests\n"
             if count:
-                text += "test crates/vault-mobile/src/lib.rs - (line 5) ... " + ("ignored" if ignored else "ok") + "\n"
+                text += "test crates/vizor-vault-mobile/src/lib.rs - (line 5) ... " + ("ignored" if ignored else "ok") + "\n"
             text += f"test result: ok. {count-ignored} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out\n"
             (self.directory / "doc.log").write_text(text)
             parsed = checks.collect_step(self.directory, spec["id"], spec, {"log": "doc.log"})
@@ -189,13 +189,13 @@ class ExecutionReceipts(unittest.TestCase):
         store_spec = rows["host.doc-vault-store"]
         self.assertEqual(store_spec["format"], "rust")
         for line, expected in [
-            ("test crates/vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) - compile fail ... ok\n", True),
-            ("test crates/vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) ... ok\n", False),
-            ("test crates/vault-store/src/lib.rs - (line 5) - compile fail ... ok\n", False),
-            ("test crates/vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) - compile fail ... ignored\n", False),
+            ("test crates/vizor-vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) - compile fail ... ok\n", True),
+            ("test crates/vizor-vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) ... ok\n", False),
+            ("test crates/vizor-vault-store/src/lib.rs - (line 5) - compile fail ... ok\n", False),
+            ("test crates/vizor-vault-store/src/native_operation.rs - native_operation::NativeSigningRoundOperation (line 185) - compile fail ... ignored\n", False),
         ]:
             ignored = 1 if line.endswith("ignored\n") else 0
-            text = ("Doc-tests vault_store\nrunning 1 test\n" + line +
+            text = ("Doc-tests vizor_vault_store\nrunning 1 test\n" + line +
                     f"test result: ok. {1-ignored} passed; 0 failed; {ignored} ignored; 0 measured; 0 filtered out\n")
             (self.directory / "store-doc.log").write_text(text)
             parsed = checks.collect_step(self.directory, store_spec["id"], store_spec, {"log": "store-doc.log"})
@@ -382,8 +382,8 @@ class FrameworkEvidence(unittest.TestCase):
 
     def test_nextest_requires_each_outcome_and_matching_summary(self):
         raw = ("Nextest run ID example\nStarting 1 test across 2 binaries (1 test skipped)\n"
-               "PASS [ 0.01s] (1/1) vault-mobile owner::required\n"
-               "SKIP [      ] (───) vault-mobile::session_contract ignored\n"
+               "PASS [ 0.01s] (1/1) vizor-vault-mobile owner::required\n"
+               "SKIP [      ] (───) vizor-vault-mobile::session_contract ignored\n"
                "Summary [ 0.02s] 1 test run: 1 passed, 1 skipped\n")
         parsed = checks.parse_rust(raw)
         self.assertTrue(parsed["complete"])
@@ -395,10 +395,10 @@ class FrameworkEvidence(unittest.TestCase):
 
         other_crates = (
             "Nextest run ID workspace\nStarting 3 tests across 3 binaries (1 test skipped)\n"
-            "PASS [ 0.01s] (1/3) vault-core bonsai::preflight::tests::post_quantum_inputs_are_counted\n"
-            "PASS [ 0.02s] (2/3) vault-store::signing_round_verification shared_verifier_rejects_unobserved_binding_before_signing\n"
-            "PASS [ 0.01s] (3/3) vault-core::bin/helper cli_check\n"
-            "SKIP [      ] (───) vault-store::multi-wallet skipped_case\n"
+            "PASS [ 0.01s] (1/3) vizor-vault-core bonsai::preflight::tests::post_quantum_inputs_are_counted\n"
+            "PASS [ 0.02s] (2/3) vizor-vault-store::signing_round_verification shared_verifier_rejects_unobserved_binding_before_signing\n"
+            "PASS [ 0.01s] (3/3) vizor-vault-core::bin/helper cli_check\n"
+            "SKIP [      ] (───) vizor-vault-store::multi-wallet skipped_case\n"
             "Summary [ 0.03s] 3 tests run: 3 passed, 1 skipped\n"
         )
         parsed_other = checks.parse_rust(other_crates)
@@ -1004,7 +1004,7 @@ mod inline {
 class DisplayCoverage(unittest.TestCase):
     """Each case breaks one thing in a copy of the real display sources."""
     DART = "app/" + anchor_sources.CORPUS_TEST
-    TESTS = "crates/vault-mobile/src/round_api/tests.rs"
+    TESTS = "crates/vizor-vault-mobile/src/round_api/tests.rs"
 
     @classmethod
     def setUpClass(cls):
@@ -1049,7 +1049,7 @@ class DisplayCoverage(unittest.TestCase):
         cls.addClassCleanup(temporary.cleanup)
         cls.root = Path(temporary.name)
         source = Path(__file__).resolve().parents[1]
-        for name in ("crates/vault-mobile", anchor_sources.FIXTURES):
+        for name in ("crates/vizor-vault-mobile", anchor_sources.FIXTURES):
             shutil.copytree(source / name, cls.root / name)
         (cls.root / cls.DART).parent.mkdir(parents=True)
         shutil.copyfile(source / cls.DART, cls.root / cls.DART)

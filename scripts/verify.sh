@@ -95,12 +95,13 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-check-wallet-parity python3 -I -B scripts/check-wallet-parity.py --self-test
   run_check host.check-wallet-parity python3 -I -B scripts/check-wallet-parity.py
   run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py -v
-  run_check host.wire-protocol cargo test --locked -p vault-protocol
+  run_check host.wire-protocol cargo test --locked -p vizor-vault-protocol
   run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py -v
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
   run_check host.generate-vault-icons python3 -I -B scripts/generate-vault-icons.py --check
   run_check host.subset-material-symbols python3 -I -B scripts/subset-material-symbols.py --check
   run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py -v
+  run_check host.test-crate-release python3 -I scripts/test-crate-release.py
   run_check host.test-crate-boundaries python3 scripts/test-crate-boundaries.py
   run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py -v
   run_check host.test-mobile-abi-harness python3 scripts/test-mobile-abi-harness.py
@@ -132,18 +133,18 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-mobile-release python3 -B scripts/mobile/test_release.py -v
   run_check host.rust-format cargo fmt --all -- --check
   unset VAULT_WRITE_RESPONSE_LIMITS_FIXTURE VAULT_WRITE_ADAPTER_CONTRACTS
-  run_check host.test-vault-mobile cargo nextest run --locked -p vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never
-  run_check host.doc-vault-mobile cargo test --locked -p vault-mobile --doc
-  run_check host.test-vault-simulator cargo test --locked --release -p vault-simulator
-  run_check host.test-vault-core cargo nextest run --locked -p vault-core --no-fail-fast --status-level skip --final-status-level none --color never
-  run_check host.test-vault-store cargo nextest run --locked -p vault-store --features test-authorization --no-fail-fast --status-level skip --final-status-level none --color never
-  run_check host.doc-vault-store cargo test --locked -p vault-store --features test-authorization --doc
-  run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
-  run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
-  run_check host.mobile-build cargo rustc --locked -p vault-mobile --lib --crate-type cdylib --target-dir "$task_target_dir"
+  run_check host.test-vault-mobile cargo nextest run --locked -p vizor-vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.doc-vault-mobile cargo test --locked -p vizor-vault-mobile --doc
+  run_check host.test-vault-simulator cargo test --locked --release -p vizor-vault-simulator
+  run_check host.test-vault-core cargo nextest run --locked -p vizor-vault-core --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.test-vault-store cargo nextest run --locked -p vizor-vault-store --features test-authorization --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.doc-vault-store cargo test --locked -p vizor-vault-store --features test-authorization --doc
+  run_check host.clippy-vault-mobile cargo clippy --locked -p vizor-vault-mobile --all-targets -- -D warnings
+  run_check host.clippy-vault-simulator cargo clippy --locked -p vizor-vault-simulator --all-targets -- -D warnings
+  run_check host.mobile-build cargo rustc --locked -p vizor-vault-mobile --lib --crate-type cdylib --target-dir "$task_target_dir"
   mkdir -p "$task_root/artifacts"
   abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"
-  run_check host.abi-fixtures cargo run --locked -p vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
+  run_check host.abi-fixtures cargo run --locked -p vizor-vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
   run_check host.mobile-abi python3 scripts/check-mobile-abi.py --target-dir "$task_target_dir" --round-fixtures "$abi_fixture_run/fixtures"
   run_check host.mobile-address python3 scripts/check-mobile-address.py --target-dir "$task_target_dir"
   run_check host.mobile-phrase python3 scripts/check-mobile-phrase.py --target-dir "$task_target_dir"
@@ -154,10 +155,10 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   # The flat response owner is retired. Preserve original-PCZT verification of
   # the frozen canonical round response, alongside the live round C ABI above
   # and the separately required native signing-UI gate.
-  run_check host.test-vault-test-host-verify_signing_round_app_response cargo test --locked -p vault-test-host --bin verify_signing_round_app_response
+  run_check host.test-vault-test-host-verify_signing_round_app_response cargo test --locked -p vizor-vault-test-host --bin verify_signing_round_app_response
   # Member shapes, compact view bounds and the capacity model of every round
   # member kind.
-  run_check host.test-vault-test-host-round_capacity cargo test --locked -p vault-test-host --test round_capacity
+  run_check host.test-vault-test-host-round_capacity cargo test --locked -p vizor-vault-test-host --test round_capacity
   run_check host.test-signing-capacity-model python3 -B scripts/signing_capacity/test_capacity.py -v
   (
     cd app

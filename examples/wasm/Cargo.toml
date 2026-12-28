@@ -11,7 +11,7 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-vault-protocol = { path = "../../crates/vault-protocol" }
+vizor-vault-protocol = { path = "../../crates/vizor-vault-protocol" }
 
 # Exact Zakura / Zcash crates pinned to match the root workspace.
 orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false, features = ["backend-halo2", "zip32-addresses", "std"] }
@@ -41,8 +41,8 @@ getrandom_03 = { package = "getrandom", version = "0.3", features = ["wasm_js"] 
 getrandom_04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 
 [dev-dependencies]
-vault-core = { path = "../../crates/vault-core" }
-vault-store = { path = "../../crates/vault-store", features = ["test-authorization"] }
+vizor-vault-core = { path = "../../crates/vizor-vault-core" }
+vizor-vault-store = { path = "../../crates/vizor-vault-store", features = ["test-authorization"] }
 secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 
 [profile.release]

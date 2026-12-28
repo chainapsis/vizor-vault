@@ -119,7 +119,7 @@ if enabled:
     if frozen:
         frozen_root, runtime_inputs, frozen_index = frozen
     else:
-        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                         "vault-request-qr-fixture", str(generated)], cwd=ROOT, check=True)
         host_sdk = subprocess.run(["xcrun", "--sdk", "macosx", "--show-sdk-path"],
                                   check=True, capture_output=True, text=True).stdout.strip()
@@ -142,7 +142,7 @@ if enabled:
     for name in ("review.json", "manifest.json"):
         shutil.copyfile(ROOT / "fixtures/native-vault" / name, output / name)
     if corpus_mode == "signing-round-v1":
-        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                         "preseeded-e2e-wallet-fixture", str(output / "preseeded-wallet")],
                        cwd=ROOT, check=True)
         if frozen:
@@ -158,7 +158,7 @@ if enabled:
             if round_fixtures.exists():
                 shutil.rmtree(round_fixtures)
             subprocess.run(
-                ["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--bin",
+                ["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--bin",
                  "package_signing_round_app_e2e", "--", str(round_fixtures)],
                 cwd=ROOT, check=True,
             )

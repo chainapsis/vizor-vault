@@ -324,7 +324,7 @@ void main() {
   }
 
   // Rust rejects these edits before export, and Dart no longer re-decides
-  // them (34172d38b): crates/vault-mobile/src/round_api/producer_proof_tests.rs
+  // them (34172d38b): crates/vizor-vault-mobile/src/round_api/producer_proof_tests.rs
   // rows 01 (member count), 03 (ordinals), 04 (PQ member count), 06 (member
   // network), 07 (input sources and dummies), 09 (fee warning), 13 (pool set),
   // 15 (title scalars), 19–20 (member identity), 21–23 (voting amounts and

@@ -1,6 +1,6 @@
 /**
  * Systematic Cauchy Reed-Solomon erasure coding over GF(2^16).
- * Matches `crates/vault-protocol/src/erasure.rs` bit-for-bit.
+ * Matches `crates/vizor-vault-protocol/src/erasure.rs` bit-for-bit.
  */
 
 // GF(2^16), primitive polynomial x^16 + x^12 + x^3 + x + 1 (0x100b).

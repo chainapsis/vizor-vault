@@ -448,7 +448,7 @@ def main():
     source_before = source_identity()
     fixture = output / "generated-intake-budgets"
     with (output / "generate.log").open("x") as log:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                         "intake-budget-fixtures", fixture], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, expected_review = validate_fixture_root(fixture)

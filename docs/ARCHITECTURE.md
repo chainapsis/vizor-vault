@@ -1,12 +1,12 @@
 # Vizor Vault Architecture
 
-Boundary contracts between Flutter UI, Android/iOS native hosts, and Rust crates (`vault-protocol`, `vault-core`, `vault-store`, `vault-mobile`). Implementation details live in source and tests.
+Boundary contracts between Flutter UI, Android/iOS native hosts, and Rust crates (`vizor-vault-protocol`, `vizor-vault-core`, `vizor-vault-store`, `vizor-vault-mobile`). Implementation details live in source and tests.
 
 ## Responsibility boundaries
 
 - **Vizor Wallet (untrusted online host)**: syncs chain state, builds PCZTs, generates proofs, and broadcasts signed transactions.
 - **Vizor Vault (offline signer)**: owns custody, parses and validates requests, renders authoritative reviews, and signs approved immutable requests via QR only.
-- **Rust (`vault-protocol`, `vault-core`, `vault-store`, `vault-mobile`)**: owns wire codecs, transaction validation, review derivation, secret custody, session/auto-lock state, and C/JNI ABI.
+- **Rust (`vizor-vault-protocol`, `vizor-vault-core`, `vizor-vault-store`, `vizor-vault-mobile`)**: owns wire codecs, transaction validation, review derivation, secret custody, session/auto-lock state, and C/JNI ABI.
 - **Native hosts (`app/android`, `app/ios`)**: own OS keystore/Keychain root protection, biometrics, camera/QR framing, privacy cover, and direct native ABI calls to Rust.
 - **Flutter (`app/lib`)**: renders UI from opaque native handles and verified review DTOs; never holds seeds/spending keys or recomputes admission/signing authority.
 
@@ -18,7 +18,7 @@ Place new responsibilities in separate files by ownership boundary. When modifyi
 
 ### Native owner relays
 
-Rust owns the phase of the one round currently active for signing. In `crates/vault-mobile/src/round_api/mod.rs`, `ActiveRoundPhase` tracks preparation, review, approval, authorization and signing. A published request has separate retirement and terminal cancellation tokens.
+Rust owns the phase of the one round currently active for signing. In `crates/vizor-vault-mobile/src/round_api/mod.rs`, `ActiveRoundPhase` tracks preparation, review, approval, authorization and signing. A published request has separate retirement and terminal cancellation tokens.
 
 For credential, settings, setup, switch and reveal operations, `RustOwnerRelay.kt` and `RustOwnerRelay.swift` drain notifications by reading the matching Rust ticket again. Native hosts perform OS work and report the claimed revision. Rust supplies the retry delay and decides when cleanup has released the owner. A terminal acknowledgement must wait for release, including when a reveal is closed before its first read. A confirmed storage or cleanup fault blocks further custody use even if cancellation follows.
 
@@ -60,15 +60,15 @@ Cancelling, locking, or completing a signing round immediately retires native si
 
 ## Validation and signing
 
-`vault-core` validates PCZTs and signing rounds against the selected account and network, enforces pool policy and PQ ownership rules, derives immutable review structures, and signs only the exact approved request digest. Post-quantum account export obeys the single-key restriction (`ACCOUNT_QR_PQ_KEYS = 1`, index 0 only); `MAX_PQ_KEYS = 10` remains the protocol decoder bound.
+`vizor-vault-core` validates PCZTs and signing rounds against the selected account and network, enforces pool policy and PQ ownership rules, derives immutable review structures, and signs only the exact approved request digest. Post-quantum account export obeys the single-key restriction (`ACCOUNT_QR_PQ_KEYS = 1`, index 0 only); `MAX_PQ_KEYS = 10` remains the protocol decoder bound.
 
 ## QR messages
 
-Vault exchanges three typed Protobuf messages in binary QR frames (account, signing request, signing response) defined in [PROTOCOL.md](../crates/vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vault-protocol/PROTOCOL.md#account) in every account QR.
+Vault exchanges three typed Protobuf messages in binary QR frames (account, signing request, signing response) defined in [PROTOCOL.md](../crates/vizor-vault-protocol/PROTOCOL.md). Vault includes the [account name (key 21)](../crates/vizor-vault-protocol/PROTOCOL.md#account) in every account QR.
 
 ## Auto-lock lifecycle
 
-Rust owns auto-lock deadlines, hidden-context closure, managed Lock, and retirement epochs (verified by `crates/vault-mobile/tests/session_contract/`). Native hosts supply OS lifecycle/presence facts and execute the returned Lock/close effects.
+Rust owns auto-lock deadlines, hidden-context closure, managed Lock, and retirement epochs (verified by `crates/vizor-vault-mobile/tests/session_contract/`). Native hosts supply OS lifecycle/presence facts and execute the returned Lock/close effects.
 
 ## Vault keyboard and PIN keypad preferences
 

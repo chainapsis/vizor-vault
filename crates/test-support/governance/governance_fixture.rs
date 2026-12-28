@@ -4,7 +4,7 @@ use super::support::context;
 use crate::current_account;
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
-use vault_protocol::{Message, MessageKind};
+use vizor_vault_protocol::{Message, MessageKind};
 
 pub struct Fixture {
     pub manifest: &'static str,

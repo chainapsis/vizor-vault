@@ -28,7 +28,7 @@ def main():
     target = args.target_dir or Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
     if not target.is_absolute():
         target = ROOT / target
-    library = ctypes.CDLL(str(args.library or target / "debug" / ("libvault_mobile" + suffix)))
+    library = ctypes.CDLL(str(args.library or target / "debug" / ("libvizor_vault_mobile" + suffix)))
     for symbol in ("vault_phrase_reveal_begin", "vault_custody_reveal_phrase"):
         if hasattr(library, symbol):
             raise SystemExit(f"Retired recovery export present: {symbol}")

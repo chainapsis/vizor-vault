@@ -1,6 +1,6 @@
 # Vizor Vault Security Contract
 
-Normative security baseline for Vizor Vault. Implementation details live in `crates/vault-store`, `crates/vault-core`, `crates/vault-mobile`, `app/android`, `app/ios`, and their tests; this file states the invariants those layers must uphold.
+Normative security baseline for Vizor Vault. Implementation details live in `crates/vizor-vault-store`, `crates/vizor-vault-core`, `crates/vizor-vault-mobile`, `app/android`, `app/ios`, and their tests; this file states the invariants those layers must uphold.
 
 ## Current contract
 
@@ -17,7 +17,7 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 Credential and passphrase-account attempts have a five-minute (300,000 ms) limit from submission. Foreground input and retry delays before verification are untimed. Setup PIN entry starts the timer on confirmation. A verified credential change keeps its deadline through Set and Confirm. Account reveal and Testnet activation share the submitted credential deadline through rendering or staging and commit. Settings policy reads and biometric work remain timed. Signing approval retains its original post-Approve window. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
 
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
-- One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).
+- One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vizor-vault-store/src/multi_wallet/mod.rs`).
 - All sensitive actions (signing, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
 - On-device custody faults fail closed; never auto-delete or suggest reinstalling to repair custody.
 
@@ -43,7 +43,7 @@ An unsubmitted BIP39 passphrase draft survives only transient focus loss (`inact
 
 ## Native ownership, lifecycle and secret memory
 
-- Rust (`vault-mobile`, `vault-store`, `vault-core`) owns all secret buffers, derivation, session state, and cleanup. Every owned secret buffer is zeroized on every exit path, including early return, error, and cancellation.
+- Rust (`vizor-vault-mobile`, `vizor-vault-store`, `vizor-vault-core`) owns all secret buffers, derivation, session state, and cleanup. Every owned secret buffer is zeroized on every exit path, including early return, error, and cancellation.
 - Acquire nested owners strictly in `Gate -> Viewing -> Session -> Draft` order. Validate, sign, and destroy detached payloads outside owner locks.
 - Sticky cleanup faults remain active through retirement escalation and fail closed.
 

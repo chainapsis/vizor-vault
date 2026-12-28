@@ -809,8 +809,8 @@
 			files = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/../../crates/vault-mobile/src/lib.rs",
-				"$(SRCROOT)/../../crates/vault-mobile/Cargo.toml",
+				"$(SRCROOT)/../../crates/vizor-vault-mobile/src/lib.rs",
+				"$(SRCROOT)/../../crates/vizor-vault-mobile/Cargo.toml",
 			);
 			name = "Build Vault Mobile Native";
 			outputPaths = (

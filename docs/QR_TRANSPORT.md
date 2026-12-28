@@ -1,10 +1,10 @@
 # QR Transport Contract
 
-Normative QR scan, presentation, and resource-bound invariants. Implementation and capacity models live in `crates/vault-protocol`, `crates/vault-mobile`, `app/android`, `app/ios`, and `scripts/signing_capacity/`.
+Normative QR scan, presentation, and resource-bound invariants. Implementation and capacity models live in `crates/vizor-vault-protocol`, `crates/vizor-vault-mobile`, `app/android`, `app/ios`, and `scripts/signing_capacity/`.
 
 ## Accepted request intake
 
-Wallet and Vault encode the original message and each frame using the [canonical Protobuf schema](../crates/vault-protocol/PROTOCOL.md#canonical-protobuf-and-qr-framing). The QR contains a single byte segment, with no text encoding or compression. Native scan adapters submit the decoded bytes directly to Rust. The signing frame limit is 1,568 bytes including the header. Duplicate attempts and density changes consume the same cumulative budget of two units per byte plus three per scan. Plain addresses use a separate text path.
+Wallet and Vault encode the original message and each frame using the [canonical Protobuf schema](../crates/vizor-vault-protocol/PROTOCOL.md#canonical-protobuf-and-qr-framing). The QR contains a single byte segment, with no text encoding or compression. Native scan adapters submit the decoded bytes directly to Rust. The signing frame limit is 1,568 bytes including the header. Duplicate attempts and density changes consume the same cumulative budget of two units per byte plus three per scan. Plain addresses use a separate text path.
 
 Every frame repeats the session metadata, so scanning can start anywhere. Progress counts distinct logical shards toward the source count K. Repacking the same shards at lower density preserves that progress. Identical repeats contribute nothing. Non-canonical, oversized, or cross-session fragments fail closed without leaking payload contents to Dart.
 
@@ -28,11 +28,11 @@ Scanning a plain receive address performs read-only ownership verification again
 
 ## Bounds
 
-All shard counts, fragment sizes, PCZT payload limits, and compact-view bounds are defined in `crates/vault-protocol` and `crates/vault-core/src/spend/shape.rs`. Never raise or remove a bound without measured device evidence.
+All shard counts, fragment sizes, PCZT payload limits, and compact-view bounds are defined in `crates/vizor-vault-protocol` and `crates/vizor-vault-core/src/spend/shape.rs`. Never raise or remove a bound without measured device evidence.
 
 ### Wallet request send profiles
 
-Wallet targets 420 payload bytes on mobile and 882 on desktop. Requests with two shards per QR can switch to one without changing the session. Profiles and capacity envelopes are validated by `cargo test --locked -p vault-test-host --test round_capacity` and `scripts/signing_capacity/test_capacity.py`.
+Wallet targets 420 payload bytes on mobile and 882 on desktop. Requests with two shards per QR can switch to one without changing the session. Profiles and capacity envelopes are validated by `cargo test --locked -p vizor-vault-test-host --test round_capacity` and `scripts/signing_capacity/test_capacity.py`.
 
 ## Native signed-response QR conversion
 

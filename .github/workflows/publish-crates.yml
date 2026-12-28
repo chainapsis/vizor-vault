@@ -1,0 +1,101 @@
+name: Publish Vault crates
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify both packages or publish a reviewed release
+        type: choice
+        options: [verify, publish]
+        default: verify
+        required: true
+
+permissions: {}
+concurrency:
+  group: vault-crates-io
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify Vault release
+    if: github.repository == 'chainapsis/vizor-vault' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read # Inspect environment protection and branch rules
+    outputs:
+      receipt: ${{ steps.packages.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check dispatch and environment before building
+        if: inputs.mode == 'publish'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRATE_PUBLISHERS: ${{ vars.CRATE_PUBLISHERS }}
+        run: python3 -I scripts/crate_release.py access
+      - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        with:
+          version: '1.33.1'
+          advanced-security: false
+          online-audits: false
+      - name: Test both libraries without publishing credentials
+        run: |
+          python3 -I scripts/test-crate-release.py
+          python3 -I scripts/check-signer-boundary.py
+          cargo test --locked -p vizor-vault-protocol -p vizor-vault-core
+      - name: Verify package contents and record checksums
+        id: packages
+        run: python3 -I scripts/crate_release.py verify
+
+  publish:
+    name: Publish verified packages
+    needs: verify
+    if: >-
+      inputs.mode == 'publish' && github.repository == 'chainapsis/vizor-vault' &&
+      github.ref == 'refs/heads/develop' && github.ref_protected
+    runs-on: ubuntu-24.04
+    environment: crates-io
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # Inspect environment protection and branch rules
+      id-token: write # Exchange GitHub identity for a short-lived crates.io token
+    env:
+      VERIFIED_RECEIPT: ${{ needs.verify.outputs.receipt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Recheck release permissions after approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRATE_PUBLISHERS: ${{ vars.CRATE_PUBLISHERS }}
+        run: python3 -I scripts/crate_release.py access
+      - name: Reproduce verified archives without running builds
+        id: plan
+        run: python3 -I scripts/crate_release.py prepare
+      - name: Exchange OIDC identity for a temporary crates.io token
+        if: steps.plan.outputs.pending != 'none'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@c6f97d42243bad5fab37ca0427f495c86d5b1a18 # v1.0.5
+      - name: Publish in dependency order
+        if: steps.plan.outputs.pending != 'none'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+          PENDING: ${{ steps.plan.outputs.pending }}
+        run: |
+          test -n "$CARGO_REGISTRY_TOKEN"
+          case "$PENDING" in
+            both) packages=(-p vizor-vault-protocol -p vizor-vault-core) ;;
+            core) packages=(-p vizor-vault-core) ;;
+            *) exit 1 ;;
+          esac
+          cargo publish --locked --registry crates-io --no-verify "${packages[@]}"
+      - name: Check registry checksums and attribution, including partial uploads
+        if: always() && steps.plan.outcome == 'success'
+        run: python3 -I scripts/crate_release.py confirm

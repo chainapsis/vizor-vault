@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Link synthetic host frames through the actual native scan-to-review C ABI.
 
-Build the library first: cargo rustc --locked -p vault-mobile --lib --crate-type cdylib
+Build the library first: cargo rustc --locked -p vizor-vault-mobile --lib --crate-type cdylib
 """
 
 if not __debug__:
@@ -107,7 +107,7 @@ def main():
     assert all(isinstance(frame, list) and frame[:4] == [8, 1, 16, 4]
                and len(frame) <= 1568 and all(type(b) is int and 0 <= b <= 255 for b in frame) for frame in frames)
     suffix = ".dylib" if sys.platform == "darwin" else ".so"
-    library_path = ROOT / "target/debug" / ("libvault_mobile" + suffix)
+    library_path = ROOT / "target/debug" / ("libvizor_vault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
     pointer = ctypes.POINTER(ctypes.c_uint8)
     library.vault_mobile_free.argtypes = [mobile_abi.Buffer]

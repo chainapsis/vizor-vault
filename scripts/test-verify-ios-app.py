@@ -27,7 +27,7 @@ class RunnerProjectTests(unittest.TestCase):
 class RecoveryHostCommandTests(unittest.TestCase):
     def test_every_recovery_host_subcommand_is_implemented(self):
         root = Path(__file__).resolve().parents[1]
-        host = (root / "crates/vault-test-host/src/main.rs").read_text()
+        host = (root / "crates/vizor-vault-test-host/src/main.rs").read_text()
         implemented = {
             command
             for arm in re.findall(r"Some\((.*?)\)\s*=>", host, re.DOTALL)
@@ -42,7 +42,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
                     continue
                 prefix = [argument.value if isinstance(argument, ast.Constant) else None
                           for argument in node.args[0].elts[:7]]
-                if prefix[:6] == ["cargo", "run", "--locked", "-p", "vault-test-host", "--"]:
+                if prefix[:6] == ["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--"]:
                     commands.append(prefix[6])
             self.assertGreaterEqual(len(commands), 2, name)
             for command in commands:
@@ -51,7 +51,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
 
     def test_usage_advertises_current_account_context_contract(self):
         root = Path(__file__).resolve().parents[1]
-        host = (root / "crates/vault-test-host/src/main.rs").read_text()
+        host = (root / "crates/vizor-vault-test-host/src/main.rs").read_text()
         usage = re.search(r'"usage: vault-test-host <([^"\n]+)"', host).group(1)
         self.assertIn("vault-account-context-qr-fixture [destination]", usage)
         self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.pb>", usage)
