@@ -754,6 +754,11 @@ class AppController extends ChangeNotifier {
 
   Future<void> openRequestReview() => _scans.openRequestReview();
 
+  Future<void> Function() get retryRequestScan {
+    final route = _state.stamp;
+    return () => _scans.retryRequestScan(route);
+  }
+
   Future<void> hideRequestResponse({
     bool completedNormally = true,
     Future<void> Function()? afterHidden,

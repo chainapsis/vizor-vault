@@ -162,21 +162,48 @@ final class _ScanRoutes {
     );
   }
 
+  bool get _canStartRequest =>
+      _app.isActive &&
+      !_app.homeConnectionBlocked &&
+      !_app.busy &&
+      _app.hasLockedVault &&
+      _app.hasViewingContext &&
+      !_app._setupCleanupFault &&
+      _app.requests.canStart;
+
   Future<void> openRequestReview() async {
-    if (_app.homeConnectionBlocked ||
-        _app.busy ||
-        !_app.hasLockedVault ||
-        !_app.hasViewingContext ||
-        _app.stage != AppStage.shell ||
-        _app._setupCleanupFault ||
-        !_app.requests.canStart) {
-      return;
-    }
+    if (_app.stage != AppStage.shell || !_canStartRequest) return;
     final lease = _app._beginOperation(PrivateOperationKind.request);
     if (lease == null) return;
     _app._newPrivateRoute();
     _app._dispatch(AppEvent.openRequest);
     _notify();
+    await _app.requests.start();
+  }
+
+  // Cleanup can release the lease before the exit animation leaves this route.
+  AppRouteStamp? _exitingRequest;
+
+  Future<void> retryRequestScan(AppRouteStamp route) async {
+    if (route.stage != AppStage.requestReview ||
+        route != _app._state.stamp ||
+        route == _exitingRequest ||
+        !_canStartRequest ||
+        _app.addresses.hasOwner ||
+        _app.unified.hasOwner) {
+      return;
+    }
+    // Permission failures keep the lease. A settled scan releases it even
+    // when its refusal and retry action remain on the same route.
+    final lease =
+        _app._privateOwner.current ??
+        _app._beginOperation(PrivateOperationKind.request);
+    if (lease == null ||
+        lease.kind != PrivateOperationKind.request ||
+        lease.phase != PrivateOperationPhase.nativeOwned ||
+        !_app._operationIsCurrent(lease)) {
+      return;
+    }
     await _app.requests.start();
   }
 
@@ -186,6 +213,7 @@ final class _ScanRoutes {
   }) async {
     if (_app._disposed || _app.stage != AppStage.requestReview) return;
     final route = _app._state.stamp;
+    _exitingRequest = route;
     final lease = _app._privateOwner.current;
     if (lease != null) _app._privateOwner.close(lease);
     final epoch = ++_app._navigationEpoch;
@@ -259,6 +287,7 @@ final class _ScanRoutes {
   }) async {
     if (_app.stage != AppStage.requestReview) return;
     final route = _app._state.stamp;
+    _exitingRequest = route;
     await _app._scanHandoff.closeRequest(
       afterHidden: afterHidden,
       awaitExit: _awaitPresentationExit,

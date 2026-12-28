@@ -993,6 +993,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             isPassphraseWallet: controller.hasPassphraseWallet,
             cameraBuilder: widget.cameraBuilder,
             onExit: () => _requestRequestExit(_closeRequestReview),
+            onRetry: controller.retryRequestScan,
             onResponseDone: _completeResponse,
             responsePlateKey: _responsePlateKey,
             onOpenVaultSettings: _openRequestVaultSettings,
