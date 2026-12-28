@@ -726,8 +726,7 @@ class _KeyboardRegions {
     VaultKeyboardMode mode = VaultKeyboardMode.full,
     bool useCompanion = true,
   }) {
-    final media = MediaQuery.of(context);
-    final scale = media.textScaler.scale(20) / 20;
+    final scale = MediaQuery.textScalerOf(context).scale(20) / 20;
     final regions = VaultWindowLayout.of(
       context,
       primaryMinimum: Size(180, 280 + scale * 80),
@@ -753,7 +752,7 @@ class _KeyboardRegions {
       // Like the system keyboard, leave through the bottom edge of the window.
       travel:
           regions.companion?.height ??
-          height + math.max(0, media.size.height - area.bottom),
+          height + math.max(0, MediaQuery.sizeOf(context).height - area.bottom),
       hidden: hidden,
       scale: scale,
     );
@@ -865,13 +864,33 @@ class VaultKeyboardPanel extends StatelessWidget {
     listenable: presence,
     builder: (context, _) => AnimatedBuilder(
       animation: presence.position,
-      builder: (context, _) {
+      child: presence.open || presence.closing
+          ? TapRegion(
+              groupId: VaultKeyboardPresence.tapGroup,
+              child: VaultKeyboard(
+                key: ValueKey(presence.owner),
+                mode: presence.mode,
+                allowSpace: presence.allowSpace,
+                onKey: presence.key,
+                onDelete: presence.delete,
+                onSystemKeyboard: presence.useSystemKeyboard,
+                onDismiss: presence.canDismiss ? presence.dismiss : null,
+                onSubmit: presence.submit,
+                submitLabel: presence.submitLabel,
+                submitHighlighted: presence.submitHighlighted,
+                suggestions: presence.suggestions,
+                onSuggestion: presence.chooseSuggestion,
+              ),
+            )
+          : null,
+      builder: (context, keyboard) {
         if (!presence.routeCurrent ||
+            keyboard == null ||
             (!presence.open &&
                 (!presence.closing || presence.position.value == 0))) {
           return const SizedBox.shrink();
         }
-        final media = MediaQuery.of(context);
+        final windowHeight = MediaQuery.sizeOf(context).height;
         final regions = _KeyboardRegions.of(
           context,
           signing: presence.signing,
@@ -886,25 +905,8 @@ class VaultKeyboardPanel extends StatelessWidget {
               regions.area.left,
               regions.area.top,
               regions.area.right,
-              media.size.height,
+              windowHeight,
             );
-        final keyboard = TapRegion(
-          groupId: VaultKeyboardPresence.tapGroup,
-          child: VaultKeyboard(
-            key: ValueKey(presence.owner),
-            mode: presence.mode,
-            allowSpace: presence.allowSpace,
-            onKey: presence.key,
-            onDelete: presence.delete,
-            onSystemKeyboard: presence.useSystemKeyboard,
-            onDismiss: presence.canDismiss ? presence.dismiss : null,
-            onSubmit: presence.submit,
-            submitLabel: presence.submitLabel,
-            submitHighlighted: presence.submitHighlighted,
-            suggestions: presence.suggestions,
-            onSuggestion: presence.chooseSuggestion,
-          ),
-        );
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -921,7 +923,7 @@ class VaultKeyboardPanel extends StatelessWidget {
                       // Cover the safe area below the keys as well.
                       height: companion != null
                           ? panel.height
-                          : panel.height + media.size.height,
+                          : panel.height + windowHeight,
                       child: IgnorePointer(
                         ignoring: !presence.open,
                         child: ExcludeSemantics(
@@ -944,9 +946,14 @@ class VaultKeyboardPanel extends StatelessWidget {
                                       mode: presence.mode,
                                     ),
                                   ),
-                                  child: MediaQuery(
-                                    data: _paneMedia(media, panel.size),
-                                    child: keyboard,
+                                  child: Builder(
+                                    builder: (context) => MediaQuery(
+                                      data: _paneMedia(
+                                        MediaQuery.of(context),
+                                        panel.size,
+                                      ),
+                                      child: keyboard,
+                                    ),
                                   ),
                                 ),
                               ),

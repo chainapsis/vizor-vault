@@ -32,7 +32,6 @@ internal object VaultStatusCode {
     const val MIXED_PURPOSE = 30
     const val EXPIRY_OUT_OF_RANGE = 31
     const val PQ_TRANSPARENT_NOT_OWNED = 33
-    const val MULTIPLE_EXTERNAL_RECIPIENTS = 34
 }
 
 internal val addressVerdictLabels = mapOf(
@@ -121,11 +120,10 @@ internal val vaultNativeStatusRows = listOf(
     VaultNativeStatusRow(30, VaultNativeStatusCategory.REFUSAL, "vault_mixed_purpose", "mixed_purpose"), // MixedPurpose
     VaultNativeStatusRow(31, VaultNativeStatusCategory.REFUSAL, "vault_expiry_out_of_range", "expiry_out_of_range"), // ExpiryOutOfRange
     VaultNativeStatusRow(33, VaultNativeStatusCategory.REFUSAL, "vault_pq_transparent_not_owned", "pq_transparent_not_owned"), // PqTransparentNotOwned
-    VaultNativeStatusRow(34, VaultNativeStatusCategory.REFUSAL, "vault_multiple_external_recipients", "multiple_external_recipients"), // MultipleExternalRecipients
 )
 
 /** This numeric group controls refusal rollback and the post-admission event. */
-internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34)
+internal val vaultRequestRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33)
 
 /** Local failures that carry a Rust request refusal select the same delivery path. */
 internal val vaultRequestRefusalFailures = setOf(
@@ -146,7 +144,6 @@ internal val vaultRequestRefusalFailures = setOf(
     VaultFailureCode.MIXED_PURPOSE,
     VaultFailureCode.EXPIRY_OUT_OF_RANGE,
     VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED,
-    VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS,
 )
 
 internal fun vaultRefusalChannelCode(code: VaultFailureCode): String? = when (code) {
@@ -167,13 +164,12 @@ internal fun vaultRefusalChannelCode(code: VaultFailureCode): String? = when (co
     VaultFailureCode.MIXED_PURPOSE -> "vault_mixed_purpose"
     VaultFailureCode.EXPIRY_OUT_OF_RANGE -> "vault_expiry_out_of_range"
     VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED -> "vault_pq_transparent_not_owned"
-    VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS -> "vault_multiple_external_recipients"
     else -> null
 }
 
-internal val unifiedPacketStatuses = setOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34)
+internal val unifiedPacketStatuses = setOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31)
 
-internal val unifiedRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 34)
+internal val unifiedRefusalStatuses = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31)
 
 internal val roundInvalidatingRefusals = setOf(3, 11)
 
@@ -237,7 +233,6 @@ internal fun custodyValidationFailure(status: Int): VaultFailureCode = when (sta
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -273,7 +268,6 @@ internal fun custodyNetworkFailure(status: Int): VaultFailureCode = when (status
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -309,7 +303,6 @@ internal fun draftPayloadFailure(status: Int): VaultFailureCode = when (status) 
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -345,7 +338,6 @@ internal fun unifiedFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -381,7 +373,6 @@ internal fun vaultBeginRejectionFailure(status: Int): VaultFailureCode? = when (
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> null // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> null
 }
 
@@ -417,7 +408,6 @@ internal fun vaultProductPacketFailure(status: Int): VaultFailureCode = when (st
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -453,7 +443,6 @@ internal fun vaultAccountDisplayFailure(status: Int): VaultFailureCode = when (s
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -489,7 +478,6 @@ internal fun vaultPassphraseSubmitFailure(status: Int): VaultFailureCode = when 
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -525,7 +513,6 @@ internal fun vaultPassphraseCommitFailure(status: Int): VaultFailureCode = when 
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -561,7 +548,6 @@ internal fun roundPacketFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -597,7 +583,6 @@ internal fun roundFinishFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -633,7 +618,6 @@ internal fun roundCommitFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -669,7 +653,6 @@ internal fun roundReviewFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -705,7 +688,6 @@ internal fun roundHiddenFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -741,7 +723,6 @@ internal fun pqDisplayFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.MIXED_PURPOSE // MixedPurpose
     31 -> VaultFailureCode.EXPIRY_OUT_OF_RANGE // ExpiryOutOfRange
     33 -> VaultFailureCode.PQ_TRANSPARENT_NOT_OWNED // PqTransparentNotOwned
-    34 -> VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -777,7 +758,6 @@ internal fun networkEntryFailure(status: Int): VaultFailureCode = when (status) 
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -813,7 +793,6 @@ internal fun viewingInstallFailure(status: Int): VaultFailureCode = when (status
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -849,7 +828,6 @@ internal fun passphrasePrepareFailure(status: Int): VaultFailureCode = when (sta
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -885,7 +863,6 @@ internal fun addressVerificationFailure(status: Int): VaultFailureCode = when (s
     30 -> VaultFailureCode.STORAGE // MixedPurpose
     31 -> VaultFailureCode.STORAGE // ExpiryOutOfRange
     33 -> VaultFailureCode.STORAGE // PqTransparentNotOwned
-    34 -> VaultFailureCode.STORAGE // MultipleExternalRecipients
     else -> VaultFailureCode.STORAGE
 }
 
@@ -921,7 +898,6 @@ internal fun addressCandidateFailure(status: Int): VaultFailureCode? = when (sta
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -957,7 +933,6 @@ internal fun recoveryFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.NATIVE // MixedPurpose
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
-    34 -> VaultFailureCode.NATIVE // MultipleExternalRecipients
     else -> VaultFailureCode.NATIVE
 }
 
@@ -993,6 +968,5 @@ internal fun roundBeginFailure(status: Int): VaultFailureCode = when (status) {
     30 -> VaultFailureCode.STORAGE // MixedPurpose
     31 -> VaultFailureCode.STORAGE // ExpiryOutOfRange
     33 -> VaultFailureCode.STORAGE // PqTransparentNotOwned
-    34 -> VaultFailureCode.STORAGE // MultipleExternalRecipients
     else -> VaultFailureCode.STORAGE
 }

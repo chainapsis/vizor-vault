@@ -76,10 +76,10 @@ class DocClaims(unittest.TestCase):
 
     def test_admission_table_matches_both_sources(self):
         self.drift(C.ARCH, "`vault_native_status`, ", "")
-        self.drift(C.ARCH, "`vault_multiple_external_recipients`, ", "")
+        self.drift(C.ARCH, "`vault_sapling_new_funds`, ", "")
         self.drift(C.ADMISSION, "'vault_native_status',", "// 'vault_native_status',")
         self.drift(C.ADMISSION, "...vaultCredentialAdmissionRefusalCodes,", "")
-        self.drift(C.REFUSALS, "'vault_multiple_external_recipients',", "")
+        self.drift(C.REFUSALS, "'vault_sapling_new_funds',", "")
         self.drift(C.ARCH, "`vault_busy`,", "`vault_busy`, `vault_busy`,")
 
     def test_platform_specific_order(self):

@@ -455,6 +455,7 @@ fn ironwood_member(
 
     let fvk = &account.orchard_fvk;
     let fvk_bytes = fvk.to_bytes();
+    let scopes = AccountScopes::new(fvk);
     // Before any output: to this account, the owner's change looks like an external
     // payment without its address.
     if shielded.ironwood.iter().any(|reviewed| {
@@ -527,7 +528,7 @@ fn ironwood_member(
                 let recipient = spend
                     .recipient()
                     .ok_or(SpendError::MissingData(MissingData::NoteData))?;
-                if fvk.scope_for_address(&recipient).is_none() {
+                if scopes.scope_of(&recipient).is_none() {
                     return Err(SpendError::AccountMismatch);
                 }
                 let note = Note::from_parts(
@@ -598,7 +599,7 @@ fn ironwood_member(
             });
             continue;
         }
-        let (role, address) = match fvk.scope_for_address(&recipient) {
+        let (role, address) = match scopes.scope_of(&recipient) {
             Some(Scope::External) => (
                 OutputRole::OwnedExternalPayment,
                 orchard_only_address(policy.network, &recipient),

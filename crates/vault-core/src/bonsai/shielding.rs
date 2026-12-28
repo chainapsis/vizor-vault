@@ -2,7 +2,7 @@
 
 use orchard::{
     Address, Note,
-    keys::{FullViewingKey, PreparedIncomingViewingKey, Scope},
+    keys::{FullViewingKey, IncomingViewingKey, PreparedIncomingViewingKey, Scope},
     note::{ExtractedNoteCommitment, Nullifier},
     note_encryption::{CompactAction, IronwoodDomain},
 };
@@ -71,7 +71,8 @@ pub(super) fn check(
     }
     let key =
         FullViewingKey::from_bytes(&account.orchard_viewing_key).ok_or(PqError::WrongAccount)?;
-    let keys = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope).prepare());
+    let ivks = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope));
+    let keys = ivks.each_ref().map(IncomingViewingKey::prepare);
     // The same verify_cv_net and verify_note_commitment checks as ordinary
     // Ironwood, plus ciphertext authentication for every funded output.
     let outputs = pczt.ironwood_outputs().map_err(map_parse)?;
@@ -98,7 +99,7 @@ pub(super) fn check(
             continue;
         }
         let output = funded.next().ok_or(PqError::Unsupported)?;
-        let kind = if key.scope_for_address(&output.recipient).is_some() {
+        let kind = if owns_address(&ivks, &output.recipient) {
             // A failed scan of our own address cannot become a payment.
             let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
             if recipient != output.recipient {
@@ -159,4 +160,42 @@ fn reviewed(
         claimed_own_key: false,
         unusual_index: false,
     })
+}
+
+fn owns_address(ivks: &[IncomingViewingKey; 2], address: &Address) -> bool {
+    ivks.iter()
+        .any(|ivk| ivk.address(address.diversifier()) == *address)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orchard::keys::SpendingKey;
+
+    fn viewing_key(seed: u8) -> FullViewingKey {
+        FullViewingKey::from(
+            &SpendingKey::from_zip32_seed(&[seed; 32], 1, zip32::AccountId::ZERO).unwrap(),
+        )
+    }
+
+    #[test]
+    fn reused_ivks_match_full_viewing_key_address_ownership() {
+        let (own, other) = (viewing_key(1), viewing_key(2));
+        let ivks = [Scope::External, Scope::Internal].map(|scope| own.to_ivk(scope));
+        for index in [0u32, 1, 7, u32::MAX] {
+            for scope in [Scope::External, Scope::Internal] {
+                let address = own.address_at(index, scope);
+                assert!(owns_address(&ivks, &address));
+                assert_eq!(own.scope_for_address(&address), Some(scope));
+
+                let foreign = other.address_at(index, scope);
+                assert!(!owns_address(&ivks, &foreign));
+                assert_eq!(own.scope_for_address(&foreign), None);
+
+                let mimic = other.to_ivk(scope).address(address.diversifier());
+                assert!(!owns_address(&ivks, &mimic));
+                assert_eq!(own.scope_for_address(&mimic), None);
+            }
+        }
+    }
 }

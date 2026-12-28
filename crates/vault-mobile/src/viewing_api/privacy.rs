@@ -112,6 +112,7 @@ pub(super) struct PrivacyCover {
     current: Tuple,
     // Storage is an OS observation: 0 unknown, 1 empty, 2 occupied, 3 unavailable.
     inventory: u32,
+    inventory_resolved: bool,
     attached: bool,
     held: bool,
     waiting: bool,
@@ -139,6 +140,7 @@ impl Default for PrivacyCover {
                 state: State::Unavailable,
             },
             inventory: INVENTORY_DEFERRED,
+            inventory_resolved: false,
             attached: false,
             held: true,
             waiting: false,
@@ -198,6 +200,15 @@ impl PrivacyCover {
         INSTALL | if self.attached { PUBLISH } else { 0 }
     }
 
+    fn record_inventory(&mut self, event: u32, facts: u32) {
+        if event != SNAPSHOT && facts & 3 != 0 {
+            if self.inventory == INVENTORY_DEFERRED {
+                self.inventory_resolved = true;
+            }
+            self.inventory = facts & 3;
+        }
+    }
+
     fn apply(
         &mut self,
         event: u32,
@@ -207,6 +218,7 @@ impl PrivacyCover {
         candidate: Option<Tuple>,
         lock_epoch: Option<u64>,
     ) -> Result<(Reply, u32), VaultNativeStatus> {
+        let inventory_resolved = std::mem::take(&mut self.inventory_resolved);
         let os_safe = facts & (OS_SAFE | SURFACES_SAFE) == OS_SAFE | SURFACES_SAFE
             && facts & WORD_BORROW == 0;
         let changed = next != self.current.state;
@@ -267,6 +279,11 @@ impl PrivacyCover {
             )),
             OBSERVE => {
                 if !changed && !retired {
+                    if inventory_resolved {
+                        self.waiting = false;
+                        let effects = self.protect(next, false, true);
+                        return Ok((Reply::Snapshot, effects));
+                    }
                     return Ok((Reply::Snapshot, 0));
                 }
                 if !retired && self.current.state == State::Locked && next == State::Open {
@@ -274,6 +291,7 @@ impl PrivacyCover {
                     self.current.state = next;
                     Ok((Reply::Snapshot, if self.attached { PUBLISH } else { 0 }))
                 } else {
+                    self.waiting = false;
                     let effects = self.protect(next, retire(retired || changed), true);
                     Ok((Reply::Snapshot, effects))
                 }
@@ -428,7 +446,19 @@ fn state(owner: &ViewingOwner, inventory: u32, facts: u32) -> State {
     }
 }
 
-fn releasable(owner: &ViewingOwner, state: State) -> bool {
+fn inventory_pending(owner: &ViewingOwner, inventory: u32, facts: u32) -> bool {
+    inventory == INVENTORY_DEFERRED
+        && facts & NATIVE_FAULT == 0
+        && !owner.lifecycle.session_control.cleanup_faulted()
+        && !owner.lifecycle.session_control.lock_pending()
+        && !owner.selection.wallet_transition
+        && !(owner.selection.wallet.is_some() && selected_identity(owner).is_some())
+}
+
+fn releasable(owner: &ViewingOwner, inventory: u32, facts: u32, state: State) -> bool {
+    if inventory_pending(owner, inventory, facts) {
+        return false;
+    }
     state.guidance()
         || (!owner.selection.wallet_transition
             && !owner.lifecycle.session_control.lock_or_fault()
@@ -497,15 +527,13 @@ pub extern "C" fn vault_privacy_transition(
         if event != BIND && context != owner.lifecycle.privacy_cover.owner {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        if event != SNAPSHOT && facts & 3 != 0 {
-            owner.lifecycle.privacy_cover.inventory = facts & 3;
-        }
+        owner.lifecycle.privacy_cover.record_inventory(event, facts);
         let next = if event == SNAPSHOT {
             owner.lifecycle.privacy_cover.current.state
         } else {
             state(&owner, owner.lifecycle.privacy_cover.inventory, facts)
         };
-        let allowed = releasable(&owner, next);
+        let allowed = releasable(&owner, owner.lifecycle.privacy_cover.inventory, facts, next);
         let lock_epoch = if event == SNAPSHOT {
             None
         } else {

@@ -64,6 +64,8 @@ Protected QR presentation sessions are bounded by payload size and lifetime. The
 
 Account QR export (kind 1) discloses only public viewing material (UFVK, derivation metadata, account name, and `ACCOUNT_QR_PQ_KEYS = 1` initial PQ public key). Spending keys and seeds never leave native custody.
 
+The vault ID under the vault name is the first four bytes of the selected account's ZIP 32 seed fingerprint, in order, as uppercase hex (`XXXX XXXX`). It stays the same across Mainnet and Testnet and after recovery, and changes with the BIP39 passphrase. The fallback avatar follows the first of those bytes, and a saved avatar takes precedence over it. Both help a person recognize a vault. They are never an authorization or equality check, and the lookup that shows them returns no other part of the fingerprint.
+
 ### Receive address verification
 
 Vault derives and displays receive addresses from verified native viewing keys only; address-prefix inference is never used for trust decisions.
@@ -86,7 +88,7 @@ An external Ironwood payment funded by Quantum-Safe coins must never be signed u
 
 ### External recipients in Quantum-Safe payments
 
-Quantum-Safe payments may pay multiple recipients within the existing output and review limits. Each payment is disclosed separately. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
+A version 7 Quantum-Safe payment may pay multiple external recipients within the existing output and review limits. Each external output is disclosed with its recipient and amount. This is distinct from several independent payments in one signing round: Vault validates and reviews an ordered batch when a request supplies one, while the recorded Wallet's Vault send builds one payment or one linked TEX pair and never independent payment members. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
 
 ### Linked Bonsai payment to TEX
 

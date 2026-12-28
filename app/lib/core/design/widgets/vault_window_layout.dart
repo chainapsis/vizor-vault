@@ -33,23 +33,24 @@ class VaultWindowLayout {
     double maxWidth = VaultSizing.contentWidth,
     Size? companionMinimum,
   }) {
-    final media = MediaQuery.of(context);
-    final edges = media.viewPadding;
-    final ime = media.viewInsets;
-    final padding = media.padding;
+    final size = MediaQuery.sizeOf(context);
+    final edges = MediaQuery.viewPaddingOf(context);
+    final ime = MediaQuery.viewInsetsOf(context);
+    final padding = MediaQuery.paddingOf(context);
     double inset(double safe, double covered, double remaining) =>
         math.max(math.max(safe, covered), remaining);
     final window = Rect.fromLTRB(
       inset(edges.left, ime.left, padding.left),
       inset(edges.top, ime.top, padding.top),
-      media.size.width - inset(edges.right, ime.right, padding.right),
-      media.size.height - inset(edges.bottom, ime.bottom, padding.bottom),
+      size.width - inset(edges.right, ime.right, padding.right),
+      size.height - inset(edges.bottom, ime.bottom, padding.bottom),
     );
     var areas = <Rect>[if (!window.isEmpty) window];
     var regions = areas;
     var separated = false;
     final cutouts = <Rect>[];
-    final features = media.displayFeatures.toList()..sort(_compareFeatures);
+    final features = MediaQuery.displayFeaturesOf(context).toList()
+      ..sort(_compareFeatures);
     for (final feature in features) {
       if (feature.type == ui.DisplayFeatureType.fold &&
           feature.state == ui.DisplayFeatureState.postureFlat &&

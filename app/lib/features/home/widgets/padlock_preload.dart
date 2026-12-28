@@ -12,18 +12,26 @@ import 'key_disintegration.dart';
 /// the lock itself, and the look that finished it.
 class LoadedPadlock {
   const LoadedPadlock({
-    required this.scene,
+    required Scene scene,
     required this.model,
     required this.look,
     required this.keyDisintegration,
-  });
+  }) : sceneOrNull = scene;
 
-  final Scene scene;
+  @visibleForTesting
+  const LoadedPadlock.headless({
+    required this.model,
+    required this.look,
+    required this.keyDisintegration,
+  }) : sceneOrNull = null;
+
+  final Scene? sceneOrNull;
+  Scene get scene => sceneOrNull!;
   final Node model;
   final PadlockLook look;
   final KeyDisintegration keyDisintegration;
 
-  void dispose() => scene.dispose();
+  void dispose() => sceneOrNull?.dispose();
 }
 
 // Scene.warmUp yields between pipeline slices. Check again at each actual

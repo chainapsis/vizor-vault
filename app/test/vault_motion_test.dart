@@ -7,6 +7,39 @@ import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 
 void main() {
   _homeEntryMotionTests();
+  testWidgets('reduced motion follows its settings, not a moving keyboard', (
+    t,
+  ) async {
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    final built = <bool>[];
+    await t.pumpWidget(
+      Builder(
+        builder: (context) {
+          built.add(VaultMotion.reduced(context));
+          return const SizedBox();
+        },
+      ),
+    );
+    for (final inset in [80.0, 200.0, 320.0, 0.0]) {
+      t.view.viewInsets = FakeViewPadding(bottom: inset);
+      await t.pump();
+    }
+    expect(built, [false]);
+
+    for (final (features, reduced) in [
+      (const FakeAccessibilityFeatures(disableAnimations: true), true),
+      (const FakeAccessibilityFeatures(), false),
+      (const FakeAccessibilityFeatures(accessibleNavigation: true), true),
+      (const FakeAccessibilityFeatures(), false),
+      (const FakeAccessibilityFeatures(reduceMotion: true), true),
+    ]) {
+      t.platformDispatcher.accessibilityFeaturesTestValue = features;
+      await t.pump();
+      expect(built.removeLast(), reduced);
+    }
+    expect(built, [false]);
+  });
   group('iOS edge back', () {
     Future<void> pump(
       WidgetTester t, {

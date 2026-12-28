@@ -322,6 +322,14 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_walletContextChec
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_takeStorageFullNotice(
+    _env: JNIEnv<'_>,
+    _object: JObject<'_>,
+) -> jint {
+    crate::ffi_guard(|| crate::vault_take_storage_full_notice() as jint, || 0)
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_storageInstall<'local>(
     env: JNIEnv<'local>,
     _object: JObject<'local>,

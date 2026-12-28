@@ -286,9 +286,10 @@ class _VaultToastHostState extends State<VaultToastHost>
     state: this,
     child: LayoutBuilder(
       builder: (context, bounds) {
-        final media = MediaQuery.of(context);
-        var top = math.max(32.0, media.padding.top + 8);
-        var bottom = bounds.maxHeight - media.padding.bottom;
+        final padding = MediaQuery.paddingOf(context);
+        final textScaler = MediaQuery.textScalerOf(context);
+        var top = math.max(32.0, padding.top + 8);
+        var bottom = bounds.maxHeight - padding.bottom;
         var overlayHeader = false;
         final host = this.context.findRenderObject();
         if (host is RenderBox && host.attached) {
@@ -313,7 +314,7 @@ class _VaultToastHostState extends State<VaultToastHost>
             }
           }
         }
-        final lineHeight = media.textScaler.scale(16) * 22 / 16;
+        final lineHeight = textScaler.scale(16) * 22 / 16;
         final availableLines = ((bottom - top - 16) / lineHeight).floor();
         final lines = overlayHeader
             ? availableLines
@@ -328,8 +329,8 @@ class _VaultToastHostState extends State<VaultToastHost>
             if (entry != null)
               Positioned(
                 top: top,
-                left: media.padding.left + 16,
-                right: media.padding.right + 16,
+                left: padding.left + 16,
+                right: padding.right + 16,
                 child: ClipRect(
                   child: SlideTransition(
                     position: _curve.drive(

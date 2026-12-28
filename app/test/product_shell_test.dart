@@ -320,6 +320,129 @@ void main() {
       },
     );
   }
+  for (final viewport in captureViewports) {
+    for (final blocked in [true, false]) {
+      final surface = blocked ? 'screen' : 'sheet';
+      testWidgets(
+        'storage full notice is informational and exact $surface ${viewport.name}',
+        (tester) async {
+          configureCaptureViewport(tester, viewport, safeArea: true);
+          final boundary = GlobalKey();
+          final controller = _controller(ProductNative());
+          addTearDown(controller.dispose);
+          final vault = MemoryVaultService();
+          if (blocked) {
+            vault.onInventory = () async =>
+                throw const NativeFailure('vault_storage');
+          }
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: boundary,
+              child: VaultApp(
+                credentialClient: appCredentialClient(),
+                connectionStateService: ConnectionFake(),
+                passphraseService: PassphraseFake(),
+                controller: controller,
+                vaultService: vault,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          Future<void> send(String method, Object? args) async {
+            await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+              PlatformCapabilityClient.channel.name,
+              const StandardMethodCodec().encodeMethodCall(
+                MethodCall(method, args),
+              ),
+              (_) {},
+            );
+            await tester.pumpAndSettle();
+          }
+
+          if (blocked) {
+            expect(find.text('Storage could not be checked'), findsOneWidget);
+          }
+          void expectCenteredResult() {
+            final link = vaultControl(VaultSemanticIds.reviewSupportDetails);
+            final viewport = tester.getRect(
+              find
+                  .ancestor(
+                    of: link,
+                    matching: find.byType(SingleChildScrollView),
+                  )
+                  .first,
+            );
+            final group = tester
+                .getRect(find.byType(ResultBadge))
+                .expandToInclude(tester.getRect(link));
+            // Match the plain result's 24 pt top inset and 36 pt footer.
+            final center = (viewport.top + 24 + viewport.bottom - 36) / 2;
+            expect(group.center.dy, closeTo(center, 1));
+          }
+
+          if (blocked && viewport.textScale == 1) expectCenteredResult();
+          final inspections = vault.inspections;
+          await send('storageFull', {'version': 1, 'message': 'ENOSPC'});
+          await send('storageFull', {'version': 2});
+          expect(find.text(ShellCopy.storageFullTitle), findsNothing);
+          await send('storageFull', {'version': 1});
+          await send('storageFull', {'version': 1});
+          expect(find.text(ShellCopy.storageFullTitle), findsOneWidget);
+          expect(find.text(ShellCopy.storageFullBody), findsOneWidget);
+          if (blocked && viewport.textScale == 1) expectCenteredResult();
+          await captureDesignSurface(
+            tester,
+            boundaryKey: boundary,
+            scenario: 'storage-full-$surface',
+            viewport: viewport,
+            primaryControls: blocked
+                ? const ['Review recovery steps']
+                : const ['Close'],
+          );
+          expect(find.text('Storage could not be checked'), findsNothing);
+          if (viewport.textScale > 1) {
+            final body = find.text(ShellCopy.storageFullBody);
+            final scroll = Scrollable.of(tester.element(body)).position;
+            expect(scroll.maxScrollExtent, greaterThan(0));
+            scroll.jumpTo(scroll.maxScrollExtent);
+            await tester.pumpAndSettle();
+            await captureDesignSurface(
+              tester,
+              boundaryKey: boundary,
+              scenario: 'storage-full-$surface-scrolled',
+              viewport: viewport,
+              primaryControls: blocked
+                  ? const ['Review recovery steps']
+                  : const ['Close'],
+            );
+          }
+          if (blocked) {
+            expect(find.byType(VaultSheetContents), findsNothing);
+            expect(find.text('Check again'), findsNothing);
+            expect(
+              vaultControl(VaultSemanticIds.reviewSupportDetails),
+              findsOneWidget,
+            );
+            await tester.tap(vaultControl(VaultSemanticIds.recoverySteps));
+            await tester.pumpAndSettle();
+            expect(
+              vaultControl(VaultSemanticIds.screenRecovery),
+              findsOneWidget,
+            );
+            await tester.binding.handlePopRoute();
+            await tester.pumpAndSettle();
+            expect(find.text(ShellCopy.storageFullTitle), findsOneWidget);
+          } else {
+            await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+            await tester.pumpAndSettle();
+            expect(find.text(ShellCopy.storageFullTitle), findsNothing);
+            expect(vaultControl(VaultSemanticIds.setupCreate), findsOneWidget);
+          }
+          expect(vault.inspections, inspections);
+        },
+      );
+    }
+  }
   for (final viewport in captureViewports.where((v) => v.name == '390-light')) {
     testWidgets('screenshot shield notice keeps setup ${viewport.name}', (
       tester,

@@ -47,7 +47,7 @@ class RoundResponseFrameTest {
 
     @Test fun failurePacketsKeepTheirRustStatus() {
         for ((status, code) in mapOf(4 to VaultFailureCode.BUSY, 9 to VaultFailureCode.STORAGE,
-            32 to VaultFailureCode.NATIVE, 34 to VaultFailureCode.MULTIPLE_EXTERNAL_RECIPIENTS)) {
+            32 to VaultFailureCode.NATIVE)) {
             val packet = ByteBuffer.allocate(16).putInt(status).array()
             val failure = runCatching { parseRoundResponseFrame(packet) }.exceptionOrNull()
             assertEquals(code, (failure as VaultFailure).code)

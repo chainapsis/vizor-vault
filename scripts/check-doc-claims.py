@@ -136,7 +136,7 @@ def admission(root):
     doc = read(root, ARCH)
     listed = []
     required_groups = {"Shared admission/storage": "vault_native_status",
-                       "Signing": "vault_multiple_external_recipients"}
+                       "Signing": "vault_sapling_new_funds"}
     for group in ("Shared admission/storage", "Presentation", "Signing"):
         row = one(doc, rf"^\| {group} \| ([^|\n]+) \|$", ARCH)[1]
         if group in required_groups and f"`{required_groups[group]}`" not in row:
@@ -155,7 +155,7 @@ def admission(root):
         one(direct, re.escape(spread), ADMISSION)
         direct = direct.replace(spread, "")
     for body, path, mandatory in ((direct, ADMISSION, "vault_native_status"),
-                                  (generated, REFUSALS, "vault_multiple_external_recipients")):
+                                  (generated, REFUSALS, "vault_sapling_new_funds")):
         if not re.fullmatch(r"(?:\s*'\w+',)+\s*", body) or f"'{mandatory}'" not in body:
             raise ValueError(f"{path}: malformed code set or missing {mandatory}")
     actual = re.findall(r"'(\w+)'", direct + generated)

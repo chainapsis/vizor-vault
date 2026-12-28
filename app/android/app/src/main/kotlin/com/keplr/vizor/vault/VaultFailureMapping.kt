@@ -1,5 +1,18 @@
 package com.keplr.vizor.vault
 
+internal object StorageFullNotice {
+    private val pending = java.util.concurrent.atomic.AtomicBoolean()
+
+    fun observeWriteFailure(error: Exception) {
+        val cause = if (error is java.io.IOException) error.cause else error
+        if (cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ENOSPC) {
+            pending.set(true)
+        }
+    }
+
+    fun take(): Boolean = pending.getAndSet(false)
+}
+
 internal fun protectedCustodyFailureCode(failure: Exception): VaultFailureCode {
     if (failure is android.security.keystore.KeyPermanentlyInvalidatedException ||
         failure is javax.crypto.AEADBadTagException) {

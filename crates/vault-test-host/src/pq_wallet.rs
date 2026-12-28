@@ -8,7 +8,7 @@
 
 pub mod linked_tex;
 
-use std::{collections::BTreeMap, convert::Infallible};
+use std::{collections::BTreeMap, convert::Infallible, sync::Mutex};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use orchard::{
@@ -213,6 +213,8 @@ pub struct Unsigned {
 pub struct PqWallet {
     network: NetworkType,
     seed: SecretVec<u8>,
+    /// The public keys derived so far. Each one takes building its whole key tree.
+    public_keys: Mutex<BTreeMap<u32, [u8; 40]>>,
 }
 
 impl PqWallet {
@@ -231,6 +233,7 @@ impl PqWallet {
         Ok(Self {
             network,
             seed: SecretVec::new(mnemonic.to_seed_normalized(passphrase).to_vec()),
+            public_keys: Mutex::default(),
         })
     }
 
@@ -262,8 +265,12 @@ impl PqWallet {
     }
 
     fn public_key(&self, key_index: u32) -> Result<[u8; 40]> {
+        let mut derived = self.public_keys.lock().unwrap();
+        if let Some(key) = derived.get(&key_index) {
+            return Ok(*key);
+        }
         let index = PqKeyIndex::new(key_index).context("key index")?;
-        Ok(self
+        let key = self
             .signer()?
             .keygen_public(
                 AccountId::ZERO,
@@ -271,7 +278,9 @@ impl PqWallet {
                 index..index.saturating_add(1),
             )
             .map_err(|e| anyhow!("{e}"))?[0]
-            .public_key)
+            .public_key;
+        derived.insert(key_index, key);
+        Ok(key)
     }
 
     /// What upstream's own signer derives for a range of keys.

@@ -91,12 +91,11 @@ fn owned_display_color_allocations_are_erased_after_account_rendering() {
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
 #[test]
-fn owned_display_colors_are_erased_when_qr_geometry_is_rejected() {
+fn oversized_qr_geometry_is_rejected_before_any_color_buffer_exists() {
     let input = [0; 1250];
     let (result, observed) = observe_display(|| signing_round_qr_frame(&input));
     assert!(matches!(result, Err(StableError::TransportLimit)));
-    assert_eq!(observed.colors, 1);
-    assert_eq!(observed.uncleared_colors, 0);
+    assert_eq!(observed.colors, 0);
 }
 
 #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
@@ -702,7 +701,7 @@ fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
         assert_eq!(encoder.fragment_count(), expected_count);
         for frame in frames {
             let fragment = encoder.next_frame().unwrap();
-            let qr = binary_qr_code(&fragment).unwrap();
+            let qr = qrcode::QrCode::with_bits(frame_bits(&fragment).unwrap(), EcLevel::M).unwrap();
             assert!(qr.width() <= MAX_SIDE);
             assert_eq!(frame, qr.width());
             let (modules, remaining) = packed.split_at((qr.width() * qr.width()).div_ceil(8));

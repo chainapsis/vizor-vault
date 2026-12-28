@@ -77,7 +77,7 @@ void main() {
       (26, 'round_continuation_unavailable'),
       (32, null),
       (33, null),
-      (34, 'multiple_external_recipients'),
+      (34, null),
     ]) {
       test(
         '$platform selected native status $status keeps its presentation and number',

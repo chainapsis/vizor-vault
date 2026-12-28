@@ -320,9 +320,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     };
     // Construct the closed endpoint from measured public text/card sizes. These
     // bounded rectangles survive input retirement; no rendered frame is kept.
-    final media = MediaQuery.of(context);
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final bottomInset = MediaQuery.viewInsetsOf(context).bottom;
     final rest = Map<String, Rect>.from(current);
-    var top = media.padding.top + 68 - _restOffset;
+    var top = padding.top + 68 - _restOffset;
     if (current['mark'] case final mark?) {
       rest['mark'] = Rect.fromLTWH(mark.center.dx - 28, top, 56, 56);
       top += 84;
@@ -349,15 +351,12 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         top += field.height + 10;
       }
     }
-    final width = math.min(
-      520.0,
-      media.size.width - media.padding.horizontal - 48,
-    );
+    final width = math.min(520.0, size.width - padding.horizontal - 48);
     final switchHeight = _pinSwitchHeight(context, width);
-    final restBottom = media.size.height - Dock.restingBottomFor(context);
+    final restBottom = size.height - Dock.restingBottomFor(context);
     if (current['switcher'] != null) {
       rest['switcher'] = Rect.fromLTWH(
-        (media.size.width - width) / 2,
+        (size.width - width) / 2,
         restBottom - switchHeight,
         width,
         switchHeight,
@@ -368,21 +367,21 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
       final buttonBottom =
           restBottom - (switchHeight > 0 ? switchHeight + Dock.gap : 0);
       rest['submit'] = Rect.fromLTWH(
-        (media.size.width - width) / 2,
+        (size.width - width) / 2,
         buttonBottom - button.height,
         width,
         button.height,
       );
-      dockHeight = media.size.height - buttonBottom + button.height + 4;
+      dockHeight = size.height - buttonBottom + button.height + 4;
     }
     if (current['bodyClip'] case final clip?) {
       rest['bodyClip'] = Rect.fromLTRB(
         clip.left,
         frame.isSetup && _setupHeadingPinned
             ? restFieldTop + _restOffset
-            : media.padding.top + 52,
+            : padding.top + 52,
         clip.right,
-        media.size.height - dockHeight,
+        size.height - dockHeight,
       );
     }
     // Copy geometry and static method copy only, never a widget, input owner,
@@ -406,7 +405,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
           ? 'Unlock'
           : 'Continue',
       close: frame.actions.contains(CredentialAction.cancel),
-      capturedInset: media.viewInsets.bottom,
+      capturedInset: bottomInset,
       restingBounds: Map.unmodifiable(rest),
       bodyClip: current['bodyClip'],
       capturedScroll: _passwordScroll.hasClients
@@ -984,11 +983,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   ({double gaps, double overlap, double logo}) _passwordFit(
     BuildContext context,
   ) {
-    final media = MediaQuery.of(context);
-    final width = math.min(
-      520.0,
-      media.size.width - media.padding.horizontal - 48,
-    );
+    final size = MediaQuery.sizeOf(context);
+    final padding = MediaQuery.paddingOf(context);
+    final width = math.min(520.0, size.width - padding.horizontal - 48);
     double text(String value, TextStyle style, [double? available]) =>
         _publicTextHeight(context, value, style, available ?? width);
     final apple = Theme.of(context).platform == TargetPlatform.iOS;
@@ -1009,8 +1006,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         (hasSwitch ? Dock.gap + math.max(switchHeight, apple ? 52 : 44) : 0) +
         12;
     final endpoint =
-        media.size.height -
-        media.padding.top -
+        size.height -
+        padding.top -
         52 -
         KeyboardInsetScope.shownInsetOf(context) -
         dock;
@@ -1093,7 +1090,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
     final needsBar =
         _builtIn == true &&
         missing > capacity + 52 + 20 &&
-        media.textScaler.scale(16) > 24;
+        MediaQuery.textScalerOf(context).scale(16) > 24;
     final overlap = frame.isSetup || !clearOfNavigation || needsBar
         ? 0.0
         : (missing - capacity).clamp(0.0, 52.0);
@@ -1497,8 +1494,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
   }
 
   Widget _systemForm(BuildContext context) {
-    final media = MediaQuery.of(context);
-    final inset = media.viewInsets.bottom;
+    final inset = MediaQuery.viewInsetsOf(context).bottom;
+    final size = MediaQuery.sizeOf(context);
     final progress = KeyboardInsetScope.progressOf(context);
     final shown = KeyboardInsetScope.shownInsetOf(context);
     final target = KeyboardInsetScope.targetInsetOf(context);
@@ -1511,11 +1508,11 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         !focused ||
         inset == 0 ||
         progress < .999 ||
-        _pairedViewportSize != media.size) {
+        _pairedViewportSize != size) {
       _pairedViewportInset = 0;
       _holdPairedViewport = false;
     }
-    _pairedViewportSize = media.size;
+    _pairedViewportSize = size;
     if (!paired) return _buildForm(context);
     if (_enabled &&
         focused &&
@@ -1524,6 +1521,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm> {
         (inset - shown).abs() < .5) {
       _pairedViewportInset = math.max(_pairedViewportInset, inset);
     }
+    final media = MediaQuery.of(context);
     // The same password keyboard can briefly resize its accessory row on a
     // field transfer. Keep this form's settled geometry until closing starts.
     return MediaQuery(

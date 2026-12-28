@@ -31,9 +31,6 @@ pub(super) fn map_prepare(
         }
         SigningRoundPrepareError::OrchardInflow => VaultNativeStatus::OrchardInflow,
         SigningRoundPrepareError::SaplingNewFunds => VaultNativeStatus::SaplingNewFunds,
-        SigningRoundPrepareError::MultipleExternalRecipients => {
-            VaultNativeStatus::MultipleExternalRecipients
-        }
         SigningRoundPrepareError::UnsupportedConsensusBranch => {
             VaultNativeStatus::UnsupportedVersion
         }

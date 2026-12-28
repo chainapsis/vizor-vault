@@ -570,7 +570,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       // Let the fixture bridge's own attach observe this fixture's storage
       // before a same-turn flow can reserve the storage gate.
       let attached = XCTestExpectation(description: "fixture privacy attach observes its vault storage")
-      DispatchQueue.main.async { attached.fulfill() }
+      bridge.testWhenPrivacyAttachSettled { attached.fulfill() }
       XCTAssertEqual(XCTWaiter.wait(for: [attached], timeout: 3), .completed)
       automaticPrivacyReady = autoReady
       if autoReady, privacyTuple != nil {
@@ -3487,8 +3487,7 @@ final class VaultTests: XCTestCase {
     for failure in [IOSVaultReadStatus.signingFailure, IOSVaultReadStatus.accountDisplayFailure] {
       XCTAssertEqual(failure(9), .storage)
       XCTAssertEqual(failure(33), .rustStatus(33))
-      XCTAssertEqual(failure(34), .rustStatus(34))
-      for status: UInt32 in [12, 17, 18, 32] { XCTAssertEqual(failure(status), .native) }
+      for status: UInt32 in [12, 17, 18, 32, 34] { XCTAssertEqual(failure(status), .native) }
       XCTAssertEqual(failure(.max), .native)
     }
   }
@@ -4078,7 +4077,7 @@ final class VaultTests: XCTestCase {
 
   func testOnlyReviewedRequestRefusalsKeepTheirNativeStatus() {
     // Independent of the generated switch. Owner faults retain separate handling.
-    let expected: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34]
+    let expected: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33]
     for status in Array(UInt32(0)...36) + [UInt32.max] {
       let refusal: IOSVaultFailure? = expected.contains(status) ? .rustStatus(status) : nil
       XCTAssertEqual(IOSVaultFailure.requestRefusal(status), refusal)

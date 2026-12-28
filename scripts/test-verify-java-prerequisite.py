@@ -15,22 +15,39 @@ import json
 
 
 class JavaPrerequisiteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._seed_directory = tempfile.TemporaryDirectory(prefix="vault-java-seed-")
+        cls.addClassCleanup(cls._seed_directory.cleanup)
+        cls._seed_root = Path(cls._seed_directory.name) / "repo"
+        (cls._seed_root / "scripts").mkdir(parents=True)
+        (cls._seed_root / "app").mkdir()
+        shutil.copyfile(Path(__file__).with_name("verify.sh"), cls._seed_root / "scripts/verify.sh")
+        for name in ("required-checks.py", "required-checks.json"):
+            shutil.copyfile(Path(__file__).with_name(name), cls._seed_root / "scripts" / name)
+        (cls._seed_root / ".gitignore").write_text("artifacts/\nbuild-started\n")
+        subprocess.run(["git", "init", "-q", str(cls._seed_root)], check=True)
+        subprocess.run(["git", "add", "."], cwd=cls._seed_root, check=True)
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "commit", "-qm", "fixture"], cwd=cls._seed_root, check=True)
+        seed_bin = cls._seed_root / "bin"
+        seed_bin.mkdir()
+        cls.executable(
+            seed_bin / "fvm",
+            '#!/bin/sh\nprintf started > "$VAULT_JAVA_TEST_MARKER"\nexit 42\n',
+        )
+        # Reporting is setup, not build work. Let its real CLI run so an early
+        # JDK rejection also has FAILED/NOT_RUN evidence.
+        cls.executable(seed_bin / "python3", '#!/bin/sh\ncase "$*" in\n'
+                       '*scripts/required-checks.py*) exec ' + shlex.quote(sys.executable) + ' "$@" ;;\n'
+                       '*) printf started > "$VAULT_JAVA_TEST_MARKER"; exit 42 ;;\nesac\n')
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="vault-java-check-")
         self.addCleanup(self.directory.cleanup)
-        self.root = Path(self.directory.name)
-        (self.root / "scripts").mkdir()
-        (self.root / "app").mkdir()
-        shutil.copyfile(Path(__file__).with_name("verify.sh"), self.root / "scripts/verify.sh")
-        for name in ("required-checks.py", "required-checks.json"):
-            shutil.copyfile(Path(__file__).with_name(name), self.root / "scripts" / name)
-        (self.root / ".gitignore").write_text("artifacts/\nbuild-started\n")
-        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
-        subprocess.run(["git", "add", "."], cwd=self.root, check=True)
-        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-                        "commit", "-qm", "fixture"], cwd=self.root, check=True)
+        self.root = Path(self.directory.name) / "repo"
+        shutil.copytree(self._seed_root, self.root)
         self.bin = self.root / "bin"
-        self.bin.mkdir()
         self.marker = self.root / "build-started"
         self.env = {
             **os.environ,
@@ -40,16 +57,6 @@ class JavaPrerequisiteTests(unittest.TestCase):
         for name in ("JAVA_HOME", "JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "VAULT_REQUIRED_CHECK_RUN",
                      "VAULT_REQUIRED_CHECK_BASE", "VAULT_REQUIRED_CHECK_BASELINE"):
             self.env.pop(name, None)
-        for name in ("fvm", "python3"):
-            self.executable(
-                self.bin / name,
-                '#!/bin/sh\nprintf started > "$VAULT_JAVA_TEST_MARKER"\nexit 42\n',
-            )
-        # Reporting is setup, not build work. Let its real CLI run so an early
-        # JDK rejection also has FAILED/NOT_RUN evidence.
-        self.executable(self.bin / "python3", '#!/bin/sh\ncase "$*" in\n'
-                        '*scripts/required-checks.py*) exec ' + shlex.quote(sys.executable) + ' "$@" ;;\n'
-                        '*) printf started > "$VAULT_JAVA_TEST_MARKER"; exit 42 ;;\nesac\n')
 
     @staticmethod
     def executable(path, text):

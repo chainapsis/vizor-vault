@@ -963,8 +963,6 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_address' => SharedRequestController.unsupportedAddressMessage,
     'consensus_branch_expiry' =>
       SharedRequestController.consensusBranchExpiryMessage,
-    'multiple_external_recipients' =>
-      SharedRequestController.multipleExternalRecipientsMessage,
     'expiry_out_of_range' => SharedRequestController.expiryOutOfRangeMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
     'one_time_address_verification_disabled' =>
