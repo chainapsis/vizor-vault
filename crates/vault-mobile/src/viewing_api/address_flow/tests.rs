@@ -367,12 +367,14 @@ fn a_flow_that_closes_during_derivation_refuses_the_result() {
 #[test]
 fn a_check_without_a_result_ends_at_its_deadline_or_at_the_workers_return() {
     let _guard = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
     install_viewing();
     // The worker never returns. The wake, not the worker, ends the check.
     let ticket = verifying();
     let early = at(BUDGET, LIFECYCLE_WAKE, FRONT, 0);
     assert_eq!((early.scan_commands() & RETIRE, early.wake_ms), (0, 1));
-    let expired = at(BUDGET + 1, LIFECYCLE_WAKE, FRONT, 0);
+    let first_deadline = BUDGET + 1;
+    let expired = at(first_deadline, LIFECYCLE_WAKE, FRONT, 0);
     assert_eq!(expired.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
     assert_eq!(refusal(ticket), VaultNativeStatus::Expired as u32);
     finish(ticket);
@@ -380,7 +382,9 @@ fn a_check_without_a_result_ends_at_its_deadline_or_at_the_workers_return() {
     // It returns after the deadline with a good result nobody may see.
     let ticket = verifying();
     assert_eq!(vault_address_verify(ticket).status, VaultNativeStatus::Ok);
-    let late = at(BUDGET + 1, LIFECYCLE_WORK_DONE, FRONT, ticket);
+    // The second check starts at the first deadline even when the test
+    // driver reports its old timestamp. Give it its own full budget.
+    let late = at(first_deadline + BUDGET, LIFECYCLE_WORK_DONE, FRONT, ticket);
     assert_eq!(late.scan_commands() & CLOSE_EFFECTS, CLOSE_EFFECTS);
     assert_eq!(refusal(ticket), VaultNativeStatus::Expired as u32);
     finish(ticket);

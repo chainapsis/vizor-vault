@@ -5240,15 +5240,17 @@ fn signing_display_grace_preserves_review_and_response_only_until_lock() {
     );
     let approval = approve(begun.review(), binding, NOW_MS).unwrap();
     let signed = finish(approval.lease, &selection.payload, NOW_MS).unwrap();
-    background(300);
+    background(NOW_MS + 100);
     assert_eq!(
-        crate::viewing_api::lifecycle::tests::auto_lock_event(1, 400, 1, 0).lock,
+        crate::viewing_api::lifecycle::tests::auto_lock_event(1, NOW_MS + 200, 1, 0).lock,
         0
     );
-    drop(redisplay(&signed.response, NOW_MS).unwrap());
-    background(500);
+    drop(redisplay(&signed.response, NOW_MS + 300).unwrap());
+    let last_background = NOW_MS + 400;
+    background(last_background);
     assert_eq!(
-        crate::viewing_api::lifecycle::tests::auto_lock_event(1, 30_500, 1, 0).lock,
+        crate::viewing_api::lifecycle::tests::auto_lock_event(1, last_background + 30_000, 1, 0)
+            .lock,
         1
     );
     assert_eq!(
@@ -5283,7 +5285,8 @@ fn signing_display_grace_excludes_hidden_review_and_response() {
             crate::vault_work_phase(ticket, crate::VAULT_WORK_PHASE_SIGNING_DISPLAY),
             VaultNativeStatus::Ok
         );
-        let background = crate::viewing_api::lifecycle::tests::auto_lock_event(3, 100, 1, 30);
+        let background =
+            crate::viewing_api::lifecycle::tests::auto_lock_event(3, NOW_MS + 100, 1, 30);
         assert_eq!(background.lock, 0);
         // The retired display owes its cleanup, so the process is held for it.
         assert_eq!(background.timer_ms, 50);
@@ -5312,7 +5315,7 @@ fn signing_display_grace_excludes_actual_sapling_proof_keys() {
         VaultNativeStatus::Ok
     );
     assert_eq!(
-        crate::viewing_api::lifecycle::tests::auto_lock_event(3, 100, 1, 60).lock,
+        crate::viewing_api::lifecycle::tests::auto_lock_event(3, NOW_MS + 100, 1, 60).lock,
         0
     );
     assert_eq!(
@@ -5393,6 +5396,31 @@ fn a_signature_that_outlived_its_window_asleep_is_never_shown() {
         response_frame(&signed.response, 0).err(),
         Some(VaultNativeStatus::ViewingStale)
     );
+    terminal_cancel(begun.terminal_cancel()).unwrap();
+}
+
+#[test]
+fn invalid_native_reports_do_not_poison_finish_or_first_display() {
+    let _guard = crate::lock_process_owner_for_test();
+    let selection = install_base_selection();
+    let begun = prepare_request(
+        retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        SpendPolicy::provisional(crate::selected_network()),
+        limits(),
+    )
+    .unwrap();
+    let binding = review(begun.review()).unwrap().review_binding();
+    let lease = approve(begun.review(), binding, NOW_MS).unwrap().lease;
+    assert_eq!(
+        finish(RoundLease(lease.0.clone()), &selection.payload, u64::MAX).err(),
+        Some(VaultNativeStatus::InvalidInput)
+    );
+    let signed = finish(lease, &selection.payload, NOW_MS).unwrap();
+    assert_eq!(
+        redisplay(&signed.response, u64::MAX).err(),
+        Some(VaultNativeStatus::InvalidInput)
+    );
+    drop(redisplay(&signed.response, NOW_MS).unwrap());
     terminal_cancel(begun.terminal_cancel()).unwrap();
 }
 

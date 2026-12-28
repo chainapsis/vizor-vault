@@ -167,13 +167,6 @@ pub(crate) struct AppearanceTickets {
 
 impl AppearanceTickets {
     fn begin(&mut self, now_ms: u64) -> VaultAppearanceTicket {
-        if crate::round_api::validate_now_ms(now_ms).is_err() {
-            return VaultAppearanceTicket {
-                status: VaultNativeStatus::InvalidInput,
-                ticket: 0,
-                deadline_ms: 0,
-            };
-        }
         let Some(ticket) = self.next.checked_add(1).filter(|ticket| *ticket > 0) else {
             return VaultAppearanceTicket {
                 status: VaultNativeStatus::ResourceLimit,
@@ -198,22 +191,6 @@ impl AppearanceTickets {
         work_status: u32,
         theme: u32,
     ) -> VaultAppearanceResult {
-        if ticket == 0
-            || crate::round_api::validate_now_ms(now_ms).is_err()
-            || !matches!(
-                work_status,
-                VAULT_APPEARANCE_WORK_OK
-                    | VAULT_APPEARANCE_WORK_FAILED
-                    | VAULT_APPEARANCE_WORK_UNAVAILABLE
-            )
-        {
-            return VaultAppearanceResult {
-                status: VaultNativeStatus::InvalidInput,
-                outcome: VAULT_APPEARANCE_OUTCOME_STALE,
-                theme: 0,
-                apply: 0,
-            };
-        }
         let current = self.current;
         match current {
             Some((active, deadline)) if active == ticket && now_ms < deadline => {
@@ -702,6 +679,7 @@ fn settle_ended_cancel_result(
     let Ok(mut owner) = healthy_lock() else {
         return None;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let flow = owner.settings.presentation_write.current_mut(ticket)?;
     if flow.active() {
         return None;
@@ -789,6 +767,7 @@ fn settle_ended_proof_result(
     let Ok(mut owner) = healthy_lock() else {
         return None;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let flow = owner.settings.presentation_write.current_mut(ticket)?;
     if flow.active() {
         return None;
@@ -1112,6 +1091,7 @@ fn finish_presentation_with_cancel(
             VaultNativeStatus::Internal,
         );
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
         return refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
@@ -1235,6 +1215,7 @@ fn begin_inner(
             VaultNativeStatus::Internal,
         );
     };
+    let now_ms = owner.observe_clock(now_ms);
     if owner.settings.presentation_write.active()
         || owner.flows.operation.active()
         || owner.settings.biometric_settings.active()
@@ -1411,6 +1392,7 @@ pub unsafe extern "C" fn vault_presentation_write_work_done(
                 VaultNativeStatus::Internal,
             );
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let binding_current = owner
             .settings
@@ -1480,6 +1462,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                 VaultNativeStatus::Internal,
             );
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let binding_current = owner
             .settings
@@ -1718,6 +1701,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             VaultNativeStatus::Internal,
         );
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
         let result = refused(
             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
@@ -1980,6 +1964,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                             VaultNativeStatus::Internal,
                         );
                     };
+                    let now_ms = owner.observe_clock(now_ms);
                     let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
                         return refused(
                             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
@@ -2091,6 +2076,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                             VaultNativeStatus::Internal,
                         );
                     };
+                    let now_ms = owner.observe_clock(now_ms);
                     let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
                         return refused(
                             VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
@@ -2152,6 +2138,7 @@ fn step_inner(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
                         VaultNativeStatus::Internal,
                     );
                 };
+                let now_ms = owner.observe_clock(now_ms);
                 let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
                     return result;
                 };
@@ -2221,6 +2208,7 @@ fn cancel_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultLifecycleResult {
                 VaultNativeStatus::Internal,
             );
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
@@ -2291,12 +2279,16 @@ pub extern "C" fn vault_presentation_write_ack_action(
     now_ms: u64,
 ) -> VaultLifecycleResult {
     guarded(now_ms, || {
+        if crate::round_api::validate_now_ms(now_ms).is_err() {
+            return invalid_result();
+        }
         let Ok(mut owner) = healthy_lock() else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_STORAGE,
                 VaultNativeStatus::Internal,
             );
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.settings.presentation_write.current_mut(ticket) else {
             return refused(
                 VAULT_PRESENTATION_WRITE_OUTCOME_ABSENT,
@@ -2337,13 +2329,23 @@ pub(crate) fn presentation_follow_locked(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_appearance_begin(now_ms: u64) -> VaultAppearanceTicket {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if crate::round_api::validate_now_ms(now_ms).is_err() {
+            return VaultAppearanceTicket {
+                status: VaultNativeStatus::InvalidInput,
+                ticket: 0,
+                deadline_ms: 0,
+            };
+        }
         healthy_lock().map_or(
             VaultAppearanceTicket {
                 status: VaultNativeStatus::Internal,
                 ticket: 0,
                 deadline_ms: 0,
             },
-            |mut owner| owner.settings.appearance_tickets.begin(now_ms),
+            |mut owner| {
+                let now_ms = owner.observe_clock(now_ms);
+                owner.settings.appearance_tickets.begin(now_ms)
+            },
         )
     }))
     .unwrap_or_else(|_| {
@@ -2365,6 +2367,22 @@ pub extern "C" fn vault_appearance_finish(
     now_ms: u64,
 ) -> VaultAppearanceResult {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if ticket == 0
+            || crate::round_api::validate_now_ms(now_ms).is_err()
+            || !matches!(
+                work_status,
+                VAULT_APPEARANCE_WORK_OK
+                    | VAULT_APPEARANCE_WORK_FAILED
+                    | VAULT_APPEARANCE_WORK_UNAVAILABLE
+            )
+        {
+            return VaultAppearanceResult {
+                status: VaultNativeStatus::InvalidInput,
+                outcome: VAULT_APPEARANCE_OUTCOME_STALE,
+                theme: 0,
+                apply: 0,
+            };
+        }
         healthy_lock().map_or(
             VaultAppearanceResult {
                 status: VaultNativeStatus::Internal,
@@ -2373,6 +2391,7 @@ pub extern "C" fn vault_appearance_finish(
                 apply: 0,
             },
             |mut owner| {
+                let now_ms = owner.observe_clock(now_ms);
                 owner
                     .settings
                     .appearance_tickets

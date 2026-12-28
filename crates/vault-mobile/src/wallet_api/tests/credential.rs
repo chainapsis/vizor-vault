@@ -262,6 +262,7 @@ fn begin_account_read_flow_at(session: &[u8], now_ms: u64) -> u64 {
         session,
         now_ms,
     );
+    assert_eq!(result.status, VaultNativeStatus::Ok);
     assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     ticket
 }
@@ -631,6 +632,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Unlock.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         assert_eq!(call(6, [&[]; 8]).code, OK);
         let (ticket, result) = begin(
@@ -648,6 +650,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Delete.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let (ticket, result) = begin(
             VAULT_CREDENTIAL_KIND_DELETE,
@@ -664,6 +667,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Signing approval.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let parent = signing_parent();
@@ -683,6 +687,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Account reveal.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let session = selected_session();
         let mut intent = account_read_intent();
@@ -702,6 +707,7 @@ fn wrong_pin_keeps_every_kind_alive_reports_wait_and_allows_matching_retry() {
     // Network switch.
     {
         let _guard = crate::lock_process_owner_for_test();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (root, _current) = open_account_wallet(NetworkId::Mainnet);
         let generation = [1u8; 32];
         // SAFETY: The fixture generation remains readable for this call.
@@ -3479,21 +3485,18 @@ fn sleep_skip_300s_expires_without_renewal_at_prompt_and_mid_attempt() {
     );
     end_ticket(ticket);
 
-    // Mid-attempt expiry at the probe after the root read.
-    let session = selected_session();
-    let intent = account_read_intent();
-    let (second, result) = begin(
-        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
-        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
-        0,
-        VAULT_CREDENTIAL_METHOD_PIN,
-        &intent,
-        &session,
+    // The second attempt starts when the first expires and has its own window.
+    let second_at = DEADLINE;
+    let second = begin_account_read_flow_at(&selected_session(), second_at);
+    let prompt = snapshot(second);
+    assert_eq!(prompt.action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    let acked = crate::vault_credential_ack_action(second, prompt.revision, second_at);
+    assert_eq!(
+        acked.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_CREDENTIAL,
+        0
     );
-    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    drive_to_prompt(second, &root, &[]);
-    drive_to_counter_write(second, &root, NOW);
-    let late = probe(second, PIN, &[], DEADLINE);
+    drive_to_counter_write(second, &root, second_at);
+    let late = probe(second, PIN, &[], second_at + 300_000);
     assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
     let snap = snapshot(second);
     assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
@@ -5237,6 +5240,7 @@ fn cleanup_release_pending_with_a_free_gate_retries_off_main_and_succeeds() {
 #[test]
 fn retry_delay_marks_the_next_ack_step_due_now_while_deadline_is_298s_away() {
     let _guard = crate::lock_process_owner_for_test();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (root, _session, ticket) = selected_account_read_flow();
     reach_account_read_commit(ticket, &root);
     let commit = crate::vault_credential_step(ticket, NOW + 2_000);

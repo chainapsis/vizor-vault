@@ -74,6 +74,7 @@ pub(super) unsafe fn authorized_read(
         let Ok(mut owner) = healthy_lock() else {
             return empty_work(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return empty_work(VaultNativeStatus::InvalidHandle);
@@ -131,9 +132,10 @@ pub(super) unsafe fn authorized_read(
     }
     let payload = Zeroizing::new(reply.extra.to_vec());
     {
-        let Ok(owner) = healthy_lock() else {
+        let Ok(mut owner) = healthy_lock() else {
             return empty_work(VaultNativeStatus::Internal);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current(ticket) else {
             return empty_work(VaultNativeStatus::ViewingStale);

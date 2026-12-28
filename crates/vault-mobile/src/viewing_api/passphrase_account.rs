@@ -582,6 +582,7 @@ pub(super) fn merge_direct_result(
 }
 
 fn merge_direct_in_lock(owner: &mut ViewingOwner, now_ms: u64, result: &mut VaultLifecycleResult) {
+    let now_ms = owner.observe_clock(now_ms);
     let earlier = result.wake_ms;
     merge_owner_result(owner, now_ms, result);
     lifecycle::keep_earlier_wake(result, earlier);
@@ -638,6 +639,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
         let Ok(mut owner) = healthy_lock() else {
             return;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
             return;
         };
@@ -730,6 +732,7 @@ fn drain_context_step(ticket: u64, now_ms: u64) {
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let ViewingOwner {
         lifecycle: crate::viewing_api::SessionLifecycle {
             session_control, ..
@@ -849,6 +852,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
             let Ok(mut owner) = healthy_lock() else {
                 return;
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner.flows.passphrase_account.flow.as_mut() else {
                 return;
             };
@@ -903,6 +907,7 @@ fn maybe_advance_after_cleanup(ticket: u64, now_ms: u64) {
             let Ok(mut owner) = healthy_lock() else {
                 return;
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner.flows.passphrase_account.flow.as_mut().filter(|flow| {
                 flow.ticket == ticket
                     && matches!(flow.phase, Phase::Cancelling | Phase::RetryCleanup)
@@ -924,6 +929,7 @@ fn start_context_close(ticket: u64, now_ms: u64, terminal: Option<(Phase, u32)>)
     let Ok(mut owner) = healthy_lock() else {
         return;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let ViewingOwner {
         lifecycle: crate::viewing_api::SessionLifecycle {
             session_control, ..
@@ -1209,7 +1215,7 @@ pub(super) fn work_ended(owner: &mut ViewingOwner, ticket: u64) {
     }
     flow.wipe_capability();
     flow.retired = true;
-    let now_ms = flow.now_ms;
+    let now_ms = flow.now_ms.max(owner.scans.round.reported_ms());
     let cleanup_deadline = flow
         .cleanup_deadline
         .unwrap_or_else(|| CleanupDeadline::new(now_ms, now_ms.saturating_add(CANCEL_TIMEOUT_MS)));

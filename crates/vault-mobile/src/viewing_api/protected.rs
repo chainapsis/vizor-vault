@@ -1057,6 +1057,7 @@ pub extern "C" fn vault_protected_begin(
             result.status = VaultNativeStatus::Internal;
             return result;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let outcome =
             match ProtectedSlot::try_begin_locked(&mut owner, ticket, intent, now_ms, facts) {
                 Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
@@ -1131,6 +1132,7 @@ pub extern "C" fn vault_protected_begin_work(
             result.status = VaultNativeStatus::Internal;
             return result;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let reply =
             match ProtectedSlot::begin_work_locked(&mut owner, ticket, commit_sent != 0, now_ms) {
                 Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
@@ -1171,6 +1173,7 @@ pub extern "C" fn vault_protected_work_done(
             reply.status = VaultNativeStatus::Internal;
             return reply;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let (reply, should_lock) =
             match ProtectedSlot::finish_work_locked(&mut owner, ticket, result, now_ms) {
                 (Ok(outcome), should_lock) => (outcome, should_lock),
@@ -1225,6 +1228,7 @@ pub extern "C" fn vault_protected_cancel(
             reply.status = VaultNativeStatus::Internal;
             return reply;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let reply = match ProtectedSlot::cancel_locked(&mut owner, ticket, reason, now_ms) {
             Ok(outcome) => outcome,
             Err(reply) => reply,
@@ -1274,6 +1278,7 @@ pub extern "C" fn vault_protected_ack(
             reply.status = VaultNativeStatus::Internal;
             return reply;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let reply = match ProtectedSlot::ack_locked(&mut owner, ticket, revision, now_ms) {
             Ok(()) => VAULT_PROTECTED_OUTCOME_NONE,
             Err(reply) => reply,

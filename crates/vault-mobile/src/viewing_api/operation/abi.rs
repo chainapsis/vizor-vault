@@ -121,7 +121,7 @@ pub unsafe extern "C" fn vault_credential_take_grant(
     now_ms: u64,
 ) -> VaultNativeStatus {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        if out.is_null() {
+        if out.is_null() || crate::round_api::validate_now_ms(now_ms).is_err() {
             return VaultNativeStatus::InvalidInput;
         }
         if crate::ensure_custody_healthy().is_err() {
@@ -130,6 +130,7 @@ pub unsafe extern "C" fn vault_credential_take_grant(
         let Ok(mut owner) = healthy_lock() else {
             return VaultNativeStatus::Internal;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let (ticket, status, dropped) = {
             let live = owner.lifecycle.private_work.live(ticket);
             let Some(flow) = owner.flows.operation.current_mut(ticket) else {

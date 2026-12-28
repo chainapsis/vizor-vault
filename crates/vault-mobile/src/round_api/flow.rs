@@ -198,7 +198,6 @@ pub(crate) fn report(
     now_ms: u64,
     arg: u64,
 ) -> FlowReport {
-    viewing.scans.round.observe_clock(now_ms);
     match event {
         LIFECYCLE_ROUND_HIDE => hide(viewing, now_ms),
         LIFECYCLE_ROUND_SETTLED => settled(viewing, now_ms, arg != 0),

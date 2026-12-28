@@ -6,6 +6,7 @@ pub(in crate::viewing_api) fn request_close(now: u64) -> Result<(u64, bool), Vau
     // Publish the request under Viewing only. close_step checks the Lock fence
     // and any GATE-backed cleanup runs later on the worker, not on this thread.
     let mut owner = healthy_lock()?;
+    let now = owner.observe_clock(now);
     request_close_locked(&mut owner, now)
 }
 

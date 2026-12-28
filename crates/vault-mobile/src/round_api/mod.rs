@@ -63,6 +63,8 @@ pub use carrier::RoundReviewBinding;
 use carrier::{
     RoundOperation, RoundPrepared, RoundReassembler, RoundReceived, RoundRequest, RoundResponse,
 };
+#[cfg(test)]
+pub(crate) use clock::freeze_elapsed_time_for_test;
 pub(crate) use clock::validate_now_ms;
 pub(crate) use intake::adopt_unified_ticket_supported_locked;
 pub(crate) use intake::camera_stopped_locked;
@@ -614,8 +616,12 @@ pub(super) struct RoundRuntime {
 
 impl RoundRuntime {
     /// Every lifecycle report carries native's sleep-inclusive clock.
-    pub(super) fn observe_clock(&mut self, now_ms: u64) {
-        self.clock.observe(now_ms);
+    pub(super) fn observe_clock(&mut self, now_ms: u64) -> u64 {
+        self.clock.observe(now_ms)
+    }
+
+    pub(super) fn reported_ms(&self) -> u64 {
+        self.clock.reported_ms
     }
 
     pub(crate) fn now_ms(&self) -> u64 {

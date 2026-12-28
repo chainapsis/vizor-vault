@@ -1,16 +1,12 @@
 use super::*;
-use crate::viewing_api::{auto_lock::AutoLock, owner};
+use crate::viewing_api::{owner, reset_for_test};
 
 const FRONT: u32 = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
 
 fn clean_for(platform: Platform) {
-    let mut state = owner().lock().unwrap();
-    state.scans.camera_permission = CameraPermission {
-        platform,
-        ..CameraPermission::default()
-    };
-    state.lifecycle.auto_lock = AutoLock::default();
-    drop(state);
+    // Each scenario starts at native time zero with a fresh owner clock.
+    reset_for_test();
+    owner().lock().unwrap().scans.camera_permission.platform = platform;
     let result = vault_lifecycle_event(LIFECYCLE_ACTIVE, 0, FRONT, 0);
     assert_eq!(result.status, VaultNativeStatus::Ok);
 }

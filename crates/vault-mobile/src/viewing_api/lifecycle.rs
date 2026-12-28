@@ -246,10 +246,16 @@ pub extern "C" fn vault_lifecycle_event(
     let mut result = catch_unwind(|| {
         let setup = (setup_flow::LIFECYCLE_SETUP_FLOW_END..=setup_flow::LIFECYCLE_SETUP_RESUME)
             .contains(&event);
-        if !setup
-            && (facts & !KNOWN_FACTS != 0 || crate::round_api::validate_now_ms(now_ms).is_err())
+        // Only the native report must leave room for a new approval window.
+        // Elapsed time can legitimately take the effective time past that bound.
+        if crate::round_api::validate_now_ms(now_ms).is_err()
+            || (!setup && facts & !KNOWN_FACTS != 0)
         {
-            return VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput);
+            return if setup {
+                setup_flow::invalid_input_result()
+            } else {
+                VaultLifecycleResult::fail_closed(VaultNativeStatus::InvalidInput)
+            };
         }
         // Drain owns a Gate-backed worker phase. Never run it under Viewing.
         let drained = (event == LIFECYCLE_DRAIN).then(|| drain(now_ms));
@@ -273,6 +279,9 @@ pub extern "C" fn vault_lifecycle_event(
                 .contains(&event))
         .then(crate::network_api::entry);
         let mut guard = transition_lock().ok();
+        let now_ms = guard
+            .as_deref_mut()
+            .map_or(now_ms, |owner| owner.observe_clock(now_ms));
         let mut full = false;
         let mut camera_event = false;
         let mut result = if setup {
@@ -572,7 +581,6 @@ fn report(
     arg: u64,
 ) -> VaultLifecycleResult {
     FAILED_REPORT_LOCK.store(false, Ordering::SeqCst);
-    owner.scans.round.observe_clock(now_ms);
     let device_safe = facts & VAULT_FACT_DEVICE_SAFE != 0;
     let was_foreground = owner.lifecycle.auto_lock.is_foreground();
     let decision = decide(owner, event, now_ms, device_safe);
@@ -731,6 +739,7 @@ pub(crate) fn merge_credential_result(now_ms: u64, result: &mut VaultLifecycleRe
         unhealthy_follow(result);
         return;
     };
+    let now_ms = owner.observe_clock(now_ms);
     follow_locked(&mut owner, &mut post, u32::MAX, now_ms, result, false);
     camera::follow_locked(&mut owner, now_ms, result);
     finalize_envelope_locked(&owner, now_ms, result);
@@ -788,6 +797,7 @@ pub(super) fn merge_setup_result(now_ms: u64, result: &mut VaultLifecycleResult)
 
 /// The earliest of everything that waits, because native keeps one timer.
 fn next_wake(owner: &ViewingOwner, now_ms: u64) -> Option<u64> {
+    let now_ms = now_ms.max(owner.scans.round.reported_ms());
     owner
         .lifecycle
         .session_control
@@ -873,6 +883,9 @@ fn drain(now_ms: u64) -> VaultLifecycleResult {
             ..VaultLifecycleResult::new(LIFECYCLE_EFFECT_LOCK_FAILED, 0)
         };
     }
+    // Drain runs before the main transition lock. Release Viewing before
+    // the worker takes the Gate, then sample again at the final transition.
+    let now_ms = healthy_lock().map_or(now_ms, |mut owner| owner.observe_clock(now_ms));
     let mut result = VaultLifecycleResult::new(
         if session::drain(now_ms) {
             0

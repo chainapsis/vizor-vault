@@ -659,6 +659,7 @@ pub(super) fn setup_submit_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let phase_ok = {
         let Some(flow) = owner
             .flows
@@ -757,6 +758,7 @@ pub(super) fn setup_erased_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let flow_matches = owner
         .flows
         .setup

@@ -281,12 +281,11 @@ pub(super) fn prepare_inner(context: &VaultNativeToken, payload: &[u8]) -> Vault
     VaultNativeStatus::Ok
 }
 
-pub(super) fn commit_inner(context: &VaultNativeToken) -> VaultNativeStatus {
+pub(super) fn commit_locked(
+    owner: &mut ViewingOwner,
+    context: &VaultNativeToken,
+) -> VaultNativeStatus {
     let session = OWNER.get_or_init(|| Mutex::new(SessionOwner::default()));
-    let mut owner = match healthy_lock() {
-        Ok(value) => value,
-        Err(status) => return status,
-    };
     let Some(pending) = owner.selection.pending_hidden.as_ref() else {
         return VaultNativeStatus::ViewingStale;
     };
@@ -417,7 +416,11 @@ pub unsafe extern "C" fn vault_custody_passphrase_context_prepare(
 #[unsafe(no_mangle)]
 pub extern "C" fn vault_passphrase_context_commit(context: VaultNativeToken) -> VaultNativeStatus {
     let _network_entry = crate::network_api::entry();
-    catch_unwind(|| commit_inner(&context)).unwrap_or(VaultNativeStatus::Internal)
+    catch_unwind(|| match healthy_lock() {
+        Ok(mut owner) => commit_locked(&mut owner, &context),
+        Err(status) => status,
+    })
+    .unwrap_or(VaultNativeStatus::Internal)
 }
 
 #[unsafe(no_mangle)]

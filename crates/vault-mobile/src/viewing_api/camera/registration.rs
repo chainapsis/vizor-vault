@@ -622,6 +622,7 @@ pub extern "C" fn vault_camera_reserve(
                 mark_unhealthy(&mut result);
                 return result;
             };
+            let now_ms = owner.observe_clock(now_ms);
             let admission =
                 crate::viewing_api::admission::decide(&owner, VAULT_ADMIT_CAMERA, facts);
             if admission != VAULT_ADMISSION_OK {

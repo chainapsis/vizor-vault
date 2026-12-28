@@ -168,6 +168,7 @@ pub(super) fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultL
             result.status = VaultNativeStatus::Internal;
             return result;
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT);
         };
@@ -217,6 +218,7 @@ pub(super) fn cancel_flow_inner(ticket: u64, reason: u32, now_ms: u64) -> VaultL
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT);
     };
@@ -242,6 +244,7 @@ pub(super) fn finish_storage_with_cleanup(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -257,6 +260,7 @@ pub(super) fn finish_storage_with_cleanup(
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
     };
@@ -291,6 +295,7 @@ pub(super) fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResu
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -308,6 +313,7 @@ pub(super) fn finish_ack_timeout(ticket: u64, now_ms: u64) -> VaultLifecycleResu
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
     };
@@ -348,6 +354,7 @@ pub(super) fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycle
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
@@ -388,6 +395,7 @@ pub(super) fn credential_commit_impl(ticket: u64, now_ms: u64) -> VaultLifecycle
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
     };
@@ -478,10 +486,11 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
     if crate::round_api::validate_now_ms(now_ms).is_err() {
         return invalid_input_result();
     }
-    let (token, generation, timed_out) = {
+    let (token, generation) = {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -493,14 +502,13 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
         if flow.phase != Phase::Ack {
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
         }
-        let timed_out = flow.expired(now_ms) || flow.ack_timeout_dispatched;
         let Some(token) = flow.release.token_cloned() else {
             flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
         };
         flow.generation = flow.generation.wrapping_add(1);
         let generation = flow.generation;
-        (token, generation, timed_out)
+        (token, generation)
     };
     let reply = steps::acknowledge(token.as_slice());
     #[cfg(test)]
@@ -508,6 +516,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
     let Ok(mut owner) = healthy_lock() else {
         return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         let outcome = refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         drop(owner);
@@ -544,6 +553,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
         owner.lifecycle.session_control.report_cleanup_fault();
         return result;
     }
+    let timed_out = flow.expired(now_ms) || flow.ack_timeout_dispatched;
     if timed_out && reply.code != steps::STEP_OK {
         drop(owner);
         return finish_ack_timeout(ticket, now_ms);

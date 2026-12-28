@@ -88,6 +88,7 @@ fn effects_done(ticket: u64, facts: u32, now_ms: u64) -> VaultLifecycleResult {
 #[test]
 fn root_prepare_stale_reply_preserves_pending_lifecycle_wake() {
     let _global = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (ticket, _payload) = setup_base(1_000);
     assert_eq!(
         vault_passphrase_account_begin(ticket, 1_000, FRONT).reply,
@@ -353,6 +354,7 @@ fn retry_after_mismatch_invalid_and_limit_mints_new_capability_only_after_cleanu
 #[test]
 fn input_is_untimed_and_300s_attempt_expires_on_sleep_inclusive_clock() {
     let _global = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (ticket, payload) = setup_base(1_000);
     assert_eq!(
         vault_passphrase_account_begin(ticket, 1_000, FRONT).reply,
@@ -423,6 +425,86 @@ fn input_is_untimed_and_300s_attempt_expires_on_sleep_inclusive_clock() {
 }
 
 #[test]
+fn backward_reports_do_not_extend_the_attempt_or_allow_late_prepare_or_commit() {
+    let _global = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
+    for (t, committing) in [(1_000, false), (501_000, true)] {
+        let (ticket, payload) = setup_base(t);
+        assert_eq!(vault_passphrase_account_begin(ticket, t, FRONT).reply, 0);
+        let token = read_token(ticket);
+        assert_eq!(submit(ticket, &token, b"test", b"test", t).wake_ms, 300_000);
+        let revision = vault_passphrase_account_snapshot(ticket).revision;
+        let wake = vault_lifecycle_event(LIFECYCLE_WAKE, t + 60_000, FRONT, 0);
+        assert_eq!(wake.wake_ms, 240_000);
+        assert_eq!(
+            vault_passphrase_account_ack(ticket, revision, u64::MAX).status,
+            VaultNativeStatus::InvalidInput
+        );
+        assert_eq!(
+            vault_passphrase_account_ack(ticket, revision, t).wake_ms,
+            240_000
+        );
+        assert_eq!(
+            vault_lifecycle_event(LIFECYCLE_WAKE, t, FRONT, 0).wake_ms,
+            240_000
+        );
+        if committing {
+            assert_eq!(prepare(ticket, revision, &payload, t).wake_ms, 240_000);
+        }
+        let revision = vault_passphrase_account_snapshot(ticket).revision;
+        // An ACK advances the shared clock but does not run the expiry
+        // transition. A stale worker must reject at the original deadline.
+        assert_eq!(
+            vault_passphrase_account_ack(ticket, revision, t + 300_000).wake_ms,
+            1
+        );
+        let step = if committing {
+            vault_passphrase_account_commit(ticket, revision, t)
+        } else {
+            prepare(ticket, revision, &payload, t)
+        };
+        assert_eq!(step.reply, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED);
+        assert_eq!(
+            effects_done(ticket, 0, t).reply,
+            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED
+        );
+        let owner = healthy_lock().unwrap();
+        assert!(owner.selection.pending_hidden.is_none());
+        assert!(owner.selection.active_hidden.is_none());
+        drop(owner);
+        finish_clean(ticket);
+    }
+}
+
+#[test]
+fn elapsed_submission_time_is_not_reset_after_context_install() {
+    let _global = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
+    let (ticket, _) = setup_base(1_000);
+    assert_eq!(
+        vault_passphrase_account_begin(ticket, 1_000, FRONT).reply,
+        0
+    );
+    let token = read_token(ticket);
+    AFTER_SUBMIT_INSTALL.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(|| {
+            assert_eq!(
+                vault_lifecycle_event(LIFECYCLE_WAKE, 301_000, FRONT, 0).status,
+                VaultNativeStatus::Ok
+            );
+        }));
+    });
+    let result = submit(ticket, &token, b"test", b"test", 1_000);
+    assert_eq!(result.reply, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED);
+    assert!(healthy_lock().unwrap().selection.pending_hidden.is_none());
+    assert_eq!(
+        effects_done(ticket, 0, 1_000).reply,
+        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED
+    );
+    finish_clean(ticket);
+}
+
+#[test]
 fn prepare_then_commit_order_opens_hidden_context() {
     let _global = crate::global_c_abi_test_guard();
     let (ticket, payload) = setup_base(1_000);
@@ -461,6 +543,7 @@ fn prepare_then_commit_order_opens_hidden_context() {
 #[test]
 fn pending_commit_retries_with_backoff_inside_the_attempt_then_opens() {
     let _global = crate::global_c_abi_test_guard();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (ticket, payload) = setup_base(1_000);
     assert_eq!(
         vault_passphrase_account_begin(ticket, 1_000, FRONT).reply,
@@ -1238,6 +1321,7 @@ fn hidden_wallet_existence_does_not_leak_in_public_outputs() {
     let mut snapshots: Vec<Vec<u64>> = Vec::new();
     for phrase in [&b""[..], b"ordinary passphrase", b"never-used-hidden-98765"] {
         let _global = crate::global_c_abi_test_guard();
+        crate::round_api::freeze_elapsed_time_for_test();
         let (ticket, payload) = setup_base(1_000);
         let mut seen = Vec::new();
         let b = vault_passphrase_account_begin(ticket, 1_000, FRONT);

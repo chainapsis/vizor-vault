@@ -622,22 +622,22 @@ fn case(id: &str) -> Case {
 }
 
 fn expect_pass(id: &str) {
-    // Fault latches are process-sticky. Test their actual production semantics
-    // in a fresh test process rather than adding a production reset surface.
+    // Fault latches and the clock high-water mark survive a wallet lock.
+    // Each timed case starts its own timeline, including backward reports.
     if case(id)
         .events
         .iter()
-        .any(|event| event.event == "drain_failure")
-        && std::env::var("VAULT_CONTRACT_FAULT_CASE").as_deref() != Ok(id)
+        .any(|event| event.event == "drain_failure" || event.now_ms != 0)
+        && std::env::var("VAULT_CONTRACT_ISOLATED_CASE").as_deref() != Ok(id)
     {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &format!("cases::{id}"), "--nocapture"])
-            .env("VAULT_CONTRACT_FAULT_CASE", id)
+            .env("VAULT_CONTRACT_ISOLATED_CASE", id)
             .output()
             .unwrap();
         assert!(
             output.status.success(),
-            "{id}: isolated fault contract failed: {}{}",
+            "{id}: isolated session contract failed: {}{}",
             String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr)
         );

@@ -309,6 +309,7 @@ pub(super) fn setup_work_done_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let mut late_completed = false;
     {
         let Some(flow) = owner

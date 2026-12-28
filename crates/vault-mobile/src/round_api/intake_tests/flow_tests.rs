@@ -317,6 +317,7 @@ fn a_refused_replacement_keeps_the_response_redisplayable_and_starts_a_following
 #[test]
 fn hiding_waits_for_a_running_frame_worker() {
     let _guard = crate::lock_process_owner_for_test();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (_selection, response, _first, _later) = with_predecessor();
     assert_eq!(
         send(LIFECYCLE_ROUND_HIDE).reply,
@@ -634,6 +635,7 @@ fn a_round_close_waits_behind_a_running_response_frame() {
 #[test]
 fn a_retained_cancel_arms_a_fresh_notice_budget_for_the_next_close() {
     let _guard = crate::lock_process_owner_for_test();
+    crate::round_api::freeze_elapsed_time_for_test();
     let (_selection, response, _first, later) = with_predecessor();
     let staged = begin();
     let frames = fragments(&later);

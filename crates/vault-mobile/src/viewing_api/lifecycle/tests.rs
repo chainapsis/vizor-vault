@@ -145,6 +145,60 @@ fn a_saturating_native_clock_is_rejected_without_poisoning_the_owner_clock() {
 }
 
 #[test]
+fn setup_validates_native_reports_before_counting_elapsed_time() {
+    let _global = crate::global_c_abi_test_guard();
+    let suspend = |now| vault_lifecycle_event(setup_flow::LIFECYCLE_SETUP_SUSPEND, now, FRONT, 1);
+    let last = u64::MAX - crate::SESSION_TIMEOUT.as_millis() as u64;
+    assert_eq!(suspend(last).reply, setup_flow::VAULT_SETUP_OUTCOME_ABSENT);
+    std::thread::sleep(std::time::Duration::from_millis(5));
+    // The running clock can now exceed the bound on raw native reports.
+    assert_eq!(suspend(0).reply, setup_flow::VAULT_SETUP_OUTCOME_ABSENT);
+    let rejected = suspend(u64::MAX);
+    assert_eq!(rejected.status, VaultNativeStatus::InvalidInput);
+    assert_eq!(
+        rejected.reply,
+        setup_flow::VAULT_SETUP_OUTCOME_INVALID_REQUEST
+    );
+    assert_eq!(owner().lock().unwrap().scans.round.reported_ms(), last);
+}
+
+#[test]
+fn overflowing_acknowledgements_and_grant_reads_leave_the_clock_unchanged() {
+    let _global = crate::global_c_abi_test_guard();
+    let _ = vault_lifecycle_event(LIFECYCLE_ACTIVE, 100, FRONT, 0);
+    let mut grant = [0u8; 32];
+    // SAFETY: The output is writable for 32 bytes for the entire call.
+    let status = unsafe { crate::vault_credential_take_grant(1, grant.as_mut_ptr(), u64::MAX) };
+    assert_eq!(status, VaultNativeStatus::InvalidInput);
+    for result in [
+        crate::vault_credential_ack_action(1, 1, u64::MAX),
+        crate::vault_settings_ack_action(1, 1, u64::MAX),
+        crate::vault_presentation_write_ack_action(1, 1, u64::MAX),
+        crate::vault_addition_ack(1, 1, u64::MAX),
+    ] {
+        assert_eq!(result.status, VaultNativeStatus::InvalidInput);
+    }
+    assert_eq!(owner().lock().unwrap().scans.round.reported_ms(), 100);
+}
+
+#[test]
+fn backward_reports_never_rearm_grace_or_admit_after_expiry() {
+    let _global = crate::global_c_abi_test_guard();
+    let t = 1_000;
+    let start = auto_lock_event(LIFECYCLE_BACKGROUND, t, 1, 60);
+    assert_eq!(start.timer_ms, 60_000);
+    assert_eq!(wake_at(t + 30_000, 0).wake_ms, 30_000);
+    assert_eq!(wake_at(t, 0).wake_ms, 30_000);
+    // SETTLE reports time without making an auto-lock decision. Returning
+    // with an older timestamp must still consume the expired grace.
+    let settled = vault_lifecycle_event(LIFECYCLE_SETTLE, t + 60_000, FRONT, 0);
+    assert_eq!(settled.status, VaultNativeStatus::Ok);
+    let active = auto_lock_event(LIFECYCLE_ACTIVE, t, 1, 0);
+    assert_eq!((active.lock, active.admitted), (1, 0));
+    assert!(lock_fence());
+}
+
+#[test]
 fn expiry_fences_work_before_native_delivery_and_only_the_receipt_reopens_it() {
     let _global = crate::global_c_abi_test_guard();
     let started = auto_lock_event(LIFECYCLE_BACKGROUND, 1_000, 1, 30);

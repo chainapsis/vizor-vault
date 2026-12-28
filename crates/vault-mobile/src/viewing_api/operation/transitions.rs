@@ -144,6 +144,7 @@ pub(super) fn begin_inner(
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     if let Some(parent_kind) = expected_parent {
         let live = owner.lifecycle.private_work.live(parent);
         let kinds = owner.lifecycle.private_work.kinds_of(&[parent]);
@@ -326,6 +327,7 @@ pub(super) unsafe fn credential_submit_impl(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
@@ -419,6 +421,7 @@ pub(super) fn credential_prompt_done_impl(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_ABSENT);
@@ -501,6 +504,7 @@ pub(super) fn biometric_done_inner(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let live = owner.lifecycle.private_work.live(ticket);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
@@ -595,6 +599,7 @@ pub(super) fn biometric_done_inner(
             let Ok(mut owner) = healthy_lock() else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
             };
+            let now_ms = owner.observe_clock(now_ms);
             let Some(flow) = owner.flows.operation.current_mut(ticket) else {
                 return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
             };
@@ -610,6 +615,7 @@ pub(super) fn biometric_done_inner(
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
+        let now_ms = owner.observe_clock(now_ms);
         let Some(flow) = owner.flows.operation.current_mut(ticket) else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
         };
@@ -719,11 +725,15 @@ pub(super) fn credential_ack_action_impl(
     revision: u32,
     now_ms: u64,
 ) -> VaultLifecycleResult {
+    if crate::round_api::validate_now_ms(now_ms).is_err() {
+        return invalid_input_result();
+    }
     let Ok(mut owner) = healthy_lock() else {
         let mut result = refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         result.status = VaultNativeStatus::Internal;
         return result;
     };
+    let now_ms = owner.observe_clock(now_ms);
     let Some(flow) = owner.flows.operation.current_mut(ticket) else {
         // Unknown/old acknowledgements are ignored.
         return refused_result(VAULT_CREDENTIAL_OUTCOME_NONE);

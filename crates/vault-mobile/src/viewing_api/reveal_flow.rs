@@ -619,6 +619,7 @@ pub extern "C" fn vault_protected_reveal_begin(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         if owner.selection.wallet.is_none() || super::selected_identity(&owner).is_none() {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
         }
@@ -714,6 +715,7 @@ pub extern "C" fn vault_protected_reveal_step(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(phase) = owner
             .flows
@@ -835,6 +837,7 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry_ref) = owner
             .flows
@@ -971,6 +974,7 @@ pub unsafe extern "C" fn vault_protected_reveal_read(
                 bytes_written: 0,
             };
         };
+        let now_ms = owner.observe_clock(now_ms);
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry_ref) = owner
             .flows
@@ -1109,6 +1113,7 @@ pub extern "C" fn vault_protected_reveal_cancel(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         if !owner
             .flows
             .reveal
@@ -1156,6 +1161,7 @@ pub extern "C" fn vault_protected_reveal_ack(
             Ok(owner) => owner,
             Err(result) => return result,
         };
+        let now_ms = owner.observe_clock(now_ms);
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry) = owner
             .flows
