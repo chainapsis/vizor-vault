@@ -1642,6 +1642,22 @@ mod tests {
         );
     }
 
+    fn assert_ironwood_spend_fvk(request: &SigningRoundRequest, fvk: &FullViewingKey) {
+        let pczt = pczt::Pczt::parse(request.children()[0].request().pczt()).unwrap();
+        pczt::roles::verifier::Verifier::new(pczt)
+            .with_ironwood::<(), _>(|bundle| {
+                let spend = bundle
+                    .actions()
+                    .iter()
+                    .map(|action| action.spend())
+                    .find(|spend| spend.spend_auth_sig().is_none())
+                    .expect("demo account spend");
+                assert!(spend.fvk().as_ref() == Some(fvk), "expected account FVK");
+                Ok(())
+            })
+            .unwrap();
+    }
+
     #[test]
     fn demo_fixtures_match_binary_qr_frames() {
         use vizor_vault_core::{
@@ -1738,6 +1754,13 @@ mod tests {
                     }
                 }
                 let reassembled_req = reassembled_req.expect("fixture req frames must reassemble");
+                if !quantum {
+                    // The signer under TestFlight review still requires the account FVK.
+                    let account = decode_account(&account_pb).unwrap();
+                    let fvk = decode_fvk(&account, schedule(network)).unwrap();
+                    assert_ironwood_spend_fvk(&request, &fvk);
+                    assert_ironwood_spend_fvk(&reassembled_req, &fvk);
+                }
                 let mut resp_rx = SigningRoundResponseReassembler::for_pending_untimed(quantum);
                 let mut reassembled_resp = None;
                 for frame_hex in disk["resp"].as_array().unwrap() {
@@ -1757,6 +1780,11 @@ mod tests {
                     SigningRoundLimits::for_signing_request().unwrap(),
                 )
                 .unwrap();
+                assert_eq!(
+                    reassembled_resp.aggregate_review_hash().as_bytes(),
+                    verifier.review().binding().as_bytes(),
+                    "{name} review hash changed; regenerate with UPDATE_DEMO_FIXTURES=1"
+                );
                 let resp_bytes = reassembled_resp.encode().unwrap();
                 verifier.verify_response(&resp_bytes).unwrap();
                 let expected_pk = decode_account(&account_pb)
