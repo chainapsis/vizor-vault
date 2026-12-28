@@ -16,6 +16,9 @@ pub(super) fn map_prepare(
 ) -> VaultNativeStatus {
     use vault_core::{signing_round_verification::SigningRoundPrepareError, spend::SpendError};
     match error {
+        SigningRoundPrepareError::InvalidTransaction(SpendError::UnreviewableMemo) => {
+            VaultNativeStatus::UnreviewableMemo
+        }
         SigningRoundPrepareError::Binding => VaultNativeStatus::BindingMismatch,
         // Scanning again cannot help: the wallet has to prepare a new request.
         SigningRoundPrepareError::InvalidTransaction(

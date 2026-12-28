@@ -5811,6 +5811,10 @@ fn an_incomplete_or_invalid_transaction_is_not_reported_as_another_account() {
     };
     for (error, status) in [
         (
+            SpendError::UnreviewableMemo,
+            VaultNativeStatus::UnreviewableMemo,
+        ),
+        (
             SpendError::MissingData(MissingData::Memo),
             VaultNativeStatus::UnsupportedRequest,
         ),

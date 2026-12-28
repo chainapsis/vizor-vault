@@ -75,6 +75,7 @@ pub enum VaultNativeStatus {
     MixedPurpose = 30,
     ExpiryOutOfRange = 31,
     PqTransparentNotOwned = 33,
+    UnreviewableMemo = 35,
 }
 
 impl VaultNativeStatus {
@@ -99,6 +100,7 @@ impl VaultNativeStatus {
             Self::SaplingNewFunds => "sapling_new_funds",
             Self::MixedPurpose => "mixed_purpose",
             Self::ExpiryOutOfRange => "expiry_out_of_range",
+            Self::UnreviewableMemo => "unreviewable_memo",
             Self::PqTransparentNotOwned => "pq_transparent_not_owned",
             Self::Ok
             | Self::InvalidHandle
@@ -230,6 +232,7 @@ mod tests {
         assert_eq!(VaultNativeStatus::MixedPurpose as u32, 30);
         assert_eq!(VaultNativeStatus::ExpiryOutOfRange as u32, 31);
         assert_eq!(VaultNativeStatus::PqTransparentNotOwned as u32, 33);
+        assert_eq!(VaultNativeStatus::UnreviewableMemo as u32, 35);
     }
 
     #[test]
@@ -237,7 +240,7 @@ mod tests {
         let names: Vec<_> = (0..=u32::from(u8::MAX))
             .filter_map(|value| status_from_u32(value).and_then(VaultNativeStatus::refusal_name))
             .collect();
-        assert_eq!(names.len(), 17);
+        assert_eq!(names.len(), 18);
         let mut unique = names.clone();
         unique.sort_unstable();
         unique.dedup();

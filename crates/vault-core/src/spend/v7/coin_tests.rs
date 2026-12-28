@@ -115,6 +115,25 @@ fn every_bonsai_field_and_order_bind_the_independent_review() {
     }
 }
 #[test]
+fn coin_payments_refuse_a_sealed_memo_on_an_external_zero_output() {
+    let (w, c, p, l) = fixture();
+    let mut payment = w.shield().unwrap();
+    payment.outputs.push(Output {
+        to: Receiver::Ironwood,
+        value: Some(0),
+        origin: None,
+    });
+    payment.memo = b"hello".to_vec();
+    let bytes = w.build(&payment).unwrap().pczt;
+    assert!(matches!(
+        prepare_request(&c, p, round(&c, &[&bytes]), l),
+        Err(SigningRoundPrepareError::InvalidTransaction(
+            SpendError::UnreviewableMemo
+        ))
+    ));
+}
+
+#[test]
 fn a_transparent_only_unified_address_must_match_the_paid_script() {
     use zcash_address::unified::{Address as Unified, Encoding, Receiver as Item, Revision, Uitem};
     let (w, c, p, l) = fixture();

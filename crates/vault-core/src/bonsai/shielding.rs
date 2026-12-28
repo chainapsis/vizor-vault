@@ -91,12 +91,26 @@ pub(super) fn check(
         let opened = sealed.open(&keys);
         if let Some((note, _, memo)) = &opened {
             // Even a zero-value note opened by this account must have no memo.
-            if note.value().inner() != value || memo != MemoBytes::empty().as_array() {
+            if memo != MemoBytes::empty().as_array() {
+                return Err(PqError::UnreviewableMemo);
+            }
+            if note.value().inner() != value {
                 return Err(PqError::Unsupported);
             }
         }
         let declared = action.output().user_address().as_deref();
         if value == 0 {
+            // An external note cannot be scanned with the account IVKs.
+            if opened.is_none()
+                && crate::spend::recover_output_memo(action)
+                    .map_err(|_| PqError::Unsupported)?
+                    .is_some_and(|memo| {
+                        memo.iter().any(|byte| *byte != 0)
+                            && *memo != *MemoBytes::empty().as_array()
+                    })
+            {
+                return Err(PqError::UnreviewableMemo);
+            }
             if declared.is_some() {
                 return Err(PqError::Unsupported);
             }
@@ -119,7 +133,7 @@ pub(super) fn check(
                 .map_err(|_| PqError::Unsupported)?
                 .ok_or(PqError::Unsupported)?;
             if *memo != *MemoBytes::empty().as_array() {
-                return Err(PqError::Unsupported);
+                return Err(PqError::UnreviewableMemo);
             }
             declared.ok_or(PqError::Unsupported)?;
             PqOutputKind::ShieldedPayment
