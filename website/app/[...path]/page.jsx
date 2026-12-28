@@ -23,7 +23,7 @@ export async function generateMetadata({ params }) {
 }
 export default async function Page({ params }) {
   const page = await chapter(params);
-  const { title, toc, slug, html, section, minutes, updated, parts } = page;
+  const { title, toc, slug, html, section, minutes, parts } = page;
   const siblings = chapters.filter(
     (p) => p.section === section && p.slug !== "home",
   );
@@ -60,15 +60,9 @@ export default async function Page({ params }) {
           <span>{minutes} min read</span>
         </div>
         <DocsBody>
-          <div
-            className={"guide " + slug}
-            dangerouslySetInnerHTML={{ __html: html }}
-          />
+          <div className="guide" dangerouslySetInnerHTML={{ __html: html }} />
         </DocsBody>
         {html.includes("data-zoom") && <Viewer />}
-        <p className="updated">
-          Updated <time dateTime={updated}>{updated}</time>
-        </p>
         <nav className="next-pages" aria-label="More in this section">
           {previous && (
             <a rel="prev" href={previous.url}>

@@ -33,7 +33,9 @@ Payments to or from a post-quantum address use version 7 transactions, which hav
 {{#include ../../examples/companion-wallet/src/signing.rs:build_request}}
 ```
 
-Create `operation_id` and every `request_id` with a secure random source and never reuse them. If one transaction spends an output of another, put the parent first. A TEX payment from shielded or post-quantum funds always takes two transactions in the same request. The first pays the user’s own one-time transparent address (BIP 44 scope 2, with its key path). The second spends only that output and pays the TEX address, without change. To build it you need the ID of the first, but `prepare_request` refuses the first alone. Call `validate_member` on `account.context()` instead and read `effect_hash()`.
+Create `operation_id` and every `request_id` with a secure random source and never reuse them. If one transaction spends an output of another, put the parent first.
+
+A TEX payment from shielded or post-quantum funds always takes two transactions in the same request. The first pays the user’s own one-time transparent address (BIP 44 scope 2, with its key path). The second spends only that output and pays the TEX address, without change. To build it you need the ID of the first, but `prepare_request` refuses the first alone. Call `validate_member` on `account.context()` instead and read `effect_hash()`.
 
 ```rust,ignore
 {{#include ../../examples/companion-wallet/src/signing.rs:prepare}}

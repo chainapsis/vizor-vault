@@ -13,9 +13,6 @@
   display: flex;
   align-items: center;
 }
-.landing button {
-  cursor: pointer;
-}
 .landing :is(main button, footer > a):hover,
 .flow a:hover h3 {
   color: var(--color-fd-primary);
@@ -147,7 +144,6 @@
   position: relative;
   width: 100%;
   aspect-ratio: 1.14;
-  isolation: isolate;
 }
 .handset {
   position: absolute;
@@ -160,8 +156,7 @@
     0 0 0 2px #38363a,
     0 25px 34px -12px #1d00183d,
     0 5px 8px #0002;
-  transition: transform 0.25s;
-  cursor: zoom-in !important;
+  cursor: zoom-in;
 }
 .handset img {
   border-radius: 15% / 7%;
@@ -242,8 +237,6 @@
 }
 .landing footer {
   border-top: 1px solid var(--line);
-}
-.landing footer {
   gap: 20px;
   font-size: 14px;
   padding: 28px 0 44px;

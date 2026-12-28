@@ -4,7 +4,7 @@ import { useTheme } from "next-themes";
 import { Moon, Sun, Search } from "lucide-react";
 
 export default function LandingControls() {
-  const { setOpenSearch } = useSearchContext();
+  const { setOpenSearch, hotKey } = useSearchContext();
   const { resolvedTheme, setTheme } = useTheme();
   return (
     <div className="landing-controls">
@@ -15,7 +15,9 @@ export default function LandingControls() {
       >
         <Search size={17} />
         <span>Search docs</span>
-        <kbd>⌘ K</kbd>
+        <kbd>
+          {hotKey[0].display} {hotKey[1].display}
+        </kbd>
       </button>
       <button
         className="switch-mode"

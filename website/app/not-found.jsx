@@ -1,5 +1,8 @@
 import { roots } from "../routes";
 import LandingControls from "../components/landing-controls";
+
+export const metadata = { title: "Page not found · Vizor Vault" };
+
 export default function Missing() {
   return (
     <main className="missing">

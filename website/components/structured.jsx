@@ -15,7 +15,6 @@ export default function Structured({ page }) {
     name: page.title,
     description: summaries[page.slug],
     url,
-    dateModified: page.updated,
     inLanguage: "en",
     isPartOf: { "@id": site["@id"] },
   };

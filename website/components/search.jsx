@@ -90,8 +90,11 @@ export default function Search({ open, onOpenChange }) {
                     results.length,
                 );
               }
-              if (e.key === "Enter")
+              // Closing returns focus to the search button. This Enter must not press it.
+              if (e.key === "Enter") {
+                e.preventDefault();
                 document.getElementById("match-" + active)?.click();
+              }
             }}
           />
           <button aria-label="Close search" onClick={() => onOpenChange(false)}>

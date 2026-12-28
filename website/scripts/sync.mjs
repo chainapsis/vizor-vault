@@ -1,12 +1,6 @@
 import { routes, origin } from "../routes.js";
 import { summaries } from "../app/metadata.js";
-import {
-  statSync,
-  readFileSync,
-  writeFileSync,
-  mkdirSync,
-  copyFileSync,
-} from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, copyFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import MarkdownIt from "markdown-it";
 import anchor from "markdown-it-anchor";
@@ -24,7 +18,7 @@ const read = (file) => readFileSync(file, "utf8");
 
 const highlighter = await createHighlighter({
   langs: ["rust", "toml", "bash"],
-  themes: ["github-light", "github-dark"],
+  themes: ["github-dark"],
 });
 const md = new MarkdownIt().use(anchor, {
   slugify: (s) =>
@@ -89,7 +83,7 @@ md.renderer.rules.fence = (tokens, i) => {
     return diagram;
   const code = highlighter.codeToHtml(content.trimEnd(), {
     lang,
-    themes: { light: "github-light", dark: "github-dark" },
+    theme: "github-dark",
   });
   return `<figure class="sample"><figcaption>${lang === "text" && current === "signing" ? "Pseudocode" : lang}<button type="button" data-copy>Copy</button></figcaption>${code}</figure>`;
 };
@@ -126,18 +120,14 @@ function addPage(slug, section) {
   toc = [];
   const folder = section === "User Guide" ? "guide" : section.toLowerCase();
   const original = "content/" + folder + "/" + slug + ".md";
-  const sources = [original];
   // Public Markdown lives at the site root, alongside the screenshots directory.
   const raw = read(original)
     .replaceAll("](../../public/screenshots/", "](screenshots/")
     .replace(/\]\(\.\.\/(guide|security|developers)\//g, "](")
     .replace(
       /^\{\{#include (\.\.\/\.\.\/examples\/[\w/-]+\.(?:rs|toml)):(\w+)\}\}$/gm,
-      (_, path, name) => {
-        const file = resolve(dirname(original), path);
-        sources.push(file);
-        return extractSample(file, name);
-      },
+      (_, path, name) =>
+        extractSample(resolve(dirname(original), path), name),
     );
   if (raw.includes("{{#include")) throw Error("Invalid include in " + original);
   const title = raw.split("\n")[0].slice(2);
@@ -145,9 +135,6 @@ function addPage(slug, section) {
   const url = routes[slug];
   if (!url || !summaries[slug])
     throw Error("Missing route or summary for " + slug);
-  const updated = new Date(Math.max(...sources.map((f) => statSync(f).mtimeMs)))
-    .toISOString()
-    .slice(0, 10);
   const minutes = Math.max(1, Math.ceil(raw.split(/\s+/).length / 220));
   const body = raw.replace(/^# .*\n/, "");
   const tokens = md.parse(body, {});
@@ -193,7 +180,6 @@ function addPage(slug, section) {
     html,
     raw,
     url,
-    updated,
     minutes,
     parts,
   });

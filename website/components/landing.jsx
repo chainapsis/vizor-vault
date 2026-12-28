@@ -48,7 +48,7 @@ export default function Landing() {
       />
       <Header />
       <main>
-        <section className="landing-hero" id="two-phones-one-wallet">
+        <section className="landing-hero">
           <AsciiField />
           <div className="landing-wrap split">
             <div className="pitch">

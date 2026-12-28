@@ -106,13 +106,14 @@ html {
   position: absolute;
   right: 0;
   top: 110%;
+  z-index: 20;
+  width: min(236px, 85vw);
+  padding: 7px;
   background: var(--color-fd-card);
   border: 1px solid var(--line);
-  padding: 5px;
   border-radius: 10px;
   box-shadow: 0 8px 30px #0001;
-  width: 172px;
-  z-index: 5;
+  font-size: 14px;
 }
 .actions :is(button, a, summary):hover {
   color: var(--color-fd-foreground);
@@ -130,6 +131,7 @@ html {
   text-underline-offset: 4px;
 }
 .guide > p:first-child {
+  margin-top: 0;
   font-size: 18px;
   color: var(--color-fd-muted-foreground);
 }
@@ -183,13 +185,11 @@ html {
   font: 13px/1.7 GeistMono;
   white-space: pre;
 }
-.shiki,
-.shiki span {
-  color: var(--shiki-dark) !important;
+.shiki {
   background: none !important;
 }
 /* Comments carry instructions here, and the theme's grey is too dim. */
-.shiki span[style*="--shiki-dark:#6A737D"] {
+.shiki span[style*="#6A737D"] {
   color: #969d9d !important;
 }
 .sequence {
@@ -275,9 +275,6 @@ html {
 .guide .sample pre code:after {
   content: none;
 }
-.guide > p:first-child {
-  margin-top: 0;
-}
 :root {
   --fd-banner-height: 68px;
 }
@@ -301,7 +298,7 @@ html {
 }
 /* As wide as the guide pages, or as the text on the landing page. */
 .mast {
-  height: var(--fd-banner-height);
+  min-height: var(--fd-banner-height);
   max-width: 97rem;
   margin: auto;
   padding-inline: 24px;
@@ -319,7 +316,7 @@ html {
 .mast nav:not([popover]) a {
   display: grid;
   align-items: center;
-  height: var(--fd-banner-height);
+  min-height: var(--fd-banner-height);
   border-block: 2px solid transparent;
   color: var(--color-fd-muted-foreground);
 }
@@ -362,6 +359,8 @@ html {
 #menu {
   inset: calc(var(--fd-banner-height) + 4px) 10px auto;
   width: auto;
+  max-height: calc(100dvh - var(--fd-banner-height) - 14px);
+  overscroll-behavior: contain;
   padding: 8px;
   background: var(--color-fd-card);
   color: var(--color-fd-foreground);
@@ -418,8 +417,9 @@ html {
     margin: 0 -8px 0 6px;
   }
 }
-.guide :is(h2, h3) {
-  scroll-margin-top: calc(var(--fd-banner-height) + 60px);
+/* Keeps headings and focused controls clear of the sticky header. */
+html:has(#nd-docs-layout) {
+  scroll-padding-top: calc(var(--fd-banner-height) + 60px);
 }
 
 #nd-sidebar {
@@ -544,8 +544,6 @@ body:has(.viewer[open]) {
   margin: auto;
 }
 .viewer button {
-  position: sticky;
-  top: 0;
   background: #18181b;
   padding: 5px 10px;
   border-radius: 16px;
@@ -553,7 +551,6 @@ body:has(.viewer[open]) {
   align-items: center;
   gap: 6px;
   font-size: 14px;
-  margin: 0 0 8px auto;
   cursor: pointer;
 }
 .guide ol li {
@@ -573,9 +570,6 @@ body:has(.viewer[open]) {
 @media (max-width: 480px) {
   .tools {
     font-size: 12px;
-  }
-  .tools > span {
-    max-width: 46%;
   }
 }
 .crumbs,
@@ -619,12 +613,6 @@ body:has(.viewer[open]) {
 .actions {
   flex-shrink: 0;
 }
-.actions details div {
-  width: min(236px, 85vw);
-  padding: 7px;
-  font-size: 14px;
-  z-index: 20;
-}
 .actions details :is(a, button) {
   width: 100%;
   align-items: center;
@@ -663,10 +651,6 @@ body:has(.viewer[open]) {
   padding-bottom: 8px;
   font-size: 14px;
 }
-.viewer-nav button {
-  margin: 0;
-  position: static;
-}
 .viewer-nav button:last-child {
   margin-left: auto;
 }
@@ -700,14 +684,8 @@ body:has(.viewer[open]) {
 .missing button {
   cursor: pointer;
 }
-.updated {
-  border-top: 1px solid var(--line);
-  margin-top: 28px;
-  padding: 16px 0;
-  font-size: 13px;
-  color: var(--color-fd-muted-foreground);
-}
 .next-pages {
+  margin-top: 28px;
   justify-content: space-between;
   align-items: stretch;
   font-size: 15px;
@@ -856,5 +834,42 @@ body:has(.finder[open]) {
   .landing footer .actions details div {
     left: 0;
     right: auto;
+  }
+}
+
+/* Paper has no dark panels and nothing to click. Long code lines wrap. */
+@media print {
+  :root,
+  .dark {
+    --color-fd-background: #fff;
+    --color-fd-foreground: #141818;
+    --color-fd-muted-foreground: #626767;
+    --color-fd-primary: #a83861;
+    --panel: #fff;
+    --cloud: 20 24 24;
+  }
+  .top,
+  #nd-sidebar,
+  [data-toc-popover],
+  .actions,
+  .section-tools,
+  .next-pages,
+  .sample button {
+    display: none !important;
+  }
+  .landing-hero {
+    clip-path: none;
+  }
+  .sample,
+  .sequence {
+    border: 1px solid #ccc;
+  }
+  .shiki,
+  .shiki span {
+    color: #141818 !important;
+  }
+  .guide .sample pre,
+  .guide .sample pre code {
+    white-space: pre-wrap;
   }
 }
