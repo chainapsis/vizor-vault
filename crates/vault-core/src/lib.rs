@@ -439,10 +439,14 @@ fn verify_user_address(
         return Ok(());
     }
     let params = network_params(network);
-    let decoded = ZcashAddress::decode(&params, encoded).ok_or("invalid user address")?;
-    if decoded.encode(&params) != encoded {
+    // Preserve the ZIP 316 revision. Re-encoding a decoded receiver list
+    // can silently turn an R2 address into an R0 address.
+    let entered = zcash_address::ZcashAddress::try_from_encoded(encoded)
+        .map_err(|_| "invalid user address")?;
+    if entered.encode() != encoded {
         return Err("user address is not canonically encoded");
     }
+    let decoded = ZcashAddress::decode(&params, encoded).ok_or("invalid user address")?;
     match decoded {
         ZcashAddress::Unified(ua) if ua.orchard() == Some(recipient) => Ok(()),
         ZcashAddress::Unified(_) => Err("user address does not contain output receiver"),

@@ -171,7 +171,7 @@ pub mod signing_limits {
     };
     pub const MAX_PQ_INPUTS: usize = 16;
     pub const MAX_PQ_TRANSPARENT_INPUTS: usize = 20;
-    pub const MAX_PQ_PCZT_BYTES: usize = 8 * 1024;
+    pub const MAX_PQ_PCZT_BYTES: usize = 8 * 1024 + 256;
     pub const PQ_SIGNATURE_BYTES: usize = 7_812;
     /// All originals in a Wallet plan, possibly split across multiple requests.
     pub const MAX_PLAN_ORIGINALS: usize = 64;
