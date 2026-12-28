@@ -570,7 +570,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       // Let the fixture bridge's own attach observe this fixture's storage
       // before a same-turn flow can reserve the storage gate.
       let attached = XCTestExpectation(description: "fixture privacy attach observes its vault storage")
-      DispatchQueue.main.async { attached.fulfill() }
+      bridge.testWhenPrivacyAttachSettled { attached.fulfill() }
       XCTAssertEqual(XCTWaiter.wait(for: [attached], timeout: 3), .completed)
       automaticPrivacyReady = autoReady
       if autoReady, privacyTuple != nil {
