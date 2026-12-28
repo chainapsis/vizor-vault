@@ -63,6 +63,111 @@ class MainActivityRetirementAdmissionTest {
         ), replies)
     }
 
+    private class Retirement(val delayLaunch: Boolean = false) {
+        val activity = testMainActivityController().get()
+        val actions = ReflectionHelpers.getField<AndroidWalletActions>(activity, "walletSession")
+        val id = "ab".repeat(32)
+        val driver = NativeCredentialTestDriver()
+        val pending = ArrayDeque<() -> Unit>()
+        val responses = mutableListOf<Pair<String, String>>()
+        private var deliverLaunch: (() -> Unit)? = null
+
+        private fun reply(source: String) = object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                val fields = result as Map<*, *>
+                assertEquals(id, fields["id"])
+                responses += source to (fields["status"] as String)
+            }
+            override fun error(code: String, message: String?, details: Any?) { responses += source to code }
+            override fun notImplemented() = fail("Unexpected method")
+        }
+
+        val flow = NativeWalletAction(activity, 5, driver.owner, selectedMethod = { WalletCredentialMethod.PIN }) { result ->
+            ReflectionHelpers.setField(activity, "walletFlow", null)
+            ReflectionHelpers.setField(activity, "walletFlowId", null)
+            ReflectionHelpers.setField(activity, "walletFlowKind", null)
+            val deliver = {
+                with(actions) { reply("launch").retirementReply(id, result.retirementOutcome(), launch = true) }
+                driver.complete(result)
+            }
+            if (delayLaunch) deliverLaunch = deliver else deliver()
+        }
+
+        init {
+            ReflectionHelpers.setField(activity, "walletFlow", flow)
+            ReflectionHelpers.setField(activity, "walletFlowId", id)
+            ReflectionHelpers.setField(activity, "walletFlowKind", 5)
+            flow.present()
+            assertEquals(CredentialKind.DELETE, driver.currentKind)
+            driver.mainDispatch = { pending.addLast(it) }
+        }
+
+        fun query() {
+            val args = mapOf("version" to 1, "id" to id)
+            assertTrue(actions.handleWalletAction(MethodCall("cancelVaultRetirement", args), reply("query")))
+        }
+
+        fun settle() {
+            while (pending.isNotEmpty()) pending.removeFirst().invoke()
+            deliverLaunch?.invoke()
+        }
+    }
+
+    @Test fun cancellationBeforeCommitAgreesWithLaunchAndLaterQueryIsAbsent() {
+        val f = Retirement()
+        f.query()
+        f.settle()
+        assertEquals(listOf("launch" to "cancelled", "query" to "cancelled"), f.responses)
+        f.query()
+        assertEquals("query" to "absent", f.responses.last())
+    }
+
+    @Test fun committedRemovalAndRacingQueriesAgreeInEitherDeliveryOrder() {
+        for (code in listOf(CredentialOutcome.COMPLETED_CHANGED, CredentialOutcome.COMPLETED_CHANGED_RETIRED)) {
+            for (delayLaunch in listOf(false, true)) {
+                val f = Retirement(delayLaunch)
+                f.driver.submitOutcome = code
+                f.driver.submit()
+                assertEquals(code, f.driver.backend.snapshot(f.driver.owner.ticket).outcome)
+                f.query()
+                f.query()
+                assertTrue(f.responses.isEmpty())
+                f.settle()
+                val order = if (delayLaunch) listOf("query", "query", "launch") else listOf("launch", "query", "query")
+                assertEquals(order.map { it to "removed" }, f.responses)
+                f.query()
+                assertEquals("query" to "absent", f.responses.last())
+            }
+        }
+    }
+
+    @Test fun racingRetirementQueryPreservesCleanupAndOperationFailures() {
+        for ((code, expected) in listOf(
+            CredentialOutcome.CLEANUP_UNCERTAIN to "vault_storage",
+            CredentialOutcome.EXPIRED to "vault_expired",
+        )) {
+            val f = Retirement()
+            f.driver.submitOutcome = code
+            f.driver.submit()
+            f.query()
+            f.settle()
+            assertEquals(listOf("launch" to expected, "query" to expected), f.responses)
+        }
+    }
+
+    @Test fun refusedRetirementIsDistinctOnLaunchAndConfirmedNotRemovedOnCancel() {
+        val f = Retirement()
+        ReflectionHelpers.setField(f.driver.owner, "removalRefused", true)
+        assertEquals(VaultFailureCode.STORAGE, nativeWalletActionFailure(f.driver.owner,
+            CredentialOutcome.CLEANUP_UNCERTAIN, VaultFailureCode.UNAVAILABLE).code)
+        f.query()
+        var failure: Throwable? = null
+        f.flow.closeRetirement { failure = it.exceptionOrNull() }
+        f.settle()
+        assertEquals(VaultFailureCode.RETIREMENT_REFUSED, (failure as VaultFailure).code)
+        assertEquals(listOf("launch" to "refused", "query" to "cancelled"), f.responses)
+    }
+
     @Test fun busyRetirementLaunchPublishesNoNativeAttempt() {
         val activity = testMainActivityController().get()
         val sessions = Proxy.newProxyInstance(

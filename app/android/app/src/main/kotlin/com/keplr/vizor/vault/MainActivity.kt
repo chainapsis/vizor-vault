@@ -442,11 +442,7 @@ open class MainActivity : FlutterActivity() {
     private var retiredPasscodeChangeId: String? = null
     internal fun presentRetirement(id: String, admission: CredentialOperationAdmission? = null,
         completion: (Result<VaultRetirementOutcome>) -> Unit) {
-        walletSession.presentWalletAction(5, id, admission = admission){outcome->
-            completion(outcome.fold({Result.success(VaultRetirementOutcome.REMOVED)},{error->
-                if((error as? VaultFailure)?.code==VaultFailureCode.CANCELLED)Result.success(VaultRetirementOutcome.CANCELLED)else Result.failure(error)
-            }))
-        }
+        walletSession.presentWalletAction(5, id, admission = admission) { completion(it.retirementOutcome()) }
     }
     private var setupFlow: SetupFlowRelay? = null
     private var setupScope: NativeScope? = null
