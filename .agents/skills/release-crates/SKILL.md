@@ -52,15 +52,16 @@ ambiguous, report the current version and next step before any dispatch.
 ## Verify a reviewed release
 
 Check that the [workflow](../../../.github/workflows/publish-crates.yml)
-is on `develop` in `chainapsis/vizor-vault`. Compare the remote head with the
+exists on the repository default branch and on `main` in `chainapsis/vizor-vault`.
+Always dispatch from `main`. Compare its remote head with the
 reviewed release commit. If they differ, stop and identify the change.
 Set `REVIEWED_SHA` to the full commit ID from the review. For an Actions
 verification run, dispatch once.
 
 ```sh
-head_sha=$(gh api repos/chainapsis/vizor-vault/git/ref/heads/develop --jq .object.sha) &&
+head_sha=$(gh api repos/chainapsis/vizor-vault/git/ref/heads/main --jq .object.sha) &&
   test "$head_sha" = "${REVIEWED_SHA:?Set the reviewed commit ID}" &&
-  gh workflow run publish-crates.yml -R chainapsis/vizor-vault --ref develop -f mode=verify
+  gh workflow run publish-crates.yml -R chainapsis/vizor-vault --ref main -f mode=verify
 ```
 
 Capture the returned run URL. If missing, match the workflow, actor, dispatch
@@ -78,9 +79,9 @@ from the checklist. Use the verified commit as `REVIEWED_SHA` and recheck
 the remote head immediately before dispatch.
 
 ```sh
-head_sha=$(gh api repos/chainapsis/vizor-vault/git/ref/heads/develop --jq .object.sha) &&
+head_sha=$(gh api repos/chainapsis/vizor-vault/git/ref/heads/main --jq .object.sha) &&
   test "$head_sha" = "${REVIEWED_SHA:?Set the reviewed commit ID}" &&
-  gh workflow run publish-crates.yml -R chainapsis/vizor-vault --ref develop -f mode=publish
+  gh workflow run publish-crates.yml -R chainapsis/vizor-vault --ref main -f mode=publish
 ```
 
 This run verifies again. Compare its receipt with the reviewed one. On a
@@ -96,7 +97,7 @@ URL. The [release script](../../../scripts/crate_release.py) checks the
 GitHub repository, run ID and commit for each non-yanked registry record.
 
 If protocol alone landed, check its attribution and checksum against that
-run. With retry authorization and unchanged `develop`, rerun the failed job
+run. With retry authorization and unchanged `main`, rerun the failed job
 **in the original run** so its run ID still matches. Never start a fresh
 publish dispatch to finish a partial upload. Stop on core alone, a moved
 head, conflicting registry evidence or an uncertain upload result.

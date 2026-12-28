@@ -28,13 +28,13 @@ def github(path):
 def access():
     env = os.environ
     require(env["GITHUB_REPOSITORY"] == REPO and env["GITHUB_EVENT_NAME"] == "workflow_dispatch"
-            and env["GITHUB_REF"] == "refs/heads/develop" and env["GITHUB_REF_PROTECTED"] == "true",
-            "Dispatch from protected develop in the Vault repository")
+            and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_REF_PROTECTED"] == "true",
+            "Dispatch from protected main in the Vault repository")
     allowed = env.get("CRATE_PUBLISHERS", "").split()
     require(env["GITHUB_ACTOR"] in allowed and env["GITHUB_TRIGGERING_ACTOR"] in allowed,
             "Both the original dispatcher and rerun actor must be release maintainers")
-    require(github("git/ref/heads/develop")["object"]["sha"] == env["GITHUB_SHA"],
-            "develop moved, review and dispatch the new commit")
+    require(github("git/ref/heads/main")["object"]["sha"] == env["GITHUB_SHA"],
+            "main moved, review and dispatch the new commit")
     path = "environments/crates-io"
     config = github(path)
     require(config.get("can_admins_bypass") is False and any(
@@ -44,8 +44,8 @@ def access():
     rules = github(path + "/deployment-branch-policies")
     require(config["deployment_branch_policy"] == {"custom_branch_policies": True, "protected_branches": False}
             and rules["total_count"] == 1
-            and [(p["type"], p["name"]) for p in rules["branch_policies"]] == [("branch", "develop")],
-            "Allow only the develop branch in the crates-io environment")
+            and [(p["type"], p["name"]) for p in rules["branch_policies"]] == [("branch", "main")],
+            "Allow only the main branch in the crates-io environment")
 
 
 def release_version(packages):
