@@ -27,6 +27,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
     var currentPurpose: Int = 0
     var expectedPolicy: Int = 0
     var stagedCommit: Boolean = false
+    var submitOutcome = CredentialOutcome.COMPLETED
     var workerDispatch: (() -> Unit) -> Unit = { it() }
     var mainDispatch: (() -> Unit) -> Unit = { it() }
     private var awaitingBiometric = false
@@ -65,7 +66,7 @@ internal class NativeCredentialTestDriver(val operation: String = "7".repeat(64)
             } else {
                 active = false
                 phase = 2
-                snap = NativeCredentialSnapshot(ticket, 0, snap.revision + 1, CredentialOutcome.COMPLETED)
+                snap = NativeCredentialSnapshot(ticket, 0, snap.revision + 1, submitOutcome)
             }
             return LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL,
                 wakeMs = if (active) 120_000 else 0)
