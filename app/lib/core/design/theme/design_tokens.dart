@@ -114,10 +114,13 @@ abstract final class VaultMotion {
   static const enter = Curves.easeOutCubic;
   static const exit = Curves.easeInCubic;
 
-  static bool reduced(BuildContext context) {
-    final media = MediaQuery.of(context);
-    return media.disableAnimations ||
-        media.accessibleNavigation ||
-        View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
-  }
+  /// Depends on these settings alone. Depending on all of [MediaQuery] would
+  /// rebuild every caller on each frame of a moving keyboard.
+  static bool reduced(BuildContext context) =>
+      MediaQuery.disableAnimationsOf(context) ||
+      MediaQuery.accessibleNavigationOf(context) ||
+      // Rebuilds the caller when Reduce Motion changes. The platform still has
+      // the value where a screen replaces its media data without this field.
+      MediaQuery.reduceMotionOf(context) ||
+      View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
 }
