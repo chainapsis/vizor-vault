@@ -274,23 +274,43 @@ pub(crate) fn sign_shielded_actions(
     required: &[SignatureLocation],
     ask: &SpendAuthorizingKey,
 ) -> Result<Pczt, SpendError> {
-    let mut signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
+    let signer = Signer::new(pczt).map_err(|e| SpendError::Signing(format!("{e:?}")))?;
     if signer.shielded_sighash() != *reviewed_sighash {
         return Err(SpendError::ReviewBinding);
     }
-    for location in required {
-        match location.pool {
-            ReviewPool::Orchard => signer
-                .sign_orchard(location.action_index as usize, ask)
-                .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
-            ReviewPool::Ironwood => signer
-                .sign_ironwood(location.action_index as usize, ask)
-                .map_err(|e| SpendError::Signing(format!("{e:?}")))?,
-            ReviewPool::Transparent => {} // Signed and bound independently above.
-            ReviewPool::Sapling | ReviewPool::QuantumSafe => {
-                return Err(SpendError::UnsupportedInputPool);
+    if required
+        .iter()
+        .any(|location| matches!(location.pool, ReviewPool::Sapling | ReviewPool::QuantumSafe))
+    {
+        return Err(SpendError::UnsupportedInputPool);
+    }
+    // Fresh account validation already checked the note, nullifier and rk.
+    // Keep padding signatures intact and sign only the reviewed locations.
+    let sign = |pool: ReviewPool, bundle: &mut orchard::pczt::Bundle| {
+        for location in required.iter().filter(|location| location.pool == pool) {
+            let action = bundle
+                .actions_mut()
+                .get_mut(location.action_index as usize)
+                .ok_or(SpendError::ReviewBinding)?;
+            if action.spend().spend_auth_sig().is_some() {
+                return Err(SpendError::ReviewBinding);
             }
+            action
+                .sign(
+                    *reviewed_sighash,
+                    ask,
+                    getrandom::rand_core::UnwrapErr(getrandom::SysRng),
+                )
+                .map_err(|_| SpendError::Signing("shielded signing failed".to_owned()))?;
         }
+        Ok::<_, SpendError>(())
+    };
+    let mut signer = pczt::roles::low_level_signer::Signer::new(signer.finish());
+    if required.iter().any(|l| l.pool == ReviewPool::Orchard) {
+        signer = signer.sign_orchard_with(|_, bundle, _| sign(ReviewPool::Orchard, bundle))?;
+    }
+    if required.iter().any(|l| l.pool == ReviewPool::Ironwood) {
+        signer = signer.sign_ironwood_with(|_, bundle, _| sign(ReviewPool::Ironwood, bundle))?;
     }
     Ok(signer.finish())
 }

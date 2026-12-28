@@ -15,7 +15,9 @@ use vault_protocol::{
     QrFrameEncoder, RequestId, SigningRequest, logical_manifest::LogicalOperationId,
     signing_limits, signing_round::SigningRoundRequestChild,
 };
-use vault_test_host::payment_fixture::{BuiltPayment, PAID_ZAT, Payment, build_payment};
+use vault_test_host::payment_fixture::{
+    BuiltPayment, PAID_ZAT, Payment, build_payment, without_account_fvks,
+};
 
 const CHANGE: usize = 4;
 
@@ -104,7 +106,10 @@ fn outputs(value: &serde_json::Value, found: &mut Vec<serde_json::Value>) {
 
 fn sign_split(branch: SupportedConsensusBranch, parts: &[(Funding, usize)]) {
     let selection = install_base_selection();
-    let groups = split(branch, parts);
+    let mut groups = split(branch, parts);
+    for (_, group) in &mut groups {
+        group.signer_pczt = without_account_fvks(&group.signer_pczt);
+    }
     let request = request(selection.account_commitment, &groups).unwrap();
     let signed = sign_reviewed(&selection, branch, request, |value| {
         assert_eq!(value["member_count"], groups.len());
@@ -229,8 +234,8 @@ fn sign_reviewed(
 /// The most Orchard notes one send holds without spend key paths. The producer
 /// plans it and Vault signs every note.
 #[test]
-fn a_send_of_56_orchard_notes_plans_and_signs() {
-    const NOTES: usize = 56;
+fn a_send_of_61_orchard_notes_plans_and_signs() {
+    const NOTES: usize = 61;
     let _guard = crate::lock_process_owner_for_test();
     let branch = SupportedConsensusBranch::Nu7;
     let payment = Payment {
@@ -240,7 +245,8 @@ fn a_send_of_56_orchard_notes_plans_and_signs() {
         ..Payment::default()
     }
     .funded();
-    let built = build_payment(crate::selected_network(), target(branch), payment).unwrap();
+    let mut built = build_payment(crate::selected_network(), target(branch), payment).unwrap();
+    built.signer_pczt = without_account_fvks(&built.signer_pczt);
     // Two padded Ironwood actions carry the payment and its change.
     let shape = SpendShape {
         orchard_actions: NOTES,

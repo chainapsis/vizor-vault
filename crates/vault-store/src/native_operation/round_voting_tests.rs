@@ -168,6 +168,48 @@ fn voting_round_rejects_an_unobserved_review_binding() {
 }
 
 #[test]
+fn voting_signs_and_verifies_without_an_embedded_viewing_key() {
+    let f = &recoverable::FIXTURES[0];
+    let material = public_vault(f);
+    let identity = material.process_viewing_identity().unwrap();
+    let account = identity.signing_account();
+    let original = request(f);
+    let child = original.children()[0].request();
+    let pczt = pczt::roles::redactor::Redactor::new(pczt::Pczt::parse(child.pczt()).unwrap())
+        .redact_ironwood_with(|mut bundle| bundle.redact_action(0, |mut a| a.clear_spend_fvk()))
+        .finish()
+        .serialize()
+        .unwrap();
+    let request = SigningRoundRequest::new(
+        original.operation_id(),
+        original.network(),
+        child.account_commitment,
+        vec![SigningRoundRequestChild::new(
+            0,
+            SigningRequest::new(
+                child.request_id,
+                child.network,
+                child.account_commitment,
+                pczt,
+            )
+            .unwrap(),
+        )],
+    )
+    .unwrap();
+    let policy = SpendPolicy::provisional(request.network());
+    let peer = rounds::prepare_request(account, policy, request.clone(), limits()).unwrap();
+    let prepared = identity
+        .prepare_signing_request(policy, request, limits())
+        .unwrap();
+    let binding = prepared.review().binding();
+    let operation = prepared.approve(binding).unwrap();
+    let lease = *operation.lease_bytes();
+    let completed = material.finish_signing_round(operation, &lease).unwrap();
+    peer.verify_response(completed.canonical_response())
+        .unwrap();
+}
+
+#[test]
 fn voting_round_revalidates_every_member_before_the_first_signature() {
     let f = &recoverable::FIXTURES[3];
     let request = request(f);

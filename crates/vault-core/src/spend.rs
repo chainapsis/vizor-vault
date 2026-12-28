@@ -14,10 +14,7 @@ use orchard::{
 use pczt::{
     Pczt,
     orchard::EncCiphertext,
-    roles::{
-        signer::{Signer, SpendAuthSignature},
-        verifier::Verifier,
-    },
+    roles::{signer::Signer, verifier::Verifier},
 };
 #[cfg(test)]
 use sha2::{Digest as _, Sha256};
@@ -594,11 +591,11 @@ fn verify_response_inner(
     } else {
         pczt
     };
-    let mut signer =
-        Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+    let signer = Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
     if signer.shielded_sighash() != *validated.shielded_sighash() {
         return Err(SpendError::ReviewBinding);
     }
+    let pczt = signer.finish();
     for (signature, required) in response
         .signatures
         .iter()
@@ -622,26 +619,51 @@ fn verify_response_inner(
                 .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
             }
             ReviewPool::Orchard | ReviewPool::Ironwood => {
-                let pool = match required.pool {
-                    ReviewPool::Orchard => orchard::ValuePool::Orchard,
-                    ReviewPool::Ironwood => orchard::ValuePool::Ironwood,
-                    _ => unreachable!(),
-                };
-                signer
-                    .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
-                        pool,
-                        usize::try_from(required.action_index).map_err(|_| SpendError::Overflow)?,
-                        signature.compact().map_err(|_| SpendError::ReviewBinding)?,
-                    ))
-                    .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+                verify_shielded_signature(
+                    &pczt,
+                    required,
+                    validated.shielded_sighash(),
+                    signature.compact().map_err(|_| SpendError::ReviewBinding)?,
+                )?;
             }
             ReviewPool::QuantumSafe => return Err(SpendError::ReviewBinding),
             ReviewPool::Sapling => {} // Non-mutating original-PCZT check above.
         }
     }
-    // All signature applications above are fallible. No updated PCZT is
-    // returned, so there is no need to serialize its bundles again.
     Ok(())
+}
+
+// Admission verified the randomized key against the selected account. Check
+// the response on that exact action without requiring the prover's FVK.
+pub(crate) fn verify_shielded_signature(
+    pczt: &Pczt,
+    location: &SignatureLocation,
+    sighash: &[u8; 32],
+    signature: [u8; 64],
+) -> Result<(), SpendError> {
+    use orchard::primitives::redpallas::{SpendAuth, VerificationKey};
+    let bundle = match location.pool {
+        ReviewPool::Orchard => pczt.orchard(),
+        ReviewPool::Ironwood => pczt.ironwood(),
+        _ => return Err(SpendError::ReviewBinding),
+    };
+    let spend = bundle
+        .actions()
+        .get(location.action_index as usize)
+        .ok_or(SpendError::ReviewBinding)?
+        .spend();
+    if spend.spend_auth_sig().is_some() {
+        return Err(SpendError::ReviewBinding);
+    }
+    VerificationKey::<SpendAuth>::try_from(*spend.rk())
+        .and_then(|rk| rk.verify(sighash, &signature.into()))
+        .map_err(|_| SpendError::Signing("invalid shielded signature".to_owned()))
+}
+
+impl From<pczt::roles::low_level_signer::OrchardParseError> for SpendError {
+    fn from(_: pczt::roles::low_level_signer::OrchardParseError) -> Self {
+        Self::Parse("invalid shielded signing bundle".to_owned())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3217,6 +3239,67 @@ mod tests {
             verify_spend_response(&validated, &response),
             Err(SpendError::ReviewBinding)
         );
+    }
+
+    #[test]
+    fn revalidation_checks_keyless_notes_against_the_selected_account() {
+        let (request, account) = fixture_request("ordinary-multi-input");
+        let mut wire = serde_json::to_value(
+            pczt::v2::Pczt::try_from(Pczt::parse(request.pczt()).unwrap()).unwrap(),
+        )
+        .unwrap();
+        for action in wire["ironwood"]["actions"].as_array_mut().unwrap() {
+            action["spend"]["fvk"] = serde_json::Value::Null;
+        }
+        let encode = |value| {
+            serde_json::from_value::<pczt::v2::Pczt>(value)
+                .unwrap()
+                .serialize()
+        };
+        let clean = SigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            encode(wire.clone()),
+        )
+        .unwrap();
+        let validate = || {
+            validate_fixture_member(
+                SpendPolicy::provisional(request.network),
+                &clean,
+                &account,
+                SpendScope::Single,
+            )
+            .unwrap()
+        };
+        validate().revalidate_exact().unwrap();
+        for field in ["nullifier", "rk", "recipient", "rho", "rseed", "alpha"] {
+            let mut bad = wire.clone();
+            let actions = &mut bad["ironwood"]["actions"];
+            actions[0]["spend"][field] = if field == "recipient" {
+                serde_json::json!(
+                    crate::public_test_contexts::account(request.network, "foreign-payment")
+                        .orchard_fvk
+                        .address_at(0u32, Scope::External)
+                        .to_raw_address_bytes()
+                        .to_vec()
+                )
+            } else {
+                actions[1]["spend"][field].clone()
+            };
+            let mut retained = validate();
+            *retained.exact_pczt = encode(bad);
+            // A mismatched digest alone would fail later as ReviewBinding.
+            assert!(
+                matches!(
+                    retained.revalidate_exact(),
+                    Err(SpendError::AccountMismatch
+                        | SpendError::InvalidCommitment(_)
+                        | SpendError::Parse(_))
+                ),
+                "{field}"
+            );
+        }
     }
 
     #[test]
