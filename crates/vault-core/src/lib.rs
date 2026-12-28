@@ -18,6 +18,7 @@ mod wire_binding_vectors;
 #[path = "../../test-support/secret_memory.rs"]
 mod secret_memory;
 
+mod account_scopes;
 pub mod address_check;
 #[forbid(unsafe_code)]
 pub mod bonsai;
@@ -39,6 +40,7 @@ pub mod round_validation;
 mod signing_member;
 pub mod signing_round_verification;
 
+use account_scopes::AccountScopes;
 use orchard::{
     keys::{FullViewingKey, Scope},
     pczt::VerifyError,
@@ -342,7 +344,7 @@ fn verify_user_address(
 
 fn validate_external_review_addresses(
     pczt: &Pczt,
-    fvk: &FullViewingKey,
+    scopes: &AccountScopes<'_>,
 ) -> Result<(), ReviewAddressInputError> {
     for bundle in [pczt.orchard(), pczt.ironwood()] {
         for action in bundle.actions() {
@@ -352,6 +354,14 @@ fn validate_external_review_addresses(
             if *value == 0 {
                 continue;
             }
+            let Some(address) = action.output().user_address().as_deref() else {
+                continue;
+            };
+            // Finding the owner costs far more than reading the text, and it only
+            // matters for an address this would refuse.
+            let Err(error) = validate_review_address_input(address) else {
+                continue;
+            };
             let Some(recipient) = action
                 .output()
                 .recipient()
@@ -359,13 +369,9 @@ fn validate_external_review_addresses(
             else {
                 continue;
             };
-            if fvk.scope_for_address(&recipient).is_some() {
-                continue;
+            if scopes.scope_of(&recipient).is_none() {
+                return Err(error);
             }
-            let Some(address) = action.output().user_address().as_deref() else {
-                continue;
-            };
-            validate_review_address_input(address)?;
         }
     }
     Ok(())

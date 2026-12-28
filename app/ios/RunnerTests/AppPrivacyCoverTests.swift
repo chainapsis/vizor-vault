@@ -346,11 +346,227 @@ final class AppPrivacyCoverTests: XCTestCase {
     }
   }
 
+  func testDeferredInventoryHoldsCoverUntilObservedAndReleasesOnlyVerifiedTuple() throws {
+    for expected in [IOSAppPrivacyCover.Inventory.empty, .occupied, .unavailable] {
+      let h = PrivacyHarness(); h.factsValue = VAULT_PRIVACY_OS_SAFE
+      // Unobserved deferred cold bind: cover stays held and not releasable (flags = 29: HELD|PUBLISH|INSTALL|ATTACHED).
+      h.enqueue(1, flags: 29, state: .unavailable, owner: 1)
+      h.owner.attach()
+      let deferredTuple = h.owner.fields
+      XCTAssertTrue(h.owner.requiresCover)
+      XCTAssertEqual(h.releases, 0)
+
+      // Premature Ready before async inventory observation must fail closed ("unsafe") with 0 UIKit removals.
+      h.enqueue(7, reply: VAULT_PRIVACY_REPLY_UNSAFE, flags: 17, state: .unavailable)
+      XCTAssertEqual(try h.ready(deferredTuple)["status"] as? String, "unsafe")
+      XCTAssertTrue(h.owner.requiresCover)
+      XCTAssertTrue(h.nativeCoverPresent)
+      XCTAssertEqual(h.releases, 0)
+
+      // Async observation delivers verified inventory (empty/occupied/unavailable) via VAULT_PRIVACY_OBSERVE (3).
+      let resolvedState: IOSAppPrivacyCover.State = expected == .empty ? .empty : (expected == .occupied ? .locked : .unavailable)
+      h.enqueue(3, flags: 31, cover: 3, selection: 3, state: resolvedState)
+      h.owner.observeInventory(expected)
+      let observedRequest = try XCTUnwrap(h.requests.last { $0.0 == VAULT_PRIVACY_OBSERVE })
+      XCTAssertEqual(observedRequest.2 & 3, expected.rawValue)
+      XCTAssertTrue(h.owner.requiresCover, "Observation alone must never drop the cover before frame ACK")
+      XCTAssertEqual(h.releases, 0)
+      XCTAssertEqual(h.events.last?["state"] as? String, resolvedState.rawValue)
+
+      // Old pre-observation tuple is rejected as stale.
+      h.enqueue(7, reply: VAULT_PRIVACY_REPLY_STALE, flags: 19, cover: 3, selection: 3, state: resolvedState)
+      XCTAssertEqual(try h.ready(deferredTuple)["status"] as? String, "stale")
+      XCTAssertTrue(h.owner.requiresCover)
+      XCTAssertEqual(h.releases, 0)
+
+      // Matching Ready for the verified tuple now releases cleanly.
+      h.allowRemoval()
+      XCTAssertEqual(try h.ready(h.owner.fields)["status"] as? String, "released")
+      XCTAssertFalse(h.owner.requiresCover)
+      XCTAssertFalse(h.nativeCoverPresent)
+      XCTAssertEqual(h.releases, 1)
+      XCTAssertEqual(h.owner.publicGuidanceReleased, expected == .unavailable)
+    }
+  }
+
+  func testNativeBridgeObservesInventoryOffMainThreadWithoutPrematureReleaseOrMainBlocking() throws {
+    defer {
+      let reset = Data(#"{"op":"reset"}"#.utf8)
+      reset.withUnsafeBytes {
+        let response = vault_mobile_call($0.baseAddress, $0.count)
+        vault_mobile_free(response)
+      }
+    }
+    for targetState in [IOSVaultInventory.unavailable, .locked] {
+      let scene = try XCTUnwrap(UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .first { $0.activationState == .foregroundActive })
+      let previous = scene.windows.first { $0.isKeyWindow }
+      let root = UIViewController()
+      let window = UIWindow(windowScene: scene)
+      window.rootViewController = root
+      window.makeKeyAndVisible()
+
+      let workerEntered = expectation(description: "rustQueue inventory observation started (\(targetState))")
+      let releaseWorker = DispatchSemaphore(value: 0)
+      var observedOnMainThread = false
+      var observationCalls = 0
+      let observationLock = NSLock()
+
+      let admission = IOSRustAdmission()
+      let coordinator = IOSVaultCoordinator(admission: admission)
+      let bridge = NativeBridge(
+        testPrivateWorkEffects: IOSPrivateWorkEffects { _ in IOSTestPrivateWork() },
+        testVault: coordinator,
+        admission: admission,
+        testPresentationSafe: { true },
+        testInventoryObservation: {
+          let onMain = Thread.isMainThread
+          observationLock.lock()
+          observationCalls += 1
+          if onMain { observedOnMainThread = true }
+          let first = observationCalls == 1
+          observationLock.unlock()
+          if first {
+            workerEntered.fulfill()
+            _ = releaseWorker.wait(timeout: .now() + 5)
+          }
+          return IOSVaultInventoryObservation(targetState, recoveryEligible: targetState == .locked)
+        })
+      defer {
+        releaseWorker.signal()
+        window.isHidden = true
+        window.rootViewController = nil
+        previous?.makeKey()
+      }
+
+      let messenger = AsyncPrivacyProbeMessenger()
+      bridge.configure(messenger: messenger, presenter: { [weak root] in root })
+
+      // Cold activation + privacyAttach must return on main without waiting for the blocked worker.
+      bridge.didBecomeActive()
+      XCTAssertEqual(messenger.attach()?["attached"] as? Bool, true)
+      wait(for: [workerEntered], timeout: 3)
+
+      // Before initial observation completes: no tuple published, cover stays opaque, Ready fails closed.
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+      let installedCover = try XCTUnwrap(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+      XCTAssertEqual(installedCover.alpha, 1)
+      XCTAssertNil(messenger.privacyTuple, "Unverified state must not publish before initial observation")
+      for guessed in ["unavailable", "locked", "empty"] {
+        let attempt = messenger.ready([
+          "version": 1, "coverEpoch": Int64(2), "selectionEpoch": Int64(2), "state": guessed,
+        ])
+        XCTAssertEqual(attempt?["status"] as? String, "unsafe")
+      }
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+      XCTAssertNotNil(window.viewWithTag(IOSScanPreviewHost.privacyCoverTag))
+
+      // Lifecycle cover transitions while worker is still blocked also do zero main-thread I/O.
+      bridge.willResignActive()
+      bridge.didBecomeActive()
+      observationLock.lock()
+      XCTAssertFalse(observedOnMainThread)
+      XCTAssertEqual(observationCalls, 1, "Overlapping cover events must coalesce while refresh is in flight")
+      observationLock.unlock()
+
+      // Complete async observation on rustQueue.
+      let published = expectation(description: "verified privacyCover tuple published (\(targetState))")
+      messenger.onPrivacyCover = { _ in published.fulfill() }
+      releaseWorker.signal()
+      wait(for: [published], timeout: 3)
+      messenger.onPrivacyCover = nil
+
+      let tuple = try XCTUnwrap(messenger.privacyTuple)
+      let expectedWireState = targetState == .locked ? "locked" : "unavailable"
+      XCTAssertEqual(tuple["state"] as? String, expectedWireState)
+      XCTAssertTrue(bridge.requiresPrivacyCover, "Cover remains held until frame acknowledgement")
+
+      // Acknowledge the verified frame and confirm normal release (or public fault guidance release).
+      let released = expectation(description: "privacyReady settles UIKit removal (\(targetState))")
+      var readyReply: [String: Any]?
+      messenger.sendReady(tuple) { reply in
+        readyReply = reply
+        released.fulfill()
+      }
+      wait(for: [released], timeout: 3)
+      XCTAssertEqual(readyReply?["status"] as? String, "released")
+      XCTAssertFalse(bridge.requiresPrivacyCover)
+
+      // Subsequent Face ID / app-switcher transitions reuse cached observed inventory with 0 new storage reads.
+      observationLock.lock()
+      let callsAfterInitial = observationCalls
+      observationLock.unlock()
+      bridge.willResignActive()
+      XCTAssertTrue(bridge.requiresPrivacyCover)
+      bridge.didBecomeActive()
+      observationLock.lock()
+      XCTAssertFalse(observedOnMainThread)
+      XCTAssertEqual(observationCalls, callsAfterInitial,
+        "Foreground/biometric transitions must not re-run synchronous or redundant inventory reads")
+      observationLock.unlock()
+    }
+  }
+
 }
 
 
+private final class AsyncPrivacyProbeMessenger: NSObject, FlutterBinaryMessenger {
+  private var handlers: [String: FlutterBinaryMessageHandler] = [:]
+  private(set) var privacyTuple: [String: Any]?
+  var onPrivacyCover: (([String: Any]) -> Void)?
+
+  func send(onChannel channel: String, message: Data?) {
+    send(onChannel: channel, message: message, binaryReply: nil)
+  }
+
+  func send(onChannel channel: String, message: Data?, binaryReply callback: FlutterBinaryReply?) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    if channel == IOSCredentialChannel.name, let message {
+      let call = codec.decodeMethodCall(message)
+      if call.method == "privacyCover", let tuple = call.arguments as? [String: Any] {
+        privacyTuple = tuple
+        onPrivacyCover?(tuple)
+      }
+    }
+    callback?(codec.encodeSuccessEnvelope(nil))
+  }
+
+  func setMessageHandlerOnChannel(_ channel: String, binaryMessageHandler handler: FlutterBinaryMessageHandler?) -> FlutterBinaryMessengerConnection {
+    handlers[channel] = handler
+    return FlutterBinaryMessengerConnection(handlers.count)
+  }
+
+  func cleanUpConnection(_ connection: FlutterBinaryMessengerConnection) {}
+
+  func attach() -> [String: Any]? {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    var out: [String: Any]?
+    handlers[IOSCredentialChannel.name]?(codec.encode(
+      FlutterMethodCall(methodName: "privacyAttach", arguments: ["version": 1]))) { data in
+      out = data.flatMap { codec.decodeEnvelope($0) as? [String: Any] }
+    }
+    return out
+  }
+
+  func ready(_ tuple: [String: Any]) -> [String: Any]? {
+    var out: [String: Any]?
+    sendReady(tuple) { out = $0 }
+    return out
+  }
+
+  func sendReady(_ tuple: [String: Any], completion: @escaping ([String: Any]?) -> Void) {
+    let codec = FlutterStandardMethodCodec.sharedInstance()
+    handlers[IOSCredentialChannel.name]?(codec.encode(
+      FlutterMethodCall(methodName: "privacyReady", arguments: tuple))) { data in
+      completion(data.flatMap { codec.decodeEnvelope($0) as? [String: Any] })
+    }
+  }
+}
+
 private final class PrivacyHarness {
   var safe = true
+  var factsValue: UInt32 = 6
   var installs = 0, releases = 0
   var nativeRemovalBlocked = false, nativeCoverPresent = true, deferRemoval = false
   var finishRemoval: (Bool) -> Void = { _ in }
@@ -399,7 +615,7 @@ private final class PrivacyHarness {
     return answer.1
   }
   lazy var owner: IOSAppPrivacyCover = IOSAppPrivacyCover(safe: { [unowned self] in safe },
-    facts: { 6 }, report: { [unowned self] in report($0, $1, $2, $3, $4, $5) },
+    facts: { [unowned self] in factsValue }, report: { [unowned self] in report($0, $1, $2, $3, $4, $5) },
     install: { [unowned self] in installs += 1; nativeCoverPresent = true },
     release: { [unowned self] permissionIsCurrent, done in
       releases += 1

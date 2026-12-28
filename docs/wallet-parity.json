@@ -193,8 +193,8 @@
       "software": "not supported", "keystone": "not supported", "ledger": "not supported",
       "capability": null,
       "rows": ["batch-orchard-shielded-ua"],
-      "vault": "not supported",
-      "notes": "Product decision: one external recipient per payment. Wallet parses multi-recipient ZIP 321 requests but pays none of them. A Gift Card batch is one transaction"
+      "vault": "partial",
+      "notes": "Wallet's Vault send builds one payment or one linked TEX pair, never independent payment members. Vault still reviews an ordered batch of independent payments when a request supplies one. A single payment may carry several external outputs within the existing limits; that is one transaction/member, not this feature. Wallet parses multi-recipient ZIP 321 requests but pays none of them; a Gift Card batch is one transaction."
     },
     {
       "feature": "Ironwood migration, immediate",

@@ -3,7 +3,7 @@
 #[cfg(test)]
 use crate::decode_hex;
 use crate::{StableError, selected_network};
-use qrcode::{Color, EcLevel, QrCode};
+use qrcode::{Color, EcLevel};
 use serde::Serialize;
 use vault_core::signing_account::SigningAccountContext;
 use vault_protocol::{
@@ -149,7 +149,7 @@ pub(super) fn receive_address_display(
 
 fn address_frame(address: &str) -> Result<QrFrame, StableError> {
     pack_qr(
-        QrCode::with_error_correction_level(address.as_bytes(), EcLevel::M)
+        qrcode::bits::encode_auto(address.as_bytes(), EcLevel::M)
             .map_err(|_| StableError::TransportLimit)?,
     )
 }
@@ -276,9 +276,6 @@ fn frame_bits(raw: &[u8]) -> Result<qrcode::bits::Bits, StableError> {
     Err(StableError::TransportLimit)
 }
 
-fn binary_qr_code(fragment: &[u8]) -> Result<QrCode, StableError> {
-    QrCode::with_bits(frame_bits(fragment)?, EcLevel::M).map_err(|_| StableError::TransportLimit)
-}
 fn response_side(fragment: &[u8]) -> Result<usize, StableError> {
     let bits = frame_bits(fragment)?;
     let width = bits.version().width();
@@ -290,15 +287,11 @@ fn response_side(fragment: &[u8]) -> Result<usize, StableError> {
 }
 
 fn signing_round_qr_frame(fragment: &[u8]) -> Result<QrFrame, StableError> {
-    pack_qr(binary_qr_code(fragment)?)
+    pack_qr(frame_bits(fragment)?)
 }
 
-fn pack_qr(qr: QrCode) -> Result<QrFrame, StableError> {
-    let side = qr.width();
-    let colors = QrColors(qr.into_colors());
-    if side > MAX_SIDE {
-        return Err(StableError::TransportLimit);
-    }
+fn pack_qr(bits: qrcode::bits::Bits) -> Result<QrFrame, StableError> {
+    let Symbol { side, colors } = symbol::draw(bits)?;
     let mut modules = Zeroizing::new(vec![0; (side * side).div_ceil(8)]);
     for (index, color) in colors.0.iter().enumerate() {
         if *color == Color::Dark {
@@ -517,7 +510,7 @@ fn qr_frames_from_encoder(
             let frame = encoder
                 .next_frame()
                 .map_err(|_| StableError::TransportLimit)?;
-            pack_qr(binary_qr_code(&frame)?)
+            pack_qr(frame_bits(&frame)?)
         })
         .collect()
 }
@@ -609,6 +602,9 @@ fn bounded_output_with_limit(
     }
     Ok(std::mem::take(&mut *writer.bytes))
 }
+
+mod symbol;
+use symbol::Symbol;
 
 #[cfg(test)]
 mod limits_tests;

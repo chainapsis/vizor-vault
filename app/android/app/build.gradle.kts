@@ -78,6 +78,30 @@ val releaseStoreFile = releaseSigningValues.getValue("storeFile")
 val releaseSigningInputsComplete =
     releaseSigningValues.values.all(String::isNotEmpty) && releaseStoreFile?.isFile == true
 
+// The Android versions the JVM tests run on, about 1.1 GB. Gradle downloads each one once per
+// machine and checks it against verification-metadata.xml, like every other dependency.
+// Each has its own configuration, because a shared one would keep only the newest version.
+val robolectricAndroid = listOf(
+    "11-robolectric-6757853",
+    "12-robolectric-7732740",
+    "12.1-robolectric-8229987",
+    "13-robolectric-9030017",
+    "14-robolectric-10818077",
+    "15-robolectric-13954326",
+    "16-robolectric-13921718",
+).map { "org.robolectric:android-all-instrumented:$it-i7" }.associateWith {
+    configurations.detachedConfiguration(dependencies.create(it)).apply { isTransitive = false }
+}
+
+// Tells Robolectric where each version is. It then never downloads one itself, and a test that
+// asks for a version missing from the list fails.
+val robolectricAndroidPaths by tasks.registering(WriteProperties::class) {
+    destinationFile = layout.buildDirectory.file("robolectric-android.properties")
+    robolectricAndroid.forEach { (name, files) ->
+        property(name, files.elements.map { it.single().asFile.absolutePath })
+    }
+}
+
 android {
     androidResources.noCompress += "flac"
     namespace = "com.keplr.vizor.vault"
@@ -117,10 +141,10 @@ android {
             it.inputs.files(
                 rootProject.file("../../fixtures/app/sapling-self-only-native-review.json"),
             )
-            // Host Android SDK artifacts stay inside this worktree's build cache.
+            it.inputs.files(robolectricAndroidPaths)
             it.systemProperty(
-                "maven.repo.local",
-                layout.buildDirectory.dir("robolectric-maven").get().asFile.absolutePath,
+                "robolectric-deps.properties",
+                layout.buildDirectory.file("robolectric-android.properties").get().asFile.absolutePath,
             )
         }
     }
@@ -815,7 +839,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.17")
 }
 
-// Filter the variant's private copy. Android and Xcode share the generated tree.
+// Filter the variant's private copy. Host builds can add other shader targets to the generated tree.
 val sceneFilter = rootProject.file("../../scripts/filter-scene-assets.dart")
 val flutterSdkPath = Properties().apply {
     rootProject.file("local.properties").inputStream().use { load(it) }

@@ -109,6 +109,7 @@ pub use storage::{
     VAULT_SECURITY_SOURCE_SIGNING_SETTINGS_CONFIGURED, VaultPolicyResult,
     vault_policy_setting_logged, vault_security_event, vault_security_log_flush,
     vault_security_log_read, vault_security_signal, vault_storage_install,
+    vault_take_storage_full_notice,
 };
 pub use unified_scan_api::vault_unified_scan_adopt_address;
 pub use vault_api::{

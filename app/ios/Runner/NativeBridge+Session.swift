@@ -88,6 +88,7 @@ extension NativeBridge {
       resumeCustodyIfReady(session.call)
     case VAULT_LIFECYCLE_EFFECT_REFRESH_COVER:
       session.privacyCover.require(republish: true)
+      session.schedulePrivacyInventoryObservation()
       notifyPrivacyCoverMayBeRemovedIfSafe()
     case VAULT_LIFECYCLE_EFFECT_KEEP_FRAME:
       session.privacyCover.observeOperationSettlement()
@@ -271,6 +272,7 @@ extension NativeBridge {
     let protectedOnBind = bindPrivacyWindow(self.session.call)
     lifecycleGate.didBecomeActive()
     session.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
+    session.schedulePrivacyInventoryObservation()
     session.securityLogObserver.flushPending()
     session.connectionPath.didBecomeActive()
     session.rustCredentialRelay.resume()
@@ -297,6 +299,7 @@ extension NativeBridge {
     precondition(Thread.isMainThread)
     vault.didBecomeActive()
     if !protectedOnBind { session.privacyCover.require(republish: true) }
+    session.schedulePrivacyInventoryObservation()
     resolveAccountActivation()
     if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
       unifiedScans.didBecomeActive()
@@ -413,6 +416,9 @@ extension NativeBridge {
     session.lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     session.privacyWindow = next
     session.privacyCover.require(republish: true)
+    if next != nil {
+      session.schedulePrivacyInventoryObservation()
+    }
     return true
   }
 }

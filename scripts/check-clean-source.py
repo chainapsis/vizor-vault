@@ -40,7 +40,7 @@ def main():
             ["cargo", "test", "--locked", "-p", "vault-test-host"],
             ["cargo", "test", "--locked", "-p", "vault-store", "--features", "test-authorization"],
             ["cargo", "test", "--locked", "-p", "vault-mobile"],
-            ["cargo", "build", "--locked", "-p", "vault-mobile"],
+            ["cargo", "rustc", "--locked", "-p", "vault-mobile", "--lib", "--crate-type", "cdylib"],
             ["cargo", "run", "--locked", "-p", "vault-test-host", "--bin",
              "package_signing_round_app_e2e", "--", str(clean / "artifacts/round-fixtures")],
             ["python3", "-E", "scripts/check-mobile-abi.py", "--target-dir", str(clean / "target"),

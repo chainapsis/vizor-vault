@@ -316,6 +316,21 @@ fn derived_personas_are_stable_for_base_empty_and_hidden_across_both_networks() 
     let (root, mut current) = open_quantum_safe_wallet();
     edit_name(&root, &mut current, "");
     let mut reference = std::collections::BTreeMap::new();
+    // Vault ID, fallback avatar and derived name, as Home and Settings read them.
+    let mut displays = std::collections::BTreeMap::new();
+    let mut assert_same_display = |context: &'static str, name: &str| {
+        let session = crate::viewing_api::wallet_selection::session().unwrap();
+        let generation = crate::viewing_api::snapshot()
+            .unwrap()
+            .generation
+            .to_le_bytes();
+        let display =
+            crate::viewing_api::wallet_selection::selected_display_identity(&session, &generation)
+                .unwrap()
+                .to_vec();
+        assert_eq!(&display[10..], name.as_bytes());
+        assert_eq!(displays.entry(context).or_insert(display.clone()), &display);
+    };
     for network in [NetworkId::Testnet, NetworkId::Mainnet, NetworkId::Testnet] {
         if crate::selected_network() != network {
             let switch =
@@ -343,6 +358,7 @@ fn derived_personas_are_stable_for_base_empty_and_hidden_across_both_networks() 
         }
         let (_, account) = plain_account();
         let name = account.display_name.as_deref().unwrap().to_owned();
+        assert_same_display("base-empty", &name);
         if let Some(before) = reference.get("base-empty") {
             assert_eq!(&name, before);
         } else {
@@ -355,6 +371,7 @@ fn derived_personas_are_stable_for_base_empty_and_hidden_across_both_networks() 
             let (_, second) = plain_account();
             assert_eq!(first.display_name, second.display_name);
             let name = first.display_name.as_deref().unwrap().to_owned();
+            assert_same_display(word, &name);
             if let Some(before) = reference.get(word) {
                 assert_eq!(&name, before);
             } else {

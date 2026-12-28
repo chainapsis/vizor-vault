@@ -6,9 +6,11 @@ class HomeScreen extends StatefulWidget {
     required this.controller,
     this.connectionState,
     this.firstRun = false,
+    this.preview = false,
     this.onDismissIntroduction,
   });
   final bool firstRun;
+  final bool preview;
   final VoidCallback? onDismissIntroduction;
   final AppController controller;
   final ConnectionStateController? connectionState;
@@ -223,9 +225,7 @@ class _HomeScreenState extends State<HomeScreen> {
           close();
         }
 
-        route = PageRouteBuilder<void>(
-          transitionDuration: Duration.zero,
-          reverseTransitionDuration: Duration.zero,
+        route = VaultBackPageRoute(
           pageBuilder: (pageContext, _, _) => RequestRefusalPage(
             presentation: refusal,
             detail: refusal.detail ?? message,
@@ -238,9 +238,7 @@ class _HomeScreenState extends State<HomeScreen> {
             onUpdate: () {
               if (!route.isCurrent) return;
               late final PageRouteBuilder<void> guide;
-              guide = PageRouteBuilder<void>(
-                transitionDuration: Duration.zero,
-                reverseTransitionDuration: Duration.zero,
+              guide = VaultBackPageRoute(
                 pageBuilder: (_, _, _) => OfflineUpdateScreen(
                   handlesSystemBack: true,
                   onDone: () {
@@ -372,7 +370,7 @@ class _HomeScreenState extends State<HomeScreen> {
           );
         }
         final attention = controller.pendingHomeAttention;
-        _scheduleAttention(attention);
+        if (!widget.preview) _scheduleAttention(attention);
         final connectionBlocked = controller.homeConnectionBlocked;
         final controlsAvailable =
             attention == null &&
@@ -384,7 +382,10 @@ class _HomeScreenState extends State<HomeScreen> {
         final showsWarning =
             controller.hasConnectionWarning &&
             !controller.homeAccessUnavailable;
-        final animateEntrance = _animateHomeEntrance ??= !scannerOwnsForeground;
+        final animateEntrance = _animateHomeEntrance ??=
+            !scannerOwnsForeground &&
+            !widget.preview &&
+            VaultRevealScope.enabledOf(context);
         final scrollKey = PageStorageKey((
           'home-scroll',
           controller.walletPresentationEpoch,

@@ -367,12 +367,13 @@ class StepScaffold extends StatelessWidget {
     if (!handlesSystemBack || back == null) return page;
     // Back is taken over here, so it does exactly what the screen says and
     // never just drops the screen with its task half done.
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !backFenced) back();
+    return VaultIosEdgeBack(
+      enabled: !backFenced,
+      onBack: back,
+      onSystemBack: () {
+        if (!backFenced) back();
       },
-      child: VaultIosEdgeBack(enabled: !backFenced, onBack: back, child: page),
+      child: page,
     );
   }
 }
