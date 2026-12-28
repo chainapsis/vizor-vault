@@ -63,7 +63,10 @@ internal class VaultObservationChannel(
             "vaultCapacityReached" -> observe("capacity", call, result, { runCatching { capacity() } }) { value ->
                 value.fold(
                     onSuccess = { result.success(it) },
-                    onFailure = { result.error("vault_storage", "Vault capacity is unavailable.", null) },
+                    onFailure = { failure ->
+                        val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+                        result.error(androidVaultChannelCode(code), "Vault capacity is unavailable.", null)
+                    },
                 )
             }
             "acknowledgeSetupInterruption" -> {

@@ -24,6 +24,7 @@ class VaultObservationChannelTest {
         var busy = false
         var state = VaultInventoryState.EMPTY
         var fail = false
+        var capacityFailure: Exception? = null
         var inspectionThread: Thread? = null
         var value: Any? = null
         var error: String? = null
@@ -42,7 +43,7 @@ class VaultObservationChannelTest {
                 check(!fail)
                 AndroidVaultInventory(state)
             },
-            capacity = { events += "inspect"; check(!fail); false },
+            capacity = { events += "inspect"; capacityFailure?.let { throw it }; false },
             capabilities = { events += "probe"; check(!fail); mapOf("status" to "sample") },
             observePrivacy = { privacy(it); events += "privacy:$it" },
             inventoryReply = { events += "encode"; it.wire() },
@@ -240,17 +241,29 @@ class VaultObservationChannelTest {
     }
 
     @Test fun capacityKeepsFalseDistinctFromFailureAndDoesNotUpdatePrivacy() {
-        for (failure in listOf(false, true)) {
+        val f = Fixture()
+        f.dispatch("vaultCapacityReached")
+        f.worker.step()
+        f.ui.step()
+        assertEquals(false, f.value)
+        assertEquals(listOf("inspect", "success"), f.events)
+    }
+
+    @Test fun capacityPreservesClassifiedFailuresAndDefaultsUnknownErrorsToStorage() {
+        for ((failure, code) in listOf(
+            VaultFailure(VaultFailureCode.UNAVAILABLE) to "vault_unavailable",
+            VaultFailure(VaultFailureCode.CUSTODY_MISSING) to "vault_custody_missing",
+            VaultFailure(VaultFailureCode.STORAGE) to "vault_storage",
+            IllegalStateException() to "vault_storage",
+        )) {
             val f = Fixture()
-            f.fail = failure
+            f.capacityFailure = failure
             f.dispatch("vaultCapacityReached")
             f.worker.step()
             f.ui.step()
-            if (failure) {
-                assertEquals("vault_storage", f.error)
-                assertEquals("Vault capacity is unavailable.", f.message)
-            } else assertEquals(false, f.value)
-            assertEquals(listOf("inspect", if (failure) "error" else "success"), f.events)
+            assertEquals(code, f.error)
+            assertEquals("Vault capacity is unavailable.", f.message)
+            assertEquals(listOf("inspect", "error"), f.events)
         }
     }
 
