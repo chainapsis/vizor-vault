@@ -133,6 +133,8 @@ pub enum PqOutputKind {
     Ephemeral = 5,
     /// An authenticated Ironwood payment outside the selected account.
     ShieldedPayment = 6,
+    /// As `Shielded`, but to one of the account's own receiving addresses.
+    ShieldedReceive = 7,
 }
 
 /// One output, described only by what the transaction itself commits to.

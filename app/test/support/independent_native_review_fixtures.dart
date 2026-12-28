@@ -18,7 +18,7 @@ const independentNativeReviewPaths = [
 
 const _root = '../fixtures/independent-native-reviews';
 const _manifestHash =
-    'c527b4237116ab9f6e9ca64a8eee6b0be41458696312e92b9b307eed545623f3';
+    '8b7fb22fc6972907c459811b81f01dcdb16d24c15496c5236a918001fc11da1a';
 
 /// Bytes that matched their pinned checksum in this test process.
 final _checkedBytes = <(String, String), Uint8List>{};

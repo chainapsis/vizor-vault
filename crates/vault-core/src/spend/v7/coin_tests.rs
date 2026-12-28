@@ -572,6 +572,42 @@ fn sixteen_coins_beside_two_outputs_plan_and_sign_and_a_larger_one_is_refused() 
 }
 
 #[test]
+fn distant_ephemeral_hops_do_not_warn_when_the_child_pays_only_others() {
+    let (w, c, p, l) = fixture();
+    let pair = w.linked_tex_from(0, 1001, true, 1).unwrap();
+    for child in [&pair.child.pczt, &w.v5_tex_child(&pair.payment).unwrap()] {
+        let verified = prepare_request(&c, p, round(&c, &[&pair.parent.pczt, child]), l).unwrap();
+        assert!(!verified.review().change_index_unusual());
+    }
+}
+
+#[test]
+fn shielded_coin_returns_distinguish_receiving_and_change_addresses() {
+    let (w, c, p, l) = fixture();
+    for (scope, role) in [
+        (Scope::External, OutputRole::OwnedExternalPayment),
+        (Scope::Internal, OutputRole::OwnedInternal),
+    ] {
+        let mut payment = w.shield().unwrap();
+        payment.outputs[0].to = w.own_shielded(scope, 0).unwrap();
+        let built = w.build(&payment).unwrap();
+        let checked = prepare_request(&c, p, round(&c, &[&built.pczt]), l).unwrap();
+        assert_eq!(
+            checked
+                .member_reviews()
+                .next()
+                .unwrap()
+                .1
+                .payment()
+                .unwrap()
+                .outputs[0]
+                .role,
+            role
+        );
+    }
+}
+
+#[test]
 fn ordinary_tex_child_must_be_the_only_payment_and_match_expiry() {
     let (w, c, p, l) = fixture();
     let pair = w.linked_tex(false).unwrap();
@@ -728,8 +764,8 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     assert_eq!(
         hash.as_bytes(),
         &[
-            174, 94, 193, 222, 53, 225, 51, 135, 116, 137, 6, 37, 60, 111, 161, 103, 35, 131, 1,
-            194, 197, 232, 137, 57, 160, 20, 231, 213, 60, 62, 117, 192
+            163, 17, 51, 51, 200, 3, 100, 133, 14, 141, 117, 132, 4, 74, 47, 202, 18, 145, 244,
+            146, 106, 129, 131, 35, 43, 98, 240, 193, 70, 113, 105, 0
         ]
     );
     let (signed, _) = w.sign_coins_itself(&unsigned).unwrap();

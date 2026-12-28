@@ -68,6 +68,19 @@ pub const PROVISIONAL_MAX_REVIEW_PROTOBUF_BYTES: usize =
     vault_protocol::signing_limits::MAX_REVIEW_PROTOBUF_BYTES;
 /// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
 pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
+/// ZIP-317 from revision 2 on. A comparison too, not a signing fee limit.
+pub const ZIP317_REV2_MARGINAL_FEE_ZAT: u64 = 1_000;
+
+/// The marginal fee that wallets pay in the era a request names. Vault does not know the
+/// chain height, and Vizor changes the rate with NU7.
+const fn marginal_fee(branch: crate::SupportedConsensusBranch) -> u64 {
+    match branch {
+        crate::SupportedConsensusBranch::Nu6_3 => ZIP317_REV0_MARGINAL_FEE_ZAT,
+        crate::SupportedConsensusBranch::Nu7 | crate::SupportedConsensusBranch::Nu8 => {
+            ZIP317_REV2_MARGINAL_FEE_ZAT
+        }
+    }
+}
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
 /// Display-only recovery warning boundary for terminal transparent change.
 ///
@@ -329,10 +342,8 @@ pub struct SpendReview {
     pub fee_zat: u64,
     pub conventional_fee_zat: u64,
     pub fee_overpay_zat: u64,
-    /// Rust-verified transaction-local Internal-scope change index warning.
-    ///
-    /// A signing-round aggregate may clear this member fact when the output is
-    /// consumed by any verified manifest edge, including a later round.
+    /// Local warning for a distant address in any transparent key scope.
+    /// Round review excludes a verified hop spent solely on external payments.
     pub change_index_unusual: bool,
     pub external_payment_zat: u64,
     pub external_debit_zat: u64,
@@ -347,22 +358,17 @@ impl SpendReview {
     }
 }
 
-pub(crate) fn transparent_change_index_unusual_at(
-    output: &ReviewedTransparentOutput,
-    threshold: u32,
+pub(crate) fn distant_transparent_address(
+    classification: &TransparentOutputClassification,
 ) -> bool {
-    matches!(
-        output.classification,
-        TransparentOutputClassification::VerifiedChange {
-            scope: crate::transparent_inputs::TransparentInputScope::Internal,
-            child_index,
-            ..
-        } if child_index > threshold
-    )
+    matches!(classification,
+        TransparentOutputClassification::OwnedExternal { child_index, .. }
+        | TransparentOutputClassification::VerifiedChange { child_index, .. }
+            if *child_index > TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD)
 }
 
-pub(crate) fn transparent_change_index_unusual(output: &ReviewedTransparentOutput) -> bool {
-    transparent_change_index_unusual_at(output, TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD)
+fn transparent_change_index_unusual(output: &ReviewedTransparentOutput) -> bool {
+    distant_transparent_address(&output.classification)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -910,7 +916,7 @@ fn validate_spend_request_with_transparent(
         .payment(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(spend_preflight_error)?;
     validate_global(policy, &pczt)?;
-    crate::validate_external_review_addresses(&pczt, account).map_err(|error| match error {
+    crate::validate_review_addresses(&pczt).map_err(|error| match error {
         crate::ReviewAddressInputError::ResourceLimit => SpendError::ResourceAddress,
         crate::ReviewAddressInputError::InvalidInput => {
             SpendError::InvalidAddress("invalid user address".to_owned())
@@ -1083,7 +1089,7 @@ fn validate_spend_request_with_transparent(
     let fee_zat = total_input
         .checked_sub(total_output)
         .ok_or(SpendError::InvalidBalance)?;
-    let conventional_fee_zat = conventional_fee(total_actions)?;
+    let conventional_fee_zat = conventional_fee(policy.consensus_branch, total_actions)?;
     let fee_overpay_zat = fee_zat.saturating_sub(conventional_fee_zat);
 
     let external_payment_zat = outputs
@@ -1394,8 +1400,11 @@ pub fn fee_above_zip317_rev0(fee_zat: u64, logical_actions: u32) -> bool {
     fee_zat > zip317_rev0_fee(logical_actions)
 }
 
-fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
-    ZIP317_REV0_MARGINAL_FEE_ZAT
+fn conventional_fee(
+    branch: crate::SupportedConsensusBranch,
+    logical_actions: usize,
+) -> Result<u64, SpendError> {
+    marginal_fee(branch)
         .checked_mul(logical_actions.max(ZIP317_REV0_GRACE_ACTIONS as usize) as u64)
         .ok_or(SpendError::Overflow)
 }
@@ -1637,12 +1646,27 @@ fn analyze_pool(
                         }
                     }
                     let memo = supplied_memo.or_else(|| recovered_memo.as_ref().map(|memo| **memo));
+                    let nonempty = memo.is_some_and(|memo| {
+                        memo.iter().any(|byte| *byte != 0)
+                            && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
+                    });
+                    if let Some(address) = action.output().user_address() {
+                        let matches = action.output().recipient().is_some_and(|recipient| {
+                            crate::verify_user_address(policy.network, address, &recipient).is_ok()
+                        });
+                        if !matches {
+                            return Err(refuse(if nonempty {
+                                SpendError::UnreviewableMemo
+                            } else {
+                                SpendError::InvalidAddress(format!(
+                                    "action {index}: zero-output receiver mismatch"
+                                ))
+                            }));
+                        }
+                    }
                     let complete_review = (|| {
                         let memo = memo?;
                         let recipient = action.output().recipient().as_ref()?;
-                        if let Some(address) = action.output().user_address() {
-                            crate::verify_user_address(policy.network, address, recipient).ok()?;
-                        }
                         let (role, address) = match owned_scope {
                             Some(Scope::External) => (
                                 OutputRole::OwnedExternalPayment,
@@ -1669,10 +1693,7 @@ fn analyze_pool(
                     else {
                         // Known non-empty plaintext must never disappear into
                         // the padding count when display metadata is missing.
-                        if memo.is_some_and(|memo| {
-                            memo.iter().any(|byte| *byte != 0)
-                                && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
-                        }) {
+                        if nonempty {
                             return Err(refuse(SpendError::UnreviewableMemo));
                         }
                         if has_sapling_input
@@ -1729,6 +1750,10 @@ fn analyze_pool(
                     .recipient()
                     .as_ref()
                     .ok_or_else(|| custom(format!("action {index}: missing recipient")))?;
+                if let Some(address) = action.output().user_address() {
+                    crate::verify_user_address(policy.network, address, recipient)
+                        .map_err(|e| custom(format!("action {index}: {e}")))?;
+                }
                 let (role, address) = match owned_scope {
                     Some(Scope::External) => (
                         OutputRole::OwnedExternalPayment,
@@ -1741,8 +1766,6 @@ fn analyze_pool(
                         let address = action.output().user_address().as_ref().ok_or_else(|| {
                             refuse(SpendError::MissingData(MissingData::RecipientAddress))
                         })?;
-                        crate::verify_user_address(policy.network, address, recipient)
-                            .map_err(|e| custom(format!("action {index}: {e}")))?;
                         (OutputRole::ExternalPayment, address.clone())
                     }
                 };
@@ -2392,7 +2415,7 @@ mod tests {
     }
 
     #[test]
-    fn transparent_change_warning_is_internal_only_and_strictly_above_threshold() {
+    fn transparent_change_warning_covers_all_own_scopes_strictly_above_threshold() {
         use crate::transparent_inputs::TransparentInputScope;
 
         for (child_index, expected) in [(999, false), (1_000, false), (1_001, true)] {
@@ -2425,11 +2448,13 @@ mod tests {
                 scope: TransparentInputScope::Ephemeral,
                 child_index: 1_001,
             },
-            TransparentOutputClassification::External,
         ] {
             let output = transparent_output_with_classification(classification);
-            assert!(!transparent_change_index_unusual(&output));
+            assert!(transparent_change_index_unusual(&output));
         }
+        let external =
+            transparent_output_with_classification(TransparentOutputClassification::External);
+        assert!(!transparent_change_index_unusual(&external));
     }
 
     #[test]
@@ -2862,9 +2887,15 @@ mod tests {
 
     #[test]
     fn zip317_revision_zero_is_a_fixed_comparison_without_fee_admission() {
-        assert_eq!(conventional_fee(0).unwrap(), 10_000);
-        assert_eq!(conventional_fee(18).unwrap(), 90_000);
-        assert_eq!(conventional_fee(usize::MAX), Err(SpendError::Overflow));
+        use crate::SupportedConsensusBranch::*;
+        for (branch, unit) in [(Nu6_3, 5_000), (Nu7, 1_000), (Nu8, 1_000)] {
+            assert_eq!(conventional_fee(branch, 0).unwrap(), 2 * unit);
+            assert_eq!(conventional_fee(branch, 18).unwrap(), 18 * unit);
+            assert_eq!(
+                conventional_fee(branch, usize::MAX),
+                Err(SpendError::Overflow)
+            );
+        }
         assert_eq!(zip317_rev0_fee(0), 10_000);
         assert_eq!(zip317_rev0_fee(18), 90_000);
         for (actual, standard, surplus, warning) in [

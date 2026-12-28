@@ -121,13 +121,16 @@ pub(super) fn check(
             crate::verify_user_address(account.network, address, &output.recipient)
                 .map_err(|_| PqError::Unsupported)?;
         }
-        let kind = if owns_address(&ivks, &output.recipient) {
+        let kind = if let Some(scope) = owned_scope(&ivks, &output.recipient) {
             // A failed scan of our own address cannot become a payment.
             let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
             if recipient != output.recipient {
                 return Err(PqError::Unsupported);
             }
-            PqOutputKind::Shielded
+            match scope {
+                Scope::Internal => PqOutputKind::Shielded,
+                Scope::External => PqOutputKind::ShieldedReceive,
+            }
         } else {
             let memo = crate::spend::recover_output_memo(action)
                 .map_err(|_| PqError::Unsupported)?
@@ -192,9 +195,10 @@ fn reviewed(
     })
 }
 
-fn owns_address(ivks: &[IncomingViewingKey; 2], address: &Address) -> bool {
+fn owned_scope(ivks: &[IncomingViewingKey; 2], address: &Address) -> Option<Scope> {
     ivks.iter()
-        .any(|ivk| ivk.address(address.diversifier()) == *address)
+        .zip([Scope::External, Scope::Internal])
+        .find_map(|(ivk, scope)| (ivk.address(address.diversifier()) == *address).then_some(scope))
 }
 
 #[cfg(test)]
@@ -215,15 +219,15 @@ mod tests {
         for index in [0u32, 1, 7, u32::MAX] {
             for scope in [Scope::External, Scope::Internal] {
                 let address = own.address_at(index, scope);
-                assert!(owns_address(&ivks, &address));
+                assert_eq!(owned_scope(&ivks, &address), Some(scope));
                 assert_eq!(own.scope_for_address(&address), Some(scope));
 
                 let foreign = other.address_at(index, scope);
-                assert!(!owns_address(&ivks, &foreign));
+                assert_eq!(owned_scope(&ivks, &foreign), None);
                 assert_eq!(own.scope_for_address(&foreign), None);
 
                 let mimic = other.to_ivk(scope).address(address.diversifier());
-                assert!(!owns_address(&ivks, &mimic));
+                assert_eq!(owned_scope(&ivks, &mimic), None);
                 assert_eq!(own.scope_for_address(&mimic), None);
             }
         }

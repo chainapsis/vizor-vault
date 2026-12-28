@@ -84,6 +84,17 @@ fn funds_of_another_account_are_a_binding_error_for_every_fund_type() {
         let policy = SpendPolicy::provisional(network);
         let nu8 = SpendPolicy::provisional_exact(network, SupportedConsensusBranch::Nu8);
         let quantum_safe = PqWallet::public_on(network, "").unwrap();
+        let (parent, child, _) = sapling_tex_fixture::pair_on(network);
+        assert!(matches!(
+            prepare(&SYNTHETIC_VAULT_SEED, policy, &parent),
+            Err(SigningRoundPrepareError::Graph)
+        ));
+        let pair = [&parent[..], &child[..]];
+        prepare_members(&SYNTHETIC_VAULT_SEED, policy, &pair).unwrap();
+        assert!(matches!(
+            prepare_members(&SYNTHETIC_SENDER_SEED, policy, &pair),
+            Err(SigningRoundPrepareError::Binding)
+        ));
         for (funds, policy, pczt) in [
             (
                 "Orchard",
@@ -118,7 +129,6 @@ fn funds_of_another_account_are_a_binding_error_for_every_fund_type() {
                     },
                 ),
             ),
-            ("Sapling", policy, sapling_tex_fixture::pair_on(network).0),
             (
                 "Quantum-Safe",
                 nu8,
@@ -385,7 +395,7 @@ fn a_round_keeps_member_order_and_reports_its_first_refused_member() {
 /// The owner's change needs no address text. Text that Vault could not show only
 /// matters on a payment to somebody else.
 #[test]
-fn unreadable_address_text_is_refused_only_on_a_payment_out() {
+fn unreadable_address_text_is_refused_on_payments_and_change() {
     let network = NetworkId::Testnet;
     let policy = SpendPolicy::provisional(network);
     let request = build(
@@ -422,7 +432,7 @@ fn unreadable_address_text_is_refused_only_on_a_payment_out() {
                 &sapling_tex_fixture::bytes(wire),
             )
         };
-        assert_eq!(labelled(false), Ok(()), "{text}: change");
+        assert_eq!(labelled(false).unwrap_err(), expected, "{text}: change");
         assert_eq!(labelled(true), Err(expected), "{text}: payment");
     }
 }

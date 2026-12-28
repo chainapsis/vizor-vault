@@ -1114,7 +1114,7 @@ fn c_round_owned_transparent_replacement_finishes_both_app_requests() {
     let _guard = crate::global_c_abi_test_guard();
     let (begun, [first_fragments, second_fragments], record) =
         round_api::intake_tests::abi_begin_app_owned_transparent_rounds_and_record();
-    assert_eq!((first_fragments.len(), second_fragments.len()), (8, 3));
+    assert_eq!((first_fragments.len(), second_fragments.len()), (11, 3));
 
     let first_scan = token_from_scan(begun.scan);
     feed_next_request(first_scan.clone(), &first_fragments);

@@ -39,10 +39,24 @@ pub(super) fn check(
                 return Err(Graph);
             }
         }
+        let facts = member.validated.verified_facts();
         if !member.validated.is_v7() {
+            // A temporary address is only the hop of a payment to somebody else.
+            for output in facts.transparent_outputs() {
+                let link = link_of(members, edges, member.ordinal, output);
+                if matches!(
+                    linked_classification(output, link),
+                    TransparentOutputClassification::VerifiedChange {
+                        scope: TransparentInputScope::Ephemeral,
+                        ..
+                    }
+                ) && !link.is_some_and(|link| link.pays_only_others)
+                {
+                    return Err(Graph);
+                }
+            }
             continue;
         }
-        let facts = member.validated.verified_facts();
         if !r.quantum_safe_inputs.is_empty() {
             for output in facts.transparent_outputs() {
                 let edge = edges.iter().find(|e| {
