@@ -44,6 +44,7 @@ class StepScaffold extends StatelessWidget {
     this.content = const [],
     this.actions = const [],
     this.dockHorizontalPadding = VaultSpace.page,
+    this.dockRestingBottom,
     this.showBack = true,
     this.centered = false,
     this.animateContent = true,
@@ -75,6 +76,9 @@ class StepScaffold extends StatelessWidget {
   final List<Widget> content;
   final List<Widget> actions;
   final double dockHorizontalPadding;
+
+  /// Remaining clearance when the enclosing pane already consumes safe area.
+  final double? dockRestingBottom;
   final bool showBack;
 
   /// Centre [content] as well (result and prompt screens). The heading
@@ -354,6 +358,7 @@ class StepScaffold extends StatelessWidget {
                     if (actions.isNotEmpty)
                       Dock(
                         horizontalPadding: dockHorizontalPadding,
+                        restingBottom: dockRestingBottom,
                         children: actions,
                       ),
                   ],

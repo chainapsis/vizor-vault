@@ -216,13 +216,24 @@ void main() {
     final open = tester.getTopLeft(_keyboard).dy;
     unawaited(controller.perform(CredentialAction.switchToPin));
     await tester.pump();
-    final keypad = tester.getRect(find.byType(VaultPinKeypad));
+    final keypad = find.byType(VaultPinKeypad);
+    // Only paint moves. The closing panel must not resize or move the slot.
+    final slot = find
+        .ancestor(of: keypad, matching: find.byType(FadeTransition))
+        .first;
+    final resting = tester.getRect(slot);
+    expect(tester.getRect(keypad), resting.shift(const Offset(0, 32)));
     await tester.pump(_frame * 4);
     expect(tester.getTopLeft(_keyboard).dy, greaterThan(open));
-    expect(tester.getRect(find.byType(VaultPinKeypad)), keypad);
+    expect(tester.getRect(slot), resting);
+    expect(
+      tester.getTopLeft(keypad).dy,
+      inExclusiveRange(resting.top, resting.top + 32),
+    );
     await tester.pumpAndSettle();
     expect(_keyboard, findsNothing);
-    expect(tester.getRect(find.byType(VaultPinKeypad)), keypad);
+    expect(tester.getRect(keypad), resting);
+    expect(tester.binding.hasScheduledFrame, isFalse);
     debugDefaultTargetPlatformOverride = null;
   });
 

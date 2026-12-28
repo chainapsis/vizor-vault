@@ -783,6 +783,21 @@ MediaQueryData _paneMedia(MediaQueryData media, Size size) => media.copyWith(
   displayFeatures: const [],
 );
 
+/// The editor is already resized by the panel. Expose its destination so
+/// a heading can interpolate to the final fit on the same clock.
+class _KeyboardFit extends InheritedWidget {
+  const _KeyboardFit({
+    required this.height,
+    required this.position,
+    required super.child,
+  });
+  final double height, position;
+
+  @override
+  bool updateShouldNotify(_KeyboardFit oldWidget) =>
+      height != oldWidget.height || position != oldWidget.position;
+}
+
 /// Use the actual window regions once, keeping the editor subtree mounted
 /// across compact, folded and two-pane layouts. Never synthesize IME insets.
 /// The form ends where the panel begins on every frame of its travel.
@@ -798,6 +813,12 @@ class VaultKeyboardLayout extends StatelessWidget {
   final bool signing;
   final Animation<double> position;
   final Widget form;
+
+  static ({double height, double position}) fitOf(BuildContext context) {
+    final fit = context.dependOnInheritedWidgetOfExactType<_KeyboardFit>()!;
+    return (height: fit.height, position: fit.position);
+  }
+
   final VaultKeyboardMode mode;
   final bool useCompanion;
 
@@ -810,6 +831,8 @@ class VaultKeyboardLayout extends StatelessWidget {
       mode: mode,
       useCompanion: useCompanion,
     );
+    final minimumHeight = 208.0 + 54 * regions.scale;
+    final openHeight = math.max(regions.editor(1).height, minimumHeight);
     return ExcludeFocus(
       excluding: regions.hidden,
       child: Offstage(
@@ -824,10 +847,7 @@ class VaultKeyboardLayout extends StatelessWidget {
               // Short landscape windows must still lay out the entire action
               // dock and at least one editable field. Scroll the pane without
               // replacing it.
-              final formHeight = math.max(
-                editor.height,
-                208.0 + 54 * regions.scale,
-              );
+              final formHeight = math.max(editor.height, minimumHeight);
               return Stack(
                 fit: StackFit.expand,
                 children: [
@@ -838,7 +858,14 @@ class VaultKeyboardLayout extends StatelessWidget {
                         data: _paneMedia(media, Size(editor.width, formHeight)),
                         child: SingleChildScrollView(
                           primary: false,
-                          child: SizedBox(height: formHeight, child: form),
+                          child: SizedBox(
+                            height: formHeight,
+                            child: _KeyboardFit(
+                              height: openHeight,
+                              position: position.value,
+                              child: form!,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -867,19 +894,22 @@ class VaultKeyboardPanel extends StatelessWidget {
       child: presence.open || presence.closing
           ? TapRegion(
               groupId: VaultKeyboardPresence.tapGroup,
-              child: VaultKeyboard(
-                key: ValueKey(presence.owner),
-                mode: presence.mode,
-                allowSpace: presence.allowSpace,
-                onKey: presence.key,
-                onDelete: presence.delete,
-                onSystemKeyboard: presence.useSystemKeyboard,
-                onDismiss: presence.canDismiss ? presence.dismiss : null,
-                onSubmit: presence.submit,
-                submitLabel: presence.submitLabel,
-                submitHighlighted: presence.submitHighlighted,
-                suggestions: presence.suggestions,
-                onSuggestion: presence.chooseSuggestion,
+              child: Listener(
+                onPointerDown: (_) => presence.pointerDown(),
+                child: VaultKeyboard(
+                  key: ValueKey(presence.owner),
+                  mode: presence.mode,
+                  allowSpace: presence.allowSpace,
+                  onKey: presence.key,
+                  onDelete: presence.delete,
+                  onSystemKeyboard: presence.useSystemKeyboard,
+                  onDismiss: presence.canDismiss ? presence.dismiss : null,
+                  onSubmit: presence.submit,
+                  submitLabel: presence.submitLabel,
+                  submitHighlighted: presence.submitHighlighted,
+                  suggestions: presence.suggestions,
+                  onSuggestion: presence.chooseSuggestion,
+                ),
               ),
             )
           : null,

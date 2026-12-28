@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -291,7 +292,7 @@ void main() {
           find.byKey(const ValueKey('credential-return-ground')),
           reduced ? findsNothing : findsOneWidget,
         );
-        expect(find.byType(CredentialMethodShape), findsNothing);
+        expect(find.byType(VaultRetiredSecretField), findsNothing);
         await tester.pumpAndSettle();
         expect(find.text('Underlying private route'), findsOneWidget);
       },
