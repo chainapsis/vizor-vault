@@ -45,6 +45,7 @@ final class VaultKeyboardClient {
     this.mode = VaultKeyboardMode.full,
     this.allowSpace = false,
     this.signing = false,
+    this.onPointerDown,
     required this.onKey,
     required this.onDelete,
     required this.onSystemKeyboard,
@@ -59,6 +60,7 @@ final class VaultKeyboardClient {
   final VaultKeyboardMode mode;
   final bool allowSpace;
   final bool signing;
+  final VoidCallback? onPointerDown;
   final ValueChanged<int> onKey;
   final VoidCallback onDelete;
   final VoidCallback onSystemKeyboard;
@@ -126,6 +128,7 @@ final class VaultKeyboardPresence extends ChangeNotifier {
   /// Identifies the prompt whose page and Shift state the panel shows.
   Object? get owner => _owner;
 
+  void pointerDown() => _client?.onPointerDown?.call();
   void key(int code) => _client?.onKey(code);
   void delete() => _client?.onDelete();
   void useSystemKeyboard() => _client?.onSystemKeyboard();

@@ -34,6 +34,8 @@ import 'pin_entry_widgets.dart';
 import 'credential_pin_layout.dart';
 import 'credential_scroll_controller.dart';
 
+part 'credential_method_motion.dart';
+
 typedef CredentialHeadingFit = ({double gaps, double overlap, double logo});
 
 const _restingFit = (gaps: 0.0, overlap: 0.0, logo: 0.0);
@@ -82,30 +84,23 @@ class CredentialRouteForm extends StatefulWidget {
 
 class _CredentialRouteFormState extends State<CredentialRouteForm>
     with SingleTickerProviderStateMixin {
-  AnimationController? _entrance;
-  late final _progress = _entrance!.drive(CurveTween(curve: VaultMotion.enter));
+  _MethodMotion? _motion;
+  final _instruction = GlobalKey();
+  late final _unlockInstruction = _incoming(
+    _UnlockInstruction(
+      key: _instruction,
+      password: frame.method == CredentialMethod.password,
+    ),
+  );
+  final _dots = GlobalKey();
+  final _keypad = GlobalKey();
+  final _switcher = GlobalKey();
+  final _submit = GlobalKey();
 
-  Widget _incoming(Widget child, {bool rise = true}) {
-    if (_entrance == null) return child;
-    return FadeTransition(
-      opacity: _progress,
-      alwaysIncludeSemantics: true,
-      child: rise
-          ? AnimatedBuilder(
-              animation: _progress,
-              child: child,
-              builder: (_, child) => Transform.translate(
-                offset: Offset(0, 6 * (1 - _progress.value)),
-                child: child,
-              ),
-            )
-          : child,
-    );
-  }
+  Widget _incoming(Widget child, {bool keypad = false}) =>
+      _motion?.move(child, keypad: keypad) ?? child;
 
-  void _finishEntrance() {
-    if (_entrance?.isAnimating ?? false) _entrance!.value = 1;
-  }
+  void _finishEntrance() => _motion?.finish();
 
   @override
   void didUpdateWidget(CredentialRouteForm oldWidget) {
@@ -205,6 +200,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         frame.identity,
         VaultKeyboardClient(
           signing: frame.signing != null,
+          onPointerDown: _motion?.finish,
           onKey: _type,
           onDelete: () => _type(null),
           onSystemKeyboard: _useSystemKeyboard,
@@ -289,8 +285,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   void initState() {
     super.initState();
     if (widget.methodOrigin != null) {
-      _entrance = AnimationController(vsync: this, duration: VaultMotion.page)
-        ..forward();
+      _motion = _MethodMotion(
+        this,
+        toPin: frame.method == CredentialMethod.pin,
+      );
     }
     _concealmentGeneration = widget.controller.concealmentGeneration;
     _unregisterShape = widget.registerShape?.call(_publicMethodShape);
@@ -313,6 +311,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     if (routeCurrent != _routeCurrent) {
       _routeCurrent = routeCurrent;
       if (!_routeCurrent) {
+        _finishEntrance();
         _keyboard.hide(frame.identity, move: false);
       }
     }
@@ -335,6 +334,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  Rect? _bounds(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return null;
+    final offset = box.localToGlobal(
+      Offset.zero,
+      ancestor: context.findRenderObject(),
+    );
+    return offset & box.size;
+  }
+
   CredentialMethodShape _publicMethodShape() => CredentialMethodShape(
     frame.method == CredentialMethod.pin
         ? _pinFit
@@ -345,6 +354,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     _passwordScroll.hasClients
         ? _passwordScroll.position.pixels.clamp(0.0, 16.0)
         : 0,
+    instruction: _bounds(_instruction),
+    input: _bounds(
+      frame.method == CredentialMethod.pin ? _dots : _primaryField,
+    ),
+    keypad: _bounds(_keypad),
+    submit: _bounds(_submit),
+    switcher: _bounds(_switcher),
   );
 
   void _passwordFocusChanged() {
@@ -397,6 +413,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         uncertain = true;
       }
     }
+    _finishEntrance();
     if (uncertain) {
       widget.controller.markInputCleanupUncertain();
       throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
@@ -511,10 +528,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       Theme.of(context).platform == TargetPlatform.android
           ? "To change this vault's unlock method."
           : 'To change how this vault unlocks.',
-    CredentialPurpose.unlock =>
-      frame.method == CredentialMethod.password
-          ? "Enter a vault's password"
-          : "Enter a vault's PIN",
+    CredentialPurpose.unlock => _UnlockInstruction.text(
+      frame.method == CredentialMethod.password,
+    ),
     CredentialPurpose.delete => 'This removes $_vaultName from this phone.',
     CredentialPurpose.authorize => switch (frame.flow) {
       CredentialFlow.account => 'To show the account QR for $_vaultName.',
@@ -631,13 +647,16 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         if (_detail case final detail?) ...[
           const SizedBox(height: 10),
 
-          Text(
-            detail,
-            textAlign: TextAlign.center,
-            style: context.type.body.copyWith(
-              color: context.colors.inkSecondary,
+          if (frame.purpose == CredentialPurpose.unlock)
+            _unlockInstruction
+          else
+            Text(
+              detail,
+              textAlign: TextAlign.center,
+              style: context.type.body.copyWith(
+                color: context.colors.inkSecondary,
+              ),
             ),
-          ),
         ],
       ],
     );
@@ -654,61 +673,29 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     ),
   );
 
-  List<Widget> _switches(BuildContext context) => [
+  List<Widget> _switches() => [
     for (final action in frame.actions)
       if (action == CredentialAction.switchToPassword ||
           action == CredentialAction.switchToPin)
-        Pressable(
-          semanticLabel: action == CredentialAction.switchToPassword
-              ? 'Use a password'
-              : 'Use a 6-digit PIN',
-          onPressed: _enabled
-              ? () => unawaited(widget.controller.perform(action))
-              : null,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minWidth: 96, minHeight: 44),
-            child: Center(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 4,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      action == CredentialAction.switchToPassword
-                          ? VaultIcons.password
-                          : VaultIcons.pin,
-                      size: 16,
-                      color: _enabled
-                          ? context.colors.ink
-                          : context.colors.inkTertiary,
-                    ),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        action == CredentialAction.switchToPassword
-                            ? 'Use a password'
-                            : 'Use a 6-digit PIN',
-                        textAlign: TextAlign.center,
-                        style: context.type.caption.copyWith(
-                          fontSize: 14,
-                          height: 16 / 14,
-                          fontWeight: FontWeight.w500,
-                          color: _enabled
-                              ? context.colors.ink
-                              : context.colors.inkTertiary,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
+        _methodSwitch(action),
   ];
+
+  Widget _methodSwitch(CredentialAction action) {
+    final label = _MethodSwitchLabel(
+      toPin: action == CredentialAction.switchToPin,
+      enabled: _enabled,
+    );
+    return _incoming(
+      Pressable(
+        key: _switcher,
+        semanticLabel: label.label,
+        onPressed: _enabled
+            ? () => unawaited(widget.controller.perform(action))
+            : null,
+        child: label,
+      ),
+    );
+  }
 
   List<({String label, bool satisfied})> get _passwordChecks {
     // Submission requires every rule. Retain that constant public verdict
@@ -1390,6 +1377,23 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   @override
   Widget build(BuildContext context) {
+    final form = _form();
+    final motion = _motion;
+    if (motion == null) return form;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: (_) => motion.finish(),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          form,
+          if (widget.methodOrigin case final origin?) motion.ghost(origin),
+        ],
+      ),
+    );
+  }
+
+  Widget _form() {
     final pref = widget.controller.vaultKeyboard;
     if (frame.method != CredentialMethod.password || pref == null) {
       return _layout();
@@ -1420,6 +1424,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
             Shaker(
               key: _shake,
               child: VaultPinDots(
+                key: _dots,
                 length: _checking ? _submittedPinCount : _count,
                 error: _visibleFeedback != CredentialFeedback.none,
               ),
@@ -1429,6 +1434,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final keypad = pin
         ? _incoming(
             VaultPinKeypad(
+              key: _keypad,
               onDigit: _digit,
               onDelete: _delete,
               enabled: _enabled,
@@ -1436,7 +1442,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
               canDelete: _enabled && _count > 0,
               focusNode: _primaryFocus,
             ),
-            rise: false,
+            keypad: true,
           )
         : null;
     final confirmationError =
@@ -1534,6 +1540,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ? null
         : _incoming(
             VaultButton(
+              key: _submit,
               identifier: VaultSemanticIds.credentialSubmit,
               label: nextField
                   ? 'Next'
@@ -1552,10 +1559,10 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                   ? _submitPassword
                   : null,
             ),
-            rise: false,
           );
+    final switches = _switches();
     Widget page(BuildContext context) =>
-        _buildPage(context, dots, keypad, fields, submit);
+        _buildPage(context, dots, keypad, fields, submit, switches);
     if (_builtIn != true) {
       return Builder(builder: (context) => _systemForm(context, page));
     }
@@ -1646,6 +1653,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     Widget? keypad,
     List<Widget> fields,
     Widget? submit,
+    List<Widget> switches,
   ) {
     if (_enabled &&
         !_feedbackAnimated &&
@@ -1773,7 +1781,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
               dots: dots!,
               status: _status(context),
               keypad: keypad!,
-              switches: _switches(context),
+              switches: switches,
               switchExtent: _pinSwitchHeight,
               statusExtent: _pinStatusHeight,
               unlock: frame.purpose == CredentialPurpose.unlock,
@@ -1930,7 +1938,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
           bodyTopOverlap: pin ? source?.fit.overlap ?? 0 : _passwordOverlap,
           actions: pin || _awaitingPreference
               ? const []
-              : [submit!, ..._switches(context)],
+              : [submit!, ...switches],
         ),
       ),
     );
@@ -1957,7 +1965,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
 
   @override
   void dispose() {
-    _entrance?.dispose();
+    _motion?.clock.dispose();
+    _motion = null;
     _keyboard.position.removeListener(_vaultKeyboardMoved);
     _keyboard.hide(
       frame.identity,
@@ -2024,13 +2033,4 @@ class _InsetLayoutValue<T> {
     _value = value;
     _lastInset = inset;
   }
-}
-
-/// All that survives a method switch is the last painted heading fit and
-/// its keyboard coordinates. No outgoing widget, text, feedback or image.
-final class CredentialMethodShape {
-  const CredentialMethodShape(this.fit, this.inset, this.position, this.scroll);
-
-  final CredentialHeadingFit fit;
-  final double inset, position, scroll;
 }

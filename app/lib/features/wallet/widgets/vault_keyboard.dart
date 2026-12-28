@@ -894,19 +894,22 @@ class VaultKeyboardPanel extends StatelessWidget {
       child: presence.open || presence.closing
           ? TapRegion(
               groupId: VaultKeyboardPresence.tapGroup,
-              child: VaultKeyboard(
-                key: ValueKey(presence.owner),
-                mode: presence.mode,
-                allowSpace: presence.allowSpace,
-                onKey: presence.key,
-                onDelete: presence.delete,
-                onSystemKeyboard: presence.useSystemKeyboard,
-                onDismiss: presence.canDismiss ? presence.dismiss : null,
-                onSubmit: presence.submit,
-                submitLabel: presence.submitLabel,
-                submitHighlighted: presence.submitHighlighted,
-                suggestions: presence.suggestions,
-                onSuggestion: presence.chooseSuggestion,
+              child: Listener(
+                onPointerDown: (_) => presence.pointerDown(),
+                child: VaultKeyboard(
+                  key: ValueKey(presence.owner),
+                  mode: presence.mode,
+                  allowSpace: presence.allowSpace,
+                  onKey: presence.key,
+                  onDelete: presence.delete,
+                  onSystemKeyboard: presence.useSystemKeyboard,
+                  onDismiss: presence.canDismiss ? presence.dismiss : null,
+                  onSubmit: presence.submit,
+                  submitLabel: presence.submitLabel,
+                  submitHighlighted: presence.submitHighlighted,
+                  suggestions: presence.suggestions,
+                  onSuggestion: presence.chooseSuggestion,
+                ),
               ),
             )
           : null,

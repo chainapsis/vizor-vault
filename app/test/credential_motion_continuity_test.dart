@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_inset_motion.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
+import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -128,6 +129,8 @@ void main() {
       )
       .fold(1.0, (value, fade) => value * fade.opacity.value);
 
+  final ghost = find.byKey(const ValueKey('credential-method-ghost'));
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final builtIn in [false, true]) {
       testWidgets(
@@ -151,7 +154,10 @@ void main() {
           final startSwitch = tester.getCenter(find.text('Use a password'));
           await tester.tap(find.text('Use a password'));
           await paint(tester);
-          expect(tester.getCenter(find.text('Use a 6-digit PIN')), startSwitch);
+          expect(
+            tester.getCenter(find.text('Use a 6-digit PIN')),
+            startSwitch + const Offset(36, 0),
+          );
           expect(tester.getRect(logo), rest);
           expect(opacity(tester, field), 0);
           if (!builtIn) {
@@ -163,6 +169,8 @@ void main() {
             final type = element.widget.runtimeType;
             if (const {
               VaultPinKeypad,
+              VaultPinKeypadGhost,
+              VaultRetiredSecretField,
               VaultPinDots,
               VaultSecretTextField,
               VaultButton,
@@ -177,7 +185,7 @@ void main() {
             if (!builtIn) {
               tester.view.viewInsets = FakeViewPadding(bottom: bottom);
             }
-            await tester.pump(const Duration(milliseconds: 32));
+            await tester.pump(const Duration(milliseconds: 48));
           }
 
           await advance(80);
@@ -220,8 +228,11 @@ void main() {
           await advance(0);
           await tester.pumpAndSettle();
           expect(tester.getRect(logo), rest);
-          expect(tester.getRect(pad), keypad);
-          expect(tester.getRect(find.text('Use a password')), switcher);
+          expect(tester.getRect(pad), keypad.shift(const Offset(0, -32)));
+          expect(
+            tester.getRect(find.text('Use a password')),
+            switcher.shift(const Offset(36, 0)),
+          );
           expect(builds, isEmpty);
           expect(tester.binding.hasScheduledFrame, isFalse);
         },
@@ -244,6 +255,7 @@ void main() {
             await controller.perform(action);
             await tester.pump();
             expect(opacity(tester, find.byType(type)), 1);
+            expect(ghost, findsNothing);
             expect(
               tester
                   .widget<CredentialRouteForm>(find.byType(CredentialRouteForm))
@@ -322,6 +334,103 @@ void main() {
       },
     );
 
+    testWidgets('${platform.name} first keypad tap lands during the slide', (
+      tester,
+    ) async {
+      final (_, controller) = await mount(
+        tester,
+        platform,
+        method: CredentialMethod.password,
+      );
+      await tester.pumpAndSettle();
+      await controller.perform(CredentialAction.switchToPin);
+      await paint(tester);
+      expect(ghost, findsOneWidget);
+      final tap = await tester.startGesture(tester.getCenter(find.text('1')));
+      await tester.pump();
+      expect(ghost, findsNothing);
+      expect(opacity(tester, find.byType(VaultPinKeypad)), 1);
+      await tap.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length, 1);
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    });
+
+    testWidgets(
+      '${platform.name} Vault keyboard rises and settles the form on touch',
+      (tester) async {
+        final (_, controller) = await mount(tester, platform, builtIn: true);
+        await tester.pumpAndSettle();
+        await controller.perform(CredentialAction.switchToPassword);
+        await paint(tester);
+        final keyboard = find.byType(VaultKeyboard);
+        final first = tester.getTopLeft(keyboard).dy;
+        await tester.pump(const Duration(milliseconds: 96));
+        final middle = tester.getTopLeft(keyboard).dy;
+        expect(ghost, findsOneWidget);
+        final tap = await tester.startGesture(Offset(140, middle + 72));
+        await tester.pump();
+        expect(ghost, findsNothing);
+        expect(opacity(tester, find.byType(VaultSecretTextField)), 1);
+        await tap.cancel();
+        await tester.pumpAndSettle();
+        expect(middle, inExclusiveRange(tester.getTopLeft(keyboard).dy, first));
+        expect(tester.binding.hasScheduledFrame, isFalse);
+      },
+    );
+
+    for (final interruption in [
+      'tap',
+      'edit',
+      'reduce',
+      'privacy',
+      'revoke',
+      'dispose',
+    ]) {
+      testWidgets(
+        '${platform.name} $interruption settles a live method transition',
+        (tester) async {
+          final (_, controller) = await mount(tester, platform);
+          await tester.pumpAndSettle();
+          await controller.perform(CredentialAction.switchToPassword);
+          await paint(tester);
+          await tester.pump(const Duration(milliseconds: 48));
+          final field = find.byType(VaultSecretTextField);
+          expect(ghost, findsOneWidget);
+          expect(opacity(tester, field), inExclusiveRange(0, 1));
+          switch (interruption) {
+            case 'tap':
+              await tester.tap(field);
+            case 'edit':
+              tester.testTextInput.enterText('a');
+            case 'reduce':
+              tester.platformDispatcher.accessibilityFeaturesTestValue =
+                  const FakeAccessibilityFeatures(disableAnimations: true);
+            case 'privacy':
+              controller.clearForPrivacy();
+            case 'revoke':
+              await controller.revoke(operation);
+            case 'dispose':
+              await tester.pumpWidget(const SizedBox.shrink());
+          }
+          await tester.pump();
+          expect(ghost, findsNothing);
+          if (field.evaluate().isNotEmpty) {
+            expect(opacity(tester, field), 1);
+            if (interruption == 'edit') {
+              expect(
+                tester.widget<VaultSecretTextField>(field).controller.length,
+                1,
+              );
+            }
+          }
+          await tester.pumpAndSettle();
+          expect(tester.binding.hasScheduledFrame, isFalse);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+
     for (final reduced in [false, true]) {
       for (final method in CredentialMethod.values) {
         testWidgets(
@@ -352,6 +461,13 @@ void main() {
                   .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
                   .onDigit(2);
             }
+            await paint(tester);
+            final oldInput = tester.getRect(
+              find.byType(fromPassword ? VaultSecretTextField : VaultPinDots),
+            );
+            final oldPad = fromPassword
+                ? null
+                : tester.getRect(find.byType(VaultPinKeypad));
             final oldForm = tester.element(find.byType(CredentialRouteForm));
             final oldIdentity = controller.frame!.identity;
             await controller.perform(
@@ -387,27 +503,103 @@ void main() {
               );
             }
             final moving = fromPassword ? find.byType(VaultPinDots) : input;
-            final fixed = fromPassword ? input : find.byType(VaultButton);
-            final start = tester.getTopLeft(moving).dy;
-            final dock = tester.getRect(fixed);
-            for (final control in [moving, fixed]) {
-              expect(opacity(tester, control), reduced ? 1 : 0);
-            }
-            await tester.pump(const Duration(milliseconds: 64));
-            for (final control in [moving, fixed]) {
+            final outgoing = find.descendant(
+              of: ghost,
+              matching: find.byType(
+                fromPassword ? VaultRetiredSecretField : VaultPinDots,
+              ),
+            );
+            final padGhost = find.byType(VaultPinKeypadGhost);
+            final direction = fromPassword ? -1.0 : 1.0;
+            final start = tester.getCenter(moving);
+            final padStart = fromPassword ? tester.getCenter(input) : null;
+            expect(ghost, reduced ? findsNothing : findsOneWidget);
+            if (!reduced) {
+              expect(tester.widget<IgnorePointer>(ghost).ignoring, isTrue);
               expect(
-                opacity(tester, control),
-                reduced ? 1 : inExclusiveRange(0, 1),
+                find.descendant(
+                  of: ghost,
+                  matching: find.byType(ExcludeSemantics),
+                ),
+                findsWidgets,
               );
+              expect(
+                find.descendant(of: ghost, matching: find.byType(EditableText)),
+                findsNothing,
+              );
+              expect(outgoing.hitTestable(), findsNothing);
+              expect(tester.getRect(outgoing), oldInput);
+              expect(opacity(tester, outgoing), 1);
+              if (fromPassword) {
+                expect(
+                  tester
+                      .widget<VaultRetiredSecretField>(outgoing)
+                      .obscuredLength,
+                  0,
+                );
+                expect(find.textContaining('Public9!'), findsNothing);
+              } else {
+                expect(tester.widget<VaultPinDots>(outgoing).length, 0);
+                expect(tester.getRect(padGhost), oldPad);
+                expect(padGhost.hitTestable(), findsNothing);
+              }
             }
-            final middle = tester.getTopLeft(moving).dy;
-            await tester.pump(const Duration(milliseconds: 160));
+            expect(opacity(tester, moving), reduced ? 1 : 0);
+            await tester.pump(const Duration(milliseconds: 64));
+            final middle = tester.getCenter(moving);
+            if (!reduced) {
+              const t = 64 / 272;
+              final enter = const Interval(
+                .12,
+                1,
+                curve: Curves.easeOutCubic,
+              ).transform(t);
+              final exit = const Interval(
+                0,
+                .45,
+                curve: Curves.easeIn,
+              ).transform(t);
+              expect(opacity(tester, outgoing), closeTo(1 - exit, .001));
+              expect(
+                tester.getCenter(outgoing).dx,
+                closeTo(oldInput.center.dx - direction * 36 * exit, .01),
+              );
+              expect(opacity(tester, moving), closeTo(enter, .001));
+              expect(
+                middle.dx,
+                closeTo(start.dx - direction * 36 * enter, .01),
+              );
+              if (fromPassword) {
+                final rise = Curves.easeOutCubic.transform(t);
+                expect(opacity(tester, input), closeTo(rise, .001));
+                expect(
+                  tester.getCenter(input).dy,
+                  closeTo(padStart!.dy - 32 * rise, .01),
+                );
+              } else {
+                final drop = const Interval(
+                  0,
+                  .55,
+                  curve: Curves.easeIn,
+                ).transform(t);
+                expect(opacity(tester, padGhost), closeTo(1 - drop, .001));
+                expect(
+                  tester.getCenter(padGhost).dy,
+                  closeTo(oldPad!.center.dy + 32 * drop, .01),
+                );
+              }
+            }
+            await tester.pump(const Duration(milliseconds: 96));
+            expect(ghost, findsNothing);
+            await tester.pump(const Duration(milliseconds: 120));
             expect(opacity(tester, moving), 1);
-            expect(opacity(tester, fixed), 1);
-            final end = tester.getTopLeft(moving).dy;
-            expect(start - end, closeTo(reduced ? 0 : 6, .01));
-            expect(middle, reduced ? end : inExclusiveRange(end, start));
-            expect(tester.getRect(fixed), dock);
+            expect(opacity(tester, input), 1);
+            final end = tester.getCenter(moving);
+            expect(
+              start.dx - end.dx,
+              closeTo(reduced ? 0 : direction * 36, .01),
+            );
+            expect(start.dy, closeTo(end.dy, .01));
             expect(tester.binding.hasScheduledFrame, isFalse);
             expect(actor.comparisons, 0);
             expect(tester.takeException(), isNull);
