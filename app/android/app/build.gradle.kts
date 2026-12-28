@@ -3,12 +3,46 @@ import java.security.MessageDigest
 import java.util.Base64
 import java.util.Properties
 import groovy.json.JsonSlurper
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
 
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+dependencyLocking {
+    lockMode.set(LockMode.STRICT)
+}
+
+// Lock every app and test variant, without resolving unused AGP tooling such as
+// managed device providers. Detached Robolectric SDKs already use exact versions.
+val lockedClasspaths = configurations.matching { configuration ->
+    val name = configuration.name
+    name.endsWith("CompileClasspath") || name.endsWith("RuntimeClasspath") ||
+        name.endsWith("AnnotationProcessorClasspath") || name.endsWith("LintChecksClasspath") ||
+        name == "kotlinCompilerClasspath" || name == "kotlinBuildToolsApiClasspath"
+}
+lockedClasspaths.configureEach {
+    resolutionStrategy.activateDependencyLocking()
+}
+
+// Run :app:resolveLockedClasspaths --write-locks both with and without
+// -PvaultNativeE2e=true, which switches the test variant from debug to e2e.
+tasks.register("resolveLockedClasspaths") {
+    group = "verification"
+    description = "Resolve the Android app and test classpaths against gradle.lockfile."
+    notCompatibleWithConfigurationCache("Resolves configurations at execution time")
+    doLast {
+        // Resolve the graph only. Android test configurations expose several
+        // artifact types for the same component and have no default artifact.
+        lockedClasspaths.filter { it.isCanBeResolved }.forEach { configuration ->
+            configuration.incoming.resolutionResult.allDependencies
+                .filterIsInstance<UnresolvedDependencyResult>()
+                .forEach { throw it.failure }
+        }
+    }
 }
 
 // Flutter forwards each dart-define as base64. Dart reads this one switch to
