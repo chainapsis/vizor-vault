@@ -2300,6 +2300,11 @@ final class VaultTests: XCTestCase {
       waitForWalletPIN(in: context.root)
       onMain { safe = false; bridge.captureProtectionChanged() }
       wait(for: [ended], timeout: 8)
+      // Capture interrupts the setup parent and its credential separately.
+      // Keep this bridge alive until the child has released its work too.
+      waitForVaultCondition(timeout: 8) {
+        self.onMainValue { !bridge.testRustCredentialRelay.hasActiveFlow && vault_work_pending() == 0 }
+      }
     }
   }
 
