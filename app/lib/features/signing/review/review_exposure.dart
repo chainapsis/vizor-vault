@@ -7,7 +7,16 @@ String? reviewExposure(
   Iterable<SpendReview> spends, {
   NativeSigningRoundReview? round,
 }) {
-  if (round != null && round.hasCoinFunding) {
+  // A native move warning applies to its members too. Recipient counts, on
+  // the other hand, describe the whole batch and must stay off a single row.
+  final singleMember =
+      round != null &&
+      round.isPayment &&
+      round.members.length > 1 &&
+      spends.length == 1;
+  if (round != null &&
+      round.hasCoinFunding &&
+      !(singleMember && round.presentation.publicRecipientCount != null)) {
     return switch (round.presentation.coinWarning!) {
       CoinWarning.shieldedRecipientPublicReturn =>
         ScreenCopy.shieldedRecipientPublicOwnOutputDetail,
@@ -29,9 +38,9 @@ String? reviewExposure(
       CoinWarning.move => ScreenCopy.transparentAmountsDetail,
     };
   }
-  // A batch drill-down has no per-member warning from native. Classify
-  // only that transaction, never the aggregate batch or its other members.
-  if (round == null && spends.length == 1 && spends.single.isCoinFundedV7) {
+  if ((round == null || singleMember) &&
+      spends.length == 1 &&
+      spends.single.isCoinFundedV7) {
     final spend = spends.single;
     final postQuantum = spend.quantumSafeInputs.isNotEmpty;
     final destinations = spend.paymentDestinations;
@@ -44,21 +53,20 @@ String? reviewExposure(
     final publicOutput = spend.outputs.any(
       (o) => o.pool == SpendPool.transparent,
     );
+    if (external.isNotEmpty &&
+        external.every((o) => o.pool == SpendPool.transparent)) {
+      return ScreenCopy.postQuantumFundsPaymentNote;
+    }
     if (external.isEmpty) {
       if (!postQuantum && claimedOwn) {
         return ScreenCopy.postQuantumFundsMoveInNote;
       }
-      if (!claimedOwn && (postQuantum || destinations.isEmpty)) {
-        if (postQuantum && publicOutput) {
-          return ScreenCopy.postQuantumFundsMoveOutNote;
-        }
-        return spend.shieldedValueIncreaseZat > 0
-            ? ScreenCopy.postQuantumFundsShieldNote
-            : ScreenCopy.transparentAmountsDetail;
+      if (postQuantum && !claimedOwn && publicOutput) {
+        return ScreenCopy.postQuantumFundsMoveOutNote;
       }
-    }
-    if (external.every((o) => o.pool == SpendPool.transparent)) {
-      return ScreenCopy.postQuantumFundsPaymentNote;
+      return spend.shieldedValueIncreaseZat > 0
+          ? ScreenCopy.postQuantumFundsShieldNote
+          : ScreenCopy.transparentAmountsDetail;
     }
     if (!claimedOwn && external.every((o) => o.pool != SpendPool.transparent)) {
       return publicOutput
@@ -67,7 +75,7 @@ String? reviewExposure(
     }
     // Mixed public and shielded recipients still need the counts below.
   }
-  final recipients = round == null
+  final recipients = round == null || singleMember
       ? spends.expand((s) => s.paymentDestinations)
       : round.members.expand(
           (member) => member.review.review.paymentDestinations.where(

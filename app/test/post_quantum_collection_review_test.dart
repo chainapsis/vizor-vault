@@ -20,6 +20,7 @@ import 'package:vizor_vault/features/signing/review/round_details_screen.dart';
 
 import 'support/independent_adapter_fixtures.dart';
 import 'support/product_review_harness.dart';
+import 'support/sapling_payment_display_fixtures.dart';
 import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
@@ -67,7 +68,76 @@ NativeSigningRoundReview _round() {
   );
 }
 
+// Display-only v7 batch. Each transparent input pays an owned transparent
+// destination, so there are destinations but no external recipients.
+Map<String, dynamic> _selfMoveBatch() {
+  final source = coinRoundCapture('move_in_external');
+  final review = source['content']['members'][0]['review'] as Map;
+  final owned =
+      coinRoundCapture(
+            'move_out',
+          )['content']['members'][0]['review']['outputs'][0]
+          as Map;
+  final amount = review['outputs'][0]['amount_zat'] as int;
+  review['outputs'][0] = {...owned, 'amount_zat': amount};
+  review['external_debit_zat'] = review['fee_zat'];
+  final batch = mixedBatchForDisplay(source, source);
+  // Opaque padding on the first member keeps the product on the collection
+  // route. Fully proven all-owned batches use a compact summary instead.
+  batch['content']['members'][0]['review']['opaque_zero_outputs'] = [
+    {'pool': 'orchard', 'count': 1},
+  ];
+  final presentation = batch['content']['presentation'] as Map;
+  presentation.addAll(<String, Object>{
+    'action': 'move',
+    'headline_zat': 2 * amount,
+    'coin_funding': 'transparent',
+    'coin_warning': 'move',
+  });
+  return batch;
+}
+
 void main() {
+  test('owned v7 destinations without external recipients are moves', () {
+    final source = _selfMoveBatch();
+    final round = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+    final spend = round.members.last.review.review;
+    expect(spend.isCoinFundedV7, isTrue);
+    expect(
+      spend.paymentDestinations.single.role,
+      SpendOutputRole.ownedExternalPayment,
+    );
+    expect(reviewExposure([spend]), ScreenCopy.transparentAmountsDetail);
+  });
+
+  testWidgets('batch self-move keeps its native warning through details', (
+    tester,
+  ) async {
+    final review = await pumpProductReview(tester, _selfMoveBatch());
+    expect(review.round.presentation.coinWarning, CoinWarning.move);
+    void expectMoveWarning() {
+      expect(find.text(ScreenCopy.transparentAmountsDetail), findsOneWidget);
+      expect(find.text(ScreenCopy.postQuantumFundsPaymentNote), findsNothing);
+    }
+
+    expectMoveWarning();
+    final second = vaultControl(VaultSemanticIds.reviewOutputSummary(1));
+    await tester.ensureVisible(second);
+    await tester.pumpAndSettle();
+    await tester.tap(second);
+    await tester.pumpAndSettle();
+    expectMoveWarning();
+    await openProductReviewDetails(tester);
+    final details = tester.widget<PaymentDetailsScreen>(
+      find.byType(PaymentDetailsScreen),
+    );
+    expect(details.round, same(review.round));
+    expectMoveWarning();
+  });
+
   for (final (name, funding, title) in [
     ('linked_tex', 'mixed', ScreenCopy.sendFromMixedFunds),
     ('linked_tex', 'transparent', ScreenCopy.sendFromTransparentFunds),

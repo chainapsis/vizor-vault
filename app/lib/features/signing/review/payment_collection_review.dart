@@ -150,6 +150,7 @@ class PaymentCollectionReview extends StatelessWidget {
               onOpenDetails: () => openPage(
                 (back) => PaymentDetailsScreen(
                   review: spend,
+                  round: round,
                   coinFunding: member.coinFunding,
                   account: walletName ?? ScreenCopy.walletLabel,
                   isPassphraseWallet: isPassphraseWallet,
