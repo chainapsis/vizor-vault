@@ -170,7 +170,17 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         fun finish(outcome: Result<Unit>) {
             if (walletFlowId == id) { walletFlow = null; walletFlowId = null; walletFlowKind = null }
             if (kind == 3) retiredPasscodeChangeId = id
-            finishScope(scope, verifiedCustodyCleanup(outcome, activity.nativeVault.hasCleanupFault)) { completion(outcome) }
+            var finalOutcome = outcome
+            val failureCode = (outcome.exceptionOrNull() as? VaultFailure)?.code
+            if (failureCode == VaultFailureCode.CUSTODY_CORRUPT || failureCode == VaultFailureCode.CUSTODY_MISSING) {
+                val invalidated = runCatching { activity.rustAdmission.transition { NativeBridge.viewingInvalidate() == 0 } }
+                    .getOrDefault(false)
+                if (!invalidated) {
+                    scope.owner.block()
+                    finalOutcome = Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                }
+            }
+            finishScope(scope, verifiedCustodyCleanup(finalOutcome, activity.nativeVault.hasCleanupFault)) { completion(finalOutcome) }
         }
         lateinit var flow: NativeWalletAction
         val owner = try {

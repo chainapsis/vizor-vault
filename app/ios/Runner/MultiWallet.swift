@@ -161,6 +161,7 @@ final class IOSMultiWalletStore {
       switch IOSWalletOutcome(rawValue: checked.outcome) {
       case .pending?: throw IOSVaultFailure.busy
       case .storage?: throw IOSVaultFailure.storage
+      case .corrupt?: throw IOSVaultFailure.custodyCorrupt
       default: throw IOSVaultFailure.custodyCorrupt
       }
     }
@@ -885,6 +886,7 @@ final class IOSMultiWalletStore {
     case .stale: return .cancelled
     case .pending: return .busy
     case .invalid: return .invalidInput
+    case .corrupt: return .custodyCorrupt
     case .ok: return .native
     }
   }

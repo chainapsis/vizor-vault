@@ -8129,15 +8129,17 @@ class RecoveryInstrumentation : Instrumentation() {
         check(flutterNode("Set up new vault") == null)
         check(flutterNode("Restore from secret passphrase") == null)
         clickFlutter(FlutterControlId.RECOVERY_STEPS)
-        awaitFlutter("Recover on another signer")
-        clickFlutter(FlutterControlId.RECOVERY_EXPOSURE)
-        awaitFlutter("Protect a fresh wallet")
+        awaitFlutter("Phone problem")
+        awaitFlutter("2. Restore on another phone. Use your recovery words offline.")
+        check(flutterNode("Words exposed") == null)
+        check(flutterNode(FlutterControlId.RECOVERY_EXPOSURE) == null)
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await { !activity.hasWindowFocus() }
         targetContext.startActivity(fixtureIntent()
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
-        awaitFlutter("Protect a fresh wallet")
+        awaitFlutter("Phone problem")
+        awaitFlutter("2. Restore on another phone. Use your recovery words offline.")
         clickFlutter(FlutterControlId.SETUP_BACK_TO_CHECK)
         awaitFlutter("Your wallet data didn't pass its check")
         check(flutterNode("Check again") == null)
@@ -8146,7 +8148,7 @@ class RecoveryInstrumentation : Instrumentation() {
         corrupted.fill(0)
         report.putString("flutterCustodyFaultCases", JSONObject().put("schema", "vault.custody-fault-ui.v1")
             .put("syntheticOnly", true).put("fault", "corrupt")
-            .put("cases", org.json.JSONArray(listOf("protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back")))
+            .put("cases", org.json.JSONArray(listOf("protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "background", "back")))
             .put("custodyRetained", true).toString())
     }
 

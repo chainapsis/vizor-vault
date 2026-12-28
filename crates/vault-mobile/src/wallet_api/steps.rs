@@ -16,6 +16,7 @@ pub(crate) const STEP_STORAGE: u32 = super::STORAGE;
 pub(crate) const STEP_STALE: u32 = super::STALE;
 pub(crate) const STEP_PENDING: u32 = super::PENDING;
 pub(crate) const STEP_INVALID: u32 = super::INVALID;
+pub(crate) const STEP_CORRUPT: u32 = super::CORRUPT;
 
 /// One decoded wallet reply. Every byte field is owned and zeroized on drop;
 /// only non-secret status/delay values are ever exposed outside this module.

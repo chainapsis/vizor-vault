@@ -552,6 +552,55 @@ final class RustCredentialDeleteTests: XCTestCase {
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
   }
 
+  func testDeleteWithOffset12CorruptedDocumentReportsCustodyCorruptAndSettlesWithoutCleanupFault() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+    let id = String(repeating: "b", count: 64)
+
+    XCTAssertEqual(
+      onMain { try? fixture.coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)).get().state },
+      .locked)
+
+    let documentURL = fixture.directory.appendingPathComponent("wallets.bin")
+    let original = try Data(contentsOf: documentURL)
+    XCTAssertEqual(original.count, Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    let fd = Darwin.open(documentURL.path, O_WRONLY | O_NOFOLLOW)
+    XCTAssertGreaterThanOrEqual(fd, 0)
+    var flipped = original[12] ^ 1
+    XCTAssertEqual(Darwin.pwrite(fd, &flipped, 1, 12), 1)
+    XCTAssertEqual(Darwin.fsync(fd), 0)
+    XCTAssertEqual(Darwin.close(fd), 0)
+    let corrupted = try Data(contentsOf: documentURL)
+    XCTAssertNotEqual(corrupted, original)
+
+    let done = expectation(description: "corrupt delete failed cleanly")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("launchVaultRetirement", arguments: ["version": 1, "id": id]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    XCTAssertEqual(challenge["purpose"] as? String, "delete")
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+    wait(for: [done], timeout: 5)
+
+    let error = try XCTUnwrap(response as? FlutterError)
+    XCTAssertEqual(error.code, "vault_custody_corrupt")
+    XCTAssertEqual(try Data(contentsOf: documentURL), corrupted,
+      "Corrupt custody document must never be deleted or overwritten")
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+    XCTAssertFalse(fixture.bridge.storageGate.hasCleanupFault)
+    switch onMain({ fixture.coordinator.classifyInventory(IOSVaultInventoryObservation(.locked)) }) {
+    case .failure(.unavailable):
+      break
+    case let other:
+      XCTFail("Viewing context must be invalidated after a proven custody fault, got \(other)")
+    }
+    XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_NONE)
+  }
+
   func testDeletingLastWalletUpdatesPrivacyCoverInventoryToEmptyOffMainThread() throws {
     let fixture = try makeFixture()
     defer { tearDownFixture(fixture) }

@@ -36,12 +36,23 @@ pub(super) fn work_done_root(
         flow.complete(VAULT_CREDENTIAL_OUTCOME_EXPIRED);
         return result_for(flow, VAULT_CREDENTIAL_OUTCOME_EXPIRED, now_ms);
     }
-    if status != VAULT_CREDENTIAL_WORK_RESULT_OK
-        || bytes.len() != vault_store::multi_wallet::ROOT_RECORD_BYTES
+    if status != VAULT_CREDENTIAL_WORK_RESULT_OK {
+        let outcome = match status {
+            VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE | VAULT_CREDENTIAL_WORK_RESULT_MISMATCH => {
+                VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT
+            }
+            VAULT_CREDENTIAL_WORK_RESULT_LOST => VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING,
+            VAULT_CREDENTIAL_WORK_RESULT_UNCERTAIN => VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN,
+            _ => VAULT_CREDENTIAL_OUTCOME_STORAGE,
+        };
+        flow.complete(outcome);
+        return result_for(flow, outcome, now_ms);
+    }
+    if bytes.len() != vault_store::multi_wallet::ROOT_RECORD_BYTES
         || RootRecord::from_protected_record(bytes).is_err()
     {
-        flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
+        flow.complete(VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT);
+        return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT, now_ms);
     }
     flow.root = Some(Arc::new(Zeroizing::new(bytes.to_vec())));
     flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
@@ -256,6 +267,10 @@ pub(super) unsafe fn credential_probe_impl(
                 flow.complete(VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, now_ms);
             }
+            steps::STEP_CORRUPT => {
+                flow.complete(VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT);
+                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT, now_ms);
+            }
             _ => {
                 flow.complete(VAULT_CREDENTIAL_OUTCOME_STORAGE);
                 return result_for(flow, VAULT_CREDENTIAL_OUTCOME_STORAGE, now_ms);
@@ -384,6 +399,7 @@ pub(super) unsafe fn credential_probe_impl(
     let outcome = match reply.code {
         steps::STEP_STALE => VAULT_CREDENTIAL_OUTCOME_STALE,
         steps::STEP_INVALID => VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST,
+        steps::STEP_CORRUPT => VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT,
         _ => VAULT_CREDENTIAL_OUTCOME_STORAGE,
     };
     drop(owner);

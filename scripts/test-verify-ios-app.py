@@ -117,9 +117,9 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
     def test_zero_slot_observations_and_occupied_entry(self):
         records = {r["step"]: (r["readDelta"], r["protectedReads"], r["attemptFailures"])
                    for r in self.gate()["checkpoints"]}
-        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 6, 1),
-                               "emptyPending": (4, 4, 1), "restored": (7, 11, 2),
-                               "coldFaultPending": (0, 0, 2)}.items():
+        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 6, 0),
+                               "emptyPending": (4, 4, 0), "restored": (7, 11, 1),
+                               "coldFaultPending": (0, 0, 1)}.items():
             self.assertEqual(records[step], expected)
 
     def assert_rejected(self, mutate):
@@ -173,7 +173,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
                    "fault": "corrupt", "custodyRetained": True,
                    "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
                    "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide",
-                             "exposureGuide", "background", "back", "coldRelaunch"]}
+                             "background", "back", "coldRelaunch"]}
         M["verify_custody_fault_cases"](receipt)
         for key, value in (("expectedNativeCode", "vault_storage"), ("classificationSource", "injected"),
                            ("cases", receipt["cases"][:-1])):

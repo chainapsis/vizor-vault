@@ -881,13 +881,27 @@ internal class NativeCredentialOperation(
                     backend.workDone(ticket, work.work, CredentialWorkResult.OK, revision, it, effects.now())
                 }
             } catch (_: Exception) { failedWork(work.work, revision) }
+            fun readRoot(load: () -> ByteArray) = try {
+                relay.withErasedBytes(load()) {
+                    backend.workDone(ticket, work.work, CredentialWorkResult.OK, revision, it, effects.now())
+                }
+            } catch (failure: Exception) {
+                val status = when ((failure as? VaultFailure)?.code) {
+                    VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CORRUPT ->
+                        CredentialWorkResult.UNREADABLE
+                    VaultFailureCode.CUSTODY_MISSING, VaultFailureCode.MISSING ->
+                        CredentialWorkResult.LOST
+                    else -> CredentialWorkResult.FAILED
+                }
+                failedWork(work.work, revision, status)
+            }
             fun report(ok: Boolean) = backend.workDone(
                 ticket, work.work, if (ok) CredentialWorkResult.OK else CredentialWorkResult.FAILED,
                 revision, ByteArray(0), effects.now(),
             )
             when (action) {
                 CredentialAction.ROOT_READ ->
-                    if (matches(CredentialWork.ROOT_READ)) read { effects.readRoot(request?.rootProfile) }
+                    if (matches(CredentialWork.ROOT_READ)) readRoot { effects.readRoot(request?.rootProfile) }
                     else failedWork(work.work, revision)
                 CredentialAction.POLICY_READ ->
                     if (matches(CredentialWork.POLICY_READ) && workBytes.size == 17) read { effects.readPolicy(workBytes) }
@@ -912,9 +926,9 @@ internal class NativeCredentialOperation(
         }
     }, ::applyAndDispatch)
 
-    private fun failedWork(work: Int, revision: Int): LifecycleResult = try {
+    private fun failedWork(work: Int, revision: Int, status: Int = CredentialWorkResult.FAILED): LifecycleResult = try {
         backend.workDone(
-            ticket, work, CredentialWorkResult.FAILED, revision, ByteArray(0), effects.now(),
+            ticket, work, status, revision, ByteArray(0), effects.now(),
         )
     } catch (_: Exception) { LifecycleResult.lost }
 

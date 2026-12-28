@@ -390,14 +390,24 @@ fn run() -> Result<()> {
                 .next()
                 .map(PathBuf::from)
                 .context("expected account-export.pb")?;
+            let display_name = match args.next().as_deref() {
+                None => None,
+                Some("--display-name") => {
+                    Some(args.next().context("expected value after --display-name")?)
+                }
+                Some(_) => bail!(
+                    "usage: vault-test-host verify-account-context-frames <decoded-frames.json> <account-export.pb> [--display-name <name>]"
+                ),
+            };
             if args.next().is_some() {
                 bail!(
-                    "usage: vault-test-host verify-account-context-frames <decoded-frames.json> <account-export.pb>"
+                    "usage: vault-test-host verify-account-context-frames <decoded-frames.json> <account-export.pb> [--display-name <name>]"
                 );
             }
-            vault_test_host::qr_fixture::verify_vault_account_context_frames(
+            vault_test_host::qr_fixture::verify_vault_account_context_frames_named(
                 &frames,
                 &read_mobile_response(account)?,
+                display_name.as_deref(),
             )
         }
         Some("companion-account-vectors") => {
@@ -502,16 +512,37 @@ fn run() -> Result<()> {
             | "vault-request-qr-fixture"
             | "vault-account-context-qr-fixture"),
         ) => {
-            let destination = args.next().map(PathBuf::from).unwrap_or_else(|| {
-                PathBuf::from(match command {
+            let mut display_name = None;
+            let destination = match args.next() {
+                None => PathBuf::from(match command {
                     "account-qr-fixture" => "artifacts/account-qr/expected",
                     "vault-request-qr-fixture" => "artifacts/vault-request-qr/expected",
                     "vault-account-context-qr-fixture" => {
                         "artifacts/vault-account-context-qr/expected"
                     }
                     _ => "artifacts/qr-fixture",
-                })
-            });
+                }),
+                Some(first)
+                    if command == "vault-account-context-qr-fixture"
+                        && first == "--display-name" =>
+                {
+                    display_name =
+                        Some(args.next().context("expected value after --display-name")?);
+                    args.next().map(PathBuf::from).unwrap_or_else(|| {
+                        PathBuf::from("artifacts/vault-account-context-qr/expected")
+                    })
+                }
+                Some(first) => PathBuf::from(first),
+            };
+            if command == "vault-account-context-qr-fixture"
+                && display_name.is_none()
+                && let Some(flag) = args.next()
+            {
+                if flag != "--display-name" {
+                    bail!("usage: vault-test-host {command} [destination] [--display-name <name>]");
+                }
+                display_name = Some(args.next().context("expected value after --display-name")?);
+            }
             if args.next().is_some() {
                 bail!("usage: vault-test-host {command} [destination]");
             }
@@ -522,7 +553,10 @@ fn run() -> Result<()> {
             } else if command == "vault-request-qr-fixture" {
                 vault_test_host::qr_fixture::write_vault_request_fixture(&destination)
             } else if command == "vault-account-context-qr-fixture" {
-                vault_test_host::qr_fixture::write_vault_account_context_fixture(&destination)
+                vault_test_host::qr_fixture::write_vault_account_context_fixture_named(
+                    &destination,
+                    display_name.as_deref(),
+                )
             } else {
                 vault_test_host::qr_fixture::write_fixture(&destination)
             }

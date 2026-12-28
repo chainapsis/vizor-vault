@@ -21,6 +21,7 @@ final class IOSRustCredentialRelay {
   struct Effects {
     let readRoot: (@escaping (UnsafeBufferPointer<UInt8>) throws -> Void) throws -> Void
     var prepareSetupStore: () throws -> Void = {}
+    var invalidateViewing: () -> Bool = { true }
     let readPolicy: (IOSWalletCredentialIdentity) throws -> (enrolled: Bool, policy: UInt32)
     let evaluateBiometric: (IOSWalletCredentialIdentity, @escaping () -> Bool) -> UInt32
     let retireBiometric: (IOSWalletCredentialIdentity) throws -> Void
@@ -240,7 +241,8 @@ final class IOSRustCredentialRelay {
     case VAULT_CREDENTIAL_OUTCOME_BUSY: return .busy
     case VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST, VAULT_CREDENTIAL_OUTCOME_INVALID_LEASE: return .invalidInput
     case VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED: return IOSVaultBiometrics.policyChangedFailure()
-    case VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING, VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: return .corrupt
+    case VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING: return .custodyMissing
+    case VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: return .custodyCorrupt
     case VAULT_CREDENTIAL_OUTCOME_CANCELLED, VAULT_CREDENTIAL_OUTCOME_ABSENT,
          VAULT_CREDENTIAL_OUTCOME_STALE, VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION: return .cancelled
     case VAULT_CREDENTIAL_OUTCOME_STORAGE, VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN: return .storage
@@ -1049,8 +1051,20 @@ final class IOSRustCredentialRelay {
               self.cancel(ticket: ticket, reason: VAULT_CREDENTIAL_REASON_USER)
             }
           } else {
+            let failure = (error as? IOSVaultFailure)
+              ?? (error as? IOSWalletRootObservationError)?.failure
+              ?? (error is IOSWalletRootStore.AccessDenied ? .custodyCorrupt : nil)
+            let status: UInt32
+            switch failure {
+            case .custodyCorrupt?, .corrupt?:
+              status = VAULT_CREDENTIAL_WORK_RESULT_UNREADABLE
+            case .custodyMissing?, .missing?:
+              status = VAULT_CREDENTIAL_WORK_RESULT_LOST
+            default:
+              status = VAULT_CREDENTIAL_WORK_RESULT_FAILED
+            }
             self.reportWorkDone(ticket: ticket, work: VAULT_CREDENTIAL_WORK_ROOT_READ,
-                                status: VAULT_CREDENTIAL_WORK_RESULT_FAILED, revision: revision)
+                                status: status, revision: revision)
           }
         })
       }
@@ -1286,9 +1300,15 @@ final class IOSRustCredentialRelay {
     guard active === flow else { return }
     setPendingPIN(nil)
     setCandidatePIN(nil)
-    let confirmed = relay.retire(outcome, revision: revision, uncertain: cleanupUncertain, gate: storageGate,
+    var confirmed = relay.retire(outcome, revision: revision, uncertain: cleanupUncertain, gate: storageGate,
       ack: { vault_credential_ack_action(flow.ticket, revision, nowMs()) },
       apply: effects.applyResult)
+    if confirmed, flow.parentCompletion == nil,
+       outcome == VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT || outcome == VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING,
+       !effects.invalidateViewing() {
+      storageGate.block()
+      confirmed = false
+    }
     flow.storageUse?.close()
     flow.storageOwner?.close()
     let workSettled = flow.ownsWork ? flow.work.end(confirmed: confirmed) : true

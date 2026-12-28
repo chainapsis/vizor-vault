@@ -468,7 +468,7 @@ fn corrupt_counter_is_repaired_by_the_actual_abi_before_waiting() {
                 [&root, &corrupt_doc, &corrupted, &[], &[], &now, &[], &[]]
             )
             .code,
-            STORAGE
+            CORRUPT
         );
     }
     call(6, [&[]; 8]);

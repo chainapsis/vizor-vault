@@ -145,21 +145,7 @@ pub const VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE: u32 = 14;
 pub const VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED: u32 = 15;
 pub const VAULT_CREDENTIAL_OUTCOME_CLEANUP_UNCERTAIN: u32 = 16;
 pub const VAULT_CREDENTIAL_OUTCOME_INVALID_REQUEST: u32 = 17;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
-    )
-)]
 pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_MISSING: u32 = 18;
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "native credential ABI constant generated into the C header and Kotlin constants table"
-    )
-)]
 pub const VAULT_CREDENTIAL_OUTCOME_CUSTODY_CORRUPT: u32 = 19;
 #[cfg_attr(
     not(test),
