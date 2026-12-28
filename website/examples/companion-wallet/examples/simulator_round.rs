@@ -18,7 +18,7 @@ use companion_wallet::{
     transport::FrameCycle,
 };
 use serde_json::{Value, json};
-use vault_protocol::NetworkId;
+use vizor_vault_protocol::NetworkId;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 

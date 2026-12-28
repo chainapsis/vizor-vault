@@ -1,9 +1,11 @@
 //! Every number the guide states. If one changes, this fails before a reader
 //! copies an old value.
 
-use vault_core::{SupportedConsensusBranch as Upgrade, address_check::TRANSPARENT_SEARCH_LIMIT};
-use vault_protocol as sdk;
-use vault_protocol::{NetworkId, pq_keys, signing_limits};
+use vizor_vault_core::{
+    SupportedConsensusBranch as Upgrade, address_check::TRANSPARENT_SEARCH_LIMIT,
+};
+use vizor_vault_protocol as sdk;
+use vizor_vault_protocol::{NetworkId, pq_keys, signing_limits};
 
 #[test]
 fn messages() {
@@ -49,5 +51,6 @@ fn addresses_and_post_quantum_keys() {
     assert_eq!(signing_limits::MAX_PQ_INPUTS, 16);
     assert_eq!(signing_limits::MAX_PQ_OUTPUTS, 16);
     assert_eq!(signing_limits::MAX_PQ_TRANSPARENT_INPUTS, 20);
-    assert_eq!(signing_limits::MAX_PQ_PCZT_BYTES, 8_192);
+    // The guide also states 6,390: this limit without two witnesses of 1,029 bytes.
+    assert_eq!(signing_limits::MAX_PQ_PCZT_BYTES, 8_448);
 }

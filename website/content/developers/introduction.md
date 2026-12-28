@@ -45,7 +45,7 @@ The sample pairs a public test account, builds a request, passes it through simu
 
 ## Add the crates
 
-`vault-protocol` has the messages, QR frames and limits. `vault-core` checks accounts, requests and responses with the same rules as Vault. Use both. They are not on crates.io, so point to your checkout:
+`vizor-vault-protocol` has the messages, QR frames and limits. `vizor-vault-core` checks accounts, requests and responses with the same rules as Vault. Use both. They are not on crates.io, so point to your checkout:
 
 ```toml
 {{#include ../../examples/companion-wallet/Cargo.toml:dependencies}}
@@ -54,7 +54,7 @@ The sample pairs a public test account, builds a request, passes it through simu
 - Keep the whole checkout. The crates inherit settings from the root `Cargo.toml`.
 - Use the exact `zakura-*` versions shown here and start from the repository’s `Cargo.lock`. Types from another release do not fit.
 - Record the commit you use. A path dependency does not.
-- Do not depend on `vault-store`, `vault-mobile` or `vault-test-host`. They hold the phone’s key storage and test tools.
+- Do not depend on `vizor-vault-store`, `vizor-vault-mobile` or `vizor-vault-test-host`. They hold the phone’s key storage and test tools.
 
 Elliptic-curve code is very slow without optimization, so add this as well:
 

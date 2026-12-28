@@ -9,7 +9,7 @@ use companion_wallet::{
     signing::{self, ResponseScanner, Transaction},
     transport::FrameCycle,
 };
-use vault_protocol::{
+use vizor_vault_protocol::{
     Message, MessageKind, NetworkId, QrFrameEncoder,
     signing_limits::RESPONSE_FRAGMENT_BYTES,
     signing_round::{

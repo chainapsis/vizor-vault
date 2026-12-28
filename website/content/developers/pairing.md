@@ -6,7 +6,7 @@ Pairing imports one account from the phone. Your wallet receives viewing keys, s
 
 The user opens **Connect Vizor Wallet** on the phone and taps **Show QR**. Create one scanner per attempt and pass it the raw **bytes** of each Vault QR code. Many camera libraries return text by default, which damages the data.
 
-Skip codes whose `vault_protocol::frame_kind` is not the kind you expect, because one of them ends the scan. Skip a frame that is identical to the previous one, because every frame counts toward a limit.
+Skip codes whose `vizor_vault_protocol::frame_kind` is not the kind you expect, because one of them ends the scan. Skip a frame that is identical to the previous one, because every frame counts toward a limit.
 
 ```rust,ignore
 {{#include ../../examples/companion-wallet/src/pairing.rs:account_scanner}}
@@ -32,7 +32,7 @@ The account QR does not prove which device made it. Someone could show your came
 u1...
 ```
 
-Leave out the `zcash:` prefix, amount and memo. The user opens **My address** on the phone, taps **Check an address** and scans it. The result stays on the phone, so ask the user what it says and do not show a “verified” state in your wallet.
+Leave out the `zcash:` prefix, amount and memo. The user opens **My address** on the phone, taps the scan icon (**Check an address**) and scans it. The result stays on the phone, so ask the user what it says and do not show a “verified” state in your wallet.
 
 Vault finds transparent addresses up to index 255 and the post-quantum address at index 0. It cannot confirm later ones.
 

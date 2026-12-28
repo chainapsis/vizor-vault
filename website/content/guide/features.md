@@ -8,11 +8,11 @@ Post-quantum funds are experimental. Their addresses and amounts are public on c
 2. **Wallet** · Scan the QR, even if this account is already connected without these keys.
 3. **Vault** · Open **My address**, select **Post-quantum** and check the address before you use it.
 
-Sending works like any other payment. It needs the NU8 network upgrade and a Wallet that supports it.
+Sending works like any other payment, but without a memo. It needs the NU8 network upgrade and a Wallet that supports it.
 
 ## Voting
 
-Start a delegation in Wallet and scan its request. On **Sign vote**, compare the round and voting power with your choice in Wallet. No funds are sent. A signature does not mean that a ballot was cast, so check the round in Wallet.
+In Wallet, open **Settings → Coinholder voting**, choose a round, answer its questions and submit. Then scan the request with Vault. On **Sign vote**, compare the round and voting power with Wallet. No funds are sent. A signature does not mean that a ballot was cast, so check the round in Wallet.
 
 ## More than one vault
 
@@ -32,7 +32,7 @@ Start a delegation in Wallet and scan its request. On **Sign vote**, compare the
 | Feature | Support |
 | --- | --- |
 | Networks | Mainnet and Testnet. Turn on Testnet under **Settings → Experimental**. |
-| Payments | Unified, transparent and TEX addresses. Not someone else’s Sapling address. |
+| Payments | Unified, transparent, TEX and post-quantum addresses. Not someone else’s Sapling address. |
 | Ironwood migration | Immediate migration only. |
-| Private swaps | Turn on **One-time address signing** under **Settings → Experimental**. |
+| Private swaps | Turn on **Enhance swap privacy** in Wallet’s **Settings**, and **One-time address signing** in Vault under **Settings → Experimental**. |
 | Accounts | One account in each vault, plus its passphrase accounts. |

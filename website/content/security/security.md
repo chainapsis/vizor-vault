@@ -14,7 +14,7 @@ The 24 words and spending keys never leave Vault. QR codes are its only channel.
 
 ## What Vault does
 
-- Reads the amount, recipient and fee from the transaction itself and refuses what it cannot verify.
+- Reads the amount, recipient and fee from the transaction itself and refuses a payment it cannot verify.
 - Signs only the exact request you approved.
 - Encrypts each vault with your PIN or password and the phone’s secure key storage, and slows down repeated wrong attempts.
 - Covers private screens in the background and blocks screenshots where the system allows it.

@@ -8,14 +8,15 @@ use companion_wallet::{
     signing::{self, ResponseScanner, Transaction},
     transport::FrameCycle,
 };
-use vault_core::{
+use vizor_vault_core::{
     MAX_PCZT_BYTES, SupportedConsensusBranch,
     address_check::{AddressVerdict, verify_address},
     signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError, prepare_request},
     spend::{MissingData, SpendError, SpendPolicy},
 };
-use vault_protocol::{
-    AccountExport, Message, MessageKind, NetworkId, QrFrameEncoder, QrReassembler,
+use vizor_vault_protocol::{
+    AccountExport, MAX_SIGNING_TOTAL_PCZT_BYTES, Message, MessageKind, NetworkId, QrFrameEncoder,
+    QrReassembler,
     pq_keys::AccountPqKeys,
     signing_limits::RESPONSE_FRAGMENT_BYTES,
     signing_round::{
@@ -103,7 +104,7 @@ fn a_timed_session_ends_after_two_minutes_and_an_untimed_one_does_not() {
     timed.receive(&first, Duration::ZERO).unwrap();
     assert_eq!(
         timed.receive(&second, late),
-        Err(vault_protocol::Error::SessionTimedOut)
+        Err(vizor_vault_protocol::Error::SessionTimedOut)
     );
     let mut untimed = QrReassembler::new_untimed_requests();
     untimed.receive(&first, Duration::ZERO).unwrap();
@@ -248,4 +249,37 @@ fn the_wallet_can_check_its_own_address_first() {
     let address = keys.orchard_receive_address([0; 11]);
     let check = verify_address(keys, &address, |_| true).unwrap();
     assert_eq!(check.verdict(), AddressVerdict::OwnedReceive);
+}
+
+#[test]
+fn a_transaction_with_too_many_parts_is_reported_as_too_large() {
+    // A version 2 PCZT header that claims 2,000 proprietary fields.
+    let mut compact_pczt = b"PCZT\x02\0\0\0".to_vec();
+    compact_pczt.extend([5, 1, 1, 0, 0, 1, 0, 0xd0, 0x0f]);
+    let transaction = Transaction {
+        request_id: [1; 32],
+        compact_pczt,
+    };
+    let request = signing::build_request(&account(), [2; 32], vec![transaction]).unwrap();
+    assert_eq!(
+        signing::prepare(&account(), request).err(),
+        Some(Error::Request(RequestRefusal::TooLarge))
+    );
+}
+
+#[test]
+fn transactions_that_are_too_large_together_are_not_a_scan_problem() {
+    let half = MAX_SIGNING_TOTAL_PCZT_BYTES / 2;
+    let build = |sizes: [usize; 2]| {
+        let transactions = (1..).zip(sizes).map(|(id, size)| Transaction {
+            request_id: [id; 32],
+            compact_pczt: vec![id; size],
+        });
+        signing::build_request(&account(), [2; 32], transactions.collect()).err()
+    };
+    assert_eq!(build([half, MAX_SIGNING_TOTAL_PCZT_BYTES - half]), None);
+    assert_eq!(
+        build([half, MAX_SIGNING_TOTAL_PCZT_BYTES - half + 1]),
+        Some(Error::Request(RequestRefusal::TooLarge))
+    );
 }

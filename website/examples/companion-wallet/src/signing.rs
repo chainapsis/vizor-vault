@@ -6,7 +6,7 @@ use pczt::{
     Pczt,
     roles::signer::{Signer, SpendAuthSignature},
 };
-use vault_core::{
+use vizor_vault_core::{
     MAX_PCZT_BYTES, SupportedConsensusBranch,
     signing_round_verification::{
         PreparedCustodyFreeRound, SigningRoundLimits, SigningRoundPrepareError,
@@ -14,7 +14,7 @@ use vault_core::{
     },
     spend::SpendPolicy,
 };
-use vault_protocol::{
+use vizor_vault_protocol::{
     ActionSignature, PoolId, RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
     signing_round::{
@@ -48,12 +48,17 @@ pub fn build_request(
             Ok(SigningRoundRequestChild::new(ordinal, request))
         })
         .collect::<Result<Vec<_>, Error>>()?;
-    Ok(SigningRoundRequest::new(
+    SigningRoundRequest::new(
         LogicalOperationId::new(operation_id),
         network,
         commitment,
         children,
-    )?)
+    )
+    .map_err(|error| match error {
+        // Too much for one request. Use more requests with fewer transactions.
+        vizor_vault_protocol::Error::ResourceLimit => Error::Request(RequestRefusal::TooLarge),
+        error => error.into(),
+    })
 }
 // ANCHOR_END: build_request
 
@@ -66,7 +71,7 @@ pub fn prepare(
 ) -> Result<PreparedCustodyFreeRound, Error> {
     let first = request.children()[0].request();
     let branch = SupportedConsensusBranch::from_pczt(first.pczt(), MAX_PCZT_BYTES)
-        .map_err(|_| Error::Request(RequestRefusal::Unsupported))?;
+        .map_err(|error| Error::Request(unreadable(error)))?;
     let policy = SpendPolicy::provisional_exact(request.network(), branch);
     let limits = SigningRoundLimits::for_signing_request()
         .map_err(|_| Error::Request(RequestRefusal::Invalid))?;
@@ -74,6 +79,15 @@ pub fn prepare(
         .map_err(|error| Error::Request(refusal(error)))
 }
 // ANCHOR_END: prepare
+
+/// An oversized transaction fails here, before `prepare_request` can name the limit.
+fn unreadable(error: vizor_vault_core::Error) -> RequestRefusal {
+    use vizor_vault_core::Error as E;
+    match error {
+        E::PcztTooLarge | E::CollectionTooLarge => RequestRefusal::TooLarge,
+        _ => RequestRefusal::Unsupported,
+    }
+}
 
 fn refusal(error: SigningRoundPrepareError) -> RequestRefusal {
     use SigningRoundPrepareError as E;

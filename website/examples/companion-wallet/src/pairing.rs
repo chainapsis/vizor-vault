@@ -2,8 +2,8 @@
 
 use std::time::Instant;
 
-use vault_core::signing_account::SigningAccountContext;
-use vault_protocol::{
+use vizor_vault_core::signing_account::SigningAccountContext;
+use vizor_vault_protocol::{
     AccountExport, Message, MessageKind, NetworkId, QrReassembler, ReceiveStatus,
 };
 

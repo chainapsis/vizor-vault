@@ -48,9 +48,9 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 // ANCHOR: transport_errors
-impl From<vault_protocol::Error> for Error {
-    fn from(error: vault_protocol::Error) -> Self {
-        use vault_protocol::Error as E;
+impl From<vizor_vault_protocol::Error> for Error {
+    fn from(error: vizor_vault_protocol::Error) -> Self {
+        use vizor_vault_protocol::Error as E;
         match error {
             E::ResourceLimit
             | E::UniqueFragmentLimit

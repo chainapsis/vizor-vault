@@ -8,17 +8,17 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.97"
 publish = false
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 
 # ANCHOR: dependencies
 [dependencies]
 # Point these at your checkout of the Vizor Vault repository.
-vault-protocol = { path = "../../../crates/vault-protocol" }
-vault-core = { path = "../../../crates/vault-core" }
+vizor-vault-protocol = { path = "../../../crates/vizor-vault-protocol" }
+vizor-vault-core = { path = "../../../crates/vizor-vault-core" }
 
-# Match the exact versions that vault-core uses.
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.3", default-features = false, features = ["signer"] }
-orchard = { package = "zakura-orchard", version = "=7.0.0", default-features = false }
+# Match the exact versions that vizor-vault-core uses.
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.9", default-features = false, features = ["signer"] }
+orchard = { package = "zakura-orchard", version = "=7.0.1-rc.3", default-features = false }
 zeroize = "1.9.1"
 # ANCHOR_END: dependencies
 

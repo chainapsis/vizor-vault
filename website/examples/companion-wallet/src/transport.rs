@@ -1,6 +1,6 @@
 //! Show a request as a repeating cycle of QR frames.
 
-use vault_protocol::{QrFrameEncoder, signing_round::SigningRoundRequest};
+use vizor_vault_protocol::{QrFrameEncoder, signing_round::SigningRoundRequest};
 use zeroize::Zeroizing;
 
 use crate::Error;

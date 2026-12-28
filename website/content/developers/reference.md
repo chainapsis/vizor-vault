@@ -8,7 +8,9 @@
 {{#include ../../examples/companion-wallet/src/lib.rs:transport_errors}}
 ```
 
-**Before you show a request.** `prepare_request` names the rule that failed, such as `ExpiryOutOfRange`. For `InvalidTransaction`, look at the `SpendError` inside while you develop. Keep transaction details out of logs.
+**Before you show a request.** `prepare_request` names most rules that failed, such as `ExpiryOutOfRange`. The sample reports `InvalidTransaction` only as `Invalid`, so look at the `SpendError` inside it while you develop. Keep transaction details out of logs.
+
+Two errors do not name the rule. `Validation`, which the sample often reports as `Unsupported`, means that a field is not allowed. For version 7, compare the transaction with [Post-quantum funds](signing.md#post-quantum-funds). Otherwise look for a name that starts with `vv:`. `Graph` means that Vault refuses the way the transactions are linked, for example in a TEX payment.
 
 **After you scan a response.** `verify_response` consumes the prepared request, even when it fails. Prepare the request again before another attempt.
 
@@ -23,14 +25,14 @@
 
 ## Limits
 
-Use the constants in `vault_protocol` and `vault_protocol::signing_limits` instead of copying these numbers.
+Use the constants in `vizor_vault_protocol` and `vizor_vault_protocol::signing_limits` instead of copying these numbers.
 
 | Limit | Value |
 | --- | --- |
 | Account message | 2,048 bytes |
 | Request | 131,072 bytes |
 | Response | 57,570 bytes, or 131,072 with post-quantum signatures |
-| One compact PCZT | 65,536 bytes, or 8,192 when coins fund a version 7 transaction (6,134 without the Ironwood witnesses) |
+| One compact PCZT | 65,536 bytes, or 8,448 when coins fund a version 7 transaction (6,390 without the Ironwood witnesses) |
 | All PCZTs in a request | 130,843 bytes |
 | Actions | 64 per shielded pool, 128 per transaction |
 | Items to review | 128 per transaction. An Orchard or Ironwood action counts as at least two, any other input or output as one. |
@@ -50,10 +52,10 @@ The sample’s tests cover mixed frames, a wrong network, a forged post-quantum 
 cargo test --locked --manifest-path website/examples/companion-wallet/Cargo.toml
 ```
 
-`vault-sim` runs Vault’s real scanning, review and signing code with a built-in test account. Its commands are in `crates/vault-simulator/README.md`.
+`vault-sim` runs Vault’s real scanning, review and signing code with a built-in test account. Its commands are in `crates/vizor-vault-simulator/README.md`.
 
 ```bash
-cargo build --locked -p vault-simulator
+cargo build --locked -p vizor-vault-simulator
 cargo run --locked --manifest-path website/examples/companion-wallet/Cargo.toml \
   --example simulator_round -- target/debug/vault-sim \
   fixtures/native-producer-roundtrip/testnet-ordinary
@@ -63,6 +65,6 @@ Cameras and screens need a real phone, which for now means a development build o
 
 ## More detail
 
-- **Every type** · `cargo doc --locked --no-deps -p vault-protocol -p vault-core --open`
-- **Wire format** · `crates/vault-protocol/PROTOCOL.md`, if you cannot use Rust
+- **Every type** · `cargo doc --locked --no-deps -p vizor-vault-protocol -p vizor-vault-core --open`
+- **Wire format** · `crates/vizor-vault-protocol/PROTOCOL.md`, if you cannot use Rust
 - **Vulnerabilities** · Report them in private, as described in `SECURITY.md`

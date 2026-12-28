@@ -12,7 +12,7 @@ A compromised everyday phone can show someone else’s address. Check yours on V
 
 ![Successful shielded address check for Moonlit Envoy](../../public/screenshots/gallery-verified-light.png "Check the vault name as well as the address.")
 
-Receiving never needs a signature. Cancel if a deposit asks you to approve a payment.
+Receiving never needs a signature. If someone who wants to pay you asks you to approve a payment, cancel.
 
 ## Send a payment
 
@@ -22,6 +22,6 @@ Receiving never needs a signature. Cancel if a deposit asks you to approve a pay
 4. **Vault** · Slide to sign, then keep the response QR open.
 5. **Wallet** · Scan the response. Wallet checks the signatures and sends the payment.
 
-![Payment review with the amount, fee and total leaving the vault](../../public/screenshots/gallery-payment-light.png "Total leaving includes the fee.")
+![Payment review with the amount, fee and total leaving the vault](../../public/screenshots/gallery-vault-review-light.png "Total leaving includes the fee.")
 
 **Signed** on Vault does not mean sent. Check the payment in Wallet before you try again.
