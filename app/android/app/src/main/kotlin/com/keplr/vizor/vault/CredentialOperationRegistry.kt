@@ -47,17 +47,23 @@ internal class CredentialOperationRegistry(
         !detached && native === owner && owner.awaitingUnlockInspection &&
             slot?.hasPrivateWork != true && setup?.hasPrivateWork != true
 
-    /** Rust owns the credential flow; exactly one Rust operation may be live. */
-    fun admitNative(operation: String, initialReply: (CredentialOperationStep) -> Unit,
-        current: () -> Boolean, cancelParent: () -> Unit,
-        sharedWork: PrivateWorkRegistration? = null): NativeCredentialOperation {
+    private fun checkAdmission() {
         if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
         if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
-        require(CredentialOperationProtocol.operation(operation))
+    }
+    private fun closeSettledOwners() {
         native?.close(); native = null
         slot?.close(); slot = null
         setup?.close(); setup = null
         receipt = null
+    }
+    /** Rust owns the credential flow; exactly one Rust operation may be live. */
+    fun admitNative(operation: String, initialReply: (CredentialOperationStep) -> Unit,
+        current: () -> Boolean, cancelParent: () -> Unit,
+        sharedWork: PrivateWorkRegistration? = null): NativeCredentialOperation {
+        checkAdmission()
+        require(CredentialOperationProtocol.operation(operation))
+        closeSettledOwners()
         val effects = nativeEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
         lateinit var owner: NativeCredentialOperation
         owner = NativeCredentialOperation(workEffects, operation, initialReply,
@@ -71,13 +77,9 @@ internal class CredentialOperationRegistry(
     /** Rust-owned setup credential child. No Kotlin token, retry, deadline or outcome lives here. */
     fun admitSetup(operation: String, initialReply: (CredentialOperationStep) -> Unit,
         current: () -> Boolean, cancelParent: () -> Unit): SetupCredentialChild {
-        if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
-        if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
+        checkAdmission()
         require(CredentialOperationProtocol.operation(operation))
-        native?.close(); native = null
-        slot?.close(); slot = null
-        setup?.close(); setup = null
-        receipt = null
+        closeSettledOwners()
         val effects = setupCredentialEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
         lateinit var owner: SetupCredentialChild
         owner = SetupCredentialChild(workEffects, operation, initialReply,
@@ -97,12 +99,8 @@ internal class CredentialOperationRegistry(
             settled: (T) -> Unit,
         ) -> T,
     ): T {
-        if (detached) throw VaultFailure(VaultFailureCode.INACTIVE)
-        if (hasPrivateWork) throw VaultFailure(VaultFailureCode.BUSY)
-        native?.close(); native = null
-        slot?.close(); slot = null
-        setup?.close(); setup = null
-        receipt = null
+        checkAdmission()
+        closeSettledOwners()
         val effects = nativeEffects ?: throw VaultFailure(VaultFailureCode.INACTIVE)
         lateinit var owner: T
         owner = create(

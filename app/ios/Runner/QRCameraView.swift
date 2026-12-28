@@ -371,18 +371,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       )
       startCaptureSession()
       let running = sessionRunning()
-      starting = false
-      if !closed, !captureLifecycle.isClosed() {
-        if running {
-          if !openedReported {
-            openedReported = true
-            adapter?.hostDidOpen(cameraId: hostCameraId)
-          }
-        } else {
-          reportStartupFailure("camera_unavailable", cleanupFault: false)
-        }
-      }
-      finish()
+      completeStart(running: running, completion: finish)
       return
     }
     #endif
@@ -464,20 +453,24 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       }
       let running = self.sessionRunning()
       DispatchQueue.main.async {
-        self.starting = false
-        if !self.closed, !self.captureLifecycle.isClosed() {
-          if running {
-            if !self.openedReported {
-              self.openedReported = true
-              self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
-            }
-          } else {
-            self.reportStartupFailure("camera_unavailable", cleanupFault: false)
-          }
-        }
-        finish()
+        self.completeStart(running: running, completion: finish)
       }
     }
+  }
+
+  private func completeStart(running: Bool, completion: () -> Void) {
+    starting = false
+    if !closed, !captureLifecycle.isClosed() {
+      if running {
+        if !openedReported {
+          openedReported = true
+          adapter?.hostDidOpen(cameraId: hostCameraId)
+        }
+      } else {
+        reportStartupFailure("camera_unavailable", cleanupFault: false)
+      }
+    }
+    completion()
   }
 
   private func startConfiguredSession(completion: @escaping () -> Void) {
@@ -501,18 +494,7 @@ final class IOSQrCameraHost: NSObject, IOSRustCameraHost, AVCaptureMetadataOutpu
       if self.captureLifecycle.isClosed(), self.sessionRunning() { self.stopCaptureSession() }
       let running = self.sessionRunning() && !self.captureLifecycle.isClosed()
       DispatchQueue.main.async {
-        self.starting = false
-        if !self.closed, !self.captureLifecycle.isClosed() {
-          if running {
-            if !self.openedReported {
-              self.openedReported = true
-              self.adapter?.hostDidOpen(cameraId: self.hostCameraId)
-            }
-          } else {
-            self.reportStartupFailure("camera_unavailable", cleanupFault: false)
-          }
-        }
-        finish()
+        self.completeStart(running: running, completion: finish)
       }
     }
   }
