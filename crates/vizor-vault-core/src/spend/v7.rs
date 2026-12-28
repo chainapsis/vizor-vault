@@ -147,7 +147,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     if bytes.len() > policy.max_signer_pczt_bytes {
         return Err(SpendError::ResourceBytes("version 3 PCZT".to_owned()));
     }
-    let branch = bonsai::round_payment(
+    let preflight = bonsai::round_payment(
         bytes,
         crate::coin_type(policy.network),
         policy.max_actions_per_pool,
@@ -157,9 +157,8 @@ pub(super) fn analyze<R: SpendRequestView>(
         PqError::UnreviewableMemo => SpendError::UnreviewableMemo,
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         _ => SpendError::Parse("version 3 PCZT".to_owned()),
-    })?
-    .consensus_branch_id;
-    if branch != u32::from(policy.consensus_branch) {
+    })?;
+    if preflight.consensus_branch_id != u32::from(policy.consensus_branch) {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
     let params = crate::consensus_parameters::network_parameters(policy.network);
@@ -238,7 +237,13 @@ pub(super) fn analyze<R: SpendRequestView>(
     } = if coin_funded {
         coins::analyze(bytes, &pq_account, &mut pczt, fee_zat)?
     } else {
-        ironwood_member(&pczt, account, &pq_account, policy, fee_zat)?
+        // Upstream reviews a spend only with its viewing key, which the request may
+        // omit. Review a private copy that states this account's.
+        let filled =
+            Zeroizing::new(preflight.with_viewing_key(bytes, &pq_account.orchard_viewing_key));
+        let reviewed = V3Pczt::parse(&filled, &params, target)
+            .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
+        ironwood_member(&pczt, &reviewed, account, &pq_account, policy, fee_zat)?
     };
     if required.is_empty() || input_zat == 0 {
         return Err(SpendError::InvalidBalance);
@@ -418,6 +423,7 @@ pub(super) fn analyze<R: SpendRequestView>(
 
 fn ironwood_member(
     pczt: &V3Pczt,
+    with_key: &V3Pczt,
     account: &AccountContext,
     pq_account: &PqAccount,
     policy: SpendPolicy,
@@ -427,9 +433,23 @@ fn ironwood_member(
         return Err(SpendError::UnsupportedShape("version 7 outputs"));
     }
 
+    // A keyless note of another account is a mismatch, not a malformed request.
+    let unsigned = pczt
+        .ironwood_bundle()
+        .map_err(|error| invalid(&format!("bundle: {error:?}")))?;
+    if unsigned.iter().flat_map(|b| b.actions()).any(|action| {
+        action.spend().spend_auth_sig().is_none()
+            && action
+                .spend()
+                .recipient()
+                .is_some_and(|to| account.orchard_scope(&to).is_none())
+    }) {
+        return Err(SpendError::AccountMismatch);
+    }
+
     // Upstream checks every action commitment, value, existing signature, funded
     // ciphertext and user address against the v7 effects.
-    let shielded = pczt
+    let shielded = with_key
         .review_shielded()
         .map_err(|error| invalid(&format!("review: {error:?}")))?;
     if !shielded.orchard.is_empty() {
@@ -979,6 +999,127 @@ mod tests {
         // Revalidation of the retained bytes reproduces the approved review.
         let hash = *validated.review_hash();
         assert_eq!(*validated.revalidate_exact().unwrap().review_hash(), hash);
+    }
+
+    fn parse(bytes: &[u8]) -> V3Pczt {
+        V3Pczt::parse_on_device(bytes, zcash_protocol::consensus::NetworkType::Test).unwrap()
+    }
+
+    /// Replaces the one field with these bytes.
+    fn replaced(pczt: &[u8], field: &[u8], with: &[u8]) -> Vec<u8> {
+        let at = pczt
+            .windows(field.len())
+            .position(|bytes| bytes == field)
+            .unwrap();
+        [&pczt[..at], with, &pczt[at + field.len()..]].concat()
+    }
+
+    #[test]
+    fn a_request_without_the_viewing_key_has_the_same_review() {
+        let wallet = wallet();
+        let context = context(&wallet);
+        let unsigned = wallet
+            .build_spending_own_note(&payment(&wallet, own_output(&wallet)))
+            .unwrap();
+        let stated = unsigned.finalize(&unsigned.draft).unwrap();
+        let omitted = wallet.without_viewing_key(&stated).unwrap();
+        // Neither the key nor its parts nk and rivk are left.
+        let key = wallet.orchard_viewing_key().unwrap();
+        for part in [&key[32..64], &key[64..]] {
+            assert!(stated.windows(32).any(|bytes| bytes == part));
+            assert!(!omitted.windows(32).any(|bytes| bytes == part));
+        }
+        assert_eq!(stated.len() - omitted.len(), key.len());
+
+        let review = |pczt: Vec<u8>| {
+            context
+                .validate_member(policy(), &request(&context, pczt), SpendScope::Single)
+                .unwrap()
+                .review()
+                .clone()
+        };
+        let (mut stated, omitted) = (review(stated), review(omitted));
+        assert_ne!(stated.request_digest, omitted.request_digest);
+        stated.request_digest = omitted.request_digest;
+        stated.resource_usage = omitted.resource_usage.clone();
+        assert_eq!(stated, omitted);
+    }
+
+    #[test]
+    fn a_request_without_the_viewing_key_is_bound_to_the_selected_account() {
+        let wallet = wallet();
+        let context = context(&wallet);
+        let unsigned = wallet
+            .build_spending_own_note(&payment(&wallet, own_output(&wallet)))
+            .unwrap();
+        let refusal = |context: &SigningAccountContext, pczt: Vec<u8>| {
+            context
+                .validate_member(policy(), &request(context, pczt), SpendScope::Single)
+                .err()
+        };
+        let other = PqWallet::public("other").unwrap();
+        assert_eq!(
+            refusal(&self::context(&other), unsigned.pczt.clone()),
+            Some(SpendError::AccountMismatch)
+        );
+        // A stated key of another account is never replaced by the selected one.
+        let stated = unsigned.finalize(&unsigned.draft).unwrap();
+        assert!(
+            refusal(
+                &context,
+                replaced(
+                    &stated,
+                    &wallet.orchard_viewing_key().unwrap(),
+                    &other.orchard_viewing_key().unwrap(),
+                ),
+            )
+            .is_some()
+        );
+
+        let bundle = parse(&unsigned.pczt).ironwood_bundle().unwrap().unwrap();
+        let spend = |signed: bool| {
+            bundle
+                .actions()
+                .iter()
+                .map(|action| action.spend())
+                .find(|spend| spend.spend_auth_sig().is_some() == signed)
+                .unwrap()
+        };
+        // The note, its nullifier and the randomized key must be the account's.
+        let own = spend(false);
+        for (name, field) in [
+            ("rho", own.rho().unwrap().to_bytes()),
+            ("rseed", *own.rseed().unwrap().as_bytes()),
+            ("alpha", own.alpha().unwrap().to_bytes()),
+        ] {
+            let mut other = [0; 32];
+            other[0] = 2;
+            let refused = refusal(&context, replaced(&unsigned.pczt, &field, &other));
+            assert!(
+                matches!(&refused, Some(SpendError::InvalidCommitment(error)) if error.contains("InvalidIronwood")),
+                "{name}: {refused:?}"
+            );
+        }
+
+        // Padding is checked with its own key: it cannot leave the key out, and it is
+        // not the account's to sign.
+        let padding = spend(true);
+        let key = padding.fvk().as_ref().unwrap().to_bytes();
+        let signature: [u8; 64] = padding.spend_auth_sig().as_ref().unwrap().into();
+        assert!(
+            refusal(
+                &context,
+                replaced(&unsigned.pczt, &[&[1][..], &key].concat(), &[0]),
+            )
+            .is_some()
+        );
+        assert_eq!(
+            refusal(
+                &context,
+                replaced(&unsigned.pczt, &[&[1][..], &signature].concat(), &[0]),
+            ),
+            Some(SpendError::AccountMismatch)
+        );
     }
 
     #[test]

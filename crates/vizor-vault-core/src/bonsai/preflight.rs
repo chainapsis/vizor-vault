@@ -58,6 +58,30 @@ pub(super) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqErro
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct RoundPreflight {
     pub(crate) consensus_branch_id: u32,
+    /// Offsets of the absent viewing-key options of unsigned Ironwood spends.
+    keyless_spends: Vec<usize>,
+}
+
+impl RoundPreflight {
+    /// The member with the selected account's viewing key stated for each unsigned
+    /// spend that omits it, for the upstream review only. Digests, responses and
+    /// signatures keep using the request's own bytes. A stated key is never replaced.
+    pub(crate) fn with_viewing_key(
+        &self,
+        bytes: &[u8],
+        key: &[u8; ORCHARD_VIEWING_KEY_BYTES],
+    ) -> Vec<u8> {
+        let mut filled = Vec::with_capacity(bytes.len() + self.keyless_spends.len() * key.len());
+        let mut copied = 0;
+        for &offset in &self.keyless_spends {
+            filled.extend_from_slice(&bytes[copied..offset]);
+            filled.push(1);
+            filled.extend_from_slice(key);
+            copied = offset + 1;
+        }
+        filled.extend_from_slice(&bytes[copied..]);
+        filled
+    }
 }
 
 /// Select the structural walk before allocating or parsing the member.
@@ -104,6 +128,7 @@ pub(crate) fn round_payment(
         parse_coin_member(bytes, coin_type, None)?;
         return Ok(RoundPreflight {
             consensus_branch_id,
+            keyless_spends: Vec::new(),
         });
     }
     r.absent_collection()?; // legacy inputs
@@ -128,8 +153,11 @@ pub(crate) fn round_payment(
     if actions == 0 {
         return Err(PqError::Unsupported);
     }
+    let mut keyless_spends = Vec::new();
     for _ in 0..actions {
-        r.round_action()?;
+        if let Some(remaining) = r.round_action()? {
+            keyless_spends.push(bytes.len() - remaining);
+        }
     }
     if r.byte()? != IRONWOOD_FLAGS {
         return Err(PqError::Unsupported);
@@ -152,6 +180,7 @@ pub(crate) fn round_payment(
     }
     Ok(RoundPreflight {
         consensus_branch_id,
+        keyless_spends,
     })
 }
 
@@ -563,18 +592,26 @@ impl<'a> Reader<'a> {
 
     /// Skips one Ironwood action of an ordinary payment. Spends may be unsigned
     /// with their disclosed note, or signed padding without it.
-    fn round_action(&mut self) -> Result<(), PqError> {
+    /// Returns the bytes left at an unsigned spend's absent viewing key.
+    fn round_action(&mut self) -> Result<Option<usize>, PqError> {
         self.array::<32>()?; // cv_net
 
         // Spend.
         self.array::<32>()?; // nullifier
         self.array::<32>()?; // rk
-        self.optional_array::<64>()?; // spend_auth_sig
+        let signed = self.option()?; // spend_auth_sig
+        if signed {
+            self.array::<64>()?;
+        }
         self.optional_array::<ORCHARD_ADDRESS_BYTES>()?; // recipient
         self.optional_varint()?; // value
         self.optional_array::<32>()?; // rho
         self.optional_array::<32>()?; // rseed
-        self.optional_array::<ORCHARD_VIEWING_KEY_BYTES>()?; // fvk
+        let at_key = self.bytes.len();
+        let stated = self.option()?; // fvk
+        if stated {
+            self.array::<ORCHARD_VIEWING_KEY_BYTES>()?;
+        }
         if self.option()? {
             self.varint()?; // witness position
             self.take(WITNESS_BYTES)?;
@@ -605,7 +642,8 @@ impl<'a> Reader<'a> {
         }
         self.absent_collection()?; // proprietary
 
-        self.optional_array::<32>() // rcv
+        self.optional_array::<32>()?; // rcv
+        Ok((!signed && !stated).then_some(at_key))
     }
 
     /// Skips a key origin. Whether the account can derive the key is decided later.

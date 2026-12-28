@@ -163,8 +163,8 @@ const fn varint_bytes(value: u64) -> usize {
 }
 
 /// A payment PCZT as the producer sends it to Vault: the pinned SDK's compact
-/// signer view of a version 5 or 6 transaction with the account FVK removed, or a
-/// version 7 ZIP 374 PCZT.
+/// signer view of a version 5 or 6 transaction, or a version 7 ZIP 374 PCZT, each
+/// with the account FVK removed.
 ///
 /// A count states how many of a part the PCZT has. The other fields only make
 /// the bound smaller: what a producer leaves out of `recoverable_outputs`,
@@ -260,7 +260,7 @@ impl CompactSignerView {
     /// value tag, rho, seed, viewing key, witness, randomizer, key path, dummy
     /// key and proprietary fields.
     const COMPACT_SPEND_BYTES: usize = 1 + 33 + 33 + 1 + 44 + 1 + 33 + 33 + 97 + 1 + 33 + 1 + 1 + 1;
-    /// Real v5/v6 Orchard and Ironwood inputs omit the viewing key payload.
+    /// Real Orchard and Ironwood inputs omit the viewing key payload.
     const VIEWING_KEY_BYTES: usize = 96;
     /// A compact output: commitment, ephemeral key, empty memo, outgoing
     /// ciphertext, address, value tag, seed, outgoing key, key path, user
@@ -344,11 +344,11 @@ impl CompactSignerView {
             .checked_add(self.sapling_spends)?
             .checked_sub(self.signed_spends)?;
         // Sapling spends never carry this FVK. Count only the minimum
-        // number of signed compact actions guaranteed by a mixed shape.
+        // number of signed actions guaranteed by a mixed shape.
         let redacted = self
             .signed_spends
             .saturating_sub(self.sapling_spends)
-            .min(self.actions);
+            .min(actions);
         let key_path = if self.spend_key_paths_cleared {
             0
         } else {
