@@ -19,14 +19,12 @@ class CredentialPinLayout extends StatefulWidget {
     required this.switchExtent,
     required this.statusExtent,
     required this.unlock,
-    this.headingReserve = 0,
   });
   final Widget Function(BuildContext, double) heading;
   final Widget dots, status, keypad;
   final List<Widget> switches;
   final double Function(BuildContext, double) switchExtent, statusExtent;
   final bool unlock;
-  final double headingReserve;
 
   @override
   State<CredentialPinLayout> createState() => _CredentialPinLayoutState();
@@ -68,10 +66,7 @@ class _CredentialPinLayoutState extends State<CredentialPinLayout> {
           slivers: [
             SliverToBoxAdapter(
               child: Padding(
-                // Keep the keypad's resting geometry while the public heading
-                // follows the closing IME. Heading shrink (36pt) and top overlap
-                // (52pt on unlock) never resize or move the keypad.
-                padding: EdgeInsets.fromLTRB(24, 16, 24, widget.headingReserve),
+                padding: const EdgeInsets.fromLTRB(24, 16, 24, 0),
                 child: Center(
                   child: SizedBox(
                     width: width,

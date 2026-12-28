@@ -11,6 +11,9 @@ import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/liquid_metal.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
+import 'package:vizor_vault/features/settings/state/vault_keyboard_preference.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
 import 'package:vizor_vault/features/wallet/state/credential_form_state.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
@@ -44,19 +47,30 @@ void main() {
     CredentialFlow flow = CredentialFlow.unlock,
     CredentialPurpose purpose = CredentialPurpose.unlock,
     bool reduced = false,
+    bool builtIn = false,
+    Size size = const Size(375, 812),
   }) async {
     debugDefaultTargetPlatformOverride = platform;
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     tester.view
       ..devicePixelRatio = 1
-      ..physicalSize = const Size(375, 812)
+      ..physicalSize = size
       ..padding = const FakeViewPadding(top: 50, bottom: 34)
       ..viewPadding = const FakeViewPadding(top: 50, bottom: 34);
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         FakeAccessibilityFeatures(disableAnimations: reduced);
     final actor = CredentialOperationActor();
+    final preference = VaultKeyboardPreference();
+    if (builtIn) {
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformAppAppearanceClient.channel,
+        (_) async => {'version': 1, 'enabled': true},
+      );
+      await preference.load();
+    }
     final controller = CredentialRouteController(
       actor,
+      vaultKeyboard: builtIn ? () => preference : null,
       contextFor: (_) => CredentialContext(
         flow,
         signing: flow == CredentialFlow.signing
@@ -67,6 +81,7 @@ void main() {
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
+      preference.dispose();
       await actor.dispose();
       tester.view.reset();
       tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
@@ -107,11 +122,210 @@ void main() {
     await paint(tester);
   }
 
+  double opacity(WidgetTester tester, Finder control) => tester
+      .widgetList<FadeTransition>(
+        find.ancestor(of: control, matching: find.byType(FadeTransition)),
+      )
+      .fold(1.0, (value, fade) => value * fade.opacity.value);
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final builtIn in [false, true]) {
+      testWidgets(
+        '${platform.name} method switch tracks one keyboard without rebuilding controls, builtIn=$builtIn',
+        (tester) async {
+          final (_, controller) = await mount(
+            tester,
+            platform,
+            builtIn: builtIn,
+            size: const Size(375, 760),
+          );
+          await tester.pumpAndSettle();
+          final logo = find.byType(VaultLogoMetal);
+          final title = find.byType(CredentialTitle);
+          final field = find.byType(VaultSecretTextField);
+          final pad = find.byType(VaultPinKeypad);
+          final rest = tester.getRect(logo);
+          double gap() =>
+              tester.getTopLeft(title).dy - tester.getBottomLeft(logo).dy;
+          final restGap = gap();
+          final startSwitch = tester.getCenter(find.text('Use a password'));
+          await tester.tap(find.text('Use a password'));
+          await paint(tester);
+          expect(tester.getCenter(find.text('Use a 6-digit PIN')), startSwitch);
+          expect(tester.getRect(logo), rest);
+          expect(opacity(tester, field), 0);
+          if (!builtIn) {
+            await announceKeyboardFrame(tester, startInset: 0, endInset: 310);
+            await tester.pump();
+          }
+          final builds = <Type, int>{};
+          debugOnRebuildDirtyWidget = (element, _) {
+            final type = element.widget.runtimeType;
+            if (const {
+              VaultPinKeypad,
+              VaultPinDots,
+              VaultSecretTextField,
+              VaultButton,
+              VaultKeyboard,
+              CredentialRouteForm,
+            }.contains(type)) {
+              builds.update(type, (n) => n + 1, ifAbsent: () => 1);
+            }
+          };
+          addTearDown(() => debugOnRebuildDirtyWidget = null);
+          Future<void> advance(double bottom) async {
+            if (!builtIn) {
+              tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+            }
+            await tester.pump(const Duration(milliseconds: 32));
+          }
+
+          await advance(80);
+          final middle = tester.getRect(logo);
+          final middleGap = gap();
+          expect(opacity(tester, field), inExclusiveRange(0, 1));
+          await advance(180);
+          await advance(310);
+          await tester.pumpAndSettle();
+          final open = tester.getRect(logo);
+          expect(middle.top, inExclusiveRange(open.top, rest.top));
+          expect(middle.width, inExclusiveRange(open.width, rest.width));
+          expect(middleGap, inExclusiveRange(gap(), restGap));
+          expect(builds, isEmpty);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+
+          final retired = tester.widget<VaultSecretTextField>(field).controller;
+          expect(retired.editPassword(65), isTrue);
+          await controller.perform(CredentialAction.switchToPin);
+          expect(retired.isEmpty, isTrue);
+          expect(retired.editPassword(65), isFalse);
+          await paint(tester);
+          expect(field, findsNothing);
+          expect(tester.getRect(logo), open);
+          expect(opacity(tester, pad), 0);
+          final keypad = tester.getRect(pad);
+          final switcher = tester.getRect(find.text('Use a password'));
+          if (!builtIn) {
+            await announceKeyboardFrame(tester, startInset: 310, endInset: 0);
+            await tester.pump();
+          }
+          builds.clear();
+          await advance(230);
+          expect(
+            tester.getRect(logo).top,
+            inExclusiveRange(open.top, rest.top),
+          );
+          expect(opacity(tester, pad), inExclusiveRange(0, 1));
+          await advance(110);
+          await advance(0);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(logo), rest);
+          expect(tester.getRect(pad), keypad);
+          expect(tester.getRect(find.text('Use a password')), switcher);
+          expect(builds, isEmpty);
+          expect(tester.binding.hasScheduledFrame, isFalse);
+        },
+      );
+
+      testWidgets(
+        '${platform.name} reduced method switches replace controls immediately, builtIn=$builtIn',
+        (tester) async {
+          final (_, controller) = await mount(
+            tester,
+            platform,
+            builtIn: builtIn,
+            reduced: true,
+          );
+          await tester.pumpAndSettle();
+          for (final (action, type) in [
+            (CredentialAction.switchToPassword, VaultSecretTextField),
+            (CredentialAction.switchToPin, VaultPinKeypad),
+          ]) {
+            await controller.perform(action);
+            await tester.pump();
+            expect(opacity(tester, find.byType(type)), 1);
+            expect(
+              tester
+                  .widget<CredentialRouteForm>(find.byType(CredentialRouteForm))
+                  .methodOrigin,
+              isNull,
+            );
+            await paint(tester);
+            final end = tester.getRect(find.byType(type));
+            await tester.pump(const Duration(milliseconds: 64));
+            expect(tester.getRect(find.byType(type)), end);
+            expect(tester.binding.hasScheduledFrame, isFalse);
+          }
+        },
+      );
+
+      testWidgets(
+        '${platform.name} privacy restoration never replays a method switch, builtIn=$builtIn',
+        (tester) async {
+          final (_, controller) = await mount(
+            tester,
+            platform,
+            builtIn: builtIn,
+          );
+          await tester.pumpAndSettle();
+          await controller.perform(CredentialAction.switchToPassword);
+          controller.clearForPrivacy();
+          controller.restoreAfterPrivacy();
+          await paint(tester);
+          expect(opacity(tester, find.byType(VaultSecretTextField)), 1);
+          expect(
+            tester
+                .widget<CredentialRouteForm>(find.byType(CredentialRouteForm))
+                .methodOrigin,
+            isNull,
+          );
+        },
+      );
+    }
+
+    testWidgets(
+      '${platform.name} reversing a moving Vault keyboard keeps the current heading and starts fresh',
+      (tester) async {
+        final (_, controller) = await mount(tester, platform, builtIn: true);
+        await tester.pumpAndSettle();
+        final mark = find.byType(VaultLogoMetal);
+        final dots = find.byType(VaultPinDots);
+        await controller.perform(CredentialAction.switchToPassword);
+        await paint(tester);
+        await tester.pump(const Duration(milliseconds: 64));
+        final first = tester.getRect(mark);
+        await controller.perform(CredentialAction.switchToPin);
+        await paint(tester);
+        expect(tester.getRect(mark), first);
+        expect(opacity(tester, dots), 0);
+        final digit = tester
+            .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
+            .onDigit;
+        digit(1);
+        await tester.pump(const Duration(milliseconds: 32));
+        expect(opacity(tester, dots), 1);
+        expect(tester.widget<VaultPinDots>(dots).length, 1);
+        final second = tester.getRect(mark);
+        await controller.perform(CredentialAction.switchToPassword);
+        // A stale keypad callback cannot write to the retired buffer.
+        for (var i = 0; i < 5; i++) {
+          digit(2);
+        }
+        await paint(tester);
+        expect(tester.getRect(mark).top, closeTo(second.top, .01));
+        expect(tester.getRect(mark).width, closeTo(second.width, .01));
+        await tester.pumpAndSettle();
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        await controller.perform(CredentialAction.switchToPin);
+        await tester.pump();
+        expect(tester.widget<VaultPinDots>(dots).length, 0);
+      },
+    );
+
     for (final reduced in [false, true]) {
       for (final method in CredentialMethod.values) {
         testWidgets(
-          '${platform.name} $method swaps directly while retiring input, reduced=$reduced',
+          '${platform.name} $method retires input before the entrance, reduced=$reduced',
           (tester) async {
             final (actor, controller) = await mount(
               tester,
@@ -138,14 +352,18 @@ void main() {
                   .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
                   .onDigit(2);
             }
+            final oldForm = tester.element(find.byType(CredentialRouteForm));
+            final oldIdentity = controller.frame!.identity;
             await controller.perform(
               fromPassword
                   ? CredentialAction.switchToPin
                   : CredentialAction.switchToPassword,
             );
             expect(retiredPassword?.length ?? 0, 0);
+            expect(retiredPassword?.editPassword(65) ?? false, isFalse);
+            expect(controller.frame!.identity, isNot(same(oldIdentity)));
             await paint(tester);
-            expect(find.byType(CredentialMethodShape), findsNothing);
+            expect(oldForm.mounted, isFalse);
             expect(find.byType(CredentialRouteForm), findsOneWidget);
             final input = fromPassword
                 ? find.byType(VaultPinKeypad)
@@ -168,19 +386,29 @@ void main() {
                 0,
               );
             }
-            for (final elapsed in [0, 35, 35, 70]) {
-              await tester.pump(Duration(milliseconds: elapsed));
-              for (final element
-                  in find
-                      .ancestor(
-                        of: input,
-                        matching: find.byType(FadeTransition),
-                      )
-                      .evaluate()) {
-                expect((element.widget as FadeTransition).opacity.value, 1);
-              }
-              expect(find.byType(CredentialMethodShape), findsNothing);
+            final moving = fromPassword ? find.byType(VaultPinDots) : input;
+            final fixed = fromPassword ? input : find.byType(VaultButton);
+            final start = tester.getTopLeft(moving).dy;
+            final dock = tester.getRect(fixed);
+            for (final control in [moving, fixed]) {
+              expect(opacity(tester, control), reduced ? 1 : 0);
             }
+            await tester.pump(const Duration(milliseconds: 64));
+            for (final control in [moving, fixed]) {
+              expect(
+                opacity(tester, control),
+                reduced ? 1 : inExclusiveRange(0, 1),
+              );
+            }
+            final middle = tester.getTopLeft(moving).dy;
+            await tester.pump(const Duration(milliseconds: 160));
+            expect(opacity(tester, moving), 1);
+            expect(opacity(tester, fixed), 1);
+            final end = tester.getTopLeft(moving).dy;
+            expect(start - end, closeTo(reduced ? 0 : 6, .01));
+            expect(middle, reduced ? end : inExclusiveRange(end, start));
+            expect(tester.getRect(fixed), dock);
+            expect(tester.binding.hasScheduledFrame, isFalse);
             expect(actor.comparisons, 0);
             expect(tester.takeException(), isNull);
           },
@@ -297,17 +525,10 @@ void main() {
           expect(tester.getRect(find.byType(VaultLogoMetal)), markRect);
           expect(tester.getRect(find.byType(CredentialTitle)), titleRect);
           expect(tester.element(find.byType(LiquidMetal)), same(shader));
-          final fades = find.ancestor(
-            of: find.byType(VaultSecretTextField),
-            matching: find.byType(FadeTransition),
-          );
           expect(
-            fades.evaluate().every(
-              (e) => (e.widget as FadeTransition).opacity.value == 1,
-            ),
-            true,
+            opacity(tester, find.byType(VaultSecretTextField)),
+            reduced ? 1 : 0,
           );
-          expect(find.byType(CredentialMethodShape), findsNothing);
           final field = find.byType(VaultSecretTextField);
           await tester.tap(field);
           await paint(tester);
