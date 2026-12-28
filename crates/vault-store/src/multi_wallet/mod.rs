@@ -949,6 +949,23 @@ impl VaultDocument {
         }
         Ok(found)
     }
+    fn selected_wallet(
+        &self,
+        selection: WalletSelection,
+        plaintext: &WalletPlaintext,
+        key: Box<Zeroizing<[u8; 32]>>,
+        credential_method: CredentialMethod,
+    ) -> SelectedWallet {
+        SelectedWallet {
+            selection,
+            occupied_count: self.occupied() as u8,
+            key,
+            activity_key: security_log::derive_key(plaintext, selection, &self.activity_context),
+            document: self.commitment(),
+            presentation: plaintext.presentation(),
+            credential_method,
+        }
+    }
     fn probe(
         &self,
         keys: &[u8; DERIVED_BYTES],
@@ -958,19 +975,7 @@ impl VaultDocument {
             let mut owned = zero_box();
             owned.copy_from_slice(key);
             UnlockedWallet {
-                selected: SelectedWallet {
-                    selection,
-                    occupied_count: self.occupied() as u8,
-                    key: owned,
-                    activity_key: security_log::derive_key(
-                        &plaintext,
-                        selection,
-                        &self.activity_context,
-                    ),
-                    document: self.commitment(),
-                    presentation: plaintext.presentation(),
-                    credential_method,
-                },
+                selected: self.selected_wallet(selection, &plaintext, owned, credential_method),
                 plaintext,
             }
         })
@@ -1059,19 +1064,12 @@ impl VaultDocument {
         key.copy_from_slice(selected.key.as_slice());
         self.slots[i] = replacement;
         self.generation = generation;
-        Ok(SelectedWallet {
-            selection: self.selection(i),
-            occupied_count: self.occupied() as u8,
+        Ok(self.selected_wallet(
+            self.selection(i),
+            &plaintext,
             key,
-            activity_key: security_log::derive_key(
-                &plaintext,
-                self.selection(i),
-                &self.activity_context,
-            ),
-            document: self.commitment(),
-            presentation: plaintext.presentation(),
-            credential_method: selected.credential_method,
-        })
+            selected.credential_method,
+        ))
     }
     fn encrypt_slot(
         &self,
@@ -1198,19 +1196,12 @@ impl VaultDocument {
         self.slots[i] = slot;
         self.generation = generation;
         Ok(UnlockedWallet {
-            selected: SelectedWallet {
-                selection: self.selection(i),
-                occupied_count: self.occupied() as u8,
+            selected: self.selected_wallet(
+                self.selection(i),
+                &plain,
                 key,
-                activity_key: security_log::derive_key(
-                    &plain,
-                    self.selection(i),
-                    &self.activity_context,
-                ),
-                document: self.commitment(),
-                presentation: plain.presentation(),
-                credential_method: prepared.credential_method,
-            },
+                prepared.credential_method,
+            ),
             plaintext: plain,
         })
     }
@@ -1326,19 +1317,7 @@ impl VaultDocument {
         self.slots[i] = replacement;
         self.generation = generation;
         change.used = true;
-        Ok(SelectedWallet {
-            selection: self.selection(i),
-            occupied_count: self.occupied() as u8,
-            key: owned,
-            activity_key: security_log::derive_key(
-                &plaintext,
-                self.selection(i),
-                &self.activity_context,
-            ),
-            document: self.commitment(),
-            presentation: plaintext.presentation(),
-            credential_method: new.method(),
-        })
+        Ok(self.selected_wallet(self.selection(i), &plaintext, owned, new.method()))
     }
 }
 

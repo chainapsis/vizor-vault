@@ -374,6 +374,30 @@ pub unsafe extern "C" fn vault_passphrase_account_prepare(
     })
 }
 
+fn cancel_worker_if_needed(
+    flow: &mut PassphraseAccountFlow,
+    live: bool,
+    now_ms: u64,
+) -> Option<u32> {
+    if !live || flow.cancel_reason.is_some() {
+        if flow.cancel_reason.is_none() {
+            flow.enter_cancelling(CancelReason::Lock, now_ms);
+        }
+        Some(flow.cancel_reason.map_or(
+            VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE,
+            CancelReason::outcome,
+        ))
+    } else if flow
+        .attempt_deadline_ms
+        .is_some_and(|deadline| now_ms >= deadline)
+    {
+        flow.enter_cancelling(CancelReason::Expired, now_ms);
+        Some(VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED)
+    } else {
+        None
+    }
+}
+
 unsafe fn prepare_inner(
     ticket: u64,
     revision: u32,
@@ -414,28 +438,8 @@ unsafe fn prepare_inner(
         if flow.retired {
             return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE, now_ms);
         }
-        if !live || flow.cancel_reason.is_some() {
-            if flow.cancel_reason.is_none() {
-                flow.enter_cancelling(CancelReason::Lock, now_ms);
-            }
-            immediate = Some(result_for(
-                flow,
-                flow.cancel_reason.map_or(
-                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE,
-                    CancelReason::outcome,
-                ),
-                now_ms,
-            ));
-        } else if flow
-            .attempt_deadline_ms
-            .is_some_and(|deadline| now_ms >= deadline)
-        {
-            flow.enter_cancelling(CancelReason::Expired, now_ms);
-            immediate = Some(result_for(
-                flow,
-                VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED,
-                now_ms,
-            ));
+        if let Some(outcome) = cancel_worker_if_needed(flow, live, now_ms) {
+            immediate = Some(result_for(flow, outcome, now_ms));
         } else if let Some(token) = flow.context_token.as_ref() {
             context_bytes = Zeroizing::new(**token);
         } else {
@@ -557,28 +561,8 @@ pub extern "C" fn vault_passphrase_account_commit(
             if flow.retired {
                 return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE, now_ms);
             }
-            if !live || flow.cancel_reason.is_some() {
-                if flow.cancel_reason.is_none() {
-                    flow.enter_cancelling(CancelReason::Lock, now_ms);
-                }
-                immediate = Some(result_for(
-                    flow,
-                    flow.cancel_reason.map_or(
-                        VAULT_PASSPHRASE_ACCOUNT_OUTCOME_INACTIVE,
-                        CancelReason::outcome,
-                    ),
-                    now_ms,
-                ));
-            } else if flow
-                .attempt_deadline_ms
-                .is_some_and(|deadline| now_ms >= deadline)
-            {
-                flow.enter_cancelling(CancelReason::Expired, now_ms);
-                immediate = Some(result_for(
-                    flow,
-                    VAULT_PASSPHRASE_ACCOUNT_OUTCOME_EXPIRED,
-                    now_ms,
-                ));
+            if let Some(outcome) = cancel_worker_if_needed(flow, live, now_ms) {
+                immediate = Some(result_for(flow, outcome, now_ms));
             } else if flow.retry_at_ms > now_ms {
                 return result_for(flow, VAULT_PASSPHRASE_ACCOUNT_OUTCOME_NONE, now_ms);
             } else if let Some(token) = flow.context_token.as_ref() {

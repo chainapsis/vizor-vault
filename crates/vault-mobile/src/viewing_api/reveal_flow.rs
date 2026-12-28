@@ -54,7 +54,8 @@ use super::{
         VAULT_PROTECTED_REASON_BACKGROUND, VAULT_PROTECTED_REASON_DETACHED,
         VAULT_PROTECTED_REASON_EXPIRED, VAULT_PROTECTED_REASON_LOCK, VAULT_PROTECTED_REASON_USER,
         VAULT_PROTECTED_RESULT_FAILED, VAULT_PROTECTED_RESULT_OK_PRE_COMMIT,
-        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, reason_outcome,
+        VAULT_PROTECTED_RESULT_PANIC, VAULT_PROTECTED_RESULT_UNCERTAIN, protected_transition_lock,
+        reason_outcome,
     },
 };
 use crate::{NetworkId, VaultNativeStatus};
@@ -614,15 +615,9 @@ pub extern "C" fn vault_protected_reveal_begin(
             result.status = VaultNativeStatus::InvalidInput;
             return result;
         }
-        if crate::ensure_custody_healthy().is_err() {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
-        }
-        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
+        let mut owner = match protected_transition_lock() {
+            Ok(owner) => owner,
+            Err(result) => return result,
         };
         if owner.selection.wallet.is_none() || super::selected_identity(&owner).is_none() {
             return refused(VAULT_PROTECTED_OUTCOME_DENIED);
@@ -715,15 +710,9 @@ pub extern "C" fn vault_protected_reveal_step(
             result.status = VaultNativeStatus::InvalidInput;
             return result;
         }
-        if crate::ensure_custody_healthy().is_err() {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
-        }
-        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
+        let mut owner = match protected_transition_lock() {
+            Ok(owner) => owner,
+            Err(result) => return result,
         };
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(phase) = owner
@@ -842,15 +831,9 @@ pub unsafe extern "C" fn vault_protected_reveal_store(
             result.status = VaultNativeStatus::InvalidInput;
             return result;
         }
-        if crate::ensure_custody_healthy().is_err() {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
-        }
-        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
+        let mut owner = match protected_transition_lock() {
+            Ok(owner) => owner,
+            Err(result) => return result,
         };
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry_ref) = owner
@@ -1122,15 +1105,9 @@ pub extern "C" fn vault_protected_reveal_cancel(
             result.status = VaultNativeStatus::InvalidInput;
             return result;
         }
-        if crate::ensure_custody_healthy().is_err() {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
-        }
-        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
+        let mut owner = match protected_transition_lock() {
+            Ok(owner) => owner,
+            Err(result) => return result,
         };
         if !owner
             .flows
@@ -1175,15 +1152,9 @@ pub extern "C" fn vault_protected_reveal_ack(
             result.status = VaultNativeStatus::InvalidInput;
             return result;
         }
-        if crate::ensure_custody_healthy().is_err() {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
-        }
-        let Ok(mut owner) = crate::viewing_api::lifecycle::transition_lock() else {
-            let mut result = refused(VAULT_PROTECTED_OUTCOME_STORAGE);
-            result.status = VaultNativeStatus::Internal;
-            return result;
+        let mut owner = match protected_transition_lock() {
+            Ok(owner) => owner,
+            Err(result) => return result,
         };
         let _ = expire_if_due(&mut owner, now_ms);
         let Some(entry) = owner

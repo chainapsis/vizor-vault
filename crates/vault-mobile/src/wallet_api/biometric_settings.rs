@@ -1398,6 +1398,36 @@ fn work_done_late_bind(
     None
 }
 
+fn current_settings_flow(
+    owner: &mut crate::viewing_api::ViewingOwner,
+    ticket: u64,
+    now_ms: u64,
+) -> Result<(&mut SettingsFlow, bool), VaultLifecycleResult> {
+    let binding_current = owner
+        .settings
+        .biometric_settings
+        .current(ticket)
+        .is_some_and(|flow| {
+            crate::viewing_api::wallet_settings_binding_current(
+                owner,
+                &flow.identity,
+                flow.session_epoch,
+            )
+        });
+    let flow = owner
+        .settings
+        .biometric_settings
+        .current_mut(ticket)
+        .ok_or_else(|| {
+            refused(
+                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
+                VaultNativeStatus::Ok,
+            )
+        })?;
+    flow.now_ms = now_ms;
+    Ok((flow, binding_current))
+}
+
 fn work_done_inner(
     ticket: u64,
     work: u32,
@@ -1426,24 +1456,10 @@ fn work_done_inner(
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let binding_current = owner
-            .settings
-            .biometric_settings
-            .current(ticket)
-            .is_some_and(|flow| {
-                crate::viewing_api::wallet_settings_binding_current(
-                    &owner,
-                    &flow.identity,
-                    flow.session_epoch,
-                )
-            });
-        let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
-            return refused(
-                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                VaultNativeStatus::Ok,
-            );
+        let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
+            Ok(current) => current,
+            Err(result) => return result,
         };
-        flow.now_ms = now_ms;
         // An OS bind can complete on the very call that first observes
         // revocation. Move the owner out of Bind before consuming that result
         // so a new or uncertain enrollment is retired, never silently dropped.
@@ -1698,24 +1714,10 @@ pub extern "C" fn vault_settings_biometric_done(
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
         let foreground = crate::viewing_api::wallet_settings_foreground(&owner);
-        let binding_current = owner
-            .settings
-            .biometric_settings
-            .current(ticket)
-            .is_some_and(|flow| {
-                crate::viewing_api::wallet_settings_binding_current(
-                    &owner,
-                    &flow.identity,
-                    flow.session_epoch,
-                )
-            });
-        let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
-            return refused(
-                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                VaultNativeStatus::Ok,
-            );
+        let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
+            Ok(current) => current,
+            Err(result) => return result,
         };
-        flow.now_ms = now_ms;
         if flow.revision != revision {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STALE_OPERATION, now_ms);
         }
@@ -1833,24 +1835,10 @@ fn probe_inner(ticket: u64, credential: &[u8], now_ms: u64) -> VaultLifecycleRes
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let binding_current = owner
-            .settings
-            .biometric_settings
-            .current(ticket)
-            .is_some_and(|flow| {
-                crate::viewing_api::wallet_settings_binding_current(
-                    &owner,
-                    &flow.identity,
-                    flow.session_epoch,
-                )
-            });
-        let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
-            return refused(
-                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                VaultNativeStatus::Ok,
-            );
+        let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
+            Ok(current) => current,
+            Err(result) => return result,
         };
-        flow.now_ms = now_ms;
         if !flow.active() || flow.phase != Phase::Probe {
             return result_for(flow, VAULT_SETTINGS_OUTCOME_STALE_OPERATION, now_ms);
         }
@@ -2116,24 +2104,10 @@ fn step_commit(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let binding_current = owner
-            .settings
-            .biometric_settings
-            .current(ticket)
-            .is_some_and(|flow| {
-                crate::viewing_api::wallet_settings_binding_current(
-                    &owner,
-                    &flow.identity,
-                    flow.session_epoch,
-                )
-            });
-        let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
-            return refused(
-                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                VaultNativeStatus::Ok,
-            );
+        let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
+            Ok(current) => current,
+            Err(result) => return result,
         };
-        flow.now_ms = now_ms;
         if !flow.active() {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);
@@ -2309,24 +2283,10 @@ fn step_ack(ticket: u64, now_ms: u64) -> VaultLifecycleResult {
             return refused(VAULT_SETTINGS_OUTCOME_STORAGE, VaultNativeStatus::Internal);
         };
         let live = crate::viewing_api::wallet_settings_work_live(&owner, ticket);
-        let binding_current = owner
-            .settings
-            .biometric_settings
-            .current(ticket)
-            .is_some_and(|flow| {
-                crate::viewing_api::wallet_settings_binding_current(
-                    &owner,
-                    &flow.identity,
-                    flow.session_epoch,
-                )
-            });
-        let Some(flow) = owner.settings.biometric_settings.current_mut(ticket) else {
-            return refused(
-                VAULT_SETTINGS_OUTCOME_STALE_OPERATION,
-                VaultNativeStatus::Ok,
-            );
+        let (flow, binding_current) = match current_settings_flow(&mut owner, ticket, now_ms) {
+            Ok(current) => current,
+            Err(result) => return result,
         };
-        flow.now_ms = now_ms;
         if !flow.active() {
             let outcome = flow.outcome;
             return result_for(flow, outcome, now_ms);

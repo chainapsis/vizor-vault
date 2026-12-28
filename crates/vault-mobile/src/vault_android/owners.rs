@@ -5,53 +5,6 @@
 use super::session::lifecycle_packet;
 use super::*;
 
-fn bounded_array(
-    env: &JNIEnv<'_>,
-    array: &JByteArray<'_>,
-    limit: usize,
-) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
-    let length = env
-        .get_array_length(array)
-        .map_err(|_| VaultNativeStatus::InvalidInput)?;
-    if length < 0 || length as usize > limit {
-        return Err(VaultNativeStatus::InvalidInput);
-    }
-    env.convert_byte_array(array)
-        .map(Zeroizing::new)
-        .map_err(|_| VaultNativeStatus::InvalidInput)
-}
-
-fn direct_bytes<'local>(
-    env: &JNIEnv<'local>,
-    buffer: &JByteBuffer<'local>,
-    length: jint,
-    limit: usize,
-) -> Result<&'local [u8], VaultNativeStatus> {
-    let length = usize::try_from(length).map_err(|_| VaultNativeStatus::InvalidInput)?;
-    if length > limit {
-        return Err(VaultNativeStatus::InvalidInput);
-    }
-    let capacity = env
-        .get_direct_buffer_capacity(buffer)
-        .map_err(|_| VaultNativeStatus::InvalidInput)?;
-    if capacity < length {
-        return Err(VaultNativeStatus::InvalidInput);
-    }
-    if length == 0 {
-        return Ok(&[]);
-    }
-    let address = env
-        .get_direct_buffer_address(buffer)
-        .map_err(|_| VaultNativeStatus::InvalidInput)?;
-    if address.is_null() {
-        return Err(VaultNativeStatus::InvalidInput);
-    }
-    // SAFETY: Kotlin owns this direct allocation and wipes it after this
-    // synchronous call. Rust copies only this bounded prefix into zeroizing
-    // storage before returning.
-    Ok(unsafe { std::slice::from_raw_parts(address.cast_const(), length) })
-}
-
 fn raw_packet(env: &JNIEnv<'_>, packet: &[u8]) -> jbyteArray {
     let owned = Zeroizing::new(packet.to_vec());
     env.byte_array_from_slice(&owned)
@@ -254,7 +207,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_setupSubmit<'loca
     catch_unwind(AssertUnwindSafe(|| {
         let (Ok(token), Ok(indices), Ok(now_ms)) = (
             bounded_array(&env, &token, 32),
-            direct_bytes(&env, &indices, indices_len, 48),
+            bounded_direct(&env, &indices, indices_len, 48),
             u64::try_from(now_ms),
         ) else {
             return invalid_lifecycle(&env);
@@ -454,8 +407,8 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccount
     catch_unwind(AssertUnwindSafe(|| {
         let (Ok(token), Ok(first), Ok(confirmation), Ok(now_ms), Ok(facts)) = (
             bounded_array(&env, &token, 32),
-            direct_bytes(&env, &first, first_len, 256),
-            direct_bytes(&env, &confirmation, confirmation_len, 256),
+            bounded_direct(&env, &first, first_len, 256),
+            bounded_direct(&env, &confirmation, confirmation_len, 256),
             u64::try_from(now_ms),
             u32::try_from(facts),
         ) else {
@@ -520,7 +473,7 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_passphraseAccount
     catch_unwind(AssertUnwindSafe(|| {
         let (Ok(revision), Ok(payload), Ok(now_ms)) = (
             u32::try_from(revision),
-            direct_bytes(&env, &payload, payload_len, 80),
+            bounded_direct(&env, &payload, payload_len, 80),
             u64::try_from(now_ms),
         ) else {
             return invalid_lifecycle(&env);
