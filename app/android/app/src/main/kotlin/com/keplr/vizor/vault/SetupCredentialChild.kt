@@ -32,6 +32,7 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
     private var ownedValue: Map<String, Any?>? = null
     private var disposed = false
     private var retiring = false
+    private var revocationNotified = false
     private var started = false
     private var requestParent = 0L
     private var requestMethod = WalletCredentialMethod.PIN
@@ -159,7 +160,8 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
         if (retiring) return
         retiring = true
         clearSecrets()
-        try { protect() } finally { try { revoked(operation, reason) } finally { if (interruptCredential && started) { when (reason) { "lock" -> cancelHint = CredentialReason.LOCK
+        try { protect() } finally { revocationNotified = true
+            try { revoked(operation, reason) } finally { if (interruptCredential && started) { when (reason) { "lock" -> cancelHint = CredentialReason.LOCK
                         "background", "detached" -> cancelHint = CredentialReason.BACKGROUND
                         "expired" -> cancelHint = CredentialReason.EXPIRED
                         "capture" -> cancelHint = CredentialReason.CAPTURE
@@ -274,6 +276,16 @@ internal class SetupCredentialChild( workEffects: PrivateWorkEffects, override v
         val delivered = checkNotNull(terminal)
         val observers = listOfNotNull(pending, cancellationReply)
         pending = null; cancellationReply = null
+        val isCompleted = delivered is CredentialOperationStep.Done && delivered.outcome == "completed"
+        if (observers.isEmpty() && !revocationNotified && !isCompleted) {
+            revocationNotified = true
+            val reason = when {
+                (delivered as? CredentialOperationStep.Failed)?.code == CredentialOperationFailure.EXPIRED ||
+                    cancelHint == CredentialReason.EXPIRED -> "expired"
+                else -> revocationReasonName(cancelHint)
+            }
+            runCatching { revoked(operation, reason) }
+        }
         observers.forEach { observer -> runCatching { observer(delivered) } }
         settled(this) }
     private fun clearSecrets() { credential.clear(); candidate.clear() }
