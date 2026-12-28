@@ -230,6 +230,7 @@ void main() {
     ControllerMessageCode.saplingNewFunds,
     ControllerMessageCode.saplingUnsupported,
     ControllerMessageCode.consensusBranchExpiry,
+    ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.expiryOutOfRange,
   };
 

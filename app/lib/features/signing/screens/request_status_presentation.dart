@@ -91,6 +91,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      SharedRequestController.unreviewableMemoMessage,
       SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
@@ -193,6 +194,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if ({
     ControllerMessageCode.unsupportedRequest,
     ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {
     // After an approval attempt the refusal page is skipped; keep its heading.

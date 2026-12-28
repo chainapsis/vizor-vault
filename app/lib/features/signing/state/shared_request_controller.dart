@@ -207,6 +207,9 @@ final class SharedRequestController extends ChangeNotifier {
   static const resourceLimitMessage = ControllerMessage(
     ControllerMessageCode.requestResourceLimit,
   );
+  static const unreviewableMemoMessage = ControllerMessage(
+    ControllerMessageCode.unreviewableMemo,
+  );
   static const externalSaplingRecipientMessage = ControllerMessage(
     ControllerMessageCode.externalSaplingRecipient,
   );
@@ -1794,6 +1797,12 @@ final class SharedRequestController extends ChangeNotifier {
           VaultNativeStatus.unsupportedVersion,
         ) =>
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
+    NativeFailure()
+        when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.unreviewableMemo,
+        ) =>
+      unreviewableMemoMessage,
     NativeFailure()
         when _matchesRequestRefusal(
               failure,

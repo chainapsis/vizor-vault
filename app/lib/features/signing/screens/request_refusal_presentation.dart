@@ -119,6 +119,11 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.requestSizeRefusalDetail,
   ),
+  ControllerMessageCode.unreviewableMemo => _refusal(
+    ScreenCopy.unreviewableMemoRefusal,
+    ResultTone.warn,
+    detail: ScreenCopy.unreviewableMemoRefusalDetail,
+  ),
   ControllerMessageCode.externalSaplingRecipient => _refusal(
     ScreenCopy.externalSaplingRecipientRefusal,
     ResultTone.warn,

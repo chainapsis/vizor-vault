@@ -54,7 +54,10 @@ List<Widget> reviewOutputRows(
                   ),
                 ],
               )
-            : AddressBlock(output.address),
+            : ReviewAddress(
+                output.address,
+                transparentAlias: output.transparentAlias,
+              ),
       ),
     if (output.memo case final memo? when memo.kind == ReviewMemoKind.text)
       if (memo.decodedText?.isNotEmpty ?? false)

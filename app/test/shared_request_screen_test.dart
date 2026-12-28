@@ -321,6 +321,9 @@ Map<String, dynamic> _nativeMigrationReview([
   });
 }
 
+const _testnetTex = 'textest1zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg36ky5kh';
+const _testnetTransparent = 'tmBGbGFCAGzzZKynp1TD1xVFnmLthXdapG6';
+
 Map<String, dynamic> _sameRoundLinkedTexReview(
   Map<String, dynamic> source, {
   String intermediateRole = 'external_payment',
@@ -416,7 +419,7 @@ Map<String, dynamic> _sameRoundLinkedTexReview(
         'role': finalRole,
         'address_kind': 'tex',
         'receiver_kind': 'transparent',
-        'address': 'textest1${List.filled(32, 'q').join()}',
+        'address': _testnetTex,
         'receiver_hex': receiverHex,
         'amount_zat': paymentZat,
         'memo_hex': null,
@@ -1166,7 +1169,8 @@ Map<String, dynamic> _paymentFactsRound(
       r['external_debit_zat'] = 10000;
     } else {
       r['outputs'][2]['address_kind'] = 'tex';
-      r['outputs'][2]['address'] = 'textest1${'q' * 32}';
+      r['outputs'][2]['address'] = _testnetTex;
+      r['outputs'][2]['receiver_hex'] = '76a914${'11' * 20}88ac';
     }
     return signingRoundReviewFixture(sharedSpendFixtureHandle, r);
   }
@@ -1297,6 +1301,7 @@ void main() {
   for (final (code, title) in [
     ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
     ('unsupported_version', ScreenCopy.updateRequestRefusal),
+    ('unreviewable_memo', ScreenCopy.unreviewableMemoRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
   ]) {
     testWidgets('refusal $code after an approval attempt keeps its heading', (
@@ -1353,6 +1358,12 @@ void main() {
   }
 
   for (final (code, title, body, retry) in [
+    (
+      'unreviewable_memo',
+      'Vault can’t review a hidden memo',
+      ScreenCopy.unreviewableMemoRefusalDetail,
+      false,
+    ),
     (
       'invalid_input',
       ScreenCopy.unreadableQrRefusal,
@@ -1469,6 +1480,9 @@ void main() {
         await _pumpFrames(tester, count: 12);
         await starting;
         expect(find.text(title), findsOneWidget);
+        if (code == 'unreviewable_memo') {
+          expect(find.text(ScreenCopy.unreadableQrRefusal), findsNothing);
+        }
         expect(find.text(body), findsOneWidget);
         expect(find.byType(ResultScaffold), findsOneWidget);
         expect(
@@ -1734,6 +1748,12 @@ void main() {
             }
             final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
             expect(card.kind, ScreenCopy.texAddress);
+            expect(find.text(_testnetTex), findsOneWidget);
+            expect(find.text(_testnetTransparent), findsOneWidget);
+            expect(
+              tester.getBottomLeft(find.text(_testnetTex)).dy,
+              lessThan(tester.getTopLeft(find.text(_testnetTransparent)).dy),
+            );
             expect(card.transparent, isTrue);
         }
         if (scenario == 'opaque' || scenario == 'opaque-round') {
@@ -1781,6 +1801,7 @@ void main() {
             expect(find.text('Ironwood'), findsWidgets);
             expect(find.text('0.0099 TAZ'), findsNWidgets(2));
           } else {
+            expect(find.text(_testnetTransparent), findsOneWidget);
             expect(find.text('Shielded value increase'), findsNothing);
             expect(find.text(ScreenCopy.oneTimeAddress), findsNothing);
             expect(find.text(ScreenCopy.transparentAddress), findsOneWidget);
@@ -2447,6 +2468,21 @@ void main() {
         tester.widget<AmountHero>(find.byType(AmountHero)).amount,
         formatReviewZecAmount(round.presentation.headlineZat),
       );
+      Future<void> showTexRecipient() async {
+        final tex = find.text(
+          round.members.last.review.review.outputs.single.address,
+        );
+        final alias = find.text('tmJbFXtRYaUA8L5QL1u3A2mBeLQPGWny9Lz');
+        await Scrollable.ensureVisible(tester.element(alias), alignment: 0.7);
+        await tester.pumpAndSettle();
+        expect(alias.hitTestable(), findsOneWidget);
+        expect(
+          tester.getBottomLeft(tex).dy,
+          lessThan(tester.getTopLeft(alias).dy),
+        );
+      }
+
+      if (name == 'linked_tex') await showTexRecipient();
       await captureDesignSurface(
         tester,
         boundaryKey: boundary,
@@ -2488,6 +2524,7 @@ void main() {
       }
       if (name == 'linked_tex') {
         expect(find.byType(TexPaymentRoute), findsOneWidget);
+        await showTexRecipient();
       }
       if (name == 'move_out_send') {
         expect(find.text('Inputs · Post-quantum'), findsOneWidget);
@@ -2501,10 +2538,6 @@ void main() {
           find.descendant(of: flow, matching: find.text(label)),
           name == 'mixed' ? findsNWidgets(2) : findsOneWidget,
         );
-        if (name == 'linked_tex') {
-          await Scrollable.ensureVisible(tester.element(flow), alignment: 0.5);
-          await tester.pumpAndSettle();
-        }
       }
       if (round.hasQuantumSafeInputs) {
         final input = find.byWidgetPredicate(
@@ -2530,6 +2563,7 @@ void main() {
 
     for (final viewport in [
       captureViewports[1],
+      if (name == 'linked_tex') captureViewports[2],
       if (const {
         'mixed',
         'move_out_send',
@@ -4650,7 +4684,8 @@ void main() {
             .toList();
         expect(blocks.map((block) => block.address), [
           'tm${'1' * 33}',
-          'textest1${'q' * 32}',
+          _testnetTex,
+          _testnetTransparent,
           change,
         ]);
         for (final (index, kind) in [
@@ -5043,6 +5078,7 @@ void main() {
     'invalid_input',
     'resource_limit',
     'unsupported_request',
+    'unreviewable_memo',
     'round_continuation_unavailable',
     'unsupported_version',
   ]) {
