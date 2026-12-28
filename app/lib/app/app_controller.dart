@@ -571,8 +571,23 @@ class AppController extends ChangeNotifier {
   }
 
   bool get canOpenRecoveryGuide => _guide.canOpenRecoveryGuide;
+  AppStage get supportReturnStage =>
+      stage == AppStage.retirement ? _retirement._origin : _guideOrigin;
   bool get guideFromStorage => _guide.guideFromStorage;
   VaultProblem get storageProblem => sessionProjection.storageProblem;
+
+  // Keep the notice through a visit to recovery steps, but never carry it
+  // into a newer storage observation or use it for admission.
+  int? _storageFullObservation;
+  bool get showStorageFull =>
+      stage == AppStage.storageBlocked &&
+      _storageFullObservation == _completedInventorySerial;
+
+  void presentStorageFull() {
+    if (stage != AppStage.storageBlocked || showStorageFull) return;
+    _storageFullObservation = _completedInventorySerial;
+    notifyListeners();
+  }
 
   bool get busy =>
       walletEntryBusy ||
@@ -697,9 +712,9 @@ class AppController extends ChangeNotifier {
   bool get leavingReceiveAddressForScan =>
       _accountReveal.leavingForScan || _scans.scanningFromReceiveAddress;
   bool get showingReceiveAddress => _accountReveal.showingReceiveAddress;
-  bool get receiveQuantumSafe => _accountReveal.receiveQuantumSafe;
-  bool get accountQuantumStorageAvailable =>
-      _accountReveal.accountQuantumStorageAvailable;
+  bool get receivePostQuantum => _accountReveal.receivePostQuantum;
+  bool get accountPostQuantumKeysAvailable =>
+      _accountReveal.accountPostQuantumKeysAvailable;
   bool get waitingForReceiveAddress => _accountReveal.waitingForReceiveAddress;
 
   /// A finished private page is only waiting for native cleanup. The stage
@@ -714,8 +729,8 @@ class AppController extends ChangeNotifier {
 
   void openAccountReveal() => _accountReveal.open(receiveAddress: false);
   void openReceiveAddress() => _accountReveal.open(receiveAddress: true);
-  void selectReceiveAddress({required bool quantumSafe}) =>
-      _accountReveal.selectReceiveAddress(quantumSafe: quantumSafe);
+  void selectReceiveAddress({required bool postQuantum}) =>
+      _accountReveal.selectReceiveAddress(postQuantum: postQuantum);
   Future<void> rotateReceiveAddress() => _accountReveal.rotateReceiveAddress();
   Future<void> checkFromReceiveAddress() =>
       _accountReveal.checkFromReceiveAddress();
@@ -761,8 +776,8 @@ class AppController extends ChangeNotifier {
       _scans.closeRequestReview(afterHidden: afterHidden);
 
   void acknowledgeAccount(bool value) => _accountReveal.acknowledge(value);
-  Future<void> revealAccount({bool quantumStorage = false}) =>
-      _accountReveal.reveal(quantumStorage: quantumStorage);
+  Future<void> revealAccount({bool includePostQuantumKeys = false}) =>
+      _accountReveal.reveal(includePostQuantumKeys: includePostQuantumKeys);
 
   Future<void> closeAccountReveal({
     bool returnHome = true,

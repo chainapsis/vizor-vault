@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 const independentNativeReviewPaths = [
   'mixed.json',
   'owned-external.json',
@@ -16,22 +18,34 @@ const independentNativeReviewPaths = [
 
 const _root = '../fixtures/independent-native-reviews';
 const _manifestHash =
-    'c527b4237116ab9f6e9ca64a8eee6b0be41458696312e92b9b307eed545623f3';
+    '84691dc0115540a344f62d57d61e98fa841429c9d1d4a62029d0e618d64bf624';
 
+/// Bytes that matched their pinned checksum in this test process.
+final _checkedBytes = <(String, String), Uint8List>{};
+
+/// Hashes a file on its first read. Later reads must return those same bytes, which is
+/// the same check without starting another process.
 String _pinnedText(String path, String checksum, {int? length}) {
   final file = File(path);
-  final result = Process.runSync('python3', [
-    '-c',
-    'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
-    file.path,
-  ]);
-  if (result.exitCode != 0 || (result.stdout as String).trim() != checksum) {
-    throw StateError('Independent native review is missing or changed');
+  final checked = _checkedBytes[(path, checksum)];
+  if (checked == null) {
+    final result = Process.runSync('python3', [
+      '-c',
+      'import hashlib,pathlib,sys; print(hashlib.sha256(pathlib.Path(sys.argv[1]).read_bytes()).hexdigest())',
+      file.path,
+    ]);
+    if (result.exitCode != 0 || (result.stdout as String).trim() != checksum) {
+      throw StateError('Independent native review is missing or changed');
+    }
   }
   final bytes = file.readAsBytesSync();
+  if (checked != null && !listEquals(bytes, checked)) {
+    throw StateError('Independent native review is missing or changed');
+  }
   if (length != null && bytes.length != length) {
     throw StateError('Independent native review length changed');
   }
+  _checkedBytes[(path, checksum)] = bytes;
   return utf8.decode(bytes);
 }
 

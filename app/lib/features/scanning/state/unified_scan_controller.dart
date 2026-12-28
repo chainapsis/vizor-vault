@@ -956,6 +956,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'binding_mismatch' => SharedRequestController.bindingMismatchMessage,
     'mixed_purpose' => SharedRequestController.mixedPurposeMessage,
     'signing_failed' => SharedRequestController.signingFailedMessage,
+    'unreviewable_memo' => SharedRequestController.unreviewableMemoMessage,
     'external_sapling_recipient' =>
       SharedRequestController.externalSaplingRecipientMessage,
     'orchard_inflow' => SharedRequestController.orchardInflowMessage,
@@ -963,8 +964,6 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_address' => SharedRequestController.unsupportedAddressMessage,
     'consensus_branch_expiry' =>
       SharedRequestController.consensusBranchExpiryMessage,
-    'multiple_external_recipients' =>
-      SharedRequestController.multipleExternalRecipientsMessage,
     'expiry_out_of_range' => SharedRequestController.expiryOutOfRangeMessage,
     'resource_limit' => SharedRequestController.resourceLimitMessage,
     'one_time_address_verification_disabled' =>

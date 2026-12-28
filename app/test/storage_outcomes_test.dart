@@ -268,7 +268,7 @@ void main() {
         find
             .text(
               ['vault_expired', 'vault_cancelled'].contains(code)
-                  ? 'Enter wallet passcode'
+                  ? 'Unlock vault'
                   : 'Check again',
             )
             .hitTestable(),

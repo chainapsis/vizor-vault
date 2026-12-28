@@ -10,7 +10,7 @@ import 'package:vizor_vault/features/signing/review/tex_payment_route.dart';
 import 'support/independent_native_review_fixtures.dart';
 
 // The Rust producer tests in
-// crates/vault-mobile/src/round_api/tests/review_display.rs write these files
+// crates/vizor-vault-mobile/src/round_api/tests/review_display.rs write these files
 // from the typed review model. The Dart decoder does not recompute review
 // topology or arithmetic, so this test ties every presented value to Rust.
 const _root = '../fixtures/review-display';

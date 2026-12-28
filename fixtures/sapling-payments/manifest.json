@@ -16,7 +16,7 @@
     {
       "path": "external-ironwood/public-response.pb",
       "bytes": 419,
-      "sha256": "ae9719206d5fac727dc4c72d372f9211ea78b0dbdedfcab3eff94eaa787e334b"
+      "sha256": "6743b3d3c9c5a9f2290b513e77fda15a0ab09584bada7a287f97a548b3c4436b"
     },
     {
       "path": "transparent/original.pczt",
@@ -31,7 +31,7 @@
     {
       "path": "transparent/public-response.pb",
       "bytes": 419,
-      "sha256": "eddbf2a405131b3ee3e2b6a4b05b296f4ec2a7f794a80190de1cdf3538b9d545"
+      "sha256": "5067d5e9c5d96a63e38eadcbf99a0e5ae5971840f2c07fe380ba9ae8d289f5d2"
     },
     {
       "path": "owned-transparent/original.pczt",
@@ -46,7 +46,7 @@
     {
       "path": "owned-transparent/public-response.pb",
       "bytes": 419,
-      "sha256": "79c8341ffec3d8d4c77a2ac1c8822b9ae1aada732bc4b38f838fcec4fa50b79f"
+      "sha256": "b9068853b5633c5d5fdf8a65ec4b0a465bb770ee1072b44d886226768f956dfa"
     },
     {
       "path": "transparent-script-hash/original.pczt",
@@ -61,7 +61,7 @@
     {
       "path": "transparent-script-hash/public-response.pb",
       "bytes": 419,
-      "sha256": "8da50d9cadb73ef896b1642da920f0606759fe7ea395af76bdfcd9ca6ac2f874"
+      "sha256": "7e21b4abf790c53a4273b4f7c06268bc75cd111454a77298265d4b969987da5a"
     }
   ]
 }

@@ -20,18 +20,18 @@ class AccountDisplay {
     this.frames,
     this.coarserFrames, {
     this.receiveAddress,
-    this.quantumSafe,
-    this.carriesQuantumStorage = false,
+    this.postQuantum,
+    this.carriesPostQuantumKeys = false,
   });
   final String? receiveAddress;
 
   /// My address also carries the selected network’s Bonsai address of
   /// post-quantum key 0. It is never a shielded one.
-  final QuantumSafeReceiveAddress? quantumSafe;
+  final QuantumSafeReceiveAddress? postQuantum;
 
-  /// The account QR also carries the account's Quantum-Safe keys, as native
+  /// The account QR also carries the account's post-quantum keys, as native
   /// code reported from the QR it encoded.
-  final bool carriesQuantumStorage;
+  final bool carriesPostQuantumKeys;
   final List<QrFrame> frames;
   final List<List<QrFrame>> coarserFrames;
   int get frameCount => frames.length;
@@ -118,9 +118,9 @@ class AccountDisplay {
       'quantumSafe',
     };
     final address = source['address'];
-    final quantumSafe = source['quantumSafe'];
-    final quantumSafeAddress = quantumSafe is Map<String, dynamic>
-        ? quantumSafe['address']
+    final postQuantum = source['quantumSafe'];
+    final postQuantumAddress = postQuantum is Map<String, dynamic>
+        ? postQuantum['address']
         : null;
     final prefix = kSignerNetwork == 'mainnet' ? 'u1' : 'utest1';
     if (source.length != keys.length ||
@@ -133,22 +133,22 @@ class AccountDisplay {
         !address.startsWith(prefix) ||
         !RegExp(r'^[023456789acdefghjklmnpqrstuvwxyz]+$')
             .hasMatch(address.substring(prefix.length)) ||
-        quantumSafe is! Map<String, dynamic> ||
-        quantumSafe.length != 2 ||
-        !quantumSafe.containsKey('frameSize') ||
+        postQuantum is! Map<String, dynamic> ||
+        postQuantum.length != 2 ||
+        !postQuantum.containsKey('frameSize') ||
         // Rust encodes this address. Dart bounds its length, not its alphabet.
-        quantumSafeAddress is! String ||
-        quantumSafeAddress.length < 8 ||
-        quantumSafeAddress.length > 128) {
+        postQuantumAddress is! String ||
+        postQuantumAddress.length < 8 ||
+        postQuantumAddress.length > 128) {
       throw const NativeFailure('invalid_account_display');
     }
     return AccountDisplay._(
       List.unmodifiable([readFrame(source['frameSize'])]),
       const [],
       receiveAddress: address,
-      quantumSafe: QuantumSafeReceiveAddress._(
-        quantumSafeAddress,
-        List.unmodifiable([readFrame(quantumSafe['frameSize'])]),
+      postQuantum: QuantumSafeReceiveAddress._(
+        postQuantumAddress,
+        List.unmodifiable([readFrame(postQuantum['frameSize'])]),
       ),
     );
   }
@@ -167,8 +167,8 @@ class AccountDisplay {
     };
     final rawFrames = source['frameSizes'];
     final rawCoarser = source['coarserFrameSizes'];
-    // Present, and true, only when the QR carries Quantum-Safe keys.
-    final quantumStorage = source.containsKey('quantumStorage');
+    // Present, and true, only when the QR carries post-quantum keys.
+    final includePostQuantumKeys = source.containsKey('quantumStorage');
     if (!keys.every(source.containsKey) ||
         source.keys.any(
           (key) =>
@@ -176,7 +176,7 @@ class AccountDisplay {
               key != 'coarserFrameSizes' &&
               key != 'quantumStorage',
         ) ||
-        (quantumStorage && source['quantumStorage'] != true) ||
+        (includePostQuantumKeys && source['quantumStorage'] != true) ||
         source['ok'] != true ||
         source['kind'] != 'account' ||
         source['protocolVersion'] is! int ||
@@ -202,14 +202,14 @@ class AccountDisplay {
     return AccountDisplay._(
       frames,
       List.unmodifiable(coarser),
-      carriesQuantumStorage: quantumStorage,
+      carriesPostQuantumKeys: includePostQuantumKeys,
     );
   }
 
   void close() {
     if (_closed) return;
     _closed = true;
-    for (final level in [frames, ...coarserFrames, ?quantumSafe?.frames]) {
+    for (final level in [frames, ...coarserFrames, ?postQuantum?.frames]) {
       for (final frame in level) {
         frame.close();
       }
@@ -236,10 +236,10 @@ abstract interface class ReceiveAddressAccountClient implements AccountClient {
   Future<AccountDisplay> revealReceiveAddress(String id);
 }
 
-/// The account QR with Quantum-Safe keys. The keys come from the seed, so
+/// The account QR with post-quantum keys. The keys come from the seed, so
 /// every call is a fresh protected read.
 abstract interface class QuantumStorageAccountClient implements AccountClient {
-  Future<AccountDisplay> revealQuantumSafeAccount(String id);
+  Future<AccountDisplay> revealPostQuantumAccount(String id);
 }
 
 class PlatformAccountClient
@@ -265,13 +265,13 @@ class PlatformAccountClient
       _reveal(id, receiveAddress: true);
 
   @override
-  Future<AccountDisplay> revealQuantumSafeAccount(String id) =>
-      _reveal(id, receiveAddress: false, quantumStorage: true);
+  Future<AccountDisplay> revealPostQuantumAccount(String id) =>
+      _reveal(id, receiveAddress: false, includePostQuantumKeys: true);
 
   Future<AccountDisplay> _reveal(
     String id, {
     required bool receiveAddress,
-    bool quantumStorage = false,
+    bool includePostQuantumKeys = false,
   }) async {
     final context = WalletContextCall(selectedContext);
     try {
@@ -280,7 +280,7 @@ class PlatformAccountClient
         CredentialFlow.account,
         receiveAddress
             ? 'revealReceiveAddress'
-            : quantumStorage
+            : includePostQuantumKeys
             ? 'revealQuantumSafeAccount'
             : 'revealAccount',
         context.arguments({'version': 1, 'id': id}),
@@ -299,7 +299,7 @@ class PlatformAccountClient
         receiveAddress: receiveAddress,
       );
       // Each path accepts only its own kind of account QR.
-      if (display.carriesQuantumStorage != quantumStorage) {
+      if (display.carriesPostQuantumKeys != includePostQuantumKeys) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }

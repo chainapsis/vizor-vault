@@ -166,6 +166,7 @@ class SigningIntentReview extends StatelessWidget {
       for (final output in outputs)
         _Recipient(
           address: output.address,
+          transparentAlias: output.transparentAlias,
           type: _addressType(output.addressKind),
           addressKind: output.addressKind,
           poolLabel: _poolLabel(output.pool),
@@ -306,11 +307,11 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          // Signing proves only the Quantum-Safe outputs claimed as this
-          // vault's; an external Quantum-Safe recipient is not checked.
+          // Signing proves only the post-quantum outputs claimed as this
+          // vault's; an external post-quantum recipient is not checked.
           if (recipients.any((recipient) => recipient.claimedOwn)) ...[
             sectionGap,
-            const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+            const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
           ],
         ],
         details: ReviewDetailsEntry.transaction(onPressed: onOpenDetails),
@@ -357,15 +358,16 @@ class SigningIntentReview extends StatelessWidget {
                   : recipient.claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
                   : recipient.addressKind == SpendAddressKind.quantumSafe
-                  ? ScreenCopy.quantumSafeAddress
+                  ? ScreenCopy.postQuantumAddress
                   : recipient.addressKind == SpendAddressKind.tex
                   ? ScreenCopy.texAddress
                   : recipient.public
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: recipient.address,
+              transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
-              quantumSafe:
+              postQuantum:
                   recipient.addressKind == SpendAddressKind.quantumSafe,
               addressKey: const ValueKey('verified-value-output-address-0'),
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(0),
@@ -404,11 +406,11 @@ class SigningIntentReview extends StatelessWidget {
               ),
             ],
           ),
-          // Signing proves only the Quantum-Safe outputs claimed as this
-          // vault's; an external Quantum-Safe recipient is not checked.
+          // Signing proves only the post-quantum outputs claimed as this
+          // vault's; an external post-quantum recipient is not checked.
           if (recipients.any((recipient) => recipient.claimedOwn)) ...[
             sectionGap,
-            const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+            const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
           ],
         ],
         details: ReviewDetailsEntry.transaction(onPressed: onOpenDetails),
@@ -450,15 +452,16 @@ class SigningIntentReview extends StatelessWidget {
                   : recipient.claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
                   : recipient.addressKind == SpendAddressKind.quantumSafe
-                  ? ScreenCopy.quantumSafeAddress
+                  ? ScreenCopy.postQuantumAddress
                   : recipient.addressKind == SpendAddressKind.tex
                   ? ScreenCopy.texAddress
                   : recipient.public
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: recipient.address,
+              transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
-              quantumSafe:
+              postQuantum:
                   recipient.addressKind == SpendAddressKind.quantumSafe,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
               amount: switch (recipient.amountZat) {
@@ -514,11 +517,11 @@ class SigningIntentReview extends StatelessWidget {
             ),
           ],
         ),
-        // Signing proves only the Quantum-Safe outputs claimed as this
-        // vault's; an external Quantum-Safe recipient is not checked.
+        // Signing proves only the post-quantum outputs claimed as this
+        // vault's; an external post-quantum recipient is not checked.
         if (recipients.any((recipient) => recipient.claimedOwn)) ...[
           sectionGap,
-          const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+          const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
         ],
       ],
       details: ReviewDetailsEntry.transaction(onPressed: onOpenDetails),
@@ -538,12 +541,13 @@ String _addressType(SpendAddressKind kind) => switch (kind) {
   SpendAddressKind.transparent => ScreenCopy.transparentAddress,
   SpendAddressKind.tex => ScreenCopy.texAddress,
   SpendAddressKind.sapling => ScreenCopy.saplingAddress,
-  SpendAddressKind.quantumSafe => ScreenCopy.quantumSafeAddress,
+  SpendAddressKind.quantumSafe => ScreenCopy.postQuantumAddress,
 };
 
 class _Recipient {
   const _Recipient({
     required this.address,
+    required this.transparentAlias,
     required this.type,
     this.amountZat,
     this.poolLabel,
@@ -554,9 +558,10 @@ class _Recipient {
     this.memo,
   });
   final String address, type;
+  final String? transparentAlias;
   final int? amountZat;
 
-  /// A Quantum-Safe output named as this vault's; signing proves the key.
+  /// A post-quantum output named as this vault's; signing proves the key.
   final bool claimedOwn;
   final bool public, owned;
   final ReviewMemo? memo;

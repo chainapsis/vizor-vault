@@ -200,7 +200,8 @@ class SetupCoverSuspensionTest {
                 .invoke(access, FlutterEngine::class.java) as FlutterEngine
         }
         val privacy = TestPrivacyDriver(AppPrivacyState.EMPTY)
-        val cover = AppPrivacyCover(activity, { true }, { true }, { null }, driver = privacy).also {
+        val cover = AppPrivacyCover(activity, { true }, { true }, { null }, driver = privacy,
+            readInitialInventory = { it(PrivacyInventory.EMPTY) }).also {
             val events = mutableListOf<AppPrivacyTuple>()
             it.bind(engine, events::add)
             it.attach(engine) {}

@@ -166,9 +166,9 @@ class PaymentCollectionReview extends StatelessWidget {
 
   Widget _recipientRow(int index, SpendOutput output, int count) {
     final owned = output.role == SpendOutputRole.ownedExternalPayment;
-    // A claimed own Quantum-Safe address; signing proves the claim.
+    // A claimed own post-quantum address; signing proves the claim.
     final claimedOwn = output.role == SpendOutputRole.claimedOwnPayment;
-    final quantumSafe = output.addressKind == SpendAddressKind.quantumSafe;
+    final postQuantum = output.addressKind == SpendAddressKind.quantumSafe;
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
       title: owned
@@ -177,9 +177,9 @@ class PaymentCollectionReview extends StatelessWidget {
           ? ScreenCopy.toOwnAddress
           : 'Recipient ${index + 1}',
       subtitle: compactReviewAddress(output.address),
-      trailingBelow: quantumSafe
+      trailingBelow: postQuantum
           ? const ReviewInputAddressBadge(
-              kind: ReviewInputAddressKind.quantumSafe,
+              kind: ReviewInputAddressKind.postQuantum,
             )
           : PoolBadge(
               shielded: output.pool != SpendPool.transparent,
@@ -202,21 +202,22 @@ class PaymentCollectionReview extends StatelessWidget {
                   ? ScreenCopy.verifiedThisAccount
                   : claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
-                  : quantumSafe
-                  ? ScreenCopy.quantumSafeAddress
+                  : postQuantum
+                  ? ScreenCopy.postQuantumAddress
                   : output.addressKind == SpendAddressKind.tex
                   ? ScreenCopy.texAddress
                   : output.pool == SpendPool.transparent
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: output.address,
+              transparentAlias: output.transparentAlias,
               transparent: output.pool == SpendPool.transparent,
-              quantumSafe: quantumSafe,
+              postQuantum: postQuantum,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             ),
             if (claimedOwn) ...[
               sectionGap,
-              const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+              const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
             ],
             sectionGap,
             Section(
@@ -350,12 +351,12 @@ class PaymentCollectionReview extends StatelessWidget {
           sectionGap,
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
-        // Signing proves only the Quantum-Safe outputs claimed as this vault's.
+        // Signing proves only the post-quantum outputs claimed as this vault's.
         if (outputs.any(
           (output) => output.role == SpendOutputRole.claimedOwnPayment,
         )) ...[
           sectionGap,
-          const Note(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+          const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
         ],
       ],
       details: ReviewDetailsEntry.transaction(onPressed: openDetails),

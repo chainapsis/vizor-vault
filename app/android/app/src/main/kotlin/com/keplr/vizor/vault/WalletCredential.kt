@@ -795,6 +795,7 @@ internal object AndroidVaultBiometrics {
             } finally { readback.fill(0) }
             stage(RecordWriteStage.READ_BACK)
         } catch (failure: Exception) {
+            StorageFullNotice.observeWriteFailure(failure)
             if (!replaced && (failure as? VaultFailure)?.code == VaultFailureCode.CANCELLED) throw failure
             runCatching(blockCustody)
             throw VaultFailure(VaultFailureCode.STORAGE)

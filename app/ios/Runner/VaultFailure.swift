@@ -11,8 +11,8 @@ enum IOSVaultFailure: Error, Equatable {
   /// recording/mirroring (`screenCaptureActive`) so copy names the cause.
   case screenshotTaken
   case alreadyExists, missing, corrupt, storage, native, invalidInput, passphraseMismatch
-  case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, oneTimeAddressVerificationDisabled
-  case pqTransparentNotOwned, multipleExternalRecipients
+  case resourceLimit, unsupportedAddress, externalSaplingRecipient, orchardInflow, saplingNewFunds, consensusBranchExpiry, expiryOutOfRange, unreviewableMemo, oneTimeAddressVerificationDisabled
+  case pqTransparentNotOwned
   case unsupportedRequest, unsupportedVersion, roundContinuationUnavailable
   case bindingMismatch, mixedPurpose, signingFailed
   case backupMismatch, backupExhausted

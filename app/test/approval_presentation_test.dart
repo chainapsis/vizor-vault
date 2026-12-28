@@ -487,10 +487,10 @@ Future<void> _capture(
   final box = key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
     final image = await box.toImage(pixelRatio: 3);
+    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+    if (captureDirectory.isEmpty) return image.dispose();
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     image.dispose();
-    const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
-    if (captureDirectory.isEmpty) return;
     final directory = Directory(captureDirectory);
     directory.createSync(recursive: true);
     File('${directory.path}/$name-$state.png')

@@ -60,6 +60,7 @@ final class IOSVaultLifetime {
   private var generation: UInt64 = 0
   private var active = false
   private var pending: Ticket?
+  private var submittedDeadline: TimeInterval?
   private let now: () -> TimeInterval
   private var cleanupPending = 0
   private var cleanupFault = false
@@ -122,6 +123,15 @@ final class IOSVaultLifetime {
     return ticket
   }
 
+  func bindSubmission(_ ticket: Ticket, slot: UInt64) -> Bool {
+    guard let deadline = IOSProtectedAction.submittedDeadline(ticket: slot, now: now()) else { return false }
+    lock.lock()
+    defer { lock.unlock() }
+    guard pending == ticket, ticket.deadline == nil, submittedDeadline == nil, now() < deadline else { return false }
+    submittedDeadline = deadline
+    return true
+  }
+
   func suspend() {
     lock.lock()
     active = false
@@ -147,7 +157,7 @@ final class IOSVaultLifetime {
 
   private func currentFailureLocked(_ ticket: Ticket) -> IOSVaultFailure? {
     guard pending == ticket, generation == ticket.generation else { return .cancelled }
-    guard let deadline = ticket.deadline else { return nil }
+    guard let deadline = ticket.deadline ?? submittedDeadline else { return nil }
     return now() < deadline ? nil : .expired
   }
 
@@ -180,12 +190,14 @@ final class IOSVaultLifetime {
     guard active, currentFailureLocked(ticket) == nil else { return nil }
     generation &+= 1
     let transferred = Ticket(generation: generation, id: UUID(), deadline: nil)
+    submittedDeadline = nil
     pending = transferred
     return transferred
   }
 
   private func invalidateLocked() {
     generation &+= 1
+    submittedDeadline = nil
     pending = nil
   }
 }

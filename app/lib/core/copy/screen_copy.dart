@@ -24,43 +24,43 @@ abstract final class ScreenCopy {
   static const rotateAddress = 'Rotate address';
   static const checkAnAddress = 'Check an address';
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
-  static String quantumSafeReceiveWallet(String wallet) =>
+  static String postQuantumReceiveWallet(String wallet) =>
       '$wallet · transparent';
   static const shieldedAddressKind = 'Shielded';
-  static const quantumSafeAddressKind = 'Quantum-Safe';
-  static const quantumSafeKeys = 'Shielded + Quantum-Safe keys';
-  static const quantumSafePublic = 'Quantum-Safe payments are public on chain.';
+  static const postQuantumAddressKind = 'Post-quantum';
+  static const postQuantumKeys = 'Shielded + post-quantum keys';
+  static const postQuantumPublic = 'Post-quantum payments are public on chain.';
   static const showQr = 'Show QR';
   static const shieldedOnly = 'Shielded only';
-  static const addKeysLater = 'You can add Quantum-Safe keys later.';
+  static const addKeysLater = 'You can add post-quantum keys later.';
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
   static const carriesShielded = 'Shielded';
-  static const carriesQuantumSafeKeys = 'Quantum-Safe keys';
+  static const carriesPostQuantumKeys = 'Post-quantum keys';
   static const networkLabel = 'Network';
   static const verificationSetting = 'One-time address signing';
-  static const quantumSafeAddress = 'Quantum-Safe address';
-  static const moveToQuantumSafeFunds = 'Move to Quantum-Safe funds';
-  static const withdrawFromQuantumSafeFunds =
-      'Withdraw from Quantum-Safe funds';
-  static const sendFromQuantumSafeFunds = 'Send from Quantum-Safe funds';
+  static const postQuantumAddress = 'Post-quantum address';
+  static const moveToPostQuantumFunds = 'Move to post-quantum funds';
+  static const withdrawFromPostQuantumFunds =
+      'Withdraw from post-quantum funds';
+  static const sendFromPostQuantumFunds = 'Send from post-quantum funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
   static const sendFromMixedFunds = 'Send from mixed funds';
   static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
   static const mixed = 'Mixed';
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
-  static const quantumSafeOwnPaymentCheckedAtSigning =
-      'Vault checks that payments to your own Quantum-Safe addresses use your keys when you sign.';
-  static const quantumSafeAddressNotOwnedTitle =
-      "Quantum-Safe address doesn't match";
-  static const quantumSafeFundsMoveInNote =
-      'Quantum-Safe funds are public. Moving them out costs a higher fee.';
-  static const quantumSafeFundsShieldNote =
+  static const postQuantumOwnPaymentCheckedAtSigning =
+      'Vault checks that payments to your own post-quantum addresses use your keys when you sign.';
+  static const postQuantumAddressNotOwnedTitle =
+      "Post-quantum address doesn't match";
+  static const postQuantumFundsMoveInNote =
+      'Post-quantum funds are public. Moving them out costs a higher fee.';
+  static const postQuantumFundsShieldNote =
       'This move is public. Once shielded, your funds stay private.';
-  static const quantumSafeFundsMoveOutNote =
+  static const postQuantumFundsMoveOutNote =
       'This move is public, and so is your transparent balance.';
-  static const quantumSafeFundsPaymentNote =
+  static const postQuantumFundsPaymentNote =
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';
@@ -109,7 +109,7 @@ abstract final class ScreenCopy {
       : 'Approving ${amountWithUnit(amount, unit: unit)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
-  static const retryWalletPasscode = 'Enter wallet passcode';
+  static const retryWalletPasscode = 'Unlock vault';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const offlineUpdate = 'Update Vizor Vault';
 
@@ -473,6 +473,7 @@ abstract final class ScreenCopy {
   static const recipient = 'Recipient';
   static String recipients(int count) => '$count recipients';
   static const texAddress = 'TEX address';
+  static const sameRecipient = 'Same recipient in transparent format';
   static const texPaymentNote =
       'Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.';
   static const temporaryAddress = 'Temporary address';
@@ -613,9 +614,6 @@ abstract final class ScreenCopy {
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';
   static const expiryTooEarly = 'Expiry height is too early';
-  static const multipleExternalRecipients = 'Send to one recipient at a time';
-  static const multipleExternalRecipientsDetail =
-      'This payment has more than one external output. Create a separate payment for each in Vizor Wallet.';
   static const expiryOutOfRange = 'Expiry height is out of range';
   static const requestVerificationFailed = "Couldn't verify this request";
   static const requestNotApproved = 'Request not approved';
@@ -644,6 +642,9 @@ abstract final class ScreenCopy {
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
+  static const unreviewableMemoRefusal = 'Vault can’t review a hidden memo';
+  static const unreviewableMemoRefusalDetail =
+      'Vault won’t sign a request with a hidden memo. $prepareNewRequest';
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
       'In Vizor Wallet, send a smaller amount or split it into separate requests.';

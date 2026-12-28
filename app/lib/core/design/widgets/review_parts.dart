@@ -255,17 +255,19 @@ class PayeeCard extends StatelessWidget {
     required this.kind,
     required this.address,
     required this.transparent,
+    this.transparentAlias,
     this.addressIdentifier,
     this.addressKey,
     this.amount,
     this.message,
-    this.quantumSafe = false,
+    this.postQuantum = false,
   });
   final String kind, address;
+  final String? transparentAlias;
   final bool transparent;
 
-  /// A post-quantum address: transparent on chain, marked as Quantum-Safe.
-  final bool quantumSafe;
+  /// A post-quantum address: transparent on chain, marked with the pool icon.
+  final bool postQuantum;
   final String? addressIdentifier;
   final Key? addressKey;
 
@@ -281,22 +283,57 @@ class PayeeCard extends StatelessWidget {
       DetailRow(
         label: ScreenCopy.to,
         value: kind,
-        valueLeading: quantumSafe
+        valueLeading: postQuantum
             ? const ExcludeSemantics(
-                child: VaultIcon(VaultGlyph.poolQuantumSafe, size: 18),
+                child: VaultIcon(VaultGlyph.poolPostQuantum, size: 18),
               )
             : PoolIcon(shielded: !transparent),
-        valueColor: transparent && !quantumSafe ? context.colors.warnInk : null,
+        valueColor: transparent && !postQuantum ? context.colors.warnInk : null,
         below: VaultIdentifiedSemantics(
           key: addressKey,
           identifier: addressIdentifier,
-          child: AddressBlock(address),
+          child: ReviewAddress(address, transparentAlias: transparentAlias),
         ),
       ),
       ?amount,
       ?message,
     ],
   );
+}
+
+/// The two spellings identify one recipient and share the same payment amount.
+class ReviewAddress extends StatelessWidget {
+  const ReviewAddress(
+    this.address, {
+    super.key,
+    required this.transparentAlias,
+    this.semanticsLabel,
+  });
+
+  final String address;
+  final String? transparentAlias, semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final primary = AddressBlock(address, semanticsLabel: semanticsLabel);
+    final alias = transparentAlias;
+    if (alias == null) return primary;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        primary,
+        const SizedBox(height: VaultSpace.xs),
+        Text(
+          ScreenCopy.sameRecipient,
+          style: context.type.callout.copyWith(
+            color: context.colors.inkSecondary,
+          ),
+        ),
+        const SizedBox(height: VaultSpace.xxs),
+        AddressBlock(alias),
+      ],
+    );
+  }
 }
 
 /// A whole address as one wrapping string in a fixed-width face. It is never

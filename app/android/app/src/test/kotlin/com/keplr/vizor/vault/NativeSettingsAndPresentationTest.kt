@@ -1,6 +1,7 @@
 package com.keplr.vizor.vault
 
 import android.hardware.biometrics.BiometricPrompt
+import io.flutter.plugin.common.MethodChannel
 import java.nio.ByteBuffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -229,6 +230,128 @@ class NativeSettingsAndPresentationTest {
         }
     }
 
+    private inner class SettingsChannel : MethodChannel.Result, NativeSettingsEffects {
+        val effects = FakeEffects()
+        val backend = FakeSettingsBackend()
+        val starts = mutableListOf<Map<*, *>>()
+        val events = mutableListOf<Pair<String, String>>()
+        var onRevoked: (String) -> Unit = {}
+        val registry = CredentialOperationRegistry(
+            fakeWork(17), { true }, {}, { id, reason -> events += id to reason; onRevoked(id) },
+            {}, { error("unexpected privacy request") }, effects,
+        )
+
+        fun start(id: String, prompt: Boolean = true) {
+            val admission = CredentialOperationAdmission(id, registry, this)
+            val op = admission.admitSettings { work, native, current, settled, reply, finished ->
+                NativeSettingsOperation(
+                    work, id, reply, current, { true }, {}, finished, {}, settled, native, this, backend,
+                ) { outcome ->
+                    when (outcome) {
+                        SettingsOutcome.COMPLETED -> admission.success(mapOf("version" to 1, "status" to "configured"))
+                        SettingsOutcome.CANCELLED -> admission.success(mapOf("version" to 1, "status" to "cancelled"))
+                        SettingsOutcome.EXPIRED -> admission.error("vault_expired", null, null)
+                        else -> error("unexpected settings outcome")
+                    }
+                }
+            }
+            if (prompt) backend.enqueue(NativeSettingsSnapshot(17, SettingsOperation.POLICY,
+                SettingsAction.CREDENTIAL_PROMPT, 0, 1, SettingsOutcome.NONE))
+            else terminal(SettingsOutcome.EXPIRED)
+            op.start(SettingsOperation.POLICY, SettingsPolicy.THEN_BIOMETRICS, ByteArray(8) { 2 })
+        }
+
+        fun terminal(outcome: Int) = backend.enqueue(NativeSettingsSnapshot(17, SettingsOperation.POLICY, 0, 0, 2, outcome))
+
+        fun command(command: CredentialOperationCommand): CredentialOperationStep {
+            val replies = mutableListOf<CredentialOperationReply>()
+            registry.receive(command) { replies += it }
+            effects.drain()
+            return (replies.single() as CredentialOperationReply.Step).step
+        }
+
+        fun revoke(id: String) = command(CredentialOperationCommand.Revoke(id))
+        override fun success(result: Any?) { starts += result as Map<*, *> }
+        override fun error(code: String, message: String?, details: Any?) = error(code)
+        override fun notImplemented() = error("unexpected method")
+        override fun writePolicy(identity: ByteArray, target: Int) = error("unexpected write")
+        override fun bindBiometric(identity: ByteArray) = error("unexpected bind")
+        override fun retireBiometric(identity: ByteArray) = error("unexpected retirement")
+        override fun presentSettingsBiometric(operation: Int, identity: ByteArray, completed: (Int) -> Unit) =
+            error("unexpected biometric prompt")
+    }
+
+    @Test fun idleSettingsExpiryNotifiesOnceAndReplaysAfterSlotCleanup() {
+        val f = SettingsChannel()
+        val id = opId(1)
+        f.start(id)
+        f.terminal(SettingsOutcome.EXPIRED)
+        repeat(2) { f.registry.slotChanged(DirtyOwner.SETTINGS) }
+        assertFalse(f.registry.hasPrivateWork)
+        assertEquals("needCredential", f.starts.single()["next"])
+        assertEquals(listOf(id to "expired"), f.events)
+        repeat(2) { assertEquals(CredentialOperationFailure.EXPIRED, (f.revoke(id) as CredentialOperationStep.Failed).code) }
+        assertTrue(f.backend.cancelReasons.isEmpty())
+    }
+
+    @Test fun idleSettingsCancellationCanBeQueriedImmediatelyFromTheEvent() {
+        val f = SettingsChannel()
+        val id = opId(1)
+        f.onRevoked = { assertEquals("cancelled", (f.revoke(it) as CredentialOperationStep.Done).outcome) }
+        f.start(id)
+        f.terminal(SettingsOutcome.CANCELLED)
+        f.registry.slotChanged(DirtyOwner.SETTINGS)
+        assertEquals(listOf(id to "user"), f.events)
+        assertTrue(f.backend.cancelReasons.isEmpty())
+    }
+
+    @Test fun settingsExpiryBeforePromptOrDuringSubmitRepliesWithoutRevocation() {
+        val id = opId(1)
+        val initial = SettingsChannel()
+        initial.start(id, prompt = false)
+        assertEquals("expired", initial.starts.single()["code"])
+        assertTrue(initial.events.isEmpty())
+
+        val f = SettingsChannel()
+        f.start(id)
+        f.terminal(SettingsOutcome.EXPIRED)
+        val reply = f.command(CredentialOperationCommand.Submit(id, f.backend.tokenBytes.copyOf(),
+            WalletCredentialMethod.PIN, ByteArray(6) { 49 }, null, false))
+        assertEquals(CredentialOperationFailure.EXPIRED, (reply as CredentialOperationStep.Failed).code)
+        assertEquals(1, f.starts.size)
+        assertTrue(f.events.isEmpty())
+    }
+
+    @Test fun settingsCancelAndCompletionDoNotNotify() {
+        val id = opId(1)
+        val cancel = SettingsChannel()
+        cancel.start(id)
+        cancel.terminal(SettingsOutcome.CANCELLED)
+        assertEquals("cancelled", (cancel.revoke(id) as CredentialOperationStep.Done).outcome)
+        assertEquals(listOf(SettingsReason.USER), cancel.backend.cancelReasons)
+        assertEquals(1, cancel.starts.size)
+        assertTrue(cancel.events.isEmpty())
+
+        val complete = SettingsChannel()
+        complete.start(id)
+        complete.terminal(SettingsOutcome.COMPLETED)
+        complete.registry.slotChanged(DirtyOwner.SETTINGS)
+        assertEquals("completed", (complete.revoke(id) as CredentialOperationStep.Done).outcome)
+        assertEquals(1, complete.starts.size)
+        assertTrue(complete.events.isEmpty())
+    }
+
+    @Test fun settingsReceiptsAreBoundedAndClearedOnDetach() {
+        val f = SettingsChannel()
+        for (i in 1..9) f.start(opId(i), prompt = false)
+        fun query(i: Int) = (f.revoke(opId(i)) as CredentialOperationStep.Failed).code
+        assertEquals(CredentialOperationFailure.STALE_OPERATION, query(1))
+        assertEquals(CredentialOperationFailure.EXPIRED, query(2))
+        assertEquals(CredentialOperationFailure.EXPIRED, query(9))
+        f.registry.engineDetached()
+        assertEquals(CredentialOperationFailure.STALE_OPERATION, query(9))
+    }
+
     @Test
     fun settingsEnableRunsPolicyReadBiometricBindPolicyWriteAndCompletes() {
         val effects = FakeEffects()
@@ -268,7 +391,7 @@ class NativeSettingsAndPresentationTest {
             current = { true },
             safe = { true },
             protect = {},
-            revoked = { _, _ -> },
+            settingsFinished = { _, _ -> },
             cancelParent = {},
             settled = {},
             effects = effects,
@@ -303,7 +426,7 @@ class NativeSettingsAndPresentationTest {
         backend.enqueue(snap(SettingsAction.BIOMETRIC_PROMPT, 1), snap(SettingsAction.CREDENTIAL_PROMPT, 2))
         val op = NativeSettingsOperation(
             workEffects = fakeWork(17), operationId = opId(17), initialReply = { steps.add(it) },
-            current = { true }, safe = { focused }, protect = {}, revoked = { _, _ -> },
+            current = { true }, safe = { focused }, protect = {}, settingsFinished = { _, _ -> },
             cancelParent = {}, settled = {}, effects = effects, settingsEffects = settings,
             backend = backend, onTerminal = { assertEquals(SettingsOutcome.COMPLETED, it) },
         )
@@ -375,7 +498,7 @@ class NativeSettingsAndPresentationTest {
             current = { true },
             safe = { true },
             protect = {},
-            revoked = { _, _ -> },
+            settingsFinished = { _, _ -> },
             cancelParent = {},
             settled = {},
             effects = effects,
@@ -424,7 +547,7 @@ class NativeSettingsAndPresentationTest {
             current = { true },
             safe = { true },
             protect = {},
-            revoked = { _, _ -> },
+            settingsFinished = { _, _ -> },
             cancelParent = {},
             settled = {},
             effects = effects,
@@ -528,7 +651,7 @@ class NativeSettingsAndPresentationTest {
             current = { true },
             safe = { focused },
             protect = {},
-            revoked = { _, _ -> },
+            settingsFinished = { _, _ -> },
             cancelParent = {},
             settled = {},
             effects = effects,
@@ -588,7 +711,7 @@ class NativeSettingsAndPresentationTest {
                 current = { true },
                 safe = { true },
                 protect = {},
-                revoked = { _, _ -> },
+                settingsFinished = { _, _ -> },
                 cancelParent = {},
                 settled = {},
                 effects = effects,
@@ -644,7 +767,7 @@ class NativeSettingsAndPresentationTest {
             current = { true },
             safe = { false },
             protect = {},
-            revoked = { _, _ -> },
+            settingsFinished = { _, _ -> },
             cancelParent = {},
             settled = {},
             effects = effects,

@@ -905,7 +905,7 @@ def check_passphrase_account_abi(library):
                                            ctypes.c_uint32, ctypes.c_uint64],
                                           LifecycleResult),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -943,7 +943,7 @@ def check_addition_abi(library):
                                          ctypes.c_uint32, ctypes.c_uint64],
                                         LifecycleResult),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -982,7 +982,7 @@ def check_protected_abi(library):
                                 LifecycleResult),
         "vault_protected_is_slot_free": ([], ctypes.c_uint32),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -1023,7 +1023,7 @@ def check_switch_abi(library):
         "vault_protected_switch_ack": ([ctypes.c_uint64, ctypes.c_uint32,
                                         ctypes.c_uint64], LifecycleResult),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -1060,7 +1060,7 @@ def check_reveal_abi(library):
         "vault_protected_reveal_ack": ([ctypes.c_uint64, ctypes.c_uint32,
                                         ctypes.c_uint64], LifecycleResult),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -1104,7 +1104,7 @@ def check_settings_abi(library):
         "vault_settings_ack_action": ([ctypes.c_uint64, ctypes.c_uint32, ctypes.c_uint64],
                                       LifecycleResult),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -1160,7 +1160,7 @@ def check_presentation_abi(library):
                                      ctypes.c_uint64], AppearanceResult),
         "vault_retirement_result": ([ctypes.c_uint32, ctypes.c_uint32], RetirementResult),
     }
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     declared = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert set(functions) <= declared, sorted(set(functions) - declared)
@@ -1214,7 +1214,7 @@ def checked_exports(source):
 
 def check_exports(library_path, public_symbols):
     source = set()
-    for path in (ROOT / "crates/vault-mobile/src").rglob("*.rs"):
+    for path in (ROOT / "crates/vizor-vault-mobile/src").rglob("*.rs"):
         source.update(checked_exports(path.read_text()))
     assert public_symbols <= source, sorted(public_symbols - source)
     flags = ["-gjU"] if sys.platform == "darwin" else ["-D", "--defined-only"]
@@ -1272,21 +1272,21 @@ def check_packet_layouts():
     for packet in packets:
         lines.extend(packet_assertions(packet))
     subprocess.run(["cc", "-std=c11", "-x", "c", "-fsyntax-only", "-I",
-                    str(ROOT / "crates/vault-mobile/include"), "-"],
+                    str(ROOT / "crates/vizor-vault-mobile/include"), "-"],
                    input="\n".join(lines) + "\n", text=True, check=True)
 
 
 def check_simulator(public_symbols):
     # Rust linkage alone would allow an entry point absent from the platform header.
-    sources = ROOT / "crates/vault-simulator"
+    sources = ROOT / "crates/vizor-vault-simulator"
     calls = {symbol for path in sources.rglob("*.rs")
              for symbol in re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", path.read_text())}
     assert calls and calls <= public_symbols, sorted(calls - public_symbols)
     tree = subprocess.check_output(
-        ["cargo", "tree", "--locked", "-p", "vault-simulator", "--edges",
+        ["cargo", "tree", "--locked", "-p", "vizor-vault-simulator", "--edges",
          "normal,build,features", "--prefix", "none", "--format", "{p}|{f}"],
         cwd=ROOT, text=True, timeout=120)
-    for forbidden in ("test-authorization", "vault-test-host", "native-test-isolation"):
+    for forbidden in ("test-authorization", "vizor-vault-test-host", "native-test-isolation"):
         assert forbidden not in tree, forbidden
 
 
@@ -1307,9 +1307,9 @@ def main():
         target_dir = Path(configured) if configured else ROOT / "target"
     if target_dir is not None and not target_dir.is_absolute():
         target_dir = ROOT / target_dir
-    library_path = args.library or target_dir / "debug" / ("libvault_mobile" + suffix)
+    library_path = args.library or target_dir / "debug" / ("libvizor_vault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
-    header = (ROOT / "crates/vault-mobile/include/vault_mobile.h").read_text()
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
     declarations = re.sub(r"/\*.*?\*/", "", header, flags=re.S)
     public_symbols = set(re.findall(r"\b(vault_[a-z0-9_]+)\s*\(", declarations))
     assert public_symbols
@@ -1929,12 +1929,10 @@ def main():
     display_generation = display_context.generation.to_bytes(8, "little")
     projection = wallet_call(27, token=display_session, kind=display_generation)
     display_account, _ = decode_account_export(expected_mobile_export)
-    # AccountExport Protobuf field 6 is the account commitment; field 4 is the seed fingerprint.
-    display_digest = hashlib.sha256(
-        b"vizor-vault/display-identity/v1\x00" + display_account[6]
-    ).digest()
-    display_hex = display_digest[:4].hex().upper()
-    expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_digest[0] % 15 + 1]) + selected_name
+    # AccountExport Protobuf field 4 is the seed fingerprint behind the vault ID and avatar.
+    display_fingerprint = display_account[4]
+    display_hex = display_fingerprint[:4].hex().upper()
+    expected_display = (display_hex[:4] + " " + display_hex[4:]).encode("ascii") + bytes([display_fingerprint[0] % 15 + 1]) + selected_name
     assert projection == {"outcome": 0, "wait": 0, "token": bytes(32),
                           "counter": b"", "document": b"", "extra": expected_display}
     assert wallet_call(27, token=display_session, kind=b"\x01")["outcome"] != 0

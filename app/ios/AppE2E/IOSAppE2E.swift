@@ -1675,7 +1675,7 @@ private enum IOSSigningRoundE2E {
     case "base-ordinary-ironwood": expected = 8
     case "base-owned-sapling-ironwood": expected = 29
     case "base-external-sapling-ironwood": expected = 30
-    default: expected = selected.round == 0 ? 8 : 3
+    default: expected = selected.round == 0 ? 11 : 3
     }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
     precondition(frames.allSatisfy { frame in
@@ -6185,8 +6185,12 @@ final class IOSAppE2EQrView: NSObject, FlutterPlatformView {
       }
     }, stopUnified: { [weak self] stopped in
       guard let self else { stopped(); return }
-      self.bridge.unifiedScans.awaitCameraStop(ownerTicket: self.ownerTicket) { ok in
-        if ok { stopped() } else { self.coordinator.invalidate() }
+      self.bridge.unifiedScans.awaitCameraStop(ownerTicket: self.ownerTicket) { [weak self] ok in
+        guard let self else { stopped(); return }
+        if ok {
+          if let index = self.addressCapture { IOSAppE2E.addressStopped(index) }
+          stopped()
+        } else { self.coordinator.invalidate() }
       }
     })
   }

@@ -44,6 +44,7 @@ class StepScaffold extends StatelessWidget {
     this.content = const [],
     this.actions = const [],
     this.dockHorizontalPadding = VaultSpace.page,
+    this.dockRestingBottom,
     this.showBack = true,
     this.centered = false,
     this.animateContent = true,
@@ -75,6 +76,9 @@ class StepScaffold extends StatelessWidget {
   final List<Widget> content;
   final List<Widget> actions;
   final double dockHorizontalPadding;
+
+  /// Remaining clearance when the enclosing pane already consumes safe area.
+  final double? dockRestingBottom;
   final bool showBack;
 
   /// Centre [content] as well (result and prompt screens). The heading
@@ -354,6 +358,7 @@ class StepScaffold extends StatelessWidget {
                     if (actions.isNotEmpty)
                       Dock(
                         horizontalPadding: dockHorizontalPadding,
+                        restingBottom: dockRestingBottom,
                         children: actions,
                       ),
                   ],
@@ -367,12 +372,13 @@ class StepScaffold extends StatelessWidget {
     if (!handlesSystemBack || back == null) return page;
     // Back is taken over here, so it does exactly what the screen says and
     // never just drops the screen with its task half done.
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && !backFenced) back();
+    return VaultIosEdgeBack(
+      enabled: !backFenced,
+      onBack: back,
+      onSystemBack: () {
+        if (!backFenced) back();
       },
-      child: VaultIosEdgeBack(enabled: !backFenced, onBack: back, child: page),
+      child: page,
     );
   }
 }

@@ -1,7 +1,10 @@
+import 'package:crypto/crypto.dart';
+
 import '../qr/response_limits.dart';
 import 'review_memo.dart';
 
 part 'spend_codes.dart';
+part 'tex_address.dart';
 
 const int _standaloneSchemaVersion = 2;
 const int _roundMemberSchemaVersion = 1;
@@ -37,13 +40,13 @@ enum SpendOutputRole {
   ownedExternalPayment,
   ownedInternal,
 
-  /// A Quantum-Safe output that names this account's receiving key. Native
+  /// A post-quantum output that names this account's receiving key. Native
   /// signing proves the key; the value still counts as leaving.
   claimedOwnPayment,
 }
 
 extension SpendOutputRolePayee on SpendOutputRole {
-  /// A recipient payment: external, or a Quantum-Safe payment claimed as this
+  /// A recipient payment: external, or a post-quantum payment claimed as this
   /// vault's, which only signing proves and which still counts as leaving.
   bool get paysRecipient =>
       this == SpendOutputRole.externalPayment ||
@@ -169,7 +172,7 @@ final class SpendTransparentInput {
   final List<int> sighash;
 }
 
-/// Public review facts for a Quantum-Safe coin. Rust owns origin and digest verification.
+/// Public review facts for a post-quantum coin. Rust owns origin and digest verification.
 final class QuantumSafeInput {
   const QuantumSafeInput._({
     required this.actionIndex,
@@ -196,6 +199,7 @@ final class SpendOutput {
     required this.actionIndex,
     required this.role,
     required this.addressKind,
+    required this.transparentAlias,
     required this.receiverKind,
     required this.address,
     required this.receiver,
@@ -207,6 +211,9 @@ final class SpendOutput {
   final int actionIndex;
   final SpendOutputRole role;
   final SpendAddressKind addressKind;
+
+  /// Display only. The native review and its binding retain the TEX address.
+  final String? transparentAlias;
   final SpendReceiverKind receiverKind;
   final String address;
   final List<int> receiver;
@@ -334,7 +341,7 @@ final class SpendReview {
       final outputs = _boundedList(
         value['outputs'],
         _maximumTotalActions,
-      ).map(_output).toList(growable: false);
+      ).map((item) => _output(item, network)).toList(growable: false);
       final opaqueZeroOutputs = _boundedList(
         value['opaque_zero_outputs'],
         2,
@@ -708,7 +715,7 @@ SpendTransparentInput _transparentInput(Object? value) {
   );
 }
 
-SpendOutput _output(Object? value) {
+SpendOutput _output(Object? value, SpendNetwork network) {
   final map = _object(value);
   _requireKeys(map, const {
     'pool',
@@ -776,6 +783,9 @@ SpendOutput _output(Object? value) {
     actionIndex: _uint(map['action_index'], _maximumUint32),
     role: role,
     addressKind: addressKind,
+    transparentAlias: addressKind == SpendAddressKind.tex
+        ? transparentAddressForTex(address, network)
+        : null,
     receiverKind: receiverKind,
     address: address,
     receiver: receiver,

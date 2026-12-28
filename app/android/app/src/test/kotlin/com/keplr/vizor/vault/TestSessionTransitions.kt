@@ -43,7 +43,7 @@ internal fun MainActivity.foregroundAdmission(purpose: Admit, observed: Int): Va
 /**
  * Scripted Rust session owner for JVM tests, which cannot load the library.
  * One Lock at a time: an event fences it, the worker step drains it and the
- * next wake answers it. vault-mobile tests the real retry and deadline rules.
+ * next wake answers it. vizor-vault-mobile tests the real retry and deadline rules.
  */
 internal class TestSessionDriver(private val shared: TestSessionDriver? = null) : SessionTransitionDriver {
     var onFence: () -> Unit = {}
@@ -51,7 +51,7 @@ internal class TestSessionDriver(private val shared: TestSessionDriver? = null) 
     var lockStep: () -> Boolean? = { true }
     /** Events that find the grace period over. */
     var expires: (event: Int) -> Boolean = { false }
-    /** Whether registered work survives the event; vault-mobile owns the real registry. */
+    /** Whether registered work survives the event; vizor-vault-mobile owns the real registry. */
     var live: () -> Boolean = { AndroidVaultStorageGate.process.currentOwner?.privateWork?.live == true }
     val events = mutableListOf<Int>()
     private var serial = 0L

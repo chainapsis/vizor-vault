@@ -1,13 +1,18 @@
 package com.keplr.vizor.vault
 
 import android.Manifest
+import android.os.Looper
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageInfo
+import androidx.camera.core.ImageProxy
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.StandardMethodCodec
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -36,6 +41,10 @@ private object AdapterBridgeState {
     var startRefused = false
     var resend = false
     var startRefusals = 0
+    var frameSubmissions = 0
+    var nextFrameOutcome = CameraFrame.PROGRESS
+    var nextFrameClaim = 0L
+    val deliveredFrames = mutableListOf<Triple<Long, Long, Int>>()
     val events = mutableListOf<Triple<Int, Long, Int>>()
 
     fun reset() {
@@ -45,6 +54,8 @@ private object AdapterBridgeState {
         workFailedEffects = 0
         reserveCalls = 0; snapshotReads = 0
         startRefused = false; resend = false; startRefusals = 0
+        frameSubmissions = 0; nextFrameOutcome = CameraFrame.PROGRESS; nextFrameClaim = 0L
+        deliveredFrames.clear()
         events.clear()
     }
 
@@ -84,6 +95,31 @@ class RustCameraAdapterTestBridge {
         AdapterBridgeState.snapshotReads++
         if (camera != 0L && camera != AdapterBridgeState.cameraId) return ByteArray(40)
         return AdapterBridgeState.snapshotPacket()
+    }
+
+    @Implementation fun cameraFrame(camera: Long, consumerEpoch: Long, bytes: ByteArray): ByteArray {
+        AdapterBridgeState.frameSubmissions++
+        return ByteBuffer.allocate(CameraFrameResultPacket.BYTE_SIZE)
+            .putInt(VaultStatusCode.OK)
+            .putInt(0)
+            .putInt(0)
+            .putInt(0)
+            .putInt(0)
+            .putLong(0L)
+            .putLong(0L)
+            .putInt(AdapterBridgeState.nextFrameOutcome)
+            .putInt(0)
+            .putInt(0)
+            .putInt(AdapterBridgeState.purpose)
+            .putLong(AdapterBridgeState.nextFrameClaim)
+            .putInt(1)
+            .putInt(2)
+            .array()
+    }
+
+    @Implementation fun cameraFrameDelivered(camera: Long, claim: Long, delivered: Int): Int {
+        AdapterBridgeState.deliveredFrames += Triple(camera, claim, delivered)
+        return VaultStatusCode.OK
     }
 
     @Implementation fun lifecycleEvent(event: Int, nowMs: Long, facts: Int, arg: Long): ByteArray {
@@ -587,6 +623,126 @@ class RustCameraAdapterTest {
             assertEquals(CameraPhase.STARTING, AdapterBridgeState.phase)
             RustCameraAdapter.sync()
             assertEquals(CameraPhase.STARTING, RustCameraAdapter.currentSnapshot().phase)
+        } finally {
+            view.releaseCameraHost()
+            owner.close()
+        }
+    }
+
+    private class TestImage(private val timestamp: Long) {
+        var closed = false
+        val proxy: ImageProxy = Proxy.newProxyInstance(
+            ImageProxy::class.java.classLoader,
+            arrayOf(ImageProxy::class.java),
+        ) { _, method, _ ->
+            when (method.name) {
+                "close" -> { closed = true; null }
+                "getImageInfo" -> Proxy.newProxyInstance(
+                    ImageInfo::class.java.classLoader,
+                    arrayOf(ImageInfo::class.java),
+                ) { _, infoMethod, _ ->
+                    when (infoMethod.name) {
+                        "getTimestamp" -> timestamp
+                        "getRotationDegrees" -> 0
+                        else -> null
+                    }
+                }
+                "getWidth" -> 640
+                "getHeight" -> 480
+                "getFormat" -> 35
+                else -> null
+            }
+        } as ImageProxy
+    }
+
+    @Test fun analyzeSkipsAndClosesFramesWhileDeliveryIsPendingThenRecovers() {
+        val activity = testMainActivityController().get()
+        activity.setContentView(FrameLayout(activity))
+        shadowOf(activity.application).grantPermissions(Manifest.permission.CAMERA)
+        val owner = AndroidVaultStorageGate.process.reserveOwner()
+        val scope = MainActivity.NativeScope(MainActivity.ScopeKind.ADDRESS, "c".repeat(64), owner, 1)
+            .apply { committed = true }
+        ReflectionHelpers.setField(activity, "nativeScope", scope)
+        ReflectionHelpers.setField(activity, "isForeground", true)
+
+        val handle = "b".repeat(64)
+        AdapterBridgeState.purpose = CameraPurpose.RECEIVE_ADDRESS.rust
+        val lease = checkNotNull(RustCameraAdapter.reserve(100, 9, handle, AdmissionFact.FOREGROUND))
+        var decodedPayload: ByteArray? = null
+        var decodeCalls = 0
+        val view = QrCameraView(activity, CameraViewMessenger(), 9, handle, lease) {
+            decodeCalls++
+            decodedPayload?.copyOf()
+        }
+        assertTrue(RustCameraAdapter.attach(view, lease.cameraId))
+        val analyzer = QrCameraView::class.java.getDeclaredField("analyzer")
+            .apply { isAccessible = true }.get(view) as ImageAnalysis.Analyzer
+        val analyzing = QrCameraView::class.java.getDeclaredField("analyzing")
+            .apply { isAccessible = true }.get(view) as AtomicBoolean
+
+        try {
+            // An empty frame closes the proxy and releases the admission flag immediately.
+            val emptyFrame = TestImage(10L)
+            analyzer.analyze(emptyFrame.proxy)
+            assertTrue(emptyFrame.closed)
+            assertFalse(analyzing.get())
+            assertEquals(1, decodeCalls)
+            assertEquals(0, AdapterBridgeState.frameSubmissions)
+
+            // An ignored frame (claim == 0) also releases the admission flag immediately.
+            decodedPayload = "ignored".encodeToByteArray()
+            AdapterBridgeState.nextFrameClaim = 0L
+            val ignoredFrame = TestImage(20L)
+            analyzer.analyze(ignoredFrame.proxy)
+            assertTrue(ignoredFrame.closed)
+            assertFalse(analyzing.get())
+            assertEquals(2, decodeCalls)
+            assertEquals(1, AdapterBridgeState.frameSubmissions)
+
+            // Hold main-thread delivery behind a queued runnable so analyzing stays true.
+            AdapterBridgeState.nextFrameClaim = 7L
+            decodedPayload = "accepted-1".encodeToByteArray()
+            val acceptedFirst = TestImage(30L)
+            val blockedSecond = TestImage(40L)
+            val workerThread = Thread {
+                analyzer.analyze(acceptedFirst.proxy)
+                analyzer.analyze(blockedSecond.proxy)
+            }
+            workerThread.start()
+            workerThread.join(5_000)
+            assertFalse(workerThread.isAlive)
+
+            assertTrue(acceptedFirst.closed)
+            assertTrue(blockedSecond.closed)
+            assertTrue("Admission flag must stay held while main delivery is pending", analyzing.get())
+            assertEquals("Busy backpressure must skip decoding the second frame", 3, decodeCalls)
+            assertEquals("Busy backpressure must skip JNI submission for the second frame", 2, AdapterBridgeState.frameSubmissions)
+            assertTrue(AdapterBridgeState.deliveredFrames.isEmpty())
+
+            // Drain main Looper: delivery finishes, claim is acknowledged, and admission reopens.
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(analyzing.get())
+            assertEquals(
+                listOf(Triple(lease.cameraId, 7L, CameraFrameDelivery.DELIVERED)),
+                AdapterBridgeState.deliveredFrames,
+            )
+
+            AdapterBridgeState.nextFrameClaim = 8L
+            decodedPayload = "accepted-2".encodeToByteArray()
+            val acceptedThird = TestImage(50L)
+            val secondWorker = Thread { analyzer.analyze(acceptedThird.proxy) }
+            secondWorker.start()
+            secondWorker.join(5_000)
+            assertFalse(secondWorker.isAlive)
+            assertTrue(acceptedThird.closed)
+            assertTrue(analyzing.get())
+            assertEquals(4, decodeCalls)
+            assertEquals(3, AdapterBridgeState.frameSubmissions)
+
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(analyzing.get())
+            assertEquals(2, AdapterBridgeState.deliveredFrames.size)
+            assertEquals(Triple(lease.cameraId, 8L, CameraFrameDelivery.DELIVERED), AdapterBridgeState.deliveredFrames.last())
         } finally {
             view.releaseCameraHost()
             owner.close()

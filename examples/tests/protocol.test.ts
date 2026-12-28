@@ -78,8 +78,8 @@ function encodeAccountProtobuf(params: {
   return w.finish();
 }
 
-describe('vault-protocol hash domain vectors', () => {
-  it('matches crates/vault-protocol/src/hash_domains.rs exact SHA-256 test vectors', () => {
+describe('vizor-vault-protocol hash domain vectors', () => {
+  it('matches crates/vizor-vault-protocol/src/hash_domains.rs exact SHA-256 test vectors', () => {
     const account = computeAccountCommitment(NetworkId.Mainnet, 0, 'public-ufvk');
     expect(bytesToHex(account)).toBe(
       '1173c2a94f04d9da136f0a4fd30eedc89940404a42d04444afa103deee958215'
@@ -123,11 +123,11 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
     expect(account.derivedTransparentAddress).toBe(tAddr);
   });
 
-  it('verifies valid Quantum-Safe PQ binding and rejects forged, transplanted, unsigned, or transparent-less PQ accounts (G-EX-PQBIND)', () => {
-    const quantumFixture = JSON.parse(
+  it('verifies valid post-quantum key binding and rejects forged, transplanted, unsigned, or transparent-less PQ accounts (G-EX-PQBIND)', () => {
+    const postQuantumFixture = JSON.parse(
       readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
     );
-    const validAccountBytes = hexToBytes(quantumFixture.account);
+    const validAccountBytes = hexToBytes(postQuantumFixture.account);
     const validAccount = decodeAccountExportProtobuf(validAccountBytes);
     expect(validAccount.pqKeys?.bindingVerified).toBe(true);
     expect(hasVerifiedPqKeys(validAccount)).toBe(true);
@@ -151,7 +151,7 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
       rawPqSig: badSig,
     });
     expect(() => decodeAccountExportProtobuf(forgedSigBytes)).toThrow(
-      /Invalid Quantum-Safe PQ key binding signature/
+      /Invalid post-quantum key binding signature/
     );
 
     // 2. Transplanted PQ public key signed under another key list must throw.
@@ -167,7 +167,7 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
       rawPqSig: validSig,
     });
     expect(() => decodeAccountExportProtobuf(transplantedBytes)).toThrow(
-      /Invalid Quantum-Safe PQ key binding signature/
+      /Invalid post-quantum key binding signature/
     );
 
     // 3. Missing signature field 24 when PQ keys field 23 is present must throw.
@@ -770,7 +770,7 @@ describe('Truthful verification presentation & binding-only verifier (G-EX-VERIF
 
     for (const [scenario, pool] of [
       ['shielded', PoolId.Orchard],
-      ['quantum', PoolId.QuantumSafe],
+      ['postQuantum', PoolId.QuantumSafe],
     ] as const) {
       const req = buildDemoSigningRequest({
         account,
@@ -783,7 +783,7 @@ describe('Truthful verification presentation & binding-only verifier (G-EX-VERIF
 
       const frameEnc = new QrFrameEncoder(MessageKind.RoundResponse, respBody, 600);
       const frameDec = new QrFrameReassembler([MessageKind.RoundResponse], {
-        pendingBonsai: scenario === 'quantum',
+        pendingBonsai: scenario === 'postQuantum',
       });
       let decodedBytes: Uint8Array | undefined;
       for (let seq = 1; seq <= frameEnc.fragmentCount; seq++) {
@@ -793,7 +793,7 @@ describe('Truthful verification presentation & binding-only verifier (G-EX-VERIF
       expect(decodedBytes).toBeDefined();
 
       const decodedResp = decodeSigningRoundResponseProtobuf(decodedBytes!, {
-        pendingBonsai: scenario === 'quantum',
+        pendingBonsai: scenario === 'postQuantum',
       });
       const fallbackVerdict = verifySigningRoundResponse(req, decodedResp);
       expect(fallbackVerdict.ok).toBe(true);

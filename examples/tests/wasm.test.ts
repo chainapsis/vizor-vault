@@ -18,7 +18,7 @@ import {
 import { buildSimulatedResponse, loadSampleTestnetAccount } from '../src/protocol/sample';
 import {
   buildLiveOrchardRequest,
-  buildLiveQuantumRequest,
+  buildLivePostQuantumRequest,
   deriveReceiveAddress,
   initWasmEngine,
   isWasmReady,
@@ -51,7 +51,7 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
   });
 
   // Public zero-entropy BIP-39 test vector. The WASM request (0.25 ZEC)
-  // was reassembled and signed by vault-store, then framed by vault-protocol.
+  // was reassembled and signed by vizor-vault-store, then framed by vizor-vault-protocol.
   it.each(['mainnet-ironwood', 'testnet-quantum'])('verifies %s QR frames in Step 3', (name) => {
     const pendingBonsai = name === 'testnet-quantum';
     const vector = JSON.parse(
@@ -143,27 +143,27 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     expect(result.reason).toContain('Signature set mismatch');
   });
 
-  it('fails cleanly when building a Quantum-Safe request for an account without verified PQ keys (G-EX-PQBIND)', () => {
+  it('fails cleanly when building a post-quantum request for an account without verified PQ keys (G-EX-PQBIND)', () => {
     const account = loadSampleTestnetAccount();
     expect(account.pqKeys).toBeUndefined();
     expect(() =>
-      buildLiveQuantumRequest({
+      buildLivePostQuantumRequest({
         account,
         amountZec: '0.50',
       })
-    ).toThrow(/Quantum-Safe PQ keys/);
+    ).toThrow(/post-quantum keys/);
 
     // Unverified in-memory pqKeys (bindingVerified: false or null) must be rejected before WASM.
-    const quantumFixture = JSON.parse(
+    const postQuantumFixture = JSON.parse(
       readFileSync(new URL('./fixtures/testnet-quantum.json', import.meta.url), 'utf8')
     );
-    const quantumAccount = decodeAccountExportProtobuf(hexToBytes(quantumFixture.account));
+    const postQuantumAccount = decodeAccountExportProtobuf(hexToBytes(postQuantumFixture.account));
     for (const badState of [false, null] as const) {
       expect(() =>
-        buildLiveQuantumRequest({
+        buildLivePostQuantumRequest({
           account: {
-            ...quantumAccount,
-            pqKeys: { ...quantumAccount.pqKeys!, bindingVerified: badState },
+            ...postQuantumAccount,
+            pqKeys: { ...postQuantumAccount.pqKeys!, bindingVerified: badState },
           },
           amountZec: '0.50',
         })
@@ -173,21 +173,21 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     // Tampered rawProtobuf with forged PQ binding signature must also be rejected inside WASM.
     const rawPq = new ProtoWriter()
       .uint32(1, 1)
-      .bytes(4, quantumAccount.pqKeys!.publicKeys[0])
+      .bytes(4, postQuantumAccount.pqKeys!.publicKeys[0])
       .finish();
-    const forgedSig = quantumAccount.pqKeys!.bindingSignature.slice();
+    const forgedSig = postQuantumAccount.pqKeys!.bindingSignature.slice();
     forgedSig[0] ^= 0x80;
     const forgedRawProtobuf = new ProtoWriter()
-      .uint32(2, quantumAccount.network)
-      .bytes(4, quantumAccount.seedFingerprint)
-      .string(5, quantumAccount.canonicalUfvk)
-      .bytes(6, quantumAccount.accountCommitment)
+      .uint32(2, postQuantumAccount.network)
+      .bytes(4, postQuantumAccount.seedFingerprint)
+      .string(5, postQuantumAccount.canonicalUfvk)
+      .bytes(6, postQuantumAccount.accountCommitment)
       .bytes(23, rawPq)
       .bytes(24, forgedSig)
       .finish();
     expect(() =>
       deriveReceiveAddress({
-        ...quantumAccount,
+        ...postQuantumAccount,
         rawProtobuf: forgedRawProtobuf,
       })
     ).toThrow(/PQ key binding/);

@@ -78,6 +78,30 @@ val releaseStoreFile = releaseSigningValues.getValue("storeFile")
 val releaseSigningInputsComplete =
     releaseSigningValues.values.all(String::isNotEmpty) && releaseStoreFile?.isFile == true
 
+// The Android versions the JVM tests run on, about 1.1 GB. Gradle downloads each one once per
+// machine and checks it against verification-metadata.xml, like every other dependency.
+// Each has its own configuration, because a shared one would keep only the newest version.
+val robolectricAndroid = listOf(
+    "11-robolectric-6757853",
+    "12-robolectric-7732740",
+    "12.1-robolectric-8229987",
+    "13-robolectric-9030017",
+    "14-robolectric-10818077",
+    "15-robolectric-13954326",
+    "16-robolectric-13921718",
+).map { "org.robolectric:android-all-instrumented:$it-i7" }.associateWith {
+    configurations.detachedConfiguration(dependencies.create(it)).apply { isTransitive = false }
+}
+
+// Tells Robolectric where each version is. It then never downloads one itself, and a test that
+// asks for a version missing from the list fails.
+val robolectricAndroidPaths by tasks.registering(WriteProperties::class) {
+    destinationFile = layout.buildDirectory.file("robolectric-android.properties")
+    robolectricAndroid.forEach { (name, files) ->
+        property(name, files.elements.map { it.single().asFile.absolutePath })
+    }
+}
+
 android {
     androidResources.noCompress += "flac"
     namespace = "com.keplr.vizor.vault"
@@ -117,10 +141,10 @@ android {
             it.inputs.files(
                 rootProject.file("../../fixtures/app/sapling-self-only-native-review.json"),
             )
-            // Host Android SDK artifacts stay inside this worktree's build cache.
+            it.inputs.files(robolectricAndroidPaths)
             it.systemProperty(
-                "maven.repo.local",
-                layout.buildDirectory.dir("robolectric-maven").get().asFile.absolutePath,
+                "robolectric-deps.properties",
+                layout.buildDirectory.file("robolectric-android.properties").get().asFile.absolutePath,
             )
         }
     }
@@ -467,7 +491,7 @@ val fixtureHost = fixtureTarget.resolve("debug/vault-test-host")
 val roundPackager = fixtureTarget.resolve("debug/package_signing_round_app_e2e")
 val buildVaultTestHost by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "build", "--locked", "-p", "vault-test-host",
+    commandLine("cargo", "build", "--locked", "-p", "vizor-vault-test-host",
         "--target-dir", fixtureTarget.absolutePath,
         "--bin", "vault-test-host", "--bin", "package_signing_round_app_e2e")
 }
@@ -481,7 +505,7 @@ tasks.withType<Exec>().configureEach {
             inputs.file(if (name == "generateE2eSigningRound") roundPackager else fixtureHost)
             inputs.files(rootProject.file("../../Cargo.toml"), rootProject.file("../../Cargo.lock"))
             // Runtime fixture inputs are declared by each generator below.
-            listOf("vault-protocol", "vault-core", "vault-store", "vault-test-host").forEach { crate ->
+            listOf("vizor-vault-protocol", "vizor-vault-core", "vizor-vault-store", "vizor-vault-test-host").forEach { crate ->
                 inputs.dir(rootProject.file("../../crates/$crate"))
             }
         }
@@ -684,14 +708,14 @@ abstract class GenerateIntakeBudgetAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "intake-budget-fixtures", outputRoot.resolve("intake-budgets").absolutePath)
         }
     }
 }
 if (intakeBudgetE2e.get()) {
     val generateIntakeBudgetAssets by tasks.registering(GenerateIntakeBudgetAssets::class) {
-        inputs.files(rootProject.file("../../crates/vault-test-host/src/intake_budget_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vizor-vault-test-host/src/intake_budget_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/intakeBudgetAssets"))
         usePublishedProtocolInput("intakeBudgets") { output.get().asFile.resolve("intake-budgets") }
         outputs.upToDateWhen { false }
@@ -711,14 +735,14 @@ abstract class GenerateByteBoundaryAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "byte-boundary-fixtures", outputRoot.resolve("byte-boundaries").absolutePath)
         }
     }
 }
 if (byteBoundaryE2e.get()) {
     val generateByteBoundaryAssets by tasks.registering(GenerateByteBoundaryAssets::class) {
-        inputs.files(rootProject.file("../../crates/vault-test-host/src/byte_boundary_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vizor-vault-test-host/src/byte_boundary_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/byteBoundaryAssets"))
         usePublishedProtocolInput("byteBoundaries") { output.get().asFile.resolve("byte-boundaries") }
         outputs.upToDateWhen { false }
@@ -741,7 +765,7 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
         exec.exec {
             workingDir = project.rootProject.file("../..")
             commandLine(
-                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "source-part-boundary-fixtures", destination.absolutePath,
             )
         }
@@ -751,8 +775,8 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
 if (sourcePartBoundaryE2e.get()) {
     val generateSourcePartBoundaryAssets by tasks.registering(GenerateSourcePartBoundaryAssets::class) {
         inputs.files(
-            rootProject.file("../../crates/vault-test-host/src/transport_boundary_fixture.rs"),
-            rootProject.file("../../crates/vault-test-host/src/ufvk_round_measurement.rs"),
+            rootProject.file("../../crates/vizor-vault-test-host/src/transport_boundary_fixture.rs"),
+            rootProject.file("../../crates/vizor-vault-test-host/src/ufvk_round_measurement.rs"),
             rootProject.file("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.pb"),
         )
         output.set(layout.buildDirectory.dir("generated/sourcePartBoundaryAssets"))
@@ -815,7 +839,7 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.17")
 }
 
-// Filter the variant's private copy. Android and Xcode share the generated tree.
+// Filter the variant's private copy. Host builds can add other shader targets to the generated tree.
 val sceneFilter = rootProject.file("../../scripts/filter-scene-assets.dart")
 val flutterSdkPath = Properties().apply {
     rootProject.file("local.properties").inputStream().use { load(it) }

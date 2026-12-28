@@ -105,7 +105,7 @@ class AddressScreen extends StatelessWidget {
                                     _AddressWell(
                                       address: result.address,
                                       kind: _addressKindLabel(result),
-                                      quantumSafe: result.isQuantumSafe,
+                                      postQuantum: result.isPostQuantum,
                                       shielded: switch (result.kind) {
                                         AddressKind.ua
                                             when result.receiverMask & ~0x05 ==

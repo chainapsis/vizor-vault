@@ -192,7 +192,7 @@ void main() {
     await Future.wait(loaders.map((loader) => loader.load()));
   });
 
-  testWidgets('owned Quantum-Safe address shows its own pool icon', (
+  testWidgets('owned post-quantum address shows its own pool icon', (
     tester,
   ) async {
     await _showVerification(
@@ -202,13 +202,13 @@ void main() {
         handle,
         receiverMask: 0x20,
         orchardState: 'absent',
-        address: quantumSafeAddressFixture(),
+        address: postQuantumAddressFixture(),
       ),
     );
-    expect(find.text(ScreenCopy.quantumSafeAddress), findsOneWidget);
+    expect(find.text(ScreenCopy.postQuantumAddress), findsOneWidget);
     expect(
       find.byWidgetPredicate(
-        (w) => w is VaultIcon && w.glyph == VaultGlyph.poolQuantumSafe,
+        (w) => w is VaultIcon && w.glyph == VaultGlyph.poolPostQuantum,
       ),
       findsOneWidget,
     );

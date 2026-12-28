@@ -58,12 +58,14 @@ String controllerMessageText(
   ControllerMessageCode.requestMixedPurpose =>
     ScreenCopy.requestVerificationFailed,
   ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
-  ControllerMessageCode.quantumStorageNotOwned =>
+  ControllerMessageCode.postQuantumNotOwned =>
     'Nothing was signed. Create a new request in Vizor Wallet.',
   ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.',
   ControllerMessageCode.unsupportedRequest =>
     "Vizor Vault can’t read this signing request. ${ScreenCopy.prepareNewRequest}",
   ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in Vizor Wallet.",
+  ControllerMessageCode.unreviewableMemo =>
+    ScreenCopy.unreviewableMemoRefusalDetail,
   ControllerMessageCode.externalSaplingRecipient =>
     ScreenCopy.externalSaplingRecipientRefusalDetail,
   ControllerMessageCode.orchardInflow => ScreenCopy.orchardInflowRefusalDetail,
@@ -73,8 +75,6 @@ String controllerMessageText(
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.consensusBranchExpiry =>
     ScreenCopy.upgradeExpiryRefusalDetail,
-  ControllerMessageCode.multipleExternalRecipients =>
-    ScreenCopy.multipleExternalRecipientsDetail,
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>

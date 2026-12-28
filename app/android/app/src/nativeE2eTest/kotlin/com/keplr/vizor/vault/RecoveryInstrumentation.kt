@@ -1831,8 +1831,8 @@ class RecoveryInstrumentation : Instrumentation() {
             "base-ordinary-ironwood" to 0 -> 8
             "base-owned-sapling-ironwood" to 0 -> 29
             "base-external-sapling-ironwood" to 0 -> 30
-            "base-owned-transparent-two-round" to 0 -> 8
-            "nfkd-hidden-owned-transparent-two-round" to 0 -> 8
+            "base-owned-transparent-two-round" to 0 -> 11
+            "nfkd-hidden-owned-transparent-two-round" to 0 -> 11
             else -> 3
         })
         val request = targetContext.assets.open("$root-request.pb").use { it.readBytes() }
@@ -1995,7 +1995,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
-                fixture.case == "pq16" -> "Send from Quantum-Safe funds"
+                fixture.case == "pq16" -> "Send from post-quantum funds"
                 voting -> "Sign vote"
                 fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
                 fixture.case in setOf(
@@ -8129,15 +8129,17 @@ class RecoveryInstrumentation : Instrumentation() {
         check(flutterNode("Set up new vault") == null)
         check(flutterNode("Restore from secret passphrase") == null)
         clickFlutter(FlutterControlId.RECOVERY_STEPS)
-        awaitFlutter("Recover on another signer")
-        clickFlutter(FlutterControlId.RECOVERY_EXPOSURE)
-        awaitFlutter("Protect a fresh wallet")
+        awaitFlutter("Phone problem")
+        awaitFlutter("2. Restore on another phone. Use your recovery words offline.")
+        check(flutterNode("Words exposed") == null)
+        check(flutterNode(FlutterControlId.RECOVERY_EXPOSURE) == null)
         check(uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_HOME))
         await { !activity.hasWindowFocus() }
         targetContext.startActivity(fixtureIntent()
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         await { activity.hasWindowFocus() }
-        awaitFlutter("Protect a fresh wallet")
+        awaitFlutter("Phone problem")
+        awaitFlutter("2. Restore on another phone. Use your recovery words offline.")
         clickFlutter(FlutterControlId.SETUP_BACK_TO_CHECK)
         awaitFlutter("Your wallet data didn't pass its check")
         check(flutterNode("Check again") == null)
@@ -8146,7 +8148,7 @@ class RecoveryInstrumentation : Instrumentation() {
         corrupted.fill(0)
         report.putString("flutterCustodyFaultCases", JSONObject().put("schema", "vault.custody-fault-ui.v1")
             .put("syntheticOnly", true).put("fault", "corrupt")
-            .put("cases", org.json.JSONArray(listOf("protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back")))
+            .put("cases", org.json.JSONArray(listOf("protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "background", "back")))
             .put("custodyRetained", true).toString())
     }
 
@@ -9453,7 +9455,7 @@ class RecoveryInstrumentation : Instrumentation() {
             lines.map { it.substringBefore(", ") }
         }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add Quantum-Safe keys later.")
+            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add post-quantum keys later.")
             FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex.fromLiteral("Show QR")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(

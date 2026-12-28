@@ -27,7 +27,7 @@ import { renderQrToSvg } from './qr/render';
 import { CameraDevice, QrScannerCallbacks, WebcamQrScanner } from './qr/scanner';
 import {
   buildLiveOrchardRequest,
-  buildLiveQuantumRequest,
+  buildLivePostQuantumRequest,
   deriveReceiveAddress,
   initWasmEngine,
   isWasmReady,
@@ -192,9 +192,9 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
   // Application state
   const accountGuide = doc.getElementById('accountGuide')!;
-  const quantumGuide = doc.getElementById('quantumGuide')!;
-  const cancelQuantum = doc.getElementById('cancelQuantum')!;
-  let addingQuantumKeys = false;
+  const postQuantumGuide = doc.getElementById('postQuantumGuide')!;
+  const cancelPostQuantum = doc.getElementById('cancelPostQuantum')!;
+  let addingPostQuantumKeys = false;
   let currentStep = 1;
   let connectedAccount: AccountExport | null = null;
   let currentScenario: DemoScenario = 'shielded';
@@ -220,7 +220,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   function getValidCachedVerification(): VerificationResult | null {
     if (!lastVerification || !connectedAccount || !activeRequest) return null;
     if (currentScenario === 'verify-addr' || currentScenario === 'wrong-net') return null;
-    if (currentScenario === 'quantum' && !hasVerifiedPqKeys(connectedAccount)) return null;
+    if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) return null;
     if (
       lastVerification.accountCommitmentHex !== bytesToHex(connectedAccount.accountCommitment) ||
       lastVerification.scenario !== currentScenario ||
@@ -237,7 +237,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     if (step === 2) return true;
     if (step === 3) {
       if (currentScenario === 'verify-addr' || currentScenario === 'wrong-net') return false;
-      if (currentScenario === 'quantum' && !hasVerifiedPqKeys(connectedAccount)) return false;
+      if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) return false;
       return activeRequest !== null;
     }
     return false;
@@ -312,7 +312,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
         if (progress.status === 'complete' && progress.payload) {
           const account = decodeAccountExportProtobuf(progress.payload);
           connectProgress.hidden = true;
-          if (addingQuantumKeys) {
+          if (addingPostQuantumKeys) {
             if (
               !connectedAccount ||
               !bytesEqual(account.accountCommitment, connectedAccount.accountCommitment)
@@ -320,7 +320,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
               throw new Error('Different account. Scan the QR for your connected account.');
             }
             if (!hasVerifiedPqKeys(account)) {
-              throw new Error('Select Shielded + Quantum-Safe keys in Vault and show the new QR.');
+              throw new Error('Select Shielded + post-quantum keys in Vault and show the new QR.');
             }
           }
           connectedAccount = account;
@@ -367,7 +367,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
         verifyScanError.hidden = true;
         const progress = responseReassembler.receive(raw);
         if (progress.status === 'complete' && progress.payload) {
-          const pendingBonsai = currentScenario === 'quantum';
+          const pendingBonsai = currentScenario === 'postQuantum';
           const response = decodeSigningRoundResponseProtobuf(progress.payload, {
             pendingBonsai,
           });
@@ -412,7 +412,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     const shortId = shortAccountId(connectedAccount.accountCommitment);
     const net = networkLabel(connectedAccount.network);
     const mode = hasVerifiedPqKeys(connectedAccount)
-      ? 'Quantum-Safe'
+      ? 'Post-quantum'
       : connectedAccount.pqKeys
         ? 'Shielded only (PQ unverified)'
         : 'Shielded only';
@@ -428,7 +428,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   function renderVerifyContextBar(): void {
     if (!activeRequest) return;
     const amount = escapeHtml(activeAmountDisplay);
-    const poolText = currentScenario === 'quantum' ? 'Quantum-Safe' : 'Ironwood';
+    const poolText = currentScenario === 'postQuantum' ? 'Post-quantum' : 'Ironwood';
     const digest = shortHex(bytesToHex(activeRequest.roundDigest));
     verifyContextMeta.innerHTML =
       `<span>Verifying: ` +
@@ -522,8 +522,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     renderQr(requestQrSvg, fragment);
 
     const poolText =
-      currentScenario === 'quantum'
-        ? 'Quantum-Safe'
+      currentScenario === 'postQuantum'
+        ? 'Post-quantum'
         : currentScenario === 'wrong-net'
           ? `${connectedAccount?.network === NetworkId.Mainnet ? 'Testnet' : 'Mainnet'} Mismatch`
           : 'Ironwood';
@@ -549,13 +549,13 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       b.classList.toggle('is-active', active);
       b.setAttribute('aria-selected', String(active));
     });
-    // The Quantum-Safe request pays a transparent output, which has no memo.
+    // The post-quantum request pays a transparent output, which has no memo.
     // The typed memo stays in the hidden field for the shielded scenarios.
-    const hasMemo = currentScenario !== 'quantum';
+    const hasMemo = currentScenario !== 'postQuantum';
     memoField.hidden = !hasMemo;
     memoNote.hidden = hasMemo;
     editDisclosureLabel.textContent = hasMemo ? 'Edit amount / memo' : 'Edit amount';
-    if (currentScenario === 'quantum') {
+    if (currentScenario === 'postQuantum') {
       amountInput.value = '0.50';
     } else if (currentScenario === 'shielded' || currentScenario === 'wrong-net') {
       amountInput.value = '0.25';
@@ -575,18 +575,18 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
     renderConnectedAccountBar();
 
-    // Quantum-Safe guard requires BOTH PQ keys and a verified transparent ECDSA binding signature.
-    if (currentScenario === 'quantum' && !hasVerifiedPqKeys(connectedAccount)) {
+    // post-quantum guard requires BOTH PQ keys and a verified transparent ECDSA binding signature.
+    if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) {
       if (connectedAccount.pqKeys) {
         showStageGuard(
-          'Unverified Quantum-Safe key',
-          'Scan a new QR from the same account to verify its Quantum-Safe keys.',
+          'Unverified post-quantum key',
+          'Scan a new QR from the same account to verify its post-quantum keys.',
           true
         );
       } else {
         showStageGuard(
-          'Connect Quantum-Safe keys',
-          'Only Shielded keys are connected. Scan a new QR from the same account to add Quantum-Safe keys.',
+          'Connect post-quantum keys',
+          'Only Shielded keys are connected. Scan a new QR from the same account to add post-quantum keys.',
           true
         );
       }
@@ -663,8 +663,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     activePqPubKey = undefined;
     if (checkWasmReady() && connectedAccount.rawProtobuf) {
       try {
-        if (currentScenario === 'quantum' && hasVerifiedPqKeys(connectedAccount)) {
-          const built = buildLiveQuantumRequest({
+        if (currentScenario === 'postQuantum' && hasVerifiedPqKeys(connectedAccount)) {
+          const built = buildLivePostQuantumRequest({
             account: connectedAccount,
             amountZec: activeAmountDisplay,
           });
@@ -765,7 +765,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
   function showVerifyScanner(): void {
     clearVerificationCache();
-    responseReassembler.setPendingBonsai(currentScenario === 'quantum');
+    responseReassembler.setPendingBonsai(currentScenario === 'postQuantum');
     verifyScanError.hidden = true;
     verifyProgress.hidden = true;
     verifyResultSubstage.hidden = true;
@@ -788,9 +788,9 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     const requested = Math.max(1, Math.min(3, step));
     const next = canEnterStep(requested) ? requested : 1;
     currentStep = next;
-    if (next !== 1) addingQuantumKeys = false;
-    accountGuide.hidden = addingQuantumKeys;
-    quantumGuide.hidden = !addingQuantumKeys;
+    if (next !== 1) addingPostQuantumKeys = false;
+    accountGuide.hidden = addingPostQuantumKeys;
+    postQuantumGuide.hidden = !addingPostQuantumKeys;
 
     connectScanner.stop();
     verifyScanner.stop();
@@ -840,17 +840,17 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   switchAccountBtn.addEventListener('click', switchAccount);
   guardSwitchBtn.addEventListener('click', () => {
     if (
-      currentScenario === 'quantum' &&
+      currentScenario === 'postQuantum' &&
       connectedAccount &&
       !hasVerifiedPqKeys(connectedAccount)
     ) {
-      addingQuantumKeys = true;
+      addingPostQuantumKeys = true;
       setStep(1);
     } else {
       switchAccount();
     }
   });
-  cancelQuantum.addEventListener('click', () => {
+  cancelPostQuantum.addEventListener('click', () => {
     selectScenario('shielded');
     setStep(2);
   });

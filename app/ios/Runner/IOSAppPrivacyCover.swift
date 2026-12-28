@@ -2,6 +2,12 @@ import Foundation
 
 /// OS effects and wire parsing only. Rust owns the tuple and release policy.
 final class IOSAppPrivacyCover {
+  enum Inventory: UInt32 {
+    case deferred = 0
+    case empty = 1
+    case occupied = 2
+    case unavailable = 3
+  }
   enum State: String, CaseIterable {
     case open, locked, empty, lockUnconfirmed, unavailable
     var code: UInt32 {
@@ -163,9 +169,33 @@ final class IOSAppPrivacyCover {
     precondition(Thread.isMainThread)
     event(VAULT_PRIVACY_WORD_SETTLED, safety: true, alreadyInstalled: true)
   }
-  func observeOperationSettlement() {
+  func observeInventory(_ inventory: Inventory, selectionChanged: Bool = false) {
     precondition(Thread.isMainThread)
-    event(VAULT_PRIVACY_SETTLE, safety: true)
+    guard let owner = context, owner > 0 else { return }
+    let input = (freshFacts(safety: false) & ~UInt32(3)) | inventory.rawValue |
+      (selectionChanged ? VAULT_PRIVACY_SELECTION_RETIRED : 0)
+    guard context == owner else { return }
+    let result = report(VAULT_PRIVACY_OBSERVE, owner, input, 0, 0, 0)
+    guard valid(result, owner: owner), result.status == 0 else {
+      context = 0
+      if result.status != VaultStatusCode.viewingStale { install() }
+      return
+    }
+    effects(result)
+  }
+  func observeOperationSettlement(inventory: Inventory = .deferred) {
+    precondition(Thread.isMainThread)
+    guard ensureContext(), let owner = context else { return }
+    let raw = freshFacts(safety: true)
+    let input = inventory == .deferred ? raw : ((raw & ~UInt32(3)) | inventory.rawValue)
+    guard context == owner else { return }
+    let result = report(VAULT_PRIVACY_SETTLE, owner, input, 0, 0, 0)
+    guard valid(result, owner: owner), result.status == 0 else {
+      context = 0
+      if result.status != VaultStatusCode.viewingStale { install() }
+      return
+    }
+    effects(result)
   }
   func retryIfSafe() {
     precondition(Thread.isMainThread)

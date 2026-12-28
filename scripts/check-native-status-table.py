@@ -13,8 +13,8 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-RUST = Path("crates/vault-mobile/src/native_api.rs")
-HEADER = Path("crates/vault-mobile/include/vault_mobile.h")
+RUST = Path("crates/vizor-vault-mobile/src/native_api.rs")
+HEADER = Path("crates/vizor-vault-mobile/include/vault_mobile.h")
 KOTLIN = Path("app/android/app/src/main/kotlin")
 SWIFT = Path("app/ios/Runner")
 
@@ -119,7 +119,7 @@ def main() -> int:
         env = os.environ.copy()
         env.pop("VAULT_WRITE_ADAPTER_CONTRACTS", None)
         result = subprocess.run(
-            ["cargo", "test", "--locked", "-p", "vault-mobile", "--lib", "native_api::status_table::"],
+            ["cargo", "test", "--locked", "-p", "vizor-vault-mobile", "--lib", "native_api::status_table::"],
             cwd=root, env=env, text=True, stdout=subprocess.PIPE,
         )
         print(result.stdout, end="")

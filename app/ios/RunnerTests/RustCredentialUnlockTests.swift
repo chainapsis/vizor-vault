@@ -1240,4 +1240,40 @@ final class RustCredentialUnlockTests: XCTestCase {
     XCTAssertEqual(terminal?["next"] as? String, "failed")
     XCTAssertEqual(terminal?["code"] as? String, "cleanupUncertain")
   }
+
+  func testUnlockWithOffset12CorruptedDocumentReportsCustodyCorruptWithoutBlockingStorageGate() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+
+    let documentURL = fixture.directory.appendingPathComponent("wallets.bin")
+    let original = try Data(contentsOf: documentURL)
+    XCTAssertEqual(original.count, Int(VAULT_LIMIT_WALLET_DOCUMENT_BYTES))
+    let fd = Darwin.open(documentURL.path, O_WRONLY | O_NOFOLLOW)
+    XCTAssertGreaterThanOrEqual(fd, 0)
+    var flipped = original[12] ^ 1
+    XCTAssertEqual(Darwin.pwrite(fd, &flipped, 1, 12), 1)
+    XCTAssertEqual(Darwin.fsync(fd), 0)
+    XCTAssertEqual(Darwin.close(fd), 0)
+    let corrupted = try Data(contentsOf: documentURL)
+    XCTAssertNotEqual(corrupted, original)
+
+    let done = expectation(description: "corrupt unlock failed cleanly")
+    var response: Any?
+    onMain {
+      fixture.messenger.call("vaultInspect", arguments: ["version": 2]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+    wait(for: [done], timeout: 5)
+
+    let error = try XCTUnwrap(response as? FlutterError)
+    XCTAssertEqual(error.code, "vault_custody_corrupt")
+    XCTAssertEqual(try Data(contentsOf: documentURL), corrupted)
+    XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+    XCTAssertFalse(fixture.bridge.storageGate.hasCleanupFault)
+    XCTAssertEqual(try competingRustBeginOutcome(), VAULT_CREDENTIAL_OUTCOME_NONE)
+  }
 }

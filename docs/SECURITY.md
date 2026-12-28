@@ -1,6 +1,6 @@
 # Vizor Vault Security Contract
 
-Normative security baseline for Vizor Vault. Implementation details live in `crates/vault-store`, `crates/vault-core`, `crates/vault-mobile`, `app/android`, `app/ios`, and their tests; this file states the invariants those layers must uphold.
+Normative security baseline for Vizor Vault. Implementation details live in `crates/vizor-vault-store`, `crates/vizor-vault-core`, `crates/vizor-vault-mobile`, `app/android`, `app/ios`, and their tests; this file states the invariants those layers must uphold.
 
 ## Current contract
 
@@ -14,10 +14,10 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 
 ## Wallet custody and authorization
 
-Interactive credential, signing approval, settings authorization, protected reveal and submitted passphrase-account attempts have a five-minute (300,000 ms) limit. The original start event for each flow is unchanged. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
+Credential and passphrase-account attempts have a five-minute (300,000 ms) limit from submission. Foreground input and retry delays before verification are untimed. Setup PIN entry starts the timer on confirmation. A verified credential change keeps its deadline through Set and Confirm. Account reveal and Testnet activation share the submitted credential deadline through rendering or staging and commit. Settings policy reads and biometric work remain timed. Signing approval retains its original post-Approve window. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
 
 - Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
-- One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vault-store/src/multi_wallet/mod.rs`).
+- One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vizor-vault-store/src/multi_wallet/mod.rs`).
 - All sensitive actions (signing, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
 - On-device custody faults fail closed; never auto-delete or suggest reinstalling to repair custody.
 
@@ -43,7 +43,7 @@ An unsubmitted BIP39 passphrase draft survives only transient focus loss (`inact
 
 ## Native ownership, lifecycle and secret memory
 
-- Rust (`vault-mobile`, `vault-store`, `vault-core`) owns all secret buffers, derivation, session state, and cleanup. Every owned secret buffer is zeroized on every exit path, including early return, error, and cancellation.
+- Rust (`vizor-vault-mobile`, `vizor-vault-store`, `vizor-vault-core`) owns all secret buffers, derivation, session state, and cleanup. Every owned secret buffer is zeroized on every exit path, including early return, error, and cancellation.
 - Acquire nested owners strictly in `Gate -> Viewing -> Session -> Draft` order. Validate, sign, and destroy detached payloads outside owner locks.
 - Sticky cleanup faults remain active through retirement escalation and fail closed.
 
@@ -63,6 +63,8 @@ Protected QR presentation sessions are bounded by payload size and lifetime. The
 ### Account profile and disclosure
 
 Account QR export (kind 1) discloses only public viewing material (UFVK, derivation metadata, account name, and `ACCOUNT_QR_PQ_KEYS = 1` initial PQ public key). Spending keys and seeds never leave native custody.
+
+The vault ID under the vault name is the first four bytes of the selected account's ZIP 32 seed fingerprint, in order, as uppercase hex (`XXXX XXXX`). It stays the same across Mainnet and Testnet and after recovery, and changes with the BIP39 passphrase. The fallback avatar follows the first of those bytes, and a saved avatar takes precedence over it. Both help a person recognize a vault. They are never an authorization or equality check, and the lookup that shows them returns no other part of the fingerprint.
 
 ### Receive address verification
 
@@ -86,7 +88,7 @@ An external Ironwood payment funded by Quantum-Safe coins must never be signed u
 
 ### External recipients in Quantum-Safe payments
 
-Quantum-Safe payments may pay multiple recipients within the existing output and review limits. Each payment is disclosed separately. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
+A version 7 Quantum-Safe payment may pay multiple external recipients within the existing output and review limits. Each external output is disclosed with its recipient and amount. This is distinct from several independent payments in one signing round: Vault validates and reviews an ordered batch when a request supplies one, while the recorded Wallet's Vault send builds one payment or one linked TEX pair and never independent payment members. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
 
 ### Linked Bonsai payment to TEX
 

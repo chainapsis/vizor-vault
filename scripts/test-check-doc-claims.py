@@ -57,6 +57,7 @@ class DocClaims(unittest.TestCase):
         self.drift(C.BODY, "r.repeated(4, MAX_PQ_KEYS)", "r.repeated(4, 11)")
         self.drift(C.EXPORT, "u32::from(ACCOUNT_QR_PQ_KEYS)", "10")
         self.drift(C.PROTOCOL_LIB, "MAX_FRAGMENT_DATA_BYTES: usize = 1536", "MAX_FRAGMENT_DATA_BYTES: usize = 1537")
+        self.drift(C.FRAME, "(2..=MAX_FRAGMENT_DATA_BYTES).contains(&piece)", "(2..=4096).contains(&piece)")
         self.drift(C.FRAME, "bytes > MAX_FRAGMENT_DATA_BYTES", "bytes > 4096")
         self.drift(C.REVEAL, "96 * 1024", "192 * 1024")
 
@@ -76,10 +77,10 @@ class DocClaims(unittest.TestCase):
 
     def test_admission_table_matches_both_sources(self):
         self.drift(C.ARCH, "`vault_native_status`, ", "")
-        self.drift(C.ARCH, "`vault_multiple_external_recipients`, ", "")
+        self.drift(C.ARCH, "`vault_sapling_new_funds`, ", "")
         self.drift(C.ADMISSION, "'vault_native_status',", "// 'vault_native_status',")
         self.drift(C.ADMISSION, "...vaultCredentialAdmissionRefusalCodes,", "")
-        self.drift(C.REFUSALS, "'vault_multiple_external_recipients',", "")
+        self.drift(C.REFUSALS, "'vault_sapling_new_funds',", "")
         self.drift(C.ARCH, "`vault_busy`,", "`vault_busy`, `vault_busy`,")
 
     def test_platform_specific_order(self):

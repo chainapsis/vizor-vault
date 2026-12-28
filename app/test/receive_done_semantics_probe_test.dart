@@ -43,7 +43,7 @@ void main() {
               .onReceiveAddressReveal = () async => receiveDisplayFixture({
             'ok': true,
             'kind': 'receiveAddress',
-            'quantumSafe': quantumSafeHalfFixture(),
+            'quantumSafe': postQuantumHalfFixture(),
             'network': kSignerNetwork,
             'address':
                 '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'q' * 76}',

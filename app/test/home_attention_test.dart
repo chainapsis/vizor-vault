@@ -413,6 +413,12 @@ void main() {
         ResultTone.neutral,
       ),
       (
+        'unreviewable-memo',
+        'unreviewable_memo',
+        ScreenCopy.unreviewableMemoRefusal,
+        ResultTone.neutral,
+      ),
+      (
         'unreadable-qr',
         'invalid_input',
         ScreenCopy.unreadableQrRefusal,

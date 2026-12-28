@@ -79,11 +79,11 @@ class VaultFloatingSheet extends StatelessWidget {
 
   /// Read the route's viewport before a caller's SafeArea consumes its insets.
   static double maxHeightFor(BuildContext context) {
-    final viewport = MediaQuery.of(Navigator.of(context).context);
+    final viewport = Navigator.of(context).context;
     return math.max(
       0.0,
-      viewport.size.height -
-          viewport.viewPadding.top -
+      MediaQuery.sizeOf(viewport).height -
+          MediaQuery.viewPaddingOf(viewport).top -
           VaultSheetTokens.topClearance,
     );
   }

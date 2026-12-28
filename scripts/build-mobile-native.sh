@@ -29,7 +29,7 @@ case "$lane" in
     export AR_aarch64_linux_android="$task_toolchain/llvm-ar"
     task_output="$task_root/app/android/app/src/main/jniLibs/arm64-v8a"
     task_crate_type=cdylib
-    task_library="libvault_mobile.so"
+    task_extension=so
     task_old_library="libseal_mobile.so"
     ;;
   ios)
@@ -42,11 +42,15 @@ case "$lane" in
     export IPHONEOS_DEPLOYMENT_TARGET="${IPHONEOS_DEPLOYMENT_TARGET:-13.0}"
     task_output="$task_root/app/ios/Native/$task_platform"
     task_crate_type=staticlib
-    task_library="libvault_mobile.a"
+    task_extension=a
     task_old_library="libseal_mobile.a"
     ;;
   *) echo "Unknown native build lane: $lane" >&2; exit 1 ;;
 esac
+
+# Keep the packaged name used by the Android loader and the iOS linker.
+task_library="libvizor_vault_mobile.$task_extension"
+task_app_library="libvault_mobile.$task_extension"
 
 rustup target list --installed | grep -qx "$task_target" || {
   echo "Missing Rust target; run: rustup target add $task_target" >&2
@@ -81,7 +85,7 @@ if [[ "$task_action" == clippy ]]; then
   # thread_local! initializers for aarch64-linux-android only (reproduced without
   # Vault code). Host Clippy still enforces this lint on the same items.
   [[ "$lane" == android ]] && task_clippy_allow=(-A clippy::missing_const_for_thread_local)
-  cargo clippy --locked --release -p vault-mobile --lib --target "$task_target" --target-dir "$task_target_dir" -- -D warnings ${task_clippy_allow[@]+"${task_clippy_allow[@]}"}
+  cargo clippy --locked --release -p vizor-vault-mobile --lib --target "$task_target" --target-dir "$task_target_dir" -- -D warnings ${task_clippy_allow[@]+"${task_clippy_allow[@]}"}
   exit 0
 fi
 task_test_features=()
@@ -90,11 +94,11 @@ if [[ "$lane" == ios && "$task_platform" == iphonesimulator && "${CONFIGURATION:
 fi
 # Build only the final linked artifact. Requesting an rlib alongside the
 # archive embeds Rust LLVM bitcode that Apple's symbol tools may not read.
-cargo rustc --lib --crate-type "$task_crate_type" --locked --release -p vault-mobile --target "$task_target" --target-dir "$task_target_dir" ${task_test_features[@]+"${task_test_features[@]}"}
+cargo rustc --lib --crate-type "$task_crate_type" --locked --release -p vizor-vault-mobile --target "$task_target" --target-dir "$task_target_dir" ${task_test_features[@]+"${task_test_features[@]}"}
 python3 "$task_root/scripts/check-rng-backend.py" \
   --library "$lane=$task_target_dir/$task_target/release/$task_library" \
   --output "$task_root/artifacts/rng-backend-$task_target.json"
 mkdir -p "$task_output"
 rm -f "$task_output/$task_old_library"
-cp "$task_target_dir/$task_target/release/$task_library" "$task_output/$task_library"
+cp "$task_target_dir/$task_target/release/$task_library" "$task_output/$task_app_library"
 echo "Built runtime-network native session library for $task_target."

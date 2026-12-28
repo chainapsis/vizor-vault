@@ -86,13 +86,13 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.mixedPurposeMessage,
       SharedRequestController.signingFailedMessage,
-      SharedRequestController.quantumStorageNotOwnedMessage,
+      SharedRequestController.postQuantumNotOwnedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      SharedRequestController.unreviewableMemoMessage,
       SharedRequestController.expiryOutOfRangeMessage,
-      SharedRequestController.multipleExternalRecipientsMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
       const ControllerMessage(
@@ -152,10 +152,10 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.signingFailedMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
   }
-  if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
+  if (message == SharedRequestController.postQuantumNotOwnedMessage) {
     return (
-      icon: VaultGlyph.poolQuantumSafe,
-      title: ScreenCopy.quantumSafeAddressNotOwnedTitle,
+      icon: VaultGlyph.poolPostQuantum,
+      title: ScreenCopy.postQuantumAddressNotOwnedTitle,
     );
   }
   if (message == SharedRequestController.resourceLimitMessage) {
@@ -163,12 +163,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
-  }
-  if (message == SharedRequestController.multipleExternalRecipientsMessage) {
-    return (
-      icon: VaultGlyph.warning,
-      title: ScreenCopy.multipleExternalRecipients,
-    );
   }
   if (message == SharedRequestController.expiryOutOfRangeMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryOutOfRange);
@@ -200,6 +194,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if ({
     ControllerMessageCode.unsupportedRequest,
     ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {
     // After an approval attempt the refusal page is skipped; keep its heading.

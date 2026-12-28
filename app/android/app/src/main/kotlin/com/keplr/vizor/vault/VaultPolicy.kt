@@ -7,10 +7,10 @@ internal enum class VaultFailureCode {
     BIOMETRICS_LOCKED_OUT,
     BIOMETRIC_POLICY_CHANGED_FINGERPRINT, BIOMETRIC_POLICY_CHANGED_BIOMETRICS,
     ALREADY_EXISTS, MISSING, CORRUPT, CUSTODY_MISSING, CUSTODY_CORRUPT, STORAGE, NATIVE,
-    RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, EXTERNAL_SAPLING_RECIPIENT, ORCHARD_INFLOW, SAPLING_NEW_FUNDS, CONSENSUS_BRANCH_EXPIRY, EXPIRY_OUT_OF_RANGE,
+    RESOURCE_LIMIT, UNSUPPORTED_ADDRESS, EXTERNAL_SAPLING_RECIPIENT, ORCHARD_INFLOW, SAPLING_NEW_FUNDS, CONSENSUS_BRANCH_EXPIRY, EXPIRY_OUT_OF_RANGE, UNREVIEWABLE_MEMO,
     UNSUPPORTED_REQUEST, UNSUPPORTED_VERSION, ROUND_CONTINUATION_UNAVAILABLE, SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
     ONE_TIME_ADDRESS_VERIFICATION_DISABLED, ONE_TIME_ADDRESS_VERIFICATION_SETTING_UNAVAILABLE,
-    PQ_TRANSPARENT_NOT_OWNED, MULTIPLE_EXTERNAL_RECIPIENTS,
+    PQ_TRANSPARENT_NOT_OWNED,
     // Valid custody that is unbound or bound to another network; never corrupt.
     NETWORK_MISMATCH,
     INVALID_INPUT,
@@ -101,8 +101,11 @@ internal class AndroidRustAdmission {
 
 /// Background always cancels. No success callback alone can grant key access.
 internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
-    class Ticket internal constructor(val generation: Long, val deadline: Long)
-    /** Rust owns the window of a signing approval. */
+    class Ticket internal constructor(val generation: Long, deadline: Long) {
+        var deadline = deadline
+            internal set
+    }
+    /** Rust owns signing approval and protected credential windows. */
     companion object { const val NO_DEADLINE = Long.MAX_VALUE }
 
     private val lock = Any()
@@ -117,6 +120,14 @@ internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoT
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (now() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
         Ticket(++generation, deadline).also { pending = it }
+    }
+
+    fun bindSubmission(ticket: Ticket, deadline: Long) = synchronized(lock) {
+        if (pending != ticket || ticket.deadline != NO_DEADLINE) throw VaultFailure(VaultFailureCode.CANCELLED)
+        val current = now()
+        if (deadline <= current || deadline - current > VaultLimits.PROTECTED_ACTION_MS)
+            throw VaultFailure(VaultFailureCode.EXPIRED)
+        ticket.deadline = deadline
     }
 
     fun isCurrent(ticket: Ticket): Boolean = synchronized(lock) { pending == ticket }

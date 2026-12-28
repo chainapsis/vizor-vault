@@ -999,7 +999,7 @@ final class MultiWalletTests: XCTestCase {
   // and testUnlockBiometricUnavailabilityReturnsToFreshCredentialsWithoutCompletingFlow:
   // unlock biometric retry feedback is now owned by Rust (`operation.rs:biometric_done_inner`).
   // Equivalent proofs: RustCredentialUnlockTests.testUnlockBiometricLifecyclePairDoesNotReRunAndCancelReturnsToPrompt
-  // and Rust `crates/vault-mobile/src/wallet_api/tests/credential.rs`.
+  // and Rust `crates/vizor-vault-mobile/src/wallet_api/tests/credential.rs`.
 
 
 
@@ -1096,6 +1096,16 @@ final class MultiWalletTests: XCTestCase {
           XCTAssertEqual(a, e, accuracy: 1 / 255, "Launch background: \(style)")
         }
       }
+    }
+  }
+
+  /// With state saving on, iOS relaunches into the last app snapshot, which the
+  /// screenshot shield leaves blank, instead of the launch screen.
+  func testRelaunchUsesTheLaunchScreenInsteadOfASavedSnapshot() {
+    onMain {
+      let app = UIApplication.shared
+      XCTAssertEqual(app.delegate?.application?(app,
+        shouldSaveSecureApplicationState: NSKeyedArchiver(requiringSecureCoding: true)), false)
     }
   }
 

@@ -20,13 +20,13 @@ class PoolIcon extends StatelessWidget {
   );
 }
 
-class QuantumSafePoolIcon extends StatelessWidget {
-  const QuantumSafePoolIcon({super.key});
+class PostQuantumPoolIcon extends StatelessWidget {
+  const PostQuantumPoolIcon({super.key});
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: VaultIcon(
-      VaultGlyph.poolQuantumSafe,
+      VaultGlyph.poolPostQuantum,
       size: 18,
       color: context.colors.ink,
     ),
@@ -43,8 +43,8 @@ class PoolBadge extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (label == ScreenCopy.quantumSafeAddressKind)
-        const QuantumSafePoolIcon()
+      if (label == ScreenCopy.postQuantumAddressKind)
+        const PostQuantumPoolIcon()
       else
         PoolIcon(shielded: shielded),
       const SizedBox(width: 4),

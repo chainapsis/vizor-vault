@@ -56,7 +56,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   static final _platformPresentation = PlatformQrPresentationClient();
   // The 16/16pt scroll padding and the 8pt + 48pt Rotate row. At larger text
   // the plate retains its existing compact 200pt limit. The address switch
-  // adds its 48pt row and 12pt gap. The Quantum-Safe page has no Rotate row
+  // adds its 48pt row and 12pt gap. The post-quantum page has no Rotate row
   // but keeps its space. Both plates fit around the taller address.
   static const _scrollPadding = EdgeInsets.fromLTRB(24, 16, 24, 16);
   static const _switchGap = 12.0;
@@ -71,11 +71,11 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   double? _concealedTextHeight;
   static const _pageCurve = VaultMotion.drawer;
 
-  /// 0 is the shielded page and 1 the Quantum-Safe one, also under a finger.
+  /// 0 is the shielded page and 1 the post-quantum one, also under a finger.
   late final _page = AnimationController(
     vsync: this,
     duration: VaultMotion.addressPage,
-    value: controller.receiveQuantumSafe ? 1 : 0,
+    value: controller.receivePostQuantum ? 1 : 0,
   );
   bool _rotating = false;
   String? _availableDisplayId;
@@ -89,7 +89,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
       _rotating = false;
       _turns = 0;
       _availableDisplayId = null;
-      _page.value = controller.receiveQuantumSafe ? 1 : 0;
+      _page.value = controller.receivePostQuantum ? 1 : 0;
     }
   }
 
@@ -100,13 +100,13 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   }
 
   /// Tap and swipe share this one change, so a switch ticks once.
-  void _choose(bool quantumSafe) {
-    controller.selectReceiveAddress(quantumSafe: quantumSafe);
-    if (controller.receiveQuantumSafe == quantumSafe) Haptics.pick();
+  void _choose(bool postQuantum) {
+    controller.selectReceiveAddress(postQuantum: postQuantum);
+    if (controller.receivePostQuantum == postQuantum) Haptics.pick();
   }
 
   void _settlePage() {
-    final target = controller.receiveQuantumSafe ? 1.0 : 0.0;
+    final target = controller.receivePostQuantum ? 1.0 : 0.0;
     if (VaultMotion.reduced(context)) {
       _page.value = target;
     } else {
@@ -239,11 +239,11 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _AddressKindSwitch(
-                    quantumSafe: controller.receiveQuantumSafe,
+                    postQuantum: controller.receivePostQuantum,
                     onChanged: blocked || controller.busy
                         ? null
-                        : (quantumSafe) {
-                            _choose(quantumSafe);
+                        : (postQuantum) {
+                            _choose(postQuantum);
                             _settlePage();
                           },
                   ),
@@ -341,7 +341,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                         onPressed:
                             blocked ||
                                 controller.busy ||
-                                controller.receiveQuantumSafe ||
+                                controller.receivePostQuantum ||
                                 _availableDisplayId != id
                             ? null
                             : _rotate,
@@ -380,12 +380,12 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
             padding: 12,
             child: SizedBox.expand(),
           );
-    Widget owner(bool quantum) => Row(
+    Widget owner(bool postQuantum) => Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        if (quantum)
+        if (postQuantum)
           VaultIcon(
-            VaultGlyph.poolQuantumSafe,
+            VaultGlyph.poolPostQuantum,
             size: 18,
             color: context.colors.inkSecondary,
           )
@@ -394,8 +394,8 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
         const SizedBox(width: 6),
         Flexible(
           child: Text(
-            quantum
-                ? ScreenCopy.quantumSafeReceiveWallet(wallet)
+            postQuantum
+                ? ScreenCopy.postQuantumReceiveWallet(wallet)
                 : ScreenCopy.shieldedReceiveWallet(wallet),
             textAlign: TextAlign.center,
             style: context.type.callout.copyWith(
@@ -432,14 +432,14 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
 
     return _AddressPages(
       page: _page,
-      quantumSafe: controller.receiveQuantumSafe,
+      postQuantum: controller.receivePostQuantum,
       onChanged:
           display == null || controller.busy || controller.homeConnectionBlocked
           ? null
           : _choose,
       onSettle: _settlePage,
       shielded: plate(display?.frames),
-      quantum: plate(display?.quantumSafe?.frames),
+      postQuantumPlate: plate(display?.postQuantum?.frames),
       availableHeight: bounds.maxHeight - _nonAddressBodyHeight,
       maxSide:
           MediaQuery.sizeOf(context).width >= 375 &&
@@ -467,7 +467,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                     : current(
                         [
                           value(display.receiveAddress!),
-                          value(display.quantumSafe!.address),
+                          value(display.postQuantum!.address),
                         ],
                         key: _addressTextKey,
                         alignment: Alignment.topLeft,

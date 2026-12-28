@@ -442,11 +442,7 @@ open class MainActivity : FlutterActivity() {
     private var retiredPasscodeChangeId: String? = null
     internal fun presentRetirement(id: String, admission: CredentialOperationAdmission? = null,
         completion: (Result<VaultRetirementOutcome>) -> Unit) {
-        walletSession.presentWalletAction(5, id, admission = admission){outcome->
-            completion(outcome.fold({Result.success(VaultRetirementOutcome.REMOVED)},{error->
-                if((error as? VaultFailure)?.code==VaultFailureCode.CANCELLED)Result.success(VaultRetirementOutcome.CANCELLED)else Result.failure(error)
-            }))
-        }
+        walletSession.presentWalletAction(5, id, admission = admission) { completion(it.retirementOutcome()) }
     }
     private var setupFlow: SetupFlowRelay? = null
     private var setupScope: NativeScope? = null
@@ -590,7 +586,7 @@ open class MainActivity : FlutterActivity() {
         try { appPrivacyCover.protectForOsTransition() }
         finally { transientWordCover = prior }
     }
-    private val appPrivacyCover by lazy {
+    private val appPrivacyCover: AppPrivacyCover by lazy {
         AppPrivacyCover(this, {
             nativeWindowFocused && screenIsInteractive() &&
                 (isForeground && !sessionSelection.isDraining() || canRetryFailedLock())
@@ -608,6 +604,7 @@ open class MainActivity : FlutterActivity() {
             }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
             driver = privacyTransitionDriver,
             faulted = { custodyFault },
+            readInitialInventory = vaultObservations::readPrivacyInventory,
             coverReleased = {
                 setupFlow?.onCoverResumed()
                 restoreInputKeepAwakeIfSafe()
@@ -689,11 +686,20 @@ open class MainActivity : FlutterActivity() {
                 val contextual = admitted.required
                 val contextArguments = incoming.arguments as? Map<*, *>
                 val incoming = if (contextual) MethodCall(incoming.method, contextArguments!! - setOf("contextKind", "contextGeneration")) else incoming
+                // A device notice is independent of the operation status and its cleanup proof.
+                fun publishStorageNotice() {
+                    val nativeFull = NativeBridge.takeStorageFullNotice() == 1
+                    if (StorageFullNotice.take() || nativeFull) {
+                        // A detached messenger must not interrupt the original reply.
+                        runCatching { accountChannel?.invokeMethod("storageFull", mapOf("version" to 1)) }
+                    }
+                }
                 fun observeContext(reply: MethodChannel.Result): MethodChannel.Result = object : MethodChannel.Result {
                     override fun success(value: Any?) {
                         if (credentialFlutterEngine !== flutterEngine) {
                             reply.error("vault_inactive", "The host engine changed.", null); return
                         }
+                        publishStorageNotice()
                         val checked = if (contextual) runCatching { sessionPresentationDriver.check(2,
                             sessionContextMetadata(incoming.method, contextArguments, value)) }.getOrNull() else admitted
                         if (contextual && (checked == null || checked.status == VaultStatusCode.INTERNAL)) sessionDeliveryDidFail()
@@ -707,6 +713,7 @@ open class MainActivity : FlutterActivity() {
                         if (credentialFlutterEngine !== flutterEngine) {
                             reply.error("vault_inactive", "The host engine changed.", null); return
                         }
+                        publishStorageNotice()
                         if (publishSessionState()) reply.error(code, message, details)
                         else reply.error("vault_storage", "Session state is unavailable.", null)
                     }
@@ -894,6 +901,7 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects?.resume()
         credentialOperations?.resume()
         nativeVault.resume()
+        appPrivacyCover.ensureInitialInventory()
         // Transient inactivity revoked keep-awake. Reacquire it only for a
         // retained scan that is still live; its original deadline is unchanged.
         unifiedScans.restoreKeepAwake()

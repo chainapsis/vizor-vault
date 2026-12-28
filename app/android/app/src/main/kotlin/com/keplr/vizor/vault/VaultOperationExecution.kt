@@ -30,7 +30,7 @@ internal sealed class VaultOperationExecution(
         }
         var pending: Reservation? = null
         val reservation = try { reserved ?: admission.transition {
-            reserve(deadline).also { pending = it; onCustodyAdmission() }
+            reserve(deadline, authorizing = intent is Intent.NetworkAuthorization).also { pending = it; onCustodyAdmission() }
         } }
             catch (failure: Exception) {
                 pending?.let {
@@ -58,7 +58,7 @@ internal sealed class VaultOperationExecution(
         val current = Operation(reservation, intent, completion, signingAuthorization = signingAuthorization)
         operation = current
         // Only OS-only work needs its own watchdog. S6d expires via lifecycle wake.
-        if (reservation.owner.privateWork?.protectedDeadline != true &&
+        if (reservation.owner.privateWork?.protectedDeadline == null &&
             ticket.deadline != AndroidVaultLifetime.NO_DEADLINE) {
             current.timer = scheduler.timeout(maxOf(0, ticket.deadline - scheduler.now())) { expire(current) }
         }
@@ -237,6 +237,11 @@ internal sealed class VaultOperationExecution(
                     return@NativeCredentialRequest
                 }
                 try {
+                    if (current.intent !is Intent.RoundSign && current.ticket.deadline == AndroidVaultLifetime.NO_DEADLINE) {
+                        val deadline = current.reservation.owner.privateWork?.protectedDeadline?.invoke()
+                            ?: throw VaultFailure(VaultFailureCode.CANCELLED)
+                        lifetime.bindSubmission(current.ticket, deadline)
+                    }
                     scheduler.worker {
                         val result = runCatching {
                             if (grantUse == NativeCredentialGrantUse.KEEP)

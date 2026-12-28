@@ -32,7 +32,7 @@ String _publicAddress(String seed) =>
 Map<String, Object> _receipt(String seed) => {
   'ok': true,
   'kind': 'receiveAddress',
-  'quantumSafe': quantumSafeHalfFixture(),
+  'quantumSafe': postQuantumHalfFixture(),
   'network': kSignerNetwork,
   'address': _publicAddress(seed),
   'frameSize': 21,

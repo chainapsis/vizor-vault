@@ -31,7 +31,7 @@ class AutoLockTest {
 
     private class Event(val code: Int, val now: Long, val facts: Int, val arg: Long)
 
-    /** The production driver over a scripted Rust owner, whose rules vault-mobile tests. */
+    /** The production driver over a scripted Rust owner, whose rules vizor-vault-mobile tests. */
     private class Fixture : AndroidLifecycleDriver.Host {
         val clock = Clock()
         var safe = true

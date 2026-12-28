@@ -42,6 +42,18 @@ class MultiWalletTest {
         )
         reply.close()
         assertArrayEquals(byteArrayOf(0, 0), reply.extra)
+        val corruptPacket =
+            ByteBuffer.allocate(60).putInt(0).putInt(9).putLong(0).put(ByteArray(32))
+                .putInt(0).putInt(0).putInt(0).array()
+        WalletNative.decode(corruptPacket).use { decoded ->
+            assertEquals(9, decoded.outcome)
+            assertEquals(VaultFailureCode.CUSTODY_CORRUPT, walletRefusal(decoded).code)
+        }
+        assertEquals(VaultFailureCode.STORAGE, walletRefusal(5, 0).code)
+        val outOfRangePacket =
+            ByteBuffer.allocate(60).putInt(0).putInt(10).putLong(0).put(ByteArray(32))
+                .putInt(0).putInt(0).putInt(0).array()
+        expect(VaultFailureCode.NATIVE) { WalletNative.decode(outOfRangePacket) }
         expect(VaultFailureCode.NATIVE) { WalletNative.decode(bytes + byteArrayOf(0)) }
         expect(VaultFailureCode.NATIVE) { WalletNative.decode(ByteArray(12)) }
     }

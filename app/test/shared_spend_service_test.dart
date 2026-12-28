@@ -714,6 +714,7 @@ void main() {
       'external_sapling_recipient',
       'sapling_new_funds',
       'expiry_out_of_range',
+      'unreviewable_memo',
     ]) {
       final refusal = SharedSpendEvent.fromNative(
         _event('error', {'code': code}),
@@ -909,6 +910,7 @@ void main() {
         ('vault_external_sapling_recipient', 'external_sapling_recipient'),
         ('vault_sapling_new_funds', 'sapling_new_funds'),
         ('vault_consensus_branch_expiry', 'consensus_branch_expiry'),
+        ('vault_unreviewable_memo', 'unreviewable_memo'),
         ('vault_expiry_out_of_range', 'expiry_out_of_range'),
       ]) {
         mockCredentialMethods(
