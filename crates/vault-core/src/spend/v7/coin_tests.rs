@@ -572,6 +572,44 @@ fn sixteen_coins_beside_two_outputs_plan_and_sign_and_a_larger_one_is_refused() 
 }
 
 #[test]
+fn ordinary_tex_child_must_be_the_only_payment_and_match_expiry() {
+    let (w, c, p, l) = fixture();
+    let pair = w.linked_tex(false).unwrap();
+    let validate = |payment: &Payment| {
+        let child = w.v5_tex_child(payment).unwrap();
+        prepare_request(&c, p, round(&c, &[&pair.parent.pczt, &child]), l)
+    };
+    let checked = validate(&pair.payment).unwrap();
+    assert_eq!(
+        checked
+            .member_reviews()
+            .nth(1)
+            .unwrap()
+            .1
+            .payment()
+            .unwrap()
+            .transaction_version,
+        V5_TX_VERSION
+    );
+    let mut changed = pair.payment.clone();
+    changed.expiry_height += 1;
+    assert!(matches!(
+        validate(&changed),
+        Err(SigningRoundPrepareError::Graph)
+    ));
+    changed = pair.payment.clone();
+    changed.outputs.push(Output {
+        to: Receiver::PublicKeyHash([0x62; 20]),
+        value: Some(30_000),
+        origin: None,
+    });
+    assert!(matches!(
+        validate(&changed),
+        Err(SigningRoundPrepareError::Graph)
+    ));
+}
+
+#[test]
 fn tex_needs_both_legs_and_only_the_ordinary_output_is_intermediate() {
     let (w, c, p, l) = fixture();
     for count in [1, 16] {

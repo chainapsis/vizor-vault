@@ -1155,6 +1155,10 @@ fn finish_signs_both_coin_classes_and_linked_tex() {
         vec![ordinary.clone()],
         vec![payment.clone()],
         vec![payment, ordinary],
+        vec![
+            pair.parent.pczt.clone(),
+            wallet.v5_tex_child(&pair.payment).unwrap(),
+        ],
         vec![pair.parent.pczt, pair.child.pczt],
     ] {
         let request = coin_request(network, children);
