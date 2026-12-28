@@ -1,3 +1,5 @@
+import '../../../core/design/motion/vault_motion.dart';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/controller_messages.dart';
@@ -284,9 +286,7 @@ class RequestRefusalPage extends StatelessWidget {
 
   void _showUpdateGuide(BuildContext context) {
     Navigator.of(context).push<void>(
-      PageRouteBuilder<void>(
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
+      VaultBackPageRoute(
         pageBuilder: (guideContext, _, _) => OfflineUpdateScreen(
           onDone: () => Navigator.of(guideContext).pop(),
           handlesSystemBack: true,

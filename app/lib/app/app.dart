@@ -6,6 +6,7 @@ import 'dart:async';
 
 import '../core/wallet/wallet_display_lookup_client.dart';
 
+import '../core/design/motion/vault_motion.dart';
 import '../core/design/widgets/keyboard_toolbar.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../core/design/widgets/step_progress.dart';
@@ -525,7 +526,15 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
                     _appController.accountDisplay,
                     _appController.setupFlow.publicFrame,
                   ),
-                  child: child!,
+                  child: ListenableBuilder(
+                    listenable: _privacy,
+                    child: child!,
+                    builder: (context, navigator) => VaultBackGate(
+                      blocked:
+                          _effectiveCover || _credentials.hasOpaquePresentation,
+                      child: navigator!,
+                    ),
+                  ),
                 ),
               ),
             ),
