@@ -139,14 +139,13 @@ fn check_one(
         let input_fvk = derived.as_ref().unwrap_or(fvk);
         let mut input_scope = None;
         if !is_preauthorized_dummy {
-            match action.spend().fvk() {
-                Some(embedded) if embedded != input_fvk => {
-                    return Err(refuse(SpendError::AccountMismatch));
-                }
-                None if hint.is_some() => {
-                    return Err(refuse(SpendError::MissingData(MissingData::NoteData)));
-                }
-                _ => {}
+            if action
+                .spend()
+                .fvk()
+                .as_ref()
+                .is_some_and(|embedded| embedded != input_fvk)
+            {
+                return Err(refuse(SpendError::AccountMismatch));
             }
             let recipient = action
                 .spend()

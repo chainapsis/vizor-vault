@@ -16,6 +16,75 @@ use crate::{
 };
 use vault_core::{spend::ReviewPool, spend::SpendPolicy};
 
+// Gift-card funding uses the ordinary shielded payment request. Strip only
+// account spends, preserving the random keys on signed padding.
+#[test]
+fn ordinary_and_gift_card_requests_round_trip_without_account_viewing_keys() {
+    use pczt::roles::redactor::Redactor;
+    let network = NetworkId::Testnet;
+    let material = public_vault(network);
+    let identity = material.process_viewing_identity().unwrap();
+    let account = identity.signing_account();
+    let fvk = account.account_context().orchard_fvk_bytes();
+    let policy = SpendPolicy::provisional(network);
+    for name in ["testnet-ordinary", "testnet-maximum-no-change"] {
+        let root = fixture_root().join("native-producer-roundtrip").join(name);
+        let original =
+            SigningRoundRequest::decode(&std::fs::read(root.join("request.pb")).unwrap()).unwrap();
+        let child = original.children()[0].request();
+        let pczt = pczt::Pczt::parse(child.pczt()).unwrap();
+        let own = |bundle: &pczt::orchard::Bundle| {
+            bundle
+                .actions()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, action)| {
+                    action.spend().spend_auth_sig().is_none().then_some(index)
+                })
+                .collect::<Vec<_>>()
+        };
+        let orchard = own(pczt.orchard());
+        let ironwood = own(pczt.ironwood());
+        assert!(!orchard.is_empty() || !ironwood.is_empty());
+        let compact = Redactor::new(pczt)
+            .redact_orchard_with(|mut b| {
+                for i in orchard {
+                    b.redact_action(i, |mut a| a.clear_spend_fvk());
+                }
+            })
+            .redact_ironwood_with(|mut b| {
+                for i in ironwood {
+                    b.redact_action(i, |mut a| a.clear_spend_fvk());
+                }
+            })
+            .finish()
+            .serialize()
+            .unwrap();
+        let request = one_member_round(
+            SigningRequest::new(child.request_id, network, child.account_commitment, compact)
+                .unwrap(),
+        );
+        let wire = request.encode().unwrap();
+        for part in [&fvk[..], &fvk[32..64], &fvk[64..]] {
+            assert!(!wire.windows(part.len()).any(|w| w == part));
+        }
+        let round = SigningRoundRequest::decode(&wire).unwrap();
+        let peer = vault_core::signing_round_verification::prepare_request(
+            account,
+            policy,
+            round.clone(),
+            limits(),
+        )
+        .unwrap();
+        let prepared = identity
+            .prepare_signing_request(policy, round, limits())
+            .unwrap();
+        let completed = assert_complete_response(public_vault(network), prepared);
+        peer.verify_response(completed.canonical_response())
+            .unwrap();
+    }
+}
+
 #[test]
 fn shielded_complete_zero_display_fact_binds_the_independent_review() {
     let identity =

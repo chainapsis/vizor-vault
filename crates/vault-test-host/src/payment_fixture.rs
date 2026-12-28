@@ -743,3 +743,22 @@ fn funding_notes(
     }
     Ok((anchor.context("funding anchor")?, witnessed))
 }
+
+/// Match the wallet's compact request. Dummy spends need their random keys.
+pub fn without_account_fvks(bytes: &[u8]) -> Vec<u8> {
+    let parsed = pczt::Pczt::parse(bytes).unwrap();
+    let strip = |mut bundle: pczt::roles::redactor::orchard::OrchardRedactor<'_>,
+                 source: &pczt::orchard::Bundle| {
+        for (index, action) in source.actions().iter().enumerate() {
+            if action.spend().spend_auth_sig().is_none() {
+                bundle.redact_action(index, |mut a| a.clear_spend_fvk());
+            }
+        }
+    };
+    pczt::roles::redactor::Redactor::new(parsed.clone())
+        .redact_orchard_with(|b| strip(b, parsed.orchard()))
+        .redact_ironwood_with(|b| strip(b, parsed.ironwood()))
+        .finish()
+        .serialize()
+        .unwrap()
+}
