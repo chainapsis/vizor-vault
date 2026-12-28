@@ -591,8 +591,28 @@ impl PqWallet {
 
     /// Builds a payment whose shielded note belongs to this wallet's own account
     /// instead of the public key, so the account can sign its spend.
+    ///
+    /// The request leaves out the account's viewing key, as the wallet's does.
     pub fn build_spending_own_note(&self, payment: &Payment) -> Result<Unsigned> {
-        self.build_with_note_owner(payment, &FeeRule::standard(), None, true)
+        let mut unsigned = self.build_with_note_owner(payment, &FeeRule::standard(), None, true)?;
+        unsigned.pczt = self.without_viewing_key(&unsigned.pczt)?;
+        Ok(unsigned)
+    }
+
+    /// A version 3 PCZT without this account's viewing key. Padding keeps its own random
+    /// keys. Upstream has no redactor for this version.
+    pub fn without_viewing_key(&self, pczt: &[u8]) -> Result<Vec<u8>> {
+        let mut stated = vec![1];
+        stated.extend(self.orchard_viewing_key()?);
+        let mut copy = Vec::with_capacity(pczt.len());
+        let mut rest = pczt;
+        while let Some(at) = rest.windows(stated.len()).position(|field| field == stated) {
+            copy.extend_from_slice(&rest[..at]);
+            copy.push(0);
+            rest = &rest[at + stated.len()..];
+        }
+        copy.extend_from_slice(rest);
+        Ok(copy)
     }
 
     fn build_with_rule<FR: zcash_primitives::transaction::fees::FeeRule>(
