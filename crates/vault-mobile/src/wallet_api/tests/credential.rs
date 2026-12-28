@@ -3502,6 +3502,76 @@ fn sleep_skip_300s_expires_without_renewal_at_prompt_and_mid_attempt() {
 }
 
 #[test]
+fn idle_independent_prompts_survive_until_submit_but_never_survive_revocation() {
+    for (kind, purpose) in [
+        (
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+        ),
+        (VAULT_CREDENTIAL_KIND_SETUP, VAULT_CREDENTIAL_PURPOSE_SET),
+    ] {
+        for event in [
+            LIFECYCLE_WAKE,
+            LIFECYCLE_BACKGROUND,
+            crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+            LIFECYCLE_USER_LOCK,
+        ] {
+            let _guard = crate::lock_process_owner_for_test();
+            let parent = if kind == VAULT_CREDENTIAL_KIND_SETUP {
+                setup_parent()
+            } else {
+                0
+            };
+            let (ticket, started) =
+                begin(kind, purpose, parent, VAULT_CREDENTIAL_METHOD_PIN, &[], &[]);
+            assert_eq!(started.wake_ms, 0);
+            let issued = token(ticket);
+            let now = DEADLINE + 1;
+            crate::vault_lifecycle_event(event, now, FOREGROUND, 0);
+            if event == LIFECYCLE_WAKE {
+                assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+                let mut submitted = submit(ticket, &issued, now);
+                let mut submitted_at = now;
+                if parent != 0 {
+                    assert_eq!(submitted.wake_ms, 0);
+                    assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_CONFIRM);
+                    submitted_at += 300_001;
+                    submitted = submit(ticket, &token(ticket), submitted_at);
+                }
+                assert_eq!(submitted.wake_ms, 300_000);
+                let due = submitted_at + 300_000;
+                crate::vault_lifecycle_event(LIFECYCLE_WAKE, due - 1, FOREGROUND, 0);
+                assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_ROOT_READ);
+                crate::vault_lifecycle_event(LIFECYCLE_WAKE, due, FOREGROUND, 0);
+                assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
+                assert_eq!(
+                    crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, due).reply,
+                    VAULT_CREDENTIAL_OUTCOME_EXPIRED
+                );
+            } else {
+                assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_CANCEL);
+                assert_eq!(
+                    submit(ticket, &issued, now).reply,
+                    VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                );
+                assert_eq!(
+                    crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, now).reply,
+                    VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                );
+            }
+            end_ticket(ticket);
+            if parent != 0 {
+                end_ticket(parent);
+            }
+        }
+    }
+}
+
+#[test]
 fn setup_child_set_confirm_rewind_back_and_confirmation_mismatch() {
     let _guard = crate::lock_process_owner_for_test();
     assert_eq!(call(6, [&[]; 8]).code, OK);
@@ -3563,6 +3633,7 @@ fn setup_child_set_confirm_rewind_back_and_confirmation_mismatch() {
     complete_counter_write(ticket, NOW + 3_000);
     let mismatch = probe(ticket, PIN, b"654321", NOW + 3_000);
     assert_eq!(mismatch.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+    assert_eq!(mismatch.wake_ms, 0);
     let snap = snapshot(ticket);
     assert_eq!(snap.action, VAULT_CREDENTIAL_ACTION_PROMPT);
     assert_eq!(prompt(ticket).purpose, VAULT_CREDENTIAL_PURPOSE_SET);

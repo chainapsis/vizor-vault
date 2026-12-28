@@ -699,7 +699,14 @@ fn wrong_pin_policy_proof_reports_wait_and_never_writes_the_policy() {
     let current_prompt = prompt(ticket);
     assert_eq!(current_prompt.feedback, VAULT_SETTINGS_FEEDBACK_MISMATCH);
     h.wrong_pin = false;
-    let retry_at = NOW.saturating_add(current_prompt.delay_ms);
+    let retry_at = NOW
+        .saturating_add(current_prompt.delay_ms)
+        .max(DEADLINE + 1);
+    wake_now(ticket, retry_at);
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT
+    );
     let terminal = h.drive_to_terminal(ticket, retry_at);
     assert_eq!(terminal.outcome, VAULT_SETTINGS_OUTCOME_COMPLETED);
     assert_eq!(h.record, Some((true, VAULT_SETTINGS_POLICY_CREDENTIAL)));
@@ -1400,6 +1407,38 @@ fn stale_action_revision_results_change_nothing() {
 }
 
 #[test]
+fn background_and_user_lock_revoke_idle_settings_prompts() {
+    for event in [
+        crate::viewing_api::lifecycle::LIFECYCLE_BACKGROUND,
+        crate::viewing_api::lifecycle::LIFECYCLE_USER_LOCK,
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+        let ticket = new_ticket();
+        begin_settings(
+            ticket,
+            VAULT_SETTINGS_OPERATION_POLICY,
+            VAULT_SETTINGS_POLICY_CREDENTIAL,
+            &h.session,
+            NOW,
+        );
+        h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+        let issued = token(ticket);
+        crate::vault_lifecycle_event(event, DEADLINE + 1, FOREGROUND | VAULT_FACT_DEVICE_SAFE, 0);
+        assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_CANCEL);
+        assert_eq!(
+            submit(ticket, &issued, DEADLINE + 2).reply,
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        );
+        assert_eq!(
+            cancel(ticket, VAULT_SETTINGS_REASON_USER, DEADLINE + 2).reply,
+            VAULT_SETTINGS_OUTCOME_CANCELLED
+        );
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+    }
+}
+
+#[test]
 fn lock_ends_flow_inside_rust_and_late_token_is_refused() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
@@ -1517,7 +1556,7 @@ fn lock_before_policy_write_ends_flow_and_preserves_the_policy() {
 }
 
 #[test]
-fn expiry_uses_the_single_deadline_and_never_renews_on_fallback() {
+fn idle_fallback_prompt_starts_a_single_deadline_on_submission() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
     h.bio_outcomes
@@ -1526,20 +1565,21 @@ fn expiry_uses_the_single_deadline_and_never_renews_on_fallback() {
     let started = begin_settings(ticket, VAULT_SETTINGS_OPERATION_DISABLE, 0, &h.session, NOW);
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
-    let expired = crate::vault_lifecycle_event(
-        LIFECYCLE_WAKE,
-        DEADLINE,
-        FOREGROUND | VAULT_FACT_DEVICE_SAFE,
-        0,
+    let issued = token(ticket);
+    let now = DEADLINE + 1;
+    wake_now(ticket, now);
+    assert_eq!(
+        snapshot(ticket).action,
+        VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT
     );
-    assert_ne!(
-        expired.dirty_owners & crate::viewing_api::lifecycle::VAULT_DIRTY_SETTINGS,
-        0,
-        "expiry is handled even during fallback"
-    );
+    let submitted = submit(ticket, &issued, now);
+    assert_eq!(submitted.wake_ms, 300_000);
+    wake_now(ticket, now + 299_999);
+    assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_ROOT_READ);
+    wake_now(ticket, now + 300_000);
     assert_eq!(snapshot(ticket).action, VAULT_SETTINGS_ACTION_CANCEL);
     assert_eq!(
-        cancel(ticket, VAULT_SETTINGS_REASON_EXPIRED, DEADLINE).reply,
+        cancel(ticket, VAULT_SETTINGS_REASON_USER, now + 300_000).reply,
         VAULT_SETTINGS_OUTCOME_EXPIRED
     );
     assert_eq!(
@@ -2113,6 +2153,7 @@ fn cancel_reports_the_stored_expiry_reason_not_the_later_caller_reason() {
     );
     assert_eq!(started.reply, VAULT_SETTINGS_OUTCOME_NONE);
     h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+    assert_eq!(submit(ticket, &token(ticket), NOW).wake_ms, 300_000);
     let expired = crate::vault_lifecycle_event(
         LIFECYCLE_WAKE,
         DEADLINE,
@@ -2699,6 +2740,7 @@ fn settings_starts_a_second_flow_after_cancel_expiry_and_ended_ticket() {
             }
             Ending::Expiry => {
                 h.drive_until_action(first, VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT, NOW);
+                assert_eq!(submit(first, &token(first), NOW).wake_ms, 300_000);
                 let _ = wake_now(first, DEADLINE);
                 assert_eq!(
                     cancel(first, VAULT_SETTINGS_REASON_EXPIRED, DEADLINE + 1).reply,

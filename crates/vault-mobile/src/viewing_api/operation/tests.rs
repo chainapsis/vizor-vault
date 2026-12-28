@@ -357,6 +357,7 @@ fn setup_test_flow(ticket: u64, parent: u64, kind: u32) -> CredentialFlow {
         [1u8; 16],
         false,
     );
+    flow.deadline_started = true;
     flow.deadline_ms = 1_000 + 120_000;
     flow
 }

@@ -1,7 +1,7 @@
 //! Credential operation owner.
 //!
 //! Rust owns the one credential state machine: admission, the one-use token,
-//! prompt/retry/rewind state, the original 300-second deadline on the
+//! prompt/retry/rewind state, the 300-second work deadline on the
 //! sleep-inclusive clock, the durable reservation order (probe, policy read,
 //! optional biometric, commit, wallet ACK, and enrollment cleanup),
 //! explicit outcomes and the terminal receipt. Native keeps only input buffers,

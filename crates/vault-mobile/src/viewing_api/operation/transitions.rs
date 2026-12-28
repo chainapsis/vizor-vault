@@ -365,16 +365,6 @@ pub(super) unsafe fn credential_submit_impl(
         }
         flow.delay_ms = 0;
         flow.delay_until = 0;
-        if flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
-            && flow.prompt_purpose == VAULT_CREDENTIAL_PURPOSE_CURRENT
-            && !flow.deadline_started
-        {
-            // The current credential submission opens the one 300-second
-            // change window. A wrong credential returns to Current and clears
-            // this candidate again; later phases never renew it.
-            flow.deadline_ms = now_ms.saturating_add(FLOW_TIMEOUT_MS);
-            flow.deadline_started = true;
-        }
         // A first new PIN entry only advances to Confirm. The candidate stays
         // in native's zeroizing buffer; Rust compares both in probe.
         let confirms_pin = flow.method == VAULT_CREDENTIAL_METHOD_PIN
@@ -388,6 +378,10 @@ pub(super) unsafe fn credential_submit_impl(
                 VAULT_CREDENTIAL_FEEDBACK_NONE,
             );
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
+        if !flow.deadline_started {
+            flow.deadline_ms = now_ms.saturating_add(FLOW_TIMEOUT_MS);
+            flow.deadline_started = true;
         }
         // The root is read only after the user submitted the credential. No
         // unwrapped root outlives the prompt or a Lock.
@@ -630,9 +624,7 @@ pub(super) fn biometric_done_inner(
         }
         flow.release.clear_token();
         flow.identity = None;
-        if !retry_unlock {
-            flow.root = None;
-        }
+        flow.root = None;
         if retry_unlock && outcome == VAULT_CREDENTIAL_OUTCOME_NONE {
             if let Some(reason) = flow.release.reason() {
                 // A Back/Lock/background cancel that arrived while the clean
@@ -643,11 +635,9 @@ pub(super) fn biometric_done_inner(
             }
             let purpose = VAULT_CREDENTIAL_PURPOSE_UNLOCK;
             let feedback = flow.feedback;
-            flow.prompt_purpose = purpose;
-            flow.feedback = feedback;
             flow.delay_ms = 0;
             flow.delay_until = 0;
-            flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
+            flow.set_prompt(purpose, feedback);
             return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
         }
         flow.complete(outcome);
