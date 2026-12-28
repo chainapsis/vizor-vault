@@ -1,20 +1,102 @@
+![Vizor Vault banner](.github/assets/gh-vizor-vault-banner.png)
+
 # Vizor Vault
 
-Vizor Vault is an offline Zcash signer for Android and iOS. It keeps the
-recovery phrase and spending keys on a phone that stays offline and signs
-transactions that the Vizor wallet app prepares. The two apps exchange data
-only through QR codes: Vizor builds, proves and broadcasts transactions, and
-Vault reviews and signs them.
+Vizor Vault is an offline Zcash signer for Android and iOS. It keeps your
+recovery phrase and spending keys on an offline phone and signs transactions
+prepared by [Vizor Wallet](https://github.com/chainapsis/vizor-wallet). The two
+apps communicate only through QR codes: Vizor Wallet builds, proves and
+broadcasts transactions, while Vizor Vault reviews and signs them.
 
-See the [current contract and release status](docs/SECURITY.md#current-contract).
+## How it works
+
+1. **Set up Vault.** Create a new vault on an offline phone or restore from a
+   24-word recovery phrase.
+2. **Connect Vizor Wallet.** Scan the account QR from Vizor Vault in Vizor
+   Wallet. It shares viewing information only, never spending keys.
+3. **Prepare.** Vizor Wallet builds a transaction and displays a signing
+   request QR.
+4. **Review and sign.** Scan the request in Vizor Vault, verify the details on
+   screen, and approve to display the signed response QR.
+5. **Broadcast.** Scan the signed response in Vizor Wallet to broadcast.
+
+## Features
+
+- **Offline by design.** QR codes are the only data channel, with no network
+  sync, RPC, proving, telemetry or remote crash reporting.
+- **Independent review.** Vault treats every scanned QR as untrusted, validates
+  it against the selected account and network, and signs only what you approve.
+- **Encrypted on-device custody.** Vaults are encrypted with Argon2id and bound
+  to Android Keystore or iOS Keychain, protected by a PIN or password (with
+  optional biometrics).
+- **Multi-vault and multi-network.** Up to five vaults per device, supporting
+  both Mainnet and Testnet.
+- **Passphrase, hidden, and decoy accounts.** Supports passphrase-protected
+  accounts, so you can keep hidden accounts alongside a decoy account under the
+  same recovery phrase.
+- **Post-quantum support.** Exports post-quantum account keys and signs ZIP 333
+  Bonsai transactions.
+
+## Downloads & platforms
+
+Coming soon to the App Store and Google Play.
+
+- **Android:** Android 11 (API 30) or newer (`arm64-v8a`)
+- **iOS:** iOS 15.0 or newer (`arm64`)
+
+You can also try the QR signing flow in the browser with the
+[Vizor Vault demo](https://vizor-vault-demo.vercel.app) (synthetic transactions
+only).
+
+## Build from source
+
+**Prerequisites:** [Rust](https://rustup.rs/) 1.97.1 (`rust-toolchain.toml`),
+[FVM](https://fvm.app/) with Flutter 3.50.0 (`app/.fvmrc`), plus Android SDK,
+NDK 28.2.13676358 and JDK 21+ (for Android) or macOS with Xcode (for iOS).
+
+Run the host verification checks:
+
+```sh
+bash scripts/verify.sh host
+```
+
+Build an Android debug APK (this automatically compiles the Rust libraries):
+
+```sh
+cd app
+fvm flutter pub get
+fvm flutter build apk --debug
+```
+
+For signed release builds, see [`scripts/mobile/`](scripts/mobile).
+
+## Repository structure
+
+- [`app/`](app): Flutter app with Android (Kotlin) and iOS (Swift) hosts
+- [`crates/`](crates): Rust workspace, including the public
+  [`vizor-vault-protocol`](crates/vizor-vault-protocol) and
+  [`vizor-vault-core`](crates/vizor-vault-core) libraries (see
+  [`.github/CRATE_RELEASE.md`](.github/CRATE_RELEASE.md))
+- [`docs/`](docs): Project documentation
+- [`examples/`](examples): Browser QR protocol demo
+- [`scripts/`](scripts): Verification, build and release scripts
+
+See [`PROTOCOL.md`](crates/vizor-vault-protocol/PROTOCOL.md) for the wire
+format.
+
+## Security
+
+Please report suspected vulnerabilities privately as described in
+[SECURITY.md](SECURITY.md). Never send real recovery phrases, seeds or keys.
 
 ## Documentation
 
 - [Rust crate releases](.github/CRATE_RELEASE.md) for the protocol and signer libraries.
 - [Vault simulator](crates/vizor-vault-simulator/README.md) for cross-repository tests.
 - [Security policy](SECURITY.md): reporting, threat model and severity.
-- [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor,
-  validation boundaries and modules, including [Bonsai signing in vizor-vault-core](crates/vizor-vault-core/src/bonsai/mod.rs).
+- [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor
+  Wallet, validation boundaries and modules, including
+  [Bonsai signing in vizor-vault-core](crates/vizor-vault-core/src/bonsai/mod.rs).
 - [Security baseline](docs/SECURITY.md): trust assumptions, custody, backup,
   recovery, installation and updates.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.
@@ -23,3 +105,7 @@ See the [current contract and release status](docs/SECURITY.md#current-contract)
   work for Vault accounts and the planned work for the rest.
 - [Agent instructions](AGENTS.md): rules for agents and reviewers working in
   this repository.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
