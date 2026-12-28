@@ -190,10 +190,10 @@ pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects
     Ok(effects)
 }
 
-// zakura-transparent 7.0.0 AccountPrivKey wraps bip32 0.6.0
+// zakura-transparent 7.0.1-rc.3 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
-// vizor-vault-store's InlineKeySlot audits for 7.0.0: no allocation, reference or
-// nested destructor. Re-audit both slots together.
+// vizor-vault-store's InlineKeySlot audits. No allocation, reference or nested
+// destructor. Re-audit both slots together.
 /// Holds the account's private key in place and erases its storage on every exit.
 /// Only the borrow that `derive` returns reaches the key, so no unsafe read is needed.
 pub(super) struct AccountKeySlot(InlineKeySlot<AccountPrivKey>);
