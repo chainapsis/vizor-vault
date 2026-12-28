@@ -18,7 +18,7 @@ concurrency:
 jobs:
   verify:
     name: Verify Vault release
-    if: github.repository == 'chainapsis/vizor-vault' && github.ref == 'refs/heads/develop'
+    if: github.repository == 'chainapsis/vizor-vault' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -56,7 +56,7 @@ jobs:
     needs: verify
     if: >-
       inputs.mode == 'publish' && github.repository == 'chainapsis/vizor-vault' &&
-      github.ref == 'refs/heads/develop' && github.ref_protected
+      github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     environment: crates-io
     timeout-minutes: 15

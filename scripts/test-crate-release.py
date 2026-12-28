@@ -20,7 +20,7 @@ class ReleaseTests(unittest.TestCase):
     def setUp(self):
         self.enter = patch.dict(os.environ, {
             "GITHUB_REPOSITORY": release.REPO, "GITHUB_EVENT_NAME": "workflow_dispatch",
-            "GITHUB_REF": "refs/heads/develop", "GITHUB_REF_PROTECTED": "true",
+            "GITHUB_REF": "refs/heads/main", "GITHUB_REF_PROTECTED": "true",
             "GITHUB_ACTOR": "alice", "GITHUB_TRIGGERING_ACTOR": "bob",
             "CRATE_PUBLISHERS": "alice bob", "GITHUB_SHA": "abc", "GITHUB_RUN_ID": "42",
         })
@@ -32,13 +32,18 @@ class ReleaseTests(unittest.TestCase):
                                   "reviewers": [{"type": "User"}]}],
             "deployment_branch_policy": {"custom_branch_policies": True, "protected_branches": False},
         }
-        self.rules = {"total_count": 1, "branch_policies": [{"type": "branch", "name": "develop"}]}
+        self.rules = {"total_count": 1, "branch_policies": [{"type": "branch", "name": "main"}]}
         self.receipt = {"version": "1.0.0", "sha": "abc", "checksums": dict.fromkeys(release.PACKAGES, "hash")}
         self.record = {"checksum": "hash", "yanked": False, "trustpub_data": {
             "provider": "github", "repository": release.REPO, "run_id": 42, "sha": "abc"}}
 
     def access(self):
-        with patch.object(release, "github", side_effect=[{"object": {"sha": "abc"}}, self.environment, self.rules]):
+        responses = {
+            "git/ref/heads/main": {"object": {"sha": "abc"}},
+            "environments/crates-io": self.environment,
+            "environments/crates-io/deployment-branch-policies": self.rules,
+        }
+        with patch.object(release, "github", side_effect=responses.__getitem__):
             release.access()
 
     def test_access(self):
@@ -47,6 +52,13 @@ class ReleaseTests(unittest.TestCase):
                     "GITHUB_REPOSITORY", "GITHUB_REF", "GITHUB_REF_PROTECTED", "GITHUB_EVENT_NAME"):
             with self.subTest(key=key), patch.dict(os.environ, {key: "other"}), self.assertRaises(ValueError):
                 self.access()
+
+    def test_release_requires_main_for_dispatch_and_environment(self):
+        for ref in ("refs/heads/develop", "refs/tags/main"):
+            with self.subTest(ref=ref), patch.dict(os.environ, GITHUB_REF=ref), self.assertRaises(ValueError):
+                self.access()
+        with patch.dict(self.rules["branch_policies"][0], name="develop"), self.assertRaises(ValueError):
+            self.access()
 
     def test_approval_may_not_be_bypassed(self):
         for obj, key, value in [(self.environment, "can_admins_bypass", True),
