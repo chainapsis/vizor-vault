@@ -305,7 +305,6 @@ pub enum SigningRoundPrepareError {
     ExternalSaplingRecipient,
     SaplingNewFunds,
     OrchardInflow,
-    MultipleExternalRecipients,
     Graph,
     Conservation,
     ResourceLimit,
@@ -661,9 +660,6 @@ pub(crate) fn map_member_prepare_error(error: MemberError) -> SigningRoundPrepar
             SigningRoundPrepareError::UnsupportedSapling
         }
         MemberError::Spend(SpendError::OrchardInflow) => SigningRoundPrepareError::OrchardInflow,
-        MemberError::Spend(SpendError::MultipleExternalRecipients) => {
-            SigningRoundPrepareError::MultipleExternalRecipients
-        }
         MemberError::Spend(
             SpendError::AccountMismatch | SpendError::SeedMismatch | SpendError::ReviewBinding,
         )

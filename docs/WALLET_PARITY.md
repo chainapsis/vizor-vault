@@ -88,7 +88,7 @@ Wallet columns checked against `chainapsis/vizor-wallet-private` commit `8125bdc
 | 15 | Private swap (one-time deposit and refund addresses) | works | not supported | not supported | **works** | `privateSwap` on | — | Enable One-time address signing in Vault Settings under Experimental to spend funds from one-time addresses |
 | 16 | Gift Card, single | works | works | works | **works** | `giftCard` on | — | Funding is an ordinary send |
 | 17 | Gift Card batch | works | works | works | **works** | `giftCardBatch` on | M2 | One transaction with several card outputs |
-| 18 | Several independent payments in one signing round | not supported | not supported | not supported | **not supported** | — | M33 | Product decision: one external recipient per payment. Wallet parses multi-recipient ZIP 321 requests but pays none of them. A Gift Card batch is one transaction |
+| 18 | Several independent payments in one signing round | not supported | not supported | not supported | **partial** | — | M33 | Wallet's Vault send builds one payment or one linked TEX pair, never independent payment members. Vault still reviews an ordered batch of independent payments when a request supplies one. A single payment may carry several external outputs within the existing limits; that is one transaction/member, not this feature. Wallet parses multi-recipient ZIP 321 requests but pays none of them; a Gift Card batch is one transaction. |
 | 19 | Ironwood migration, immediate | works | works | works | **works** | `ironwoodMigrationImmediate` on | M7 |  |
 | 20 | Ironwood migration, private | works | works | not supported | **not supported** | `ironwoodMigrationPrivate` off | — | Product decision |
 | 21 | Voting | works | works | works | **works** | `voting` on | M34 |  |

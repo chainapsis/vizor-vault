@@ -3,7 +3,6 @@
 use super::{Action, Site, Target, VaultNativeStatus};
 use Action::{Local, Native, Own, Reject};
 use VaultNativeStatus::*;
-
 // Group like outcomes without a catch-all. Rust checks both completeness and
 // overlap, even when two platform call sites fold different statuses together.
 macro_rules! policy {
@@ -13,7 +12,6 @@ macro_rules! policy {
         }
     };
 }
-
 // PQ ownership is a signing refusal outside the scan vocabulary.
 pub(super) const UNIFIED_SCAN: fn(VaultNativeStatus) -> Action = policy! {
     Own => [
@@ -22,14 +20,13 @@ pub(super) const UNIFIED_SCAN: fn(VaultNativeStatus) -> Action = policy! {
         ViewingUnavailable, ViewingStale, UnsupportedSapling, ConsensusBranchExpiry,
         OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
         RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
-        SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, MultipleExternalRecipients,
+        SaplingNewFunds, MixedPurpose, ExpiryOutOfRange,
     ],
     Native => [
         Ok, ResponseLimit, PassphraseMismatch, BackupMismatch, BackupExhausted,
         PqTransparentNotOwned,
     ],
 };
-
 pub(super) const SITES: &[Site] = &[
     Site {
         target: Target::Both,
@@ -45,7 +42,7 @@ pub(super) const SITES: &[Site] = &[
                 ConsensusBranchExpiry, OneTimeAddressVerificationDisabled, UnsupportedRequest,
                 UnsupportedVersion, BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -64,7 +61,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -85,7 +82,7 @@ pub(super) const SITES: &[Site] = &[
                 PassphraseMismatch, UnsupportedSapling, ConsensusBranchExpiry,
                 OneTimeAddressVerificationDisabled, BackupMismatch, BackupExhausted,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -108,7 +105,7 @@ pub(super) const SITES: &[Site] = &[
                 ViewingStale, UnsupportedSapling, ConsensusBranchExpiry,
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
-                SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, MultipleExternalRecipients,
+                SaplingNewFunds, MixedPurpose, ExpiryOutOfRange,
             ],
             Reject => [
                 Ok, Internal, ResponseLimit, PassphraseMismatch, BackupMismatch, BackupExhausted,
@@ -128,7 +125,6 @@ pub(super) const SITES: &[Site] = &[
                 UnsupportedSapling, ConsensusBranchExpiry, OneTimeAddressVerificationDisabled,
                 UnsupportedRequest, UnsupportedVersion, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, ExpiryOutOfRange,
-                MultipleExternalRecipients,
             ],
             Native => [
                 Ok, InvalidHandle, InvalidLease, ResponseLimit, PassphraseMismatch, BackupMismatch,
@@ -147,7 +143,6 @@ pub(super) const SITES: &[Site] = &[
                 ResourceLimit, UnsupportedSapling, ConsensusBranchExpiry,
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, ExpiryOutOfRange,
-                MultipleExternalRecipients,
             ],
             Native => [
                 Ok, InvalidHandle, Pending, InvalidLease, Unavailable, ResponseLimit,
@@ -167,7 +162,7 @@ pub(super) const SITES: &[Site] = &[
                 Internal, NetworkMismatch, ViewingUnavailable, ViewingStale,
                 UnsupportedSapling, ConsensusBranchExpiry, OneTimeAddressVerificationDisabled,
                 UnsupportedRequest, UnsupportedVersion, ExternalSaplingRecipient, OrchardInflow,
-                SaplingNewFunds, ExpiryOutOfRange, MultipleExternalRecipients,
+                SaplingNewFunds, ExpiryOutOfRange,
             ],
             Local("resource_limit") => [ResourceLimit],
             Local("invalid_input") => [InvalidInput],
@@ -188,7 +183,7 @@ pub(super) const SITES: &[Site] = &[
                 Internal, NetworkMismatch, ResourceLimit, ViewingUnavailable, ViewingStale,
                 UnsupportedSapling, ConsensusBranchExpiry, OneTimeAddressVerificationDisabled,
                 UnsupportedRequest, UnsupportedVersion, ExternalSaplingRecipient, OrchardInflow,
-                SaplingNewFunds, ExpiryOutOfRange, MultipleExternalRecipients,
+                SaplingNewFunds, ExpiryOutOfRange,
             ],
             Native => [
                 Ok, InvalidHandle, InvalidLease, ResponseLimit, PassphraseMismatch, BackupMismatch,
@@ -208,7 +203,6 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
             Native => [
                 Ok, InvalidHandle, InvalidLease, Unavailable, ResponseLimit, ViewingUnavailable,
@@ -229,7 +223,6 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
             Native => [
                 Ok, Unavailable, ResponseLimit, PassphraseMismatch, BackupMismatch, BackupExhausted,
@@ -248,7 +241,7 @@ pub(super) const SITES: &[Site] = &[
                 ConsensusBranchExpiry, OneTimeAddressVerificationDisabled, UnsupportedRequest,
                 UnsupportedVersion, RoundContinuationUnavailable, ExternalSaplingRecipient,
                 OrchardInflow, SaplingNewFunds, MixedPurpose, ExpiryOutOfRange,
-                PqTransparentNotOwned, MultipleExternalRecipients,
+                PqTransparentNotOwned,
             ],
             Native => [
                 Ok, Unavailable, ResponseLimit, ViewingUnavailable, ViewingStale,
@@ -269,7 +262,6 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
             Native => [
                 Ok, InvalidLease, ResponseLimit, PassphraseMismatch, BackupMismatch,
@@ -289,7 +281,6 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
             Native => [
                 Ok, InvalidHandle, InvalidLease, Unavailable, ResponseLimit, ViewingUnavailable,
@@ -309,7 +300,6 @@ pub(super) const SITES: &[Site] = &[
                 ConsensusBranchExpiry, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
             Local("resource_limit") => [ResourceLimit],
             Local("one_time_address_verification_disabled") => [
@@ -333,7 +323,7 @@ pub(super) const SITES: &[Site] = &[
                 ConsensusBranchExpiry, OneTimeAddressVerificationDisabled, UnsupportedRequest,
                 UnsupportedVersion, RoundContinuationUnavailable, ExternalSaplingRecipient,
                 OrchardInflow, SaplingNewFunds, MixedPurpose, ExpiryOutOfRange,
-                PqTransparentNotOwned, MultipleExternalRecipients,
+                PqTransparentNotOwned,
             ],
             Local("network_mismatch") => [NetworkMismatch],
             Native => [
@@ -358,7 +348,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -378,7 +368,7 @@ pub(super) const SITES: &[Site] = &[
                 ConsensusBranchExpiry, OneTimeAddressVerificationDisabled, UnsupportedRequest,
                 UnsupportedVersion, BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -400,7 +390,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -420,7 +410,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -442,7 +432,6 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
         },
     },
@@ -460,7 +449,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -479,7 +468,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -498,7 +487,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -516,7 +505,7 @@ pub(super) const SITES: &[Site] = &[
                 OneTimeAddressVerificationDisabled, UnsupportedRequest, UnsupportedVersion,
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -534,7 +523,6 @@ pub(super) const SITES: &[Site] = &[
                 UnsupportedRequest, UnsupportedVersion, BackupMismatch, BackupExhausted,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
         },
     },
@@ -552,7 +540,7 @@ pub(super) const SITES: &[Site] = &[
                 ConsensusBranchExpiry, OneTimeAddressVerificationDisabled, UnsupportedRequest,
                 UnsupportedVersion, BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
-                ExpiryOutOfRange, PqTransparentNotOwned, MultipleExternalRecipients,
+                ExpiryOutOfRange, PqTransparentNotOwned,
             ],
         },
     },
@@ -569,13 +557,11 @@ pub(super) const SITES: &[Site] = &[
                 UnsupportedRequest, UnsupportedVersion, BackupMismatch, BackupExhausted,
                 RoundContinuationUnavailable, ExternalSaplingRecipient, OrchardInflow,
                 SaplingNewFunds, MixedPurpose, ExpiryOutOfRange, PqTransparentNotOwned,
-                MultipleExternalRecipients,
             ],
             Own => [Pending, Expired, Unavailable, ViewingUnavailable, ViewingStale],
         },
     },
 ];
-
 pub(super) fn status_sets(
     statuses: &[VaultNativeStatus],
 ) -> Vec<(&'static str, Vec<VaultNativeStatus>)> {

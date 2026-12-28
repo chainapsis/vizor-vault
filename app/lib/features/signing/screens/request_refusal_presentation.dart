@@ -142,11 +142,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.warn,
     detail: ScreenCopy.upgradeExpiryRefusalDetail,
   ),
-  ControllerMessageCode.multipleExternalRecipients => _refusal(
-    ScreenCopy.multipleExternalRecipients,
-    ResultTone.warn,
-    detail: ScreenCopy.multipleExternalRecipientsDetail,
-  ),
   ControllerMessageCode.expiryOutOfRange => _refusal(
     ScreenCopy.expiryOutOfRangeRefusal,
     ResultTone.warn,

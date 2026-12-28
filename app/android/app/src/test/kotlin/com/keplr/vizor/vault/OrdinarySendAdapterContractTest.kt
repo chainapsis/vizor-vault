@@ -100,5 +100,5 @@ class OrdinarySendAdapterContractTest {
     @Test fun status11KeepsItsNetworkRefusal() = preparedReviewRefusal(11, VaultFailureCode.NATIVE, 11L)
     @Test fun status13KeepsItsResourceRefusal() = preparedReviewRefusal(13, VaultFailureCode.NATIVE, 13L)
     @Test fun status32KeepsParentNativeFailure() = preparedReviewRefusal(32, VaultFailureCode.NATIVE)
-    @Test fun status34KeepsItsMultipleRecipientRefusal() = preparedReviewRefusal(34, VaultFailureCode.NATIVE, 34L)
+    @Test fun retiredStatus34MapsToNative() = preparedReviewRefusal(34, VaultFailureCode.NATIVE)
 }
