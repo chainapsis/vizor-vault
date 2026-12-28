@@ -27,10 +27,13 @@ final class IOSQrPayload {
           ? Int(first & 15) << 4 | Int(data[1] >> 4)
           : Int(first & 15) << 12 | Int(data[1]) << 4 | Int(data[2] >> 4)
         guard count > 0, count < data.count - start else { return nil }
-        func byte(_ i: Int) -> UInt8 { data[start + i] << 4 | data[start + i + 1] >> 4 }
-        if byte(0) == 0x08 {
+        let firstByte = data[start] << 4 | data[start + 1] >> 4
+        if firstByte == 0x08 {
           guard data[start + count] & 15 == 0 else { return nil }
-          return IOSQrPayload(bytes: (0..<count).map(byte))
+          // The count check above includes the trailing nibble of the last byte.
+          return data.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+            IOSQrPayload(bytes: (start..<(start + count)).map { raw[$0] << 4 | raw[$0 + 1] >> 4 })
+          }
         }
       }
     }
@@ -63,24 +66,9 @@ enum IOSQrCameraResponse {
 
   static let maximumBytes = 128 * 1024
 
-  static func isAddressAccepted(_ data: Data) -> Bool {
-    exactStatus(data, status: "addressAccepted")
-  }
-
-  static func isSharedSpendAccepted(_ data: Data) -> Bool {
-    exactStatus(data, status: "sharedSpendAccepted")
-  }
-
   static func isUnifiedUnsupported(_ data: Data) -> Bool {
-    exactStatus(data, status: "unifiedUnsupported")
-  }
-
-  static func isUnifiedCandidate(_ data: Data) -> Bool {
-    exactStatus(data, status: "unifiedCandidate")
-  }
-
-  static func isUnifiedPaused(_ data: Data) -> Bool {
-    exactStatus(data, status: "unifiedPaused")
+    guard let value = parse(data) else { return false }
+    return exactStatus(value) == "unifiedUnsupported"
   }
 
   static func unifiedPaused(handle: String) -> Data {
@@ -93,15 +81,14 @@ enum IOSQrCameraResponse {
     _ data: Data,
     unifiedCaptureOrigin: Bool
   ) -> PlatformPublication {
-    if isUnifiedCandidate(data) || isUnifiedUnsupported(data) || isUnifiedPaused(data) {
-      return .suppress
+    guard let value = parse(data) else { return .publish }
+    let status = exactStatus(value)
+    switch status {
+    case "unifiedCandidate", "unifiedUnsupported", "unifiedPaused": return .suppress
+    default: break
     }
-    guard unifiedCaptureOrigin, classify(data) != .invalid,
-          let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue else {
-      return .publish
-    }
+    guard unifiedCaptureOrigin, value["ok"] as? Bool == true,
+          validEncoding(data), classify(value, exactStatus: status) != .invalid else { return .publish }
     return .suppress
   }
 
@@ -118,32 +105,44 @@ enum IOSQrCameraResponse {
     publish(delivered)
   }
 
-  private static func exactStatus(_ data: Data, status: String) -> Bool {
+  // Parse once per decision. A numeric 1 must never stand in for a JSON boolean.
+  private static func parse(_ data: Data) -> [String: Any]? {
     guard let value = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-          Set(value.keys) == ["ok", "handle", "status"],
           let ok = value["ok"] as? NSNumber,
-          CFGetTypeID(ok) == CFBooleanGetTypeID(), ok.boolValue,
-          value["status"] as? String == status,
-          let handle = value["handle"] as? String else { return false }
-    return IOSQrFrameValidator.isValidHandle(handle)
+          CFGetTypeID(ok) == CFBooleanGetTypeID() else { return nil }
+    return value
+  }
+
+  private static func exactStatus(_ value: [String: Any]) -> String? {
+    guard value.count == 3, value["ok"] as? Bool == true,
+          let handle = value["handle"] as? String,
+          IOSQrFrameValidator.isValidHandle(handle) else { return nil }
+    return value["status"] as? String
   }
 
   static func classify(_ data: Data) -> Classification {
-    guard !data.isEmpty,
-          data.count <= maximumBytes,
-          String(data: data, encoding: .utf8) != nil,
-          let object = try? JSONSerialization.jsonObject(with: data),
-          let dictionary = object as? [String: Any],
-          let ok = dictionary["ok"] as? NSNumber, CFGetTypeID(ok) == CFBooleanGetTypeID()
-    else { return .invalid }
-    if !ok.boolValue { return .terminal }
-    if isAddressAccepted(data) || isSharedSpendAccepted(data) || isUnifiedCandidate(data) {
-      return .terminal
+    inspect(data).classification
+  }
+
+  private static func validEncoding(_ data: Data) -> Bool {
+    !data.isEmpty && data.count <= maximumBytes && String(data: data, encoding: .utf8) != nil
+  }
+
+  fileprivate static func inspect(_ data: Data) -> (classification: Classification, status: String?) {
+    guard validEncoding(data), let value = parse(data) else {
+      return (.invalid, nil)
     }
-    if isUnifiedUnsupported(data) || isUnifiedPaused(data) { return .progress }
-    if Set(dictionary.keys) == ["ok", "handle", "status"],
-       dictionary["status"] as? String == "addressInvalid",
-       IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") { return .progress }
+    let status = exactStatus(value)
+    return (classify(value, exactStatus: status), status)
+  }
+
+  private static func classify(_ dictionary: [String: Any], exactStatus: String?) -> Classification {
+    if dictionary["ok"] as? Bool == false { return .terminal }
+    switch exactStatus {
+    case "addressAccepted", "sharedSpendAccepted", "unifiedCandidate": return .terminal
+    case "unifiedUnsupported", "unifiedPaused", "addressInvalid": return .progress
+    default: break
+    }
     if dictionary["review"] is [String: Any],
        IOSQrFrameValidator.isValidHandle(dictionary["handle"] as? String ?? "") {
       return .terminal
@@ -311,7 +310,8 @@ final class IOSQrFrameCoordinator {
         self.inFlight = false
         return
       }
-      switch IOSQrCameraResponse.classify(response) {
+      let decision = IOSQrCameraResponse.inspect(response)
+      switch decision.classification {
       case .progress:
         self.emit(response) { [weak self] in
           if claim != 0 { self?.deliver(claim, true) }
@@ -325,10 +325,12 @@ final class IOSQrFrameCoordinator {
         self.inFlight = false
         self.generation &+= 1
         let stopTarget: StopAsync?
-        if IOSQrCameraResponse.isAddressAccepted(response) { stopTarget = self.stopAddress }
-        else if IOSQrCameraResponse.isSharedSpendAccepted(response) { stopTarget = self.stopSharedSpend }
-        else if IOSQrCameraResponse.isUnifiedCandidate(response) { stopTarget = self.stopUnified }
-        else { stopTarget = nil }
+        switch decision.status {
+        case "addressAccepted": stopTarget = self.stopAddress
+        case "sharedSpendAccepted": stopTarget = self.stopSharedSpend
+        case "unifiedCandidate": stopTarget = self.stopUnified
+        default: stopTarget = nil
+        }
         if let stopTarget {
           releaseOnce.run()
           self.currentRelease = nil
