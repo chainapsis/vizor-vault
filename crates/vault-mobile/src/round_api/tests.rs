@@ -11,9 +11,7 @@ use vault_protocol::{
 use vault_store::signing_round_capacity_fixture::{
     SigningRoundCapacityShape, signing_round_capacity_fixture,
 };
-use vault_test_host::round_tex_fixture::{
-    OwnedLinkedFixtureBuild, build_owned_round_tex_fixture_for_seed_and_network,
-};
+use vault_test_host::round_tex_fixture::{OwnedLinkedFixtureBuild, build_separate_round_fixture};
 
 #[path = "tests/batch_contract.rs"]
 mod batch_contract;
@@ -1391,9 +1389,7 @@ fn run_owned_dependent_positive(
     operation_tag: u8,
     export_path: Option<std::path::PathBuf>,
 ) {
-    let generated =
-        build_owned_round_tex_fixture_for_seed_and_network(seed, crate::selected_network())
-            .unwrap();
+    let generated = build_separate_round_fixture(seed, crate::selected_network()).unwrap();
     let committed_child = generated.payment_pczt.clone();
     let requests = owned_dependent_rounds(
         generated,
@@ -1441,7 +1437,7 @@ fn run_owned_dependent_positive(
     let fixture = &requests.fixture;
     assert!(member["effect_hash"] == hex::encode(fixture.payment_effect_hash));
     let [input] = member["transparent_inputs"].as_array().unwrap().as_slice() else {
-        panic!("expected one ephemeral input")
+        panic!("expected one transparent input")
     };
     assert_eq!(input["action_index"], fixture.payment_input_index);
     assert!(input["prevout_txid"] == hex::encode(fixture.funding_effect_hash));
@@ -1449,7 +1445,7 @@ fn run_owned_dependent_positive(
     assert_eq!(input["value_zat"], fixture.ephemeral_value_zat);
     assert_eq!(fixture.ephemeral_value_zat, 85_000);
     assert!(input["pubkey"] == hex::encode(fixture.ephemeral_pubkey));
-    assert_eq!(input["scope"], "ephemeral");
+    assert_eq!(input["scope"], "external");
     assert_eq!(input["child_index"], fixture.ephemeral_index);
     assert_eq!(input["sighash_type"], 1);
     assert_eq!(input["sighash"].as_str().unwrap().len(), 64);
@@ -3835,8 +3831,7 @@ fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independen
     let base_seed = vault_test_host::fixture::SYNTHETIC_VAULT_SEED;
 
     let foreign_fixture =
-        build_owned_round_tex_fixture_for_seed_and_network(&base_seed, crate::selected_network())
-            .unwrap();
+        build_separate_round_fixture(&base_seed, crate::selected_network()).unwrap();
     let foreign_child = foreign_fixture.payment_pczt.clone();
     let foreign = owned_dependent_rounds(
         foreign_fixture,
@@ -3860,8 +3855,7 @@ fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independen
     }
 
     let mut stripped_parent =
-        build_owned_round_tex_fixture_for_seed_and_network(&nfkd_seed(), crate::selected_network())
-            .unwrap();
+        build_separate_round_fixture(&nfkd_seed(), crate::selected_network()).unwrap();
     stripped_parent.funding_pczt = stripped_parent.stripped_parent_pczt.clone();
     let child = stripped_parent.payment_pczt.clone();
     let stripped =
@@ -3885,7 +3879,7 @@ fn owned_requests_reject_foreign_selection_and_review_stripped_parent_independen
 fn next_independent_child_revalidates_source_and_keeps_predecessor_until_commit() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_base_selection();
-    let fixture = build_owned_round_tex_fixture_for_seed_and_network(
+    let fixture = build_separate_round_fixture(
         &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
         crate::selected_network(),
     )
@@ -4336,7 +4330,7 @@ fn next_request_replacement_phase_fences_reject_stale_authority() {
     {
         let _guard = crate::lock_process_owner_for_test();
         let selection = install_base_selection();
-        let fixture = build_owned_round_tex_fixture_for_seed_and_network(
+        let fixture = build_separate_round_fixture(
             &vault_test_host::fixture::SYNTHETIC_VAULT_SEED,
             crate::selected_network(),
         )

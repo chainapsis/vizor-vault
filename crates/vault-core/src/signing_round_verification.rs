@@ -30,7 +30,7 @@ use crate::{
     round_validation::ValidatedMember,
     signing_account::SigningAccountContext,
     signing_member::{MemberError, SigningMemberRef},
-    spend::{OutputRole, ReviewPool, SpendError, SpendPolicy, transparent_change_index_unusual},
+    spend::{OutputRole, ReviewPool, SpendError, SpendPolicy, distant_transparent_address},
     transparent_inputs::TransparentOutputClassification,
     verified_graph::{
         EdgeCoordinate, GraphCheckError, OrderedValidatedMember, VerifiedGraphFacts,
@@ -971,12 +971,8 @@ fn aggregate_review(
         .try_reserve_exact(members.len())
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     let current_child_edges = edges.iter();
-    let same_round_edges = edges.iter();
     for member in members {
-        // Coin reviews also warn for distant external-scope returns.
-        let mut member_change_index_unusual =
-            member.validated.is_v7() && member.validated.review().change_index_unusual;
-        change_index_unusual |= member_change_index_unusual;
+        let mut member_change_index_unusual = false;
         fee = add_money(fee, member.validated.review().fee_zat)?;
         fee_above_standard |= member.validated.review().fee_above_standard();
         let facts = member.validated.verified_facts();
@@ -1006,15 +1002,9 @@ fn aggregate_review(
         }
         for output in facts.transparent_outputs() {
             let index = pool_index(PoolId::Transparent)?;
-            let consumed = same_round_edges.clone().any(|edge| {
-                edge.parent_ordinal == member.ordinal
-                    && edge.parent_pool == PoolId::Transparent as u8
-                    && edge.parent_output_index == output.action_index
-            });
-            match output.classification {
-                TransparentOutputClassification::External if consumed => {
-                    owned[index] = add_money(owned[index], output.value_zat)?
-                }
+            let link = link_of(members, edges, member.ordinal, output);
+            let classification = linked_classification(output, link);
+            match classification {
                 TransparentOutputClassification::External => {
                     external[index] = add_money(external[index], output.value_zat)?
                 }
@@ -1023,12 +1013,8 @@ fn aggregate_review(
                     owned[index] = add_money(owned[index], output.value_zat)?
                 }
             }
-            let consumed_anywhere = edges.iter().any(|edge| {
-                edge.parent_ordinal == member.ordinal
-                    && edge.parent_pool == PoolId::Transparent as u8
-                    && edge.parent_output_index == output.action_index
-            });
-            if terminal_transparent_change_index_unusual(output, consumed_anywhere) {
+            let passed_on = link.is_some_and(|link| link.pays_only_others);
+            if terminal_transparent_change_index_unusual(&classification, passed_on) {
                 member_change_index_unusual = true;
                 change_index_unusual = true;
             }
@@ -1142,10 +1128,75 @@ fn aggregate_review(
 }
 
 fn terminal_transparent_change_index_unusual(
-    output: &crate::transparent_inputs::ReviewedTransparentOutput,
-    consumed_anywhere: bool,
+    classification: &TransparentOutputClassification,
+    passed_on: bool,
 ) -> bool {
-    !consumed_anywhere && transparent_change_index_unusual(output)
+    !passed_on && distant_transparent_address(classification)
+}
+
+/// How this request spends an ordinary output of one of its transactions.
+#[derive(Clone, Copy)]
+struct Link<'a> {
+    /// Proves the key of the output, which the request may leave out.
+    input: &'a crate::transparent_inputs::ReviewedTransparentInput,
+    /// The spending transaction takes nothing else and pays only others. The wallet gets a
+    /// signature for each transaction and need not send this one, but then nothing is
+    /// hidden either: the review counts the whole amount as leaving.
+    pays_only_others: bool,
+}
+
+fn link_of<'a>(
+    members: &[OrderedValidatedMember<'a>],
+    edges: &[EdgeCoordinate],
+    ordinal: u32,
+    output: &crate::transparent_inputs::ReviewedTransparentOutput,
+) -> Option<Link<'a>> {
+    let edge = edges.iter().find(|edge| {
+        edge.parent_ordinal == ordinal
+            && edge.parent_pool == PoolId::Transparent as u8
+            && edge.parent_output_index == output.action_index
+    })?;
+    let child = members.iter().find(|m| m.ordinal == edge.child_ordinal)?;
+    let review = child.validated.review();
+    Some(Link {
+        input: review
+            .transparent_inputs
+            .iter()
+            .find(|input| input.action_index == edge.child_input_index)?,
+        pays_only_others: review.required_signatures.len() == 1
+            && review
+                .outputs
+                .iter()
+                .all(|output| output.role == OutputRole::ExternalPayment)
+            // What the request spends again is the account's own, whatever its role says.
+            && edges.iter().all(|e| e.parent_ordinal != child.ordinal),
+    })
+}
+
+/// The output with its key, taken from the link where the request leaves it out.
+fn linked_classification(
+    output: &crate::transparent_inputs::ReviewedTransparentOutput,
+    link: Option<Link<'_>>,
+) -> TransparentOutputClassification {
+    use crate::transparent_inputs::TransparentInputScope;
+    if let (TransparentOutputClassification::External, Some(Link { input, .. })) =
+        (&output.classification, link)
+    {
+        let (pubkey, child_index) = (input.pubkey, input.child_index);
+        match input.scope {
+            TransparentInputScope::External => TransparentOutputClassification::OwnedExternal {
+                pubkey,
+                child_index,
+            },
+            scope => TransparentOutputClassification::VerifiedChange {
+                pubkey,
+                scope,
+                child_index,
+            },
+        }
+    } else {
+        output.classification.clone()
+    }
 }
 
 fn pool_index(pool: PoolId) -> Result<usize, SigningRoundPrepareError> {
@@ -1190,10 +1241,16 @@ mod budget_tests {
     }
 
     #[test]
-    fn graph_consumption_suppresses_an_unusual_member_change_candidate() {
+    fn payment_only_link_suppresses_a_distant_address_warning() {
         let output = internal_change(1_001);
-        assert!(terminal_transparent_change_index_unusual(&output, false));
-        assert!(!terminal_transparent_change_index_unusual(&output, true));
+        assert!(terminal_transparent_change_index_unusual(
+            &output.classification,
+            false
+        ));
+        assert!(!terminal_transparent_change_index_unusual(
+            &output.classification,
+            true
+        ));
     }
 }
 
