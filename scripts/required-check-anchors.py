@@ -376,8 +376,7 @@ def rust_tests(path, modules=(), mod_rs=True):
 
 def crate_roots(root, argv):
     """The crate root files that a registered `cargo test -p` command compiles."""
-    package = argv[argv.index("-p") + 1]
-    crate = root / "crates" / package.removeprefix("vizor-")
+    crate = root / "crates" / argv[argv.index("-p") + 1]
     if "--bin" in argv:
         return [crate / "src/bin" / (argv[argv.index("--bin") + 1] + ".rs")]
     targets = [crate / "src/lib.rs", crate / "src/main.rs"]
@@ -418,8 +417,8 @@ COMPARISONS = {
     "": ("decoded review presents the Rust review values",
          "expect(_presented(review), file['display']);"),
 }
-PRODUCERS = "crates/vault-mobile/src/round_api/tests/review_display.rs"
-REFERENCED_PRODUCERS = "crates/vault-mobile/src/round_api/tests/independent_native_reviews.rs"
+PRODUCERS = "crates/vizor-vault-mobile/src/round_api/tests/review_display.rs"
+REFERENCED_PRODUCERS = "crates/vizor-vault-mobile/src/round_api/tests/independent_native_reviews.rs"
 # Each step from a producer test's call down to the byte comparison.
 CHAIN = {
     "referenced": [

@@ -491,7 +491,7 @@ val fixtureHost = fixtureTarget.resolve("debug/vault-test-host")
 val roundPackager = fixtureTarget.resolve("debug/package_signing_round_app_e2e")
 val buildVaultTestHost by tasks.registering(Exec::class) {
     workingDir = rootProject.file("../..")
-    commandLine("cargo", "build", "--locked", "-p", "vault-test-host",
+    commandLine("cargo", "build", "--locked", "-p", "vizor-vault-test-host",
         "--target-dir", fixtureTarget.absolutePath,
         "--bin", "vault-test-host", "--bin", "package_signing_round_app_e2e")
 }
@@ -505,7 +505,7 @@ tasks.withType<Exec>().configureEach {
             inputs.file(if (name == "generateE2eSigningRound") roundPackager else fixtureHost)
             inputs.files(rootProject.file("../../Cargo.toml"), rootProject.file("../../Cargo.lock"))
             // Runtime fixture inputs are declared by each generator below.
-            listOf("vault-protocol", "vault-core", "vault-store", "vault-test-host").forEach { crate ->
+            listOf("vizor-vault-protocol", "vizor-vault-core", "vizor-vault-store", "vizor-vault-test-host").forEach { crate ->
                 inputs.dir(rootProject.file("../../crates/$crate"))
             }
         }
@@ -708,14 +708,14 @@ abstract class GenerateIntakeBudgetAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "intake-budget-fixtures", outputRoot.resolve("intake-budgets").absolutePath)
         }
     }
 }
 if (intakeBudgetE2e.get()) {
     val generateIntakeBudgetAssets by tasks.registering(GenerateIntakeBudgetAssets::class) {
-        inputs.files(rootProject.file("../../crates/vault-test-host/src/intake_budget_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vizor-vault-test-host/src/intake_budget_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/intakeBudgetAssets"))
         usePublishedProtocolInput("intakeBudgets") { output.get().asFile.resolve("intake-budgets") }
         outputs.upToDateWhen { false }
@@ -735,14 +735,14 @@ abstract class GenerateByteBoundaryAssets : DefaultTask() {
         check(outputRoot.mkdirs())
         exec.exec {
             workingDir = project.rootProject.file("../..")
-            commandLine("cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            commandLine("cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "byte-boundary-fixtures", outputRoot.resolve("byte-boundaries").absolutePath)
         }
     }
 }
 if (byteBoundaryE2e.get()) {
     val generateByteBoundaryAssets by tasks.registering(GenerateByteBoundaryAssets::class) {
-        inputs.files(rootProject.file("../../crates/vault-test-host/src/byte_boundary_fixture.rs"))
+        inputs.files(rootProject.file("../../crates/vizor-vault-test-host/src/byte_boundary_fixture.rs"))
         output.set(layout.buildDirectory.dir("generated/byteBoundaryAssets"))
         usePublishedProtocolInput("byteBoundaries") { output.get().asFile.resolve("byte-boundaries") }
         outputs.upToDateWhen { false }
@@ -765,7 +765,7 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
         exec.exec {
             workingDir = project.rootProject.file("../..")
             commandLine(
-                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "source-part-boundary-fixtures", destination.absolutePath,
             )
         }
@@ -775,8 +775,8 @@ abstract class GenerateSourcePartBoundaryAssets : DefaultTask() {
 if (sourcePartBoundaryE2e.get()) {
     val generateSourcePartBoundaryAssets by tasks.registering(GenerateSourcePartBoundaryAssets::class) {
         inputs.files(
-            rootProject.file("../../crates/vault-test-host/src/transport_boundary_fixture.rs"),
-            rootProject.file("../../crates/vault-test-host/src/ufvk_round_measurement.rs"),
+            rootProject.file("../../crates/vizor-vault-test-host/src/transport_boundary_fixture.rs"),
+            rootProject.file("../../crates/vizor-vault-test-host/src/ufvk_round_measurement.rs"),
             rootProject.file("../../fixtures/signing-round-v1/testnet/base-owned-transparent-two-round/account-export.pb"),
         )
         output.set(layout.buildDirectory.dir("generated/sourcePartBoundaryAssets"))

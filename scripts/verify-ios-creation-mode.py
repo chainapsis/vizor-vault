@@ -208,7 +208,7 @@ def main():
     verify_ui(json.loads(ui_bytes))
     (current / "ui-cases.json").write_bytes(ui_bytes)
     oracle = current / "account-oracle"
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
          "vault-account-context-qr-fixture", oracle], timeout=180)
     frame_count = len(json.loads((oracle / "frames.json").read_text())["frames"])
     account_protobuf = oracle / "account-export.pb"
@@ -233,7 +233,7 @@ def main():
     restored = current / "restored"
     shutil.copyfile(oracle / "frames.json", restored / "frames.json")
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", restored, "--indexed-account"], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "verify-account-context-frames",
          restored / "decoded-frames.json", account_protobuf], timeout=180)
     if (data_path / "Documents/vault-app-e2e-signed-response.pb").exists():
         raise RuntimeError("Creation case unexpectedly produced a signing response")

@@ -1132,7 +1132,7 @@ def prepare_build(args: argparse.Namespace, output: Path, before: dict) -> dict:
     built = resolve_build(derived)
     signatures = verify_adhoc_signatures(built, output / "codesign")
     verifier_build = output / "verifier-build.log"
-    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vizor-vault-test-host",
                                "--bin", VERIFIER.name, "--target-dir", str(TARGET)], timeout=1800,
                               stdout_path=verifier_build)
     verifier = VERIFIER

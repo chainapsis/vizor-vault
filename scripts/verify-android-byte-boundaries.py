@@ -181,7 +181,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vault-byte-boundaries-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
             "byte-boundary-fixtures", reference,
         ], timeout=180)
         manifest, reference_files = verify_fixture(reference)

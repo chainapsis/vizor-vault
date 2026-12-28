@@ -308,7 +308,7 @@ def main():
             not 1 <= len(captures["displayName"].encode("utf-8")) <= 64:
         raise RuntimeError("Invalid account QR capture receipt")
     pairing_qr = current / "pairing-context-qr"
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture",
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "vault-account-context-qr-fixture",
          pairing_qr, "--display-name", captures["displayName"]], timeout=180)
     pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
     pairing_protobuf = pairing_qr / "account-export.pb"
@@ -330,7 +330,7 @@ def main():
             raise RuntimeError("Account QR captures exceed the aggregate raster budget")
         (pairing_qr / f"capture-{index - 1:03}.png").write_bytes(capture)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr, "--account-captures"], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "verify-account-context-frames",
          pairing_qr / "decoded-frames.json", pairing_protobuf, "--display-name", captures["displayName"]], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)

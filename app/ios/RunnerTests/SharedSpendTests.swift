@@ -114,7 +114,7 @@ enum NativePaymentFixtures {
     "plain-t-mainnet.json": "mainnet_plain_transparent_external_payment_projects_native_review",
     "sapling-consolidation.json": "sapling_consolidation_projects_owned_nonzero_outputs",
     "sapling-self.json": "self_only_sapling_round_projects_strict_native_review_before_approval",
-  ].mapValues { "vault_mobile::round_api::tests::" + $0 }
+  ].mapValues { "vizor_vault_mobile::round_api::tests::" + $0 }
 
   private struct Sample {
     let fact: Fact
@@ -171,7 +171,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "c527b4237116ab9f6e9ca64a8eee6b0be41458696312e92b9b307eed545623f3"
+          hash(data) == "dbf2fef9ba712cf944d33119507589dacaa4a70071bad61decc16b0d551ca087"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)
@@ -181,7 +181,7 @@ enum NativePaymentFixtures {
                                  reportOn: IOSVaultNetwork? = nil) throws -> [Sample] {
     guard manifest["synthetic_only"] as? Bool == true,
           manifest["regeneration"] as? String
-            == "VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vault-mobile --lib round_api::tests",
+            == "VAULT_WRITE_ADAPTER_CONTRACTS=1 cargo test --locked -p vizor-vault-mobile --lib round_api::tests",
           let rows = manifest["reviews"] as? [Object], rows.count == 10,
           Set(rows.compactMap { $0["path"] as? String }) == paths
     else { throw Failure.inventory }

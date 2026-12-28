@@ -10,17 +10,17 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 ARCH = "docs/ARCHITECTURE.md"
 SECURITY = "docs/SECURITY.md"
-PROTOCOL = "crates/vault-protocol/PROTOCOL.md"
+PROTOCOL = "crates/vizor-vault-protocol/PROTOCOL.md"
 FIXTURES = "fixtures/README.md"
 PARITY = "docs/WALLET_PARITY.md"
-BODY = "crates/vault-protocol/src/protobuf/body.rs"
-PQ = "crates/vault-protocol/src/pq_keys.rs"
-PROTOCOL_LIB = "crates/vault-protocol/src/lib.rs"
-FRAME = "crates/vault-protocol/src/frame.rs"
-EXPORT = "crates/vault-core/src/bonsai/keys.rs"
-REVEAL = "crates/vault-mobile/src/viewing_api/reveal_flow.rs"
-STORE = "crates/vault-store/src/multi_wallet/mod.rs"
-SPEND = "crates/vault-core/src/spend.rs"
+BODY = "crates/vizor-vault-protocol/src/protobuf/body.rs"
+PQ = "crates/vizor-vault-protocol/src/pq_keys.rs"
+PROTOCOL_LIB = "crates/vizor-vault-protocol/src/lib.rs"
+FRAME = "crates/vizor-vault-protocol/src/frame.rs"
+EXPORT = "crates/vizor-vault-core/src/bonsai/keys.rs"
+REVEAL = "crates/vizor-vault-mobile/src/viewing_api/reveal_flow.rs"
+STORE = "crates/vizor-vault-store/src/multi_wallet/mod.rs"
+SPEND = "crates/vizor-vault-core/src/spend.rs"
 ANDROID = "app/android/app/src/main/kotlin/com/keplr/vizor/vault/AndroidWalletSession.kt"
 IOS = "app/ios/Runner/VaultStore.swift"
 ADMISSION = "app/lib/core/native/credential_admission_failure.dart"
@@ -98,7 +98,7 @@ def transport(root):
             "if !(2..=MAX_FRAGMENT_DATA_BYTES).contains(&piece) { return Err(Error::FragmentDataLimit(piece)); }")
     require(block(frame, FRAME, "fn parse("), FRAME, "bytes == 0 || bytes > MAX_FRAGMENT_DATA_BYTES")
     reveal = read(root, REVEAL)
-    constant(reveal, REVEAL, "ACCOUNT_REVEAL_MAX_BYTES", "vault_protocol::MAX_FRAGMENT_DATA_BYTES")
+    constant(reveal, REVEAL, "ACCOUNT_REVEAL_MAX_BYTES", "vizor_vault_protocol::MAX_FRAGMENT_DATA_BYTES")
     constant(reveal, REVEAL, "DISPLAY_REVEAL_MAX_BYTES", "96 * 1024")
     require(block(reveal, REVEAL, "fn max_bytes("), REVEAL,
             "if self.intent == VAULT_PROTECTED_INTENT_ACCOUNT_REVEAL { ACCOUNT_REVEAL_MAX_BYTES } "

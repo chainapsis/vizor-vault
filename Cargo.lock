@@ -2334,7 +2334,55 @@ dependencies = [
 ]
 
 [[package]]
-name = "vault-mobile"
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
+
+[[package]]
+name = "version_check"
+version = "0.9.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
+
+[[package]]
+name = "vizor-vault-core"
+version = "0.1.0"
+dependencies = [
+ "blake2b_simd",
+ "postcard",
+ "secp256k1",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "serde_with",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+ "vizor-vault-protocol",
+ "vizor-vault-test-host",
+ "zakura-address",
+ "zakura-halo2-poseidon",
+ "zakura-keys",
+ "zakura-note-encryption",
+ "zakura-one-time-ivk",
+ "zakura-orchard",
+ "zakura-pasta-curves",
+ "zakura-pczt",
+ "zakura-pq-keys",
+ "zakura-primitives",
+ "zakura-protocol",
+ "zakura-sapling-crypto",
+ "zakura-sinsemilla",
+ "zakura-transparent",
+ "zakura-zcash-script",
+ "zcash_spec",
+ "zeroize",
+ "zip32 0.2.1",
+]
+
+[[package]]
+name = "vizor-vault-mobile"
 version = "0.1.0"
 dependencies = [
  "getrandom 0.4.3",
@@ -2345,16 +2393,26 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "vault-store",
- "vault-test-host",
  "vizor-vault-core",
  "vizor-vault-protocol",
+ "vizor-vault-store",
+ "vizor-vault-test-host",
  "zakura-pczt",
  "zeroize",
 ]
 
 [[package]]
-name = "vault-simulator"
+name = "vizor-vault-protocol"
+version = "0.1.0"
+dependencies = [
+ "crc",
+ "proptest",
+ "sha2 0.10.9",
+ "zeroize",
+]
+
+[[package]]
+name = "vizor-vault-simulator"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
@@ -2365,8 +2423,8 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "vault-mobile",
  "vizor-vault-core",
+ "vizor-vault-mobile",
  "vizor-vault-protocol",
  "zakura-address",
  "zakura-pczt",
@@ -2375,7 +2433,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vault-store"
+name = "vizor-vault-store"
 version = "0.1.0"
 dependencies = [
  "argon2",
@@ -2413,7 +2471,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "vault-test-host"
+name = "vizor-vault-test-host"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -2434,9 +2492,9 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "thiserror 2.0.21",
- "vault-store",
  "vizor-vault-core",
  "vizor-vault-protocol",
+ "vizor-vault-store",
  "zakura-address",
  "zakura-client-backend",
  "zakura-client-sqlite",
@@ -2454,64 +2512,6 @@ dependencies = [
  "zcashlabs-shardtree",
  "zeroize",
  "zip32 0.2.1",
-]
-
-[[package]]
-name = "vcpkg"
-version = "0.2.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "version_check"
-version = "0.9.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vizor-vault-core"
-version = "0.1.0"
-dependencies = [
- "blake2b_simd",
- "postcard",
- "secp256k1",
- "secrecy",
- "serde",
- "serde_json",
- "serde_with",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "unicode-normalization",
- "vault-test-host",
- "vizor-vault-protocol",
- "zakura-address",
- "zakura-halo2-poseidon",
- "zakura-keys",
- "zakura-note-encryption",
- "zakura-one-time-ivk",
- "zakura-orchard",
- "zakura-pasta-curves",
- "zakura-pczt",
- "zakura-pq-keys",
- "zakura-primitives",
- "zakura-protocol",
- "zakura-sapling-crypto",
- "zakura-sinsemilla",
- "zakura-transparent",
- "zakura-zcash-script",
- "zcash_spec",
- "zeroize",
- "zip32 0.2.1",
-]
-
-[[package]]
-name = "vizor-vault-protocol"
-version = "0.1.0"
-dependencies = [
- "crc",
- "proptest",
- "sha2 0.10.9",
- "zeroize",
 ]
 
 [[package]]

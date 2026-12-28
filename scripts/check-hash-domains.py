@@ -16,7 +16,7 @@ result = subprocess.run(
 if result.returncode != 1:
     raise SystemExit(result.stdout or result.stderr or "retired domain remains")
 
-owner = ROOT / "crates/vault-protocol/src/hash_domains.rs"
+owner = ROOT / "crates/vizor-vault-protocol/src/hash_domains.rs"
 domains = re.findall(r'pub const \w+: &\[u8\] = b"([^"\n]+)";', owner.read_text())
 assert len(domains) == len(set(domains)) == 7
 for domain in domains:

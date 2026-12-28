@@ -1,7 +1,7 @@
 use super::fixtures::{self, Fixture};
 use sha2::{Digest, Sha256};
-use vault_core::{RequestId, SigningRequest};
-use vault_protocol::{
+use vizor_vault_core::{RequestId, SigningRequest};
+use vizor_vault_protocol::{
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };

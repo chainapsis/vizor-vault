@@ -1,8 +1,8 @@
-//! Public synthetic account exports. Regenerate with vault-store's
+//! Public synthetic account exports. Regenerate with vizor-vault-store's
 //! public_account_contexts example; this module never accepts seed material.
 
-use vault_core::{AccountContext, NetworkId};
-use vault_protocol::{AccountExport, SeedFingerprint};
+use vizor_vault_core::{AccountContext, NetworkId};
+use vizor_vault_protocol::{AccountExport, SeedFingerprint};
 
 pub fn export(network: NetworkId, label: &str) -> AccountExport {
     let contexts: serde_json::Value =

@@ -1,0 +1,26 @@
+[package]
+name = "vizor-vault-protocol"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = ["crates-io"]
+description = "Bounded QR transport and message codecs for the Vizor Vault offline signer"
+repository = "https://github.com/chainapsis/vizor-vault"
+include = ["/src/**", "/README.md", "/PROTOCOL.md"]
+license.workspace = true
+
+# Exact versions are pinned in Cargo.lock. Vizor depends on the same crates.
+[dependencies]
+# SHA-256 for request, review, effect and manifest hashes. RustCrypto; MIT OR Apache-2.0.
+sha2 = "=0.10.9"
+# CRC-32 (ISO-HDLC) transport checksum of the Protobuf body and each QR frame. MIT OR Apache-2.0.
+crc = "=3.4.0"
+# Clears owned key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
+zeroize = "1.9.1"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dev-dependencies]
+# Property tests for codec round trips and bounds. MIT OR Apache-2.0.
+proptest = "=1.6.0"

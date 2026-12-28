@@ -1,7 +1,7 @@
 package com.keplr.vizor.vault
 
 // Lossless typed map of the bundled round-review-schema2.json presentation DTO.
-// Z3/Z4 alignment comes from vault-test-host::schema2_review::write_fee_warning_projections.
+// Z3/Z4 alignment comes from vizor-vault-test-host::schema2_review::write_fee_warning_projections.
 // See fixtures/app/z3-z4-projection-provenance.json for source and projection hashes.
 // Stored hashes/bindings are retained historical values, not fresh cryptographic evidence.
 // Host Android org.json methods are stubs, so parser tests use this map and pin

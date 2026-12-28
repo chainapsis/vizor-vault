@@ -303,7 +303,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vault-source-parts-") as temporary:
         reference = Path(temporary) / "fixtures"
         run([
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
             "source-part-boundary-fixtures", reference,
         ], timeout=180)
         _, reference_files = verify_fixture(reference)

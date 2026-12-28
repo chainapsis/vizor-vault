@@ -37,10 +37,10 @@ SETUP_SOURCES = {
     str(Path(MAIN_SOURCE).with_name("NativeOwners.kt")): (
         "NativeBridge.setupBegin(", "NativeBridge.setupAction(", "NativeBridge.setupWorkDone(",
     ),
-    "crates/vault-mobile/src/viewing_api/setup_flow/mod.rs": (
+    "crates/vizor-vault-mobile/src/viewing_api/setup_flow/mod.rs": (
         "outcome == CHILD_COMPLETED && create", "crate::vault_api::setup_draft_create()",
     ),
-    "crates/vault-mobile/src/viewing_api/setup_flow/quiz.rs": (
+    "crates/vizor-vault-mobile/src/viewing_api/setup_flow/quiz.rs": (
         "crate::vault_api::setup_draft_quiz_begin()", "crate::vault_api::setup_draft_quiz_choose(",
     ),
 }
@@ -385,7 +385,7 @@ def main() -> None:
 
     oracle = output / "public-oracle"
     oracle.mkdir(parents=True, exist_ok=True)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-compiled-account-fixture", oracle])
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "vault-compiled-account-fixture", oracle])
     compiled_account = (oracle / "compiled-account-export.pb").read_bytes()
     verify_compiled_account(e2e_apk, compiled_account)
     receive_address_asset = verify_receive_address_asset(e2e_apk)
@@ -437,7 +437,7 @@ def main() -> None:
             decoded_frames.extend(decoded["frames"])
         (qr / "decoded-frames.json").write_text(json.dumps({"frames": decoded_frames}))
         run([
-            "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
             "verify-account-export-frames", qr / "decoded-frames.json", account_path,
         ])
         evidence.append(parsed)

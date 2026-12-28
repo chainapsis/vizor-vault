@@ -709,12 +709,12 @@ def collect_step(directory, check_id, specification, receipt):
     if kind == "rust":
         parsed = parse_rust(raw)
         if check_id == "host.doc-vault-mobile" and not any(
-                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vault_mobile::")
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vizor_vault_mobile::")
                 and "src/lib.rs" in row["id"] for row in parsed["outcomes"]):
             parsed["complete"] = False
             parsed["gaps"].append("missing_mobile_doc_example")
         if check_id == "host.doc-vault-store" and not any(
-                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vault_store::")
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vizor_vault_store::")
                 and "src/native_operation.rs" in row["id"] and row["id"].endswith(" - compile fail")
                 for row in parsed["outcomes"]):
             parsed["complete"] = False

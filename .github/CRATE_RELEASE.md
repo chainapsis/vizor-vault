@@ -1,7 +1,7 @@
 # Vault crate releases
 
-Only `vizor-vault-protocol` (Rust import `vault_protocol`) and
-`vizor-vault-core` (`vault_core`) are public packages. The app, store,
+Only `vizor-vault-protocol` (Rust import `vizor_vault_protocol`) and
+`vizor-vault-core` (`vizor_vault_core`) are public packages. The app, store,
 simulator and test host stay unpublished. Publishing discloses the packaged
 source, metadata and Git revision even while this repository is private.
 
@@ -66,6 +66,9 @@ can be skipped to finish core. Stop on any attribution or checksum mismatch.
 
 Existing Wallet snapshots and simulator pins stay on their recorded revisions.
 Before importing this revision, update the Wallet SDK manifest transformer
-to handle the explicit publish setting and use Cargo's `package` key for
-the renamed dependencies. Reconcile Zakura version pins and rerun Wallet
-parity and simulator checks before switching to registry dependencies.
+for the new crate directories, dependency names and explicit publish setting.
+Update Wallet's Rust imports and simulator package selection
+(`-p vizor-vault-simulator`) before running against a local checkout.
+The simulator executable remains `vault-sim`. Reconcile Zakura version
+pins and rerun Wallet parity and simulator checks before switching to
+registry dependencies.

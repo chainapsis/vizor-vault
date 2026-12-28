@@ -1,4 +1,4 @@
-#include "../../../crates/vault-mobile/include/vault_mobile.h"
+#include "../../../crates/vizor-vault-mobile/include/vault_mobile.h"
 #include <TargetConditionals.h>
 
 #if DEBUG && TARGET_OS_SIMULATOR

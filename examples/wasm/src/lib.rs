@@ -28,7 +28,7 @@ use transparent::{
     keys::{NonHardenedChildIndex, TransparentKeyScope},
     pq::{ParameterSet, single_key},
 };
-use vault_protocol::{
+use vizor_vault_protocol::{
     AccountExport, Message, MessageKind, NetworkId, PoolId, QrReassembler, ReceiveStatus,
     RequestId, SigningRequest,
     logical_manifest::LogicalOperationId,
@@ -217,7 +217,7 @@ pub fn build_orchard_request(
     if amount_zat == 0 {
         return Err("Amount must be greater than 0 zatoshis".into());
     }
-    if amount_zat > vault_protocol::signing_limits::MAX_MONEY {
+    if amount_zat > vizor_vault_protocol::signing_limits::MAX_MONEY {
         return Err("Amount exceeds Zcash maximum supply (21,000,000 ZEC)".into());
     }
     let account = decode_account(account_input)?;
@@ -436,7 +436,7 @@ pub fn build_quantum_request(
     if amount_zat == 0 {
         return Err("Amount must be greater than 0 zatoshis".into());
     }
-    if amount_zat > vault_protocol::signing_limits::MAX_MONEY {
+    if amount_zat > vizor_vault_protocol::signing_limits::MAX_MONEY {
         return Err("Amount exceeds Zcash maximum supply (21,000,000 ZEC)".into());
     }
     let account = decode_account(account_input)?;
@@ -1001,7 +1001,7 @@ mod tests {
     use super::*;
     use orchard::keys::SpendAuthorizingKey;
     use secrecy::SecretVec;
-    use vault_protocol::{
+    use vizor_vault_protocol::{
         ActionSignature, ReviewHash, SeedFingerprint, pq_keys::AccountPqKeys,
         signing_round::SigningRoundResponseItem,
     };
@@ -1010,14 +1010,14 @@ mod tests {
 
     #[test]
     fn vault_networks_and_exports() {
-        use vault_core::{
+        use vizor_vault_core::{
             address_check::{AddressVerdict, verify_address},
             signing_round_verification::{
                 SigningRoundLimits, SigningRoundPrepareError, prepare_request,
             },
             spend::SpendPolicy,
         };
-        use vault_store::native_vault::VaultDraft;
+        use vizor_vault_store::native_vault::VaultDraft;
         for network in [NetworkId::Mainnet, NetworkId::Testnet] {
             let restore = || {
                 // Public BIP-39 zero-entropy test vector.
@@ -1031,9 +1031,9 @@ mod tests {
             let identity = restore().process_viewing_identity().unwrap();
             let context = identity.signing_account();
             let policy = |req: &SigningRoundRequest| {
-                let branch = vault_core::SupportedConsensusBranch::from_pczt(
+                let branch = vizor_vault_core::SupportedConsensusBranch::from_pczt(
                     req.children()[0].request().pczt(),
-                    vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
+                    vizor_vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
                 )
                 .unwrap();
                 SpendPolicy::provisional_exact(network, branch)
@@ -1079,9 +1079,9 @@ mod tests {
                     assert_eq!(
                         policy.consensus_branch,
                         if built.pool == "quantum" {
-                            vault_core::SupportedConsensusBranch::Nu8
+                            vizor_vault_core::SupportedConsensusBranch::Nu8
                         } else {
-                            vault_core::SupportedConsensusBranch::Nu7
+                            vizor_vault_core::SupportedConsensusBranch::Nu7
                         }
                     );
                     let verifier =
@@ -1644,9 +1644,11 @@ mod tests {
 
     #[test]
     fn demo_fixtures_match_binary_qr_frames() {
-        use vault_core::{signing_round_verification::SigningRoundLimits, spend::SpendPolicy};
-        use vault_protocol::QrFrameEncoder;
-        use vault_store::native_vault::VaultDraft;
+        use vizor_vault_core::{
+            signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
+        };
+        use vizor_vault_protocol::QrFrameEncoder;
+        use vizor_vault_store::native_vault::VaultDraft;
 
         let fixtures_dir =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures");
@@ -1677,9 +1679,9 @@ mod tests {
             };
             let req_pb = hex::decode(&built.request_protobuf_hex).unwrap();
             let request = SigningRoundRequest::decode(&req_pb).unwrap();
-            let branch = vault_core::SupportedConsensusBranch::from_pczt(
+            let branch = vizor_vault_core::SupportedConsensusBranch::from_pczt(
                 request.children()[0].request().pczt(),
-                vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
+                vizor_vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
             )
             .unwrap();
             let policy = SpendPolicy::provisional_exact(network, branch);
@@ -1698,7 +1700,7 @@ mod tests {
                 .collect();
             let resp_enc = QrFrameEncoder::for_signing_round_response(
                 signed.response(),
-                vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
+                vizor_vault_protocol::signing_limits::RESPONSE_FRAGMENT_BYTES,
             )
             .unwrap();
             let resp_frames: Vec<String> = (1..=resp_enc.fragment_count() as u32)
@@ -1716,7 +1718,7 @@ mod tests {
             if update {
                 std::fs::write(&path, &expected).unwrap();
             } else {
-                use vault_protocol::signing_round::{
+                use vizor_vault_protocol::signing_round::{
                     SigningRoundRequestReassembler, SigningRoundRequestReceiveStatus,
                     SigningRoundResponseReassembler, SigningRoundResponseReceiveStatus,
                 };
@@ -1748,7 +1750,7 @@ mod tests {
                 }
                 let reassembled_resp =
                     reassembled_resp.expect("fixture resp frames must reassemble");
-                let verifier = vault_core::signing_round_verification::prepare_request(
+                let verifier = vizor_vault_core::signing_round_verification::prepare_request(
                     identity.signing_account(),
                     policy,
                     reassembled_req.clone(),

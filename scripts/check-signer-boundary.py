@@ -13,20 +13,20 @@ FORBIDDEN_PACKAGES = {
     "zakura-client-backend", "zakura-client-sqlite", "zcash_client_backend",
     "zcash_client_sqlite", "rusqlite", "libsqlite3-sys", "redb", "sqlx",
     "tokio", "tonic", "reqwest", "ureq", "hyper", "hyper-util", "curl",
-    "vault-test-host", "vault_qr_bench", "vault-qr-bench",
+    "vizor-vault-test-host", "vault_qr_bench", "vault-qr-bench",
 }
 FORBIDDEN_FEATURES = {"circuit", "circuits", "prover", "tx-extractor", "local-prover", "qr-signing-bench"}
 
 # Mobile intentionally depends on store. Keep these core-only exclusions out of
 # FORBIDDEN_PACKAGES, which the mobile graph checker imports.
-CORE_FORBIDDEN_DIRECT = {"vault-store", "getrandom", "bip39", "subtle", "argon2",
+CORE_FORBIDDEN_DIRECT = {"vizor-vault-store", "getrandom", "bip39", "subtle", "argon2",
                          "chacha20poly1305", "sha2_secret", "poly1305"}
 CORE_REMOVED_FEATURES = {"native-vault", "test-authorization"}
 # `cargo test -p vizor-vault-core` also builds these dev-dependencies. The normal/build graph below is the
-# production gate and never sees them, but the test lane does: vault-test-host pulls the host, prover,
+# production gate and never sees them, but the test lane does: vizor-vault-test-host pulls the host, prover,
 # network and SQLite graph (and enables prover features on the shared crypto crates) into
-# vault-core's tests. Any new dev-dependency must be added here on purpose, with that cost in mind.
-CORE_ALLOWED_DEV_DEPENDENCIES = {"serde_json", "vault-test-host", "zakura-keys"}
+# vizor-vault-core's tests. Any new dev-dependency must be added here on purpose, with that cost in mind.
+CORE_ALLOWED_DEV_DEPENDENCIES = {"serde_json", "vizor-vault-test-host", "zakura-keys"}
 
 
 def validate_core_manifest(manifest):
@@ -70,7 +70,7 @@ def main():
         enabled = set(features.removesuffix(" (*)").split(",")) - {""}
         packages.add(name)
         forbidden = sorted(enabled & (FORBIDDEN_FEATURES | {"native-vault", "test-authorization"}))
-        if name in FORBIDDEN_PACKAGES or name == "vault-store" or forbidden:
+        if name in FORBIDDEN_PACKAGES or name == "vizor-vault-store" or forbidden:
             violations.append({"package": name, "features": forbidden})
     destination = ROOT / "artifacts" / "signer-boundary.json"
     destination.parent.mkdir(exist_ok=True)

@@ -1344,38 +1344,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vault-store"
-version = "0.1.0"
-dependencies = [
- "argon2",
- "bip39",
- "chacha20poly1305",
- "getrandom 0.4.4",
- "poly1305",
- "postcard",
- "secp256k1",
- "serde",
- "serde_with",
- "sha2 0.10.9",
- "sha2 0.11.1",
- "subtle",
- "thiserror",
- "unicode-normalization",
- "unicode-segmentation",
- "vizor-vault-core",
- "vizor-vault-protocol",
- "zakura-address",
- "zakura-keys",
- "zakura-orchard",
- "zakura-pczt",
- "zakura-protocol",
- "zakura-sapling-crypto",
- "zakura-transparent",
- "zeroize",
- "zip32 0.2.1",
-]
-
-[[package]]
 name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1396,9 +1364,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "vault-store",
  "vizor-vault-core",
  "vizor-vault-protocol",
+ "vizor-vault-store",
  "wasm-bindgen",
  "zakura-address",
  "zakura-keys",
@@ -1454,6 +1422,38 @@ dependencies = [
  "crc",
  "sha2 0.10.9",
  "zeroize",
+]
+
+[[package]]
+name = "vizor-vault-store"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "bip39",
+ "chacha20poly1305",
+ "getrandom 0.4.4",
+ "poly1305",
+ "postcard",
+ "secp256k1",
+ "serde",
+ "serde_with",
+ "sha2 0.10.9",
+ "sha2 0.11.1",
+ "subtle",
+ "thiserror",
+ "unicode-normalization",
+ "unicode-segmentation",
+ "vizor-vault-core",
+ "vizor-vault-protocol",
+ "zakura-address",
+ "zakura-keys",
+ "zakura-orchard",
+ "zakura-pczt",
+ "zakura-protocol",
+ "zakura-sapling-crypto",
+ "zakura-transparent",
+ "zeroize",
+ "zip32 0.2.1",
 ]
 
 [[package]]

@@ -11,10 +11,10 @@ See the [current contract and release status](docs/SECURITY.md#current-contract)
 ## Documentation
 
 - [Rust crate releases](.github/CRATE_RELEASE.md) for the protocol and signer libraries.
-- [Vault simulator](crates/vault-simulator/README.md) for cross-repository tests.
+- [Vault simulator](crates/vizor-vault-simulator/README.md) for cross-repository tests.
 - [Security policy](SECURITY.md): reporting, threat model and severity.
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor,
-  validation boundaries and modules, including [Bonsai signing in vault-core](crates/vault-core/src/bonsai/mod.rs).
+  validation boundaries and modules, including [Bonsai signing in vizor-vault-core](crates/vizor-vault-core/src/bonsai/mod.rs).
 - [Security baseline](docs/SECURITY.md): trust assumptions, custody, backup,
   recovery, installation and updates.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.

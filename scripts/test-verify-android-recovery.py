@@ -27,7 +27,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
     def test_every_host_subcommand_is_implemented(self):
         # Usage text can itself be stale; only the dispatch arms establish
         # which commands the executable accepts.
-        host = (ROOT / "crates/vault-test-host/src/main.rs").read_text()
+        host = (ROOT / "crates/vizor-vault-test-host/src/main.rs").read_text()
         implemented = {
             command
             for arm in re.findall(r"Some\((.*?)\)\s*=>", host, re.DOTALL)
@@ -42,7 +42,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
             arguments = node.args[0].elts
             prefix = [argument.value if isinstance(argument, ast.Constant) else None
                       for argument in arguments[:7]]
-            if prefix[:6] == ["cargo", "run", "--locked", "-p", "vault-test-host", "--"]:
+            if prefix[:6] == ["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--"]:
                 commands.append(prefix[6])
         self.assertGreaterEqual(len(commands), 4)
         for command in commands:

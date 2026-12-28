@@ -410,7 +410,7 @@ class IOSNativeVaultVerifierTests(unittest.TestCase):
                 "python3", str(MODULE.ROOT / "scripts/verify-native-vault-network-fixtures.py"),
             ], cwd=MODULE.ROOT, check=True))
             self.assertEqual(run.call_args_list[1], mock.call([
-                "cargo", "run", "--locked", "-p", "vault-test-host", "--",
+                "cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                 "verify-vault-response", "--network", "mainnet", str(artifact),
             ], cwd=MODULE.ROOT, check=True))
 

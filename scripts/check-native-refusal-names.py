@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that Dart refusal-name sets derive from the generated native status table.
 
-crates/vault-mobile/src/native_api/status_table.rs generates the table for every
+crates/vizor-vault-mobile/src/native_api/status_table.rs generates the table for every
 platform and fails when a Rust status lacks a row or a generated file is stale.
 This check covers the hand-written Dart sets that consume it: each must take its
 refusal names from the generated table and must not spell one itself, with or

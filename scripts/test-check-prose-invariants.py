@@ -37,8 +37,8 @@ class ProseInvariantsTests(unittest.TestCase):
         root = Path(directory.name)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True)
         for rel, content in (
-            ("crates/vault-protocol/src/lib.rs", "#![forbid(unsafe_code)]\npub fn ok() {}\n"),
-            ("crates/vault-core/src/lib.rs", "#![cfg_attr(not(test), deny(unsafe_code))]\npub fn ok() {}\n"),
+            ("crates/vizor-vault-protocol/src/lib.rs", "#![forbid(unsafe_code)]\npub fn ok() {}\n"),
+            ("crates/vizor-vault-core/src/lib.rs", "#![cfg_attr(not(test), deny(unsafe_code))]\npub fn ok() {}\n"),
             ("app/lib/main.dart", "void main() {}\n"),
         ):
             p = root / rel
@@ -56,18 +56,18 @@ class ProseInvariantsTests(unittest.TestCase):
 
     def test_missing_forbid_unsafe_fails(self):
         root = self.make_repo()
-        (root / "crates/vault-protocol/src/lib.rs").write_text("pub fn ok() {}\n", encoding="utf-8")
+        (root / "crates/vizor-vault-protocol/src/lib.rs").write_text("pub fn ok() {}\n", encoding="utf-8")
         errors = MOD.check(root)
         self.assertTrue(any("forbid(unsafe_code)" in e for e in errors), errors)
 
     def test_rust_stdio_macro_in_prod_fails_but_tests_allowed(self):
         root = self.make_repo()
-        (root / "crates/vault-core/src/lib.rs").write_text(
+        (root / "crates/vizor-vault-core/src/lib.rs").write_text(
             "#![cfg_attr(not(test), deny(unsafe_code))]\npub fn ok() {}\n#[cfg(test)]\nmod tests { fn t() { println!(\"ok\"); } }\n",
             encoding="utf-8",
         )
         self.assertEqual(MOD.check(root), [])
-        (root / "crates/vault-core/src/lib.rs").write_text(
+        (root / "crates/vizor-vault-core/src/lib.rs").write_text(
             "#![cfg_attr(not(test), deny(unsafe_code))]\npub fn ok() { println!(\"leak\"); }\n",
             encoding="utf-8",
         )
@@ -91,7 +91,7 @@ class ProseInvariantsTests(unittest.TestCase):
         for path, api in (("app/ios/Runner/Client.swift", "URLSession.shared"),
                           ("app/ios/Runner/Client.swift", "NWConnection()"),
                           ("app/android/app/src/main/Client.kt", "OkHttpClient()"),
-                          ("crates/vault-mobile/src/lib.rs", "use std::net::TcpStream;")):
+                          ("crates/vizor-vault-mobile/src/lib.rs", "use std::net::TcpStream;")):
             file = root / path
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_text(api)
@@ -100,7 +100,7 @@ class ProseInvariantsTests(unittest.TestCase):
 
     def test_rust_lint_after_test_module_and_in_test_named_source(self):
         root = self.make_repo()
-        lib = root / "crates/vault-core/src/lib.rs"
+        lib = root / "crates/vizor-vault-core/src/lib.rs"
         header = lib.read_text()
         lib.write_text("// " + header)
         self.assertTrue(MOD.check_rust_invariants(root))
@@ -126,7 +126,7 @@ class ProseInvariantsTests(unittest.TestCase):
 
     def test_new_crate_root_tests_file_fails(self):
         root = self.make_repo()
-        bad = root / "crates/vault-protocol/src/transient_disclosure_tests.rs"
+        bad = root / "crates/vizor-vault-protocol/src/transient_disclosure_tests.rs"
         bad.write_text("#[test] fn t() {}\n", encoding="utf-8")
         errors = MOD.check(root)
         self.assertTrue(any("transient_disclosure_tests.rs" in e for e in errors), errors)
