@@ -1,9 +1,9 @@
 {
   "schema": "vizor.vault.wallet-parity.v1",
   "wallet": {
-    "repository": "chainapsis/vizor-wallet-private",
-    "commit": "8125bdcd5ddda11ca095255b928a63b43fa765ba",
-    "checked": "2026-12-23",
+    "repository": "chainapsis/vizor-wallet",
+    "commit": "eec17b7bb8ca7600b48258a642a42b702f29927f",
+    "checked": "2026-12-28",
     "capabilities": [
       "ordinarySend",
       "transparentShielding",
@@ -41,12 +41,6 @@
       "voting",
       "ironwoodMigrationImmediate"
     ],
-    "send_pools": ["ironwood", "orchard", "sapling"],
-    "sapling_move_rows": []
-  },
-  "candidate": {
-    "base": "52f6dc2aea62420f04e03c2dace37d11723e4e09",
-    "checked": "2026-12-24",
     "send_pools": ["ironwood", "orchard"],
     "sapling_move_rows": ["ordinary-sapling-own-ironwood"]
   },
@@ -61,16 +55,16 @@
     },
     {
       "feature": "Send funded by Sapling notes",
-      "software": "works", "keystone": "not supported", "ledger": "not supported",
+      "software": "partial", "keystone": "not supported", "ledger": "not supported",
       "capability": "ordinarySend",
       "rows": ["ordinary-sapling-shielded-ua", "ordinary-sapling-transparent", "ordinary-sapling-tex", "ordinary-sapling-own-ironwood", "ordinary-sapling-own-sapling", "ordinary-sapling-own-transparent"],
       "refused": ["ordinary-sapling-quantum-safe", "ordinary-sapling-own-quantum-safe", "ordinary-sapling-own-orchard"],
-      "vault": "works",
-      "notes": "At the recorded commit; the uncommitted candidate below spends Sapling only to move it to the account's own Ironwood address. Wallet pads Sapling bundles with owned zero-value change. Keystone sends other than TEX use batch signing, which refuses Sapling inputs; the TEX route passes Sapling spends to Keystone, and whether the device signs them was not checked. Ledger refuses any Sapling spend or output"
+      "vault": "partial",
+      "notes": "Ordinary sends use Orchard and Ironwood. Software and Vault accounts can move Sapling notes to the same account's Ironwood address through pool migration (M14). Keystone and Ledger accounts cannot use that migration."
     },
     {
       "feature": "Sapling balance to another wallet's Sapling address",
-      "software": "works", "keystone": "not supported", "ledger": "not supported",
+      "software": "not supported", "keystone": "not supported", "ledger": "not supported",
       "capability": null,
       "rows": [],
       "vault": "out of scope",

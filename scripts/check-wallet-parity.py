@@ -43,9 +43,8 @@ CROSS_OPTIONS = {"--wallet-repo", "--vault-commit", "--wallet-commit"}
 WALLET_FIXTURE = "test/fixtures/signer_capabilities.json"
 WALLET_TABLE = "rust/src/wallet/signer_capability.rs"
 WALLET_GAPS = "rust/src/wallet/vault/support_matrix.rs"
-WALLET_MATRIX = "rust/vendor/vault-host/fixtures/support-matrix/v1.json"
 WALLET_SEND = "rust/src/wallet/sync/send.rs"
-WALLET_FILES = (WALLET_FIXTURE, WALLET_TABLE, WALLET_GAPS, WALLET_MATRIX, WALLET_SEND)
+WALLET_FILES = (WALLET_FIXTURE, WALLET_TABLE, WALLET_GAPS, WALLET_SEND)
 SEND_POOLS = {"sapling", "orchard", "ironwood"}
 # Row fields that change what is signed or shown. Prose such as `shape` may differ.
 ROW_FIELDS = ("mode", "funding", "recipient", "output_pool", "networks", "vault")
@@ -445,6 +444,14 @@ def row_line(parity, row_id, difference):
     return f"row {row_id} (capability {owner}): {difference}"
 
 
+def wallet_matrix_path(source):
+    """Wallet reads MATRIX relative to the rust crate in both SDK layouts."""
+    path = rust_body(source, r'const MATRIX:\s*&str\s*=\s*"([^"]+)"\s*;', WALLET_GAPS)
+    if not re.fullmatch(r"(?:[a-zA-Z0-9_-]+/)*support-matrix/v1\.json", path):
+        raise ValueError(f"{WALLET_GAPS}: unexpected MATRIX path {path!r}")
+    return "rust/" + path
+
+
 def cross_problems(matrix, parity, files, vault_commit, wallet_commit, refresh=False):
     """Differences between Vault's record and matrix and what Wallet holds."""
     fixture = json.loads(files[WALLET_FIXTURE])
@@ -465,7 +472,8 @@ def cross_problems(matrix, parity, files, vault_commit, wallet_commit, refresh=F
         found.append(f"capability {name}: {wallet_state} for Vault in Wallet, "
                      f"{vault_state} in Vault's record")
     closed, pending = wallet_exceptions(files[WALLET_GAPS])
-    vault_rows, wallet_rows = rows_by_id(matrix), rows_by_id(json.loads(files[WALLET_MATRIX]))
+    path = wallet_matrix_path(files[WALLET_GAPS])
+    vault_rows, wallet_rows = rows_by_id(matrix), rows_by_id(json.loads(files[path]))
     rows = list(exception_problems(wallet_rows, closed, pending))
     if refresh:
         rows += incoming_exception_problems(vault_rows, closed, pending)
@@ -496,6 +504,8 @@ def cross_check(vault_repo, vault_commit, wallet_repo, wallet_commit, refresh=Fa
     matrix = json.loads(read_at(vault_repo, vault_commit, MATRIX.as_posix()))
     parity = json.loads(read_at(vault_repo, vault_commit, PARITY.as_posix()))
     files = {path: read_at(wallet_repo, wallet_commit, path) for path in WALLET_FILES}
+    path = wallet_matrix_path(files[WALLET_GAPS])
+    files[path] = read_at(wallet_repo, wallet_commit, path)
     found = cross_problems(matrix, parity, files, vault_commit, wallet_commit, refresh)
     closed, pending = wallet_exceptions(files[WALLET_GAPS])
     summary = (f"compared {len(json.loads(files[WALLET_FIXTURE])['capabilities'])} capabilities and "
@@ -503,7 +513,7 @@ def cross_check(vault_repo, vault_commit, wallet_repo, wallet_commit, refresh=Fa
                f"{len(closed)} CLOSED_GAPS and {len(pending)} PENDING exceptions applied")
     if refresh:
         changes = [row_line(parity, row_id, difference) for row_id, difference in imported_rows(
-            rows_by_id(matrix), rows_by_id(json.loads(files[WALLET_MATRIX])), closed)]
+            rows_by_id(matrix), rows_by_id(json.loads(files[path])), closed)]
         summary += "".join([f"\n{len(changes)} row changes this refresh imports (reported, not blocking):",
                             *(f"\n  {line}" for line in changes)])
     return found, summary
@@ -526,6 +536,7 @@ class CrossCommit(unittest.TestCase):
             ],
         }
         self.live, self.enabled, self.table = ["send", "link"], ["send"], "Send,\n    // Link,"
+        self.matrix_path = "vendor/vault-host/fixtures/support-matrix/v1.json"
         self.closed, self.pending = ["closed"], ""
         self.pools, self.moves = ["Sapling", "Orchard", "Ironwood"], None
 
@@ -538,11 +549,12 @@ class CrossCommit(unittest.TestCase):
         return {
             WALLET_FIXTURE: json.dumps({"capabilities": self.live, "allowed": {"vault": self.enabled}}),
             WALLET_TABLE: f"const VAULT: &[SignerCapability] = &[\n    {self.table}\n];",
-            WALLET_GAPS: (f"const CLOSED_GAPS: [&str; {len(self.closed)}] = [{ids}];\n"
+            WALLET_GAPS: (f'const MATRIX: &str = "{self.matrix_path}";\n'
+                          f"const CLOSED_GAPS: [&str; {len(self.closed)}] = [{ids}];\n"
                           f"pub(crate) const PENDING: &[(&str, &str)] = &[{self.pending}];"
                           + ("" if self.moves is None else
                              f"\nconst SAPLING_MOVE_ROWS: [&str; {len(self.moves)}] = {json.dumps(self.moves)};")),
-            WALLET_MATRIX: json.dumps(self.imported),
+            "rust/" + self.matrix_path: json.dumps(self.imported),
             WALLET_SEND: ("pub(super) fn ordinary_send_spend_pools(\n    reserved: bool,\n) -> Vec<ShieldedPool> {\n"
                           "    if reserved {\n        vec![ShieldedPool::Ironwood]\n    } else {\n"
                           "        // Not ShieldedPool::Transparent.\n        vec!["
@@ -697,6 +709,13 @@ class CrossCommit(unittest.TestCase):
                 found = self.refresh_found()
                 self.assertTrue(any(text in line for line in found), found)
 
+    def test_matrix_must_be_a_unique_crate_relative_path(self):
+        for value in ("../support-matrix/v1.json", "/support-matrix/v1.json", "support-matrix/v2.json"):
+            with self.subTest(path=value), self.assertRaisesRegex(ValueError, "MATRIX"):
+                wallet_matrix_path(f'const MATRIX: &str = "{value}";')
+        with self.assertRaises(ValueError):
+            wallet_matrix_path(self.files()[WALLET_GAPS] * 2)
+
     def test_reads_the_named_commits_not_the_working_trees(self):
         with tempfile.TemporaryDirectory() as directory:
             def commit(name, files):
@@ -724,6 +743,18 @@ class CrossCommit(unittest.TestCase):
             self.assertEqual(found, [])
             self.assertIn(vault_commit, summary)
             self.assertIn(wallet_commit, summary)
+            old_path = "rust/" + self.matrix_path
+            self.matrix_path = "src/wallet/vault/fixtures/support-matrix/v1.json"
+            inputs = self.files()
+            inputs[old_path] = "stale"
+            moved, moved_commit = commit("moved", inputs)
+            for refresh in (False, True):
+                found, _ = cross_check(vault, vault_commit, moved, moved_commit, refresh)
+                self.assertEqual(found, [])
+            del inputs["rust/" + self.matrix_path]
+            missing, missing_commit = commit("missing", inputs)
+            with self.assertRaisesRegex(ValueError, "cannot read rust/src"):
+                cross_check(vault, vault_commit, missing, missing_commit)
             with self.assertRaisesRegex(ValueError, "full 40-hex"):
                 cross_check(vault, "HEAD", wallet, wallet_commit)
 
