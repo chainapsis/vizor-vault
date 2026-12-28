@@ -5,6 +5,9 @@ Only `vizor-vault-protocol` (Rust import `vizor_vault_protocol`) and
 simulator and test host stay unpublished. Publishing discloses the packaged
 source, metadata and Git revision even while this repository is private.
 
+Use the repository [release-crates skill](../.agents/skills/release-crates/SKILL.md)
+for version PRs, Actions dispatch and recovery from partial uploads.
+
 ## Before the first release
 
 1. Review the package contents, third-party notices, license, locked dependency
