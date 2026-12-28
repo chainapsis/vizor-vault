@@ -542,4 +542,56 @@ void main() {
     expect(find.byType(VaultSheetContents), findsNothing);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets(
+    'maxHeightFor does not subscribe Navigator to keyboard viewInsets changes',
+    (t) async {
+      final media = ValueNotifier<MediaQueryData>(
+        const MediaQueryData(
+          size: Size(390, 844),
+          viewPadding: EdgeInsets.only(top: 47, bottom: 34),
+        ),
+      );
+      addTearDown(media.dispose);
+      late BuildContext bodyContext;
+      await t.pumpWidget(
+        ValueListenableBuilder<MediaQueryData>(
+          valueListenable: media,
+          builder: (context, data, child) =>
+              MediaQuery(data: data, child: child!),
+          child: Directionality(
+            textDirection: TextDirection.ltr,
+            child: Navigator(
+              onGenerateRoute: (_) => PageRouteBuilder<void>(
+                pageBuilder: (context, _, _) {
+                  bodyContext = context;
+                  return const SizedBox.expand();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(
+        VaultFloatingSheet.maxHeightFor(bodyContext),
+        844 - 47 - VaultSheetTokens.topClearance,
+      );
+      final navigatorElement = t.element(find.byType(Navigator));
+      var navigatorRebuilds = 0;
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (identical(element, navigatorElement)) navigatorRebuilds++;
+      };
+      addTearDown(() => debugOnRebuildDirtyWidget = null);
+      for (final bottom in [120.0, 260.0, 0.0]) {
+        media.value = media.value.copyWith(
+          viewInsets: EdgeInsets.only(bottom: bottom),
+        );
+        await t.pump();
+      }
+      expect(navigatorRebuilds, 0);
+      media.value = media.value.copyWith(size: const Size(390, 800));
+      await t.pump();
+      expect(navigatorRebuilds, 1);
+    },
+  );
 }

@@ -8,10 +8,10 @@ use pczt::{
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use vault_core::{
+use vizor_vault_core::{
     RequestId, SigningRequest, governance::context_key, signing_account::SigningAccountContext,
 };
-use vault_protocol::{
+use vizor_vault_protocol::{
     Message, MessageKind, NetworkId,
     logical_manifest::LogicalOperationId,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},

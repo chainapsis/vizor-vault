@@ -726,8 +726,7 @@ class _KeyboardRegions {
     VaultKeyboardMode mode = VaultKeyboardMode.full,
     bool useCompanion = true,
   }) {
-    final media = MediaQuery.of(context);
-    final scale = media.textScaler.scale(20) / 20;
+    final scale = MediaQuery.textScalerOf(context).scale(20) / 20;
     final regions = VaultWindowLayout.of(
       context,
       primaryMinimum: Size(180, 280 + scale * 80),
@@ -753,7 +752,7 @@ class _KeyboardRegions {
       // Like the system keyboard, leave through the bottom edge of the window.
       travel:
           regions.companion?.height ??
-          height + math.max(0, media.size.height - area.bottom),
+          height + math.max(0, MediaQuery.sizeOf(context).height - area.bottom),
       hidden: hidden,
       scale: scale,
     );
@@ -784,6 +783,21 @@ MediaQueryData _paneMedia(MediaQueryData media, Size size) => media.copyWith(
   displayFeatures: const [],
 );
 
+/// The editor is already resized by the panel. Expose its destination so
+/// a heading can interpolate to the final fit on the same clock.
+class _KeyboardFit extends InheritedWidget {
+  const _KeyboardFit({
+    required this.height,
+    required this.position,
+    required super.child,
+  });
+  final double height, position;
+
+  @override
+  bool updateShouldNotify(_KeyboardFit oldWidget) =>
+      height != oldWidget.height || position != oldWidget.position;
+}
+
 /// Use the actual window regions once, keeping the editor subtree mounted
 /// across compact, folded and two-pane layouts. Never synthesize IME insets.
 /// The form ends where the panel begins on every frame of its travel.
@@ -799,6 +813,12 @@ class VaultKeyboardLayout extends StatelessWidget {
   final bool signing;
   final Animation<double> position;
   final Widget form;
+
+  static ({double height, double position}) fitOf(BuildContext context) {
+    final fit = context.dependOnInheritedWidgetOfExactType<_KeyboardFit>()!;
+    return (height: fit.height, position: fit.position);
+  }
+
   final VaultKeyboardMode mode;
   final bool useCompanion;
 
@@ -811,6 +831,8 @@ class VaultKeyboardLayout extends StatelessWidget {
       mode: mode,
       useCompanion: useCompanion,
     );
+    final minimumHeight = 208.0 + 54 * regions.scale;
+    final openHeight = math.max(regions.editor(1).height, minimumHeight);
     return ExcludeFocus(
       excluding: regions.hidden,
       child: Offstage(
@@ -825,10 +847,7 @@ class VaultKeyboardLayout extends StatelessWidget {
               // Short landscape windows must still lay out the entire action
               // dock and at least one editable field. Scroll the pane without
               // replacing it.
-              final formHeight = math.max(
-                editor.height,
-                208.0 + 54 * regions.scale,
-              );
+              final formHeight = math.max(editor.height, minimumHeight);
               return Stack(
                 fit: StackFit.expand,
                 children: [
@@ -839,7 +858,14 @@ class VaultKeyboardLayout extends StatelessWidget {
                         data: _paneMedia(media, Size(editor.width, formHeight)),
                         child: SingleChildScrollView(
                           primary: false,
-                          child: SizedBox(height: formHeight, child: form),
+                          child: SizedBox(
+                            height: formHeight,
+                            child: _KeyboardFit(
+                              height: openHeight,
+                              position: position.value,
+                              child: form!,
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -865,13 +891,36 @@ class VaultKeyboardPanel extends StatelessWidget {
     listenable: presence,
     builder: (context, _) => AnimatedBuilder(
       animation: presence.position,
-      builder: (context, _) {
+      child: presence.open || presence.closing
+          ? TapRegion(
+              groupId: VaultKeyboardPresence.tapGroup,
+              child: Listener(
+                onPointerDown: (_) => presence.pointerDown(),
+                child: VaultKeyboard(
+                  key: ValueKey(presence.owner),
+                  mode: presence.mode,
+                  allowSpace: presence.allowSpace,
+                  onKey: presence.key,
+                  onDelete: presence.delete,
+                  onSystemKeyboard: presence.useSystemKeyboard,
+                  onDismiss: presence.canDismiss ? presence.dismiss : null,
+                  onSubmit: presence.submit,
+                  submitLabel: presence.submitLabel,
+                  submitHighlighted: presence.submitHighlighted,
+                  suggestions: presence.suggestions,
+                  onSuggestion: presence.chooseSuggestion,
+                ),
+              ),
+            )
+          : null,
+      builder: (context, keyboard) {
         if (!presence.routeCurrent ||
+            keyboard == null ||
             (!presence.open &&
                 (!presence.closing || presence.position.value == 0))) {
           return const SizedBox.shrink();
         }
-        final media = MediaQuery.of(context);
+        final windowHeight = MediaQuery.sizeOf(context).height;
         final regions = _KeyboardRegions.of(
           context,
           signing: presence.signing,
@@ -886,25 +935,8 @@ class VaultKeyboardPanel extends StatelessWidget {
               regions.area.left,
               regions.area.top,
               regions.area.right,
-              media.size.height,
+              windowHeight,
             );
-        final keyboard = TapRegion(
-          groupId: VaultKeyboardPresence.tapGroup,
-          child: VaultKeyboard(
-            key: ValueKey(presence.owner),
-            mode: presence.mode,
-            allowSpace: presence.allowSpace,
-            onKey: presence.key,
-            onDelete: presence.delete,
-            onSystemKeyboard: presence.useSystemKeyboard,
-            onDismiss: presence.canDismiss ? presence.dismiss : null,
-            onSubmit: presence.submit,
-            submitLabel: presence.submitLabel,
-            submitHighlighted: presence.submitHighlighted,
-            suggestions: presence.suggestions,
-            onSuggestion: presence.chooseSuggestion,
-          ),
-        );
         return Stack(
           fit: StackFit.expand,
           children: [
@@ -921,7 +953,7 @@ class VaultKeyboardPanel extends StatelessWidget {
                       // Cover the safe area below the keys as well.
                       height: companion != null
                           ? panel.height
-                          : panel.height + media.size.height,
+                          : panel.height + windowHeight,
                       child: IgnorePointer(
                         ignoring: !presence.open,
                         child: ExcludeSemantics(
@@ -944,9 +976,14 @@ class VaultKeyboardPanel extends StatelessWidget {
                                       mode: presence.mode,
                                     ),
                                   ),
-                                  child: MediaQuery(
-                                    data: _paneMedia(media, panel.size),
-                                    child: keyboard,
+                                  child: Builder(
+                                    builder: (context) => MediaQuery(
+                                      data: _paneMedia(
+                                        MediaQuery.of(context),
+                                        panel.size,
+                                      ),
+                                      child: keyboard,
+                                    ),
                                   ),
                                 ),
                               ),

@@ -544,20 +544,41 @@ def build_name(case: dict) -> str:
 
 def collect_preflight(directory: Path, configured: list[dict], cases: dict[str, dict], identity: dict) -> None:
     directory.mkdir(parents=True)
-    results = {}
     first_ios = next(entry for entry in configured if cases[entry["id"]]["platform"] == "ios")
+    # Extracted from the fixed iOS adapter option set checked by load_run_config.
+    destination = first_ios["arguments"][1]
+    commands = {}
     for entry in configured:
         case = cases[entry["id"]]
         name = build_name(case)
-        if name in results:
-            continue
-        command = adapter_command(case, directory / name, entry["arguments"]) + ["--build-only"]
-        results[name] = record_build(directory, name, lambda: run_command(command))
+        if name not in commands:
+            commands[name] = adapter_command(case, directory / name, entry["arguments"]) + ["--build-only"]
 
-    # Extracted from the fixed iOS adapter option set checked by load_run_config.
-    destination = first_ios["arguments"][1]
-    results["RunnerTests"] = record_build(
-        directory, "RunnerTests", lambda: build_runner_tests(destination, directory / "RunnerTests", identity))
+    def build_android_lane() -> dict[str, dict]:
+        if "android" not in commands:
+            return {}
+        command = commands["android"]
+        return {"android": record_build(directory, "android", lambda: run_command(command))}
+
+    def build_ios_lane() -> dict[str, dict]:
+        # Run ios and RunnerTests sequentially within one lane so Xcode builds
+        # never contend on app/ios/Native/iphonesimulator/libvault_mobile.a.
+        lane_results = {}
+        if "ios" in commands:
+            command = commands["ios"]
+            lane_results["ios"] = record_build(directory, "ios", lambda: run_command(command))
+        lane_results["RunnerTests"] = record_build(
+            directory, "RunnerTests",
+            lambda: build_runner_tests(destination, directory / "RunnerTests", identity),
+        )
+        return lane_results
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        android_future = pool.submit(build_android_lane)
+        ios_future = pool.submit(build_ios_lane)
+        merged = {**android_future.result(), **ios_future.result()}
+
+    results = {name: merged[name] for name in (*commands.keys(), "RunnerTests") if name in merged}
     atomic_json(directory / "preflight.json", {"source": identity, "builds": results})
 
 

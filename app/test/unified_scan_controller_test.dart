@@ -1523,6 +1523,7 @@ void main() {
     'typed local refusals retain support codes and the appropriate next action',
     () async {
       for (final (code, expected) in [
+        ('unreviewable_memo', SharedRequestController.unreviewableMemoMessage),
         ('invalid_input', SharedRequestController.invalidInputMessage),
         (
           'external_sapling_recipient',

@@ -51,7 +51,7 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
   });
 
   // Public zero-entropy BIP-39 test vector. The WASM request (0.25 ZEC)
-  // was reassembled and signed by vault-store, then framed by vault-protocol.
+  // was reassembled and signed by vizor-vault-store, then framed by vizor-vault-protocol.
   it.each(['mainnet-ironwood', 'testnet-quantum'])('verifies %s QR frames in Step 3', (name) => {
     const pendingBonsai = name === 'testnet-quantum';
     const vector = JSON.parse(

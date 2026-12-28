@@ -1,6 +1,6 @@
 /**
  * Minimal canonical Protobuf (proto3) encoder & decoder.
- * Matches `crates/vault-protocol/src/protobuf.rs` rules:
+ * Matches `crates/vizor-vault-protocol/src/protobuf.rs` rules:
  * - Fields in strictly numeric order
  * - Shortest varints only
  * - Scalar zeros and empty byte/string fields omitted

@@ -279,7 +279,7 @@ def verify_custody_fault_cases(cases):
         raise RuntimeError("Invalid custody-fault UI evidence")
     if cases["schema"] != "vault.custody-fault-ui.v1" or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing synthetic scope or custody preservation")
-    if cases["fault"] != "corrupt" or cases["cases"] != ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back"]:
+    if cases["fault"] != "corrupt" or cases["cases"] != ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "background", "back"]:
         raise RuntimeError("Missing or reordered custody-fault UI cases")
 
 
@@ -323,7 +323,7 @@ def main():
     compiled_oracle.mkdir(parents=True, exist_ok=True)
     compiled_account = compiled_oracle / "compiled-account-export.pb"
     compiled_account.unlink(missing_ok=True)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
          "vault-compiled-account-fixture", compiled_oracle], timeout=180)
     expected_compiled_account = compiled_account.read_bytes()
     verify_compiled_account_asset(apks[0], expected_compiled_account)
@@ -373,7 +373,7 @@ def main():
         if not image.startswith(b"\x89PNG\r\n\x1a\n"):
             raise RuntimeError("Native capture is not PNG")
         (output / filename).write_bytes(image)
-    verification = run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+    verification = run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                         "verify-vault-response", response_path], timeout=180)
     (output / "verification.json").write_text(verification)
     report = {
@@ -457,11 +457,11 @@ def main():
             verify_address_qr_input(json.loads(decoded_addresses))
             (output / "receive-qr-decoded.json").write_bytes(decoded_addresses)
         qr_output = output / "account-context-qr"
-        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", qr_output], timeout=180)
+        run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "vault-account-context-qr-fixture", qr_output], timeout=180)
         account_protobuf = qr_output / "account-export.pb"
         write_account_qr_captures(raw, qr_output)
         run(["swift", ROOT / "scripts/decode-qr-raster.swift", qr_output], timeout=180)
-        run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
+        run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "verify-account-context-frames",
              qr_output / "decoded-frames.json", account_protobuf], timeout=180)
         report["verified"].remove("modal touch isolation")
         report["verified"] += ["Flutter bootstrap and preparation", "Flutter exact-profile launch channel", "native creation cancellation returned to Flutter", "native restoration completion returned to locked Flutter Home", "fresh post-recovery inventory", "explicit viewing-key warning and acknowledgement", "denied account reveal", "actual Android Flutter QR pixels decoded to the canonical protected account export", "fresh native credential verification for each ACCOUNT reveal with no C5 secret read; hide releases its exact display before a second reveal",

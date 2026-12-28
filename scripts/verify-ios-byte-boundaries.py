@@ -477,7 +477,7 @@ def main():
     source_before = source_identity()
     fixture = output / "generated-byte-boundaries"
     with (output / "generate.log").open("x") as log:
-        subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                         "byte-boundary-fixtures", fixture], cwd=ROOT,
                        stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, boundary_review, recovery_review = validate_fixture_root(fixture)

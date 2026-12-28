@@ -22,6 +22,9 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/signing/native/signing_round_client.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:vizor_vault/features/scanning/state/unified_scan_controller.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
@@ -42,6 +45,9 @@ import 'package:vizor_vault/features/connectivity/state/connection_state_control
 
 import 'support/address_fakes.dart';
 import 'support/credential_operation_actor.dart';
+import 'support/credential_terminal_fixture.dart';
+import 'support/independent_adapter_fixtures.dart';
+import 'support/wallet_context_fixture.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/request_fakes.dart';
@@ -111,6 +117,24 @@ final class _StableCameraProbeState extends State<_StableCameraProbe> {
 
   @override
   Widget build(BuildContext context) => const ColoredBox(color: Colors.black);
+}
+
+/// Hold the decoded native completion until the synthetic PIN is submitted.
+final class _PinSigningRunner extends TerminalCredentialRunner {
+  _PinSigningRunner(this.native, this.credentials);
+
+  final CredentialOperationActor native;
+  final CredentialRouteController credentials;
+
+  @override
+  Future<CredentialResult> run(
+    String operation,
+    CredentialFlow flow,
+    Future<CredentialStep> Function() start,
+  ) => credentials.run(operation, flow, () async {
+    native.terminal = await super.run(operation, flow, start);
+    return native.need(operation, purpose: CredentialPurpose.authorize);
+  });
 }
 
 final class _Rig {
@@ -1622,6 +1646,154 @@ void main() {
       expect(rig.request.approvals, isEmpty);
     },
   );
+
+  testWidgets(
+    'Scan again accepts Quantum-Safe signing after an unreadable selected scan',
+    (tester) async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      final native = CredentialOperationActor();
+      final credentials = CredentialRouteController(
+        native,
+        contextFor: rig.app.credentialContext,
+      );
+      addTearDown(native.dispose);
+      addTearDown(credentials.dispose);
+      rig.request.onFinish = PlatformSigningRoundClient(
+        selectedContext: fixtureWalletContext,
+        credentialOperations: _PinSigningRunner(native, credentials),
+      ).finish;
+
+      await rig.ready();
+      await rig.app.openUnifiedScan();
+      rig.unified.emitCandidate();
+      await tester.pump();
+      final first = rig.unified.session.id;
+      rig.request.emitProgress(first, uniqueFragments: 3, expectedFragments: 9);
+      rig.request.emitError(first, 'invalid_input');
+      await tester.pump();
+      expect(rig.app.stage, AppStage.requestReview);
+      expect(rig.app.requests.phase, RequestPhase.idle);
+      expect(rig.app.requests.hasOwner, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: ProductShell(
+            controller: rig.app,
+            cameraBuilder: (handle, _) => _StableCameraProbe(handle: handle),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(ScreenCopy.unreadableQrRefusal), findsOneWidget);
+      await tester.tap(find.text(ScreenCopy.scanAgain));
+      await tester.pump();
+      final second = rig.request.starts.single;
+      expect(second, isNot(first));
+      expect(rig.app.stage, AppStage.requestReview);
+      rig.request.roundReviewOverride = coinRoundCapture('send')
+        ..['operation_id'] = second;
+      rig.request.emitScanReady(second);
+      await tester.pump();
+      await rig.request.emitReview(second);
+      await tester.pumpAndSettle();
+      expect(rig.app.requests.phase, RequestPhase.reviewing);
+      expect(find.text(ScreenCopy.sendFromPostQuantumFunds), findsOneWidget);
+
+      final approval = rig.app.requests.approve();
+      await tester.pump();
+      expect(credentials.frame?.context.flow, CredentialFlow.signing);
+      await credentials.submit(
+        SecretPayload.pin(Uint8List.fromList([49, 50, 51, 52, 53, 54])),
+      );
+      await tester.pump(Duration.zero);
+      await tester.pump(Duration.zero);
+      await approval;
+      expect(native.comparisons, 1);
+      expect(native.terminal.outcome, CredentialOutcome.completed);
+      expect(
+        rig.app.requests.phase,
+        RequestPhase.responded,
+        reason: rig.app.requests.responseFailureCode,
+      );
+      expect(rig.request.cancelledReviews, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.iOS,
+      TargetPlatform.android,
+    }),
+  );
+
+  test('request retry reuses the permission lease exactly once', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    rig.requestCamera.onPermission = () async => throw StateError('camera');
+    await rig.app.openRequestReview();
+    expect(rig.app.requests.canStart, isTrue);
+    final permission = Completer<bool>();
+    rig.requestCamera.onPermission = () => permission.future;
+    final retry = rig.app.retryRequestScan;
+    final starting = retry();
+    await retry();
+    expect(rig.requestCamera.permissions, 2);
+    permission.complete(true);
+    await starting;
+    expect(rig.request.starts, hasLength(1));
+    expect(rig.app.requests.phase, RequestPhase.scanning);
+  });
+
+  for (final conflict in ['lock', 'inactive', 'address scan']) {
+    test('request retry refuses $conflict after scan settlement', () async {
+      final rig = _Rig(selectionKind: 'request');
+      rigs.add(rig);
+      await rig.ready();
+      await rig.app.openRequestReview();
+      rig.request.emitError(rig.request.starts.single, 'invalid_input');
+      await _flush();
+      expect(rig.app.requests.canStart, isTrue);
+      final retry = rig.app.retryRequestScan;
+      switch (conflict) {
+        case 'lock':
+          rig.walletSelections.locked();
+          expect(rig.app.hasViewingContext, isFalse);
+        case 'inactive':
+          rig.app.setActive(false);
+        case 'address scan':
+          await rig.app.addresses.start();
+          expect(rig.app.addresses.hasOwner, isTrue);
+      }
+      await retry();
+      expect(rig.requestCamera.permissions, 1);
+      expect(rig.request.starts, hasLength(1));
+    });
+  }
+
+  test('request retry cannot reopen a closing or replaced review', () async {
+    final rig = _Rig(selectionKind: 'request');
+    rigs.add(rig);
+    await rig.ready();
+    rig.requestCamera.onPermission = () async => false;
+    await rig.app.openRequestReview();
+    final retry = rig.app.retryRequestScan;
+    final hidden = Completer<void>();
+    final closing = rig.app.closeRequestReview(
+      afterHidden: () => hidden.future,
+    );
+    await _flush();
+    expect(rig.app.stage, AppStage.requestReview);
+    expect(rig.app.requests.canStart, isTrue);
+    await retry();
+    expect(rig.requestCamera.permissions, 1);
+    hidden.complete();
+    await closing;
+    await rig.app.openRequestReview();
+    expect(rig.app.stage, AppStage.requestReview);
+    await retry();
+    expect(rig.requestCamera.permissions, 2);
+  });
 
   test(
     'selected scan-ready refusal remains visible on its request route',

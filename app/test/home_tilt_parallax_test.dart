@@ -79,4 +79,34 @@ void main() {
     expect(p.yaw, 0);
     expect(p.pitch, 0);
   });
+
+  test('stationary MEMS noise below wakeRateThreshold stays asleep at 0', () {
+    final p = TiltParallax();
+    const dt = 0.02;
+    for (var i = 0; i < 250; i++) {
+      p.addRotationRate(
+        x: i.isEven ? 0.006 : -0.004,
+        y: i.isEven ? -0.008 : 0.005,
+        dt: dt,
+      );
+      expect(p.isAtRest, isTrue);
+      expect(p.hasPendingMotion, isFalse);
+      expect(p.yaw, 0);
+      expect(p.pitch, 0);
+    }
+  });
+
+  test('real rotation wakes immediately and settles cleanly back to rest', () {
+    final p = TiltParallax();
+    p.addRotationRate(x: 0, y: 0.5, dt: 0.02);
+    expect(p.isAtRest, isFalse);
+    expect(p.hasPendingMotion, isTrue);
+    rotate(p, y: 0.5, seconds: 0.2);
+    expect(p.yaw, greaterThan(TiltParallax.settleEpsilon));
+    rotate(p, seconds: 10);
+    expect(p.isAtRest, isTrue);
+    expect(p.hasPendingMotion, isFalse);
+    expect(p.yaw, 0);
+    expect(p.pitch, 0);
+  });
 }

@@ -560,7 +560,7 @@ def main():
         if staged_root:
             log.write(f"frozen protocol-v1 source-part input: {fixture}\n")
         else:
-            subprocess.run(["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+            subprocess.run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                             "source-part-boundary-fixtures", fixture], cwd=ROOT,
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=300)
     manifest, expected_review = validate_fixture_root(fixture)

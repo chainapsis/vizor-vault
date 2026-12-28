@@ -23,6 +23,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURE_PREFLIGHT = runpy.run_path(str(ROOT / "scripts/capture-preflight.py"))
 MANIFEST = ROOT / "scripts/signing-ui-cases.json"
+TARGET = ROOT / (os.environ.get("CARGO_TARGET_DIR") or "target")
+VERIFIER = TARGET / "debug/verify_signing_round_app_response"
 PACKAGE = "com.keplr.vizor.vault.e2e"
 RUNNER_PACKAGE = PACKAGE + ".uitests.xctrunner"
 SOURCE = ROOT / "app/ios/RunnerAppUITests/AppFlowUITests.swift"
@@ -1130,10 +1132,10 @@ def prepare_build(args: argparse.Namespace, output: Path, before: dict) -> dict:
     built = resolve_build(derived)
     signatures = verify_adhoc_signatures(built, output / "codesign")
     verifier_build = output / "verifier-build.log"
-    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
-                               "--bin", "verify_signing_round_app_response"], timeout=1800,
+    verifier_result = execute(["cargo", "build", "--locked", "--offline", "-p", "vizor-vault-test-host",
+                               "--bin", VERIFIER.name, "--target-dir", str(TARGET)], timeout=1800,
                               stdout_path=verifier_build)
-    verifier = ROOT / "target/debug/verify_signing_round_app_response"
+    verifier = VERIFIER
     if verifier_result.returncode or not verifier.is_file() or not os.access(verifier, os.X_OK):
         raise AdapterError("existing original-PCZT verifier did not build")
     build.update({key: built[key] for key in ("appSha256", "testArtifactSha256", "xctestrunSha256")})
@@ -1163,7 +1165,7 @@ def run_case(args: argparse.Namespace) -> dict:
         if args.build_only:
             return build
     built = resolve_build(args.derived_data.absolute())
-    verifier = ROOT / "target/debug/verify_signing_round_app_response"
+    verifier = VERIFIER
     verifier_sha = digest(verifier)
     if (verifier_sha != build["verifierSha256"] or any(
             built[key] != build[key] for key in ("appSha256", "testArtifactSha256", "xctestrunSha256"))):

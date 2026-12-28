@@ -48,6 +48,26 @@ class TiltParallax {
   /// Camera orbit up/down; positive raises the camera, revealing the top.
   double get pitch => _pitch;
 
+  /// Camera-angle threshold (radians, ~0.03 deg / < 0.1 logical px) below
+  /// which orbit deltas are sub-pixel and the 3D view can stop ticking.
+  static const double settleEpsilon = 0.0005;
+
+  /// Gyroscope noise floor (rad/s, ~0.86 deg/s) ignored while at rest so
+  /// stationary MEMS sensor jitter does not wake the 3D render loop.
+  static const double wakeRateThreshold = 0.015;
+
+  /// Whether [tick] still needs to move the smoothed camera toward its target.
+  bool get hasPendingMotion =>
+      (gain * _turnY - _yaw).abs() >= settleEpsilon ||
+      (-gain * _turnX - _pitch).abs() >= settleEpsilon;
+
+  /// Whether both the smoothed camera orbit and target orbit are centred.
+  bool get isAtRest =>
+      _yaw.abs() < settleEpsilon &&
+      _pitch.abs() < settleEpsilon &&
+      (gain * _turnY).abs() < settleEpsilon &&
+      (gain * _turnX).abs() < settleEpsilon;
+
   /// Feeds one gyroscope sample: rotation rates in rad/s and the time since
   /// the previous sample in seconds.
   void addRotationRate({
@@ -55,6 +75,12 @@ class TiltParallax {
     required double y,
     required double dt,
   }) {
+    final belowWakeRate =
+        x.abs() < wakeRateThreshold && y.abs() < wakeRateThreshold;
+    if (belowWakeRate && isAtRest) {
+      reset();
+      return;
+    }
     final step = dt.clamp(0.0, _maxStep);
     final leak = math.exp(-step / recenterSeconds);
     _turnX = ((_turnX + x * step) * leak).clamp(
@@ -62,6 +88,9 @@ class TiltParallax {
       maxPitch / gain,
     );
     _turnY = ((_turnY + y * step) * leak).clamp(-maxYaw / gain, maxYaw / gain);
+    if (belowWakeRate && isAtRest) {
+      reset();
+    }
   }
 
   /// Advances the smoothed output by one rendered frame of [dt] seconds.
@@ -71,6 +100,9 @@ class TiltParallax {
     // you (+x) means looking up at the lock, so the camera drops.
     _yaw += (gain * _turnY - _yaw) * k;
     _pitch += (-gain * _turnX - _pitch) * k;
+    if (isAtRest) {
+      reset();
+    }
   }
 
   void reset() {

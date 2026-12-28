@@ -103,9 +103,10 @@ final class _WalletRetirement {
         // began. Only an exact absent query may release that refusal; every
         // other failure retains the unconfirmed-removal recovery path.
         attempt.launchRefused =
-            error is NativeFailure &&
-            (NativeFailureInfo(error).deferred ||
-                error.code == 'retirement_refused');
+            error is CustodyFault ||
+            (error is NativeFailure &&
+                (NativeFailureInfo(error).deferred ||
+                    error.code == 'retirement_refused'));
         _retainFailure(attempt, error);
         await _query(attempt);
       }
@@ -114,6 +115,13 @@ final class _WalletRetirement {
   }
 
   void _retainFailure(_RetirementAttempt attempt, Object error) {
+    if (!_app._disposed &&
+        identical(_attempt, attempt) &&
+        error is CustodyFault) {
+      _app._ownCustodyFault ??= error;
+      attempt.custodyFault ??= error;
+      return;
+    }
     if (!_app._disposed &&
         identical(_attempt, attempt) &&
         error is NativeFailure &&
@@ -228,13 +236,19 @@ final class _WalletRetirement {
       if (status == RetirementStatus.cancelled ||
           (status == RetirementStatus.absent && attempt.launchRefused)) {
         _attempt = null;
-        if (attempt.selectionRetired) {
-          // Keep the public cancellation result until Keep. Native context stays
-          // retired, and only leaving this result may begin a fresh entry.
+        if (attempt.custodyFault != null) {
           _app._retireWalletPresentation();
-          _app._inventoryReads.queueColdEntry();
+          message = null;
+          _app._dispatch(AppEvent.storageFault);
+        } else {
+          if (attempt.selectionRetired) {
+            // Keep the public cancellation result until Keep. Native context stays
+            // retired, and only leaving this result may begin a fresh entry.
+            _app._retireWalletPresentation();
+            _app._inventoryReads.queueColdEntry();
+          }
+          message = AppMessage.removalCancelled;
         }
-        message = AppMessage.removalCancelled;
       } else {
         await _acceptRemovedReceipt(attempt);
       }
@@ -352,6 +366,7 @@ class _RetirementAttempt {
   _RetirementAttempt(this.id);
   final String id;
   RetirementStatus? receipt;
+  CustodyFault? custodyFault;
   bool launchRefused = false;
   bool selectionRetired = false;
   bool backgrounded = false;

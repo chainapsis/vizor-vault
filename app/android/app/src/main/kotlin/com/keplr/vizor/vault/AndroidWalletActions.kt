@@ -22,48 +22,45 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
     protected abstract val walletSettings: WalletSettingsChannel
     protected abstract fun randomPrivateId(): String
     protected abstract fun screenIsInteractive(): Boolean
+    internal fun MethodChannel.Result.retirementReply(
+        id: String,
+        outcome: Result<VaultRetirementOutcome>,
+        launch: Boolean,
+    ) {
+        val status = outcome.getOrElse { failure ->
+            val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+            // Only the launch channel accepts "refused". A refused attempt made no change.
+            if (launch || code != VaultFailureCode.RETIREMENT_REFUSED) return retirementLaunchFailure(id, code)
+            VaultRetirementOutcome.CANCELLED
+        }
+        val raw = when (status) {
+            VaultRetirementOutcome.REMOVED -> CredentialOutcome.COMPLETED_CHANGED
+            VaultRetirementOutcome.CANCELLED -> CredentialOutcome.CANCELLED
+        }
+        val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
+        if (launch && mapped == RetirementOutcome.REMOVED) {
+            qrPresentation.revokeAll()
+            accountDisplayId = null
+        }
+        if (retirementOutcomeIsError(mapped)) error("vault_storage", "Wallet removal did not complete.", null)
+        else success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
+    }
+
     fun handleWalletAction(call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
             "launchVaultRetirement" -> {
                 val id = VaultReviewScanRequest.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal request.", null)
-                else activity.presentRetirement(id, result as? CredentialOperationAdmission) { outcome -> outcome.fold(
-                    { status ->
-                        val raw = when (status) {
-                            VaultRetirementOutcome.REMOVED -> CredentialOutcome.COMPLETED_CHANGED
-                            VaultRetirementOutcome.CANCELLED -> CredentialOutcome.CANCELLED
-                            else -> CredentialOutcome.ABSENT
-                        }
-                        val mapped = mapRustRetirementOutcome(raw, targetCurrent = true)
-                        if (mapped == RetirementOutcome.REMOVED) {
-                            qrPresentation.revokeAll()
-                            accountDisplayId = null
-                        }
-                        if (retirementOutcomeIsError(mapped)) {
-                            result.error("vault_storage", "Wallet removal did not complete.", null)
-                        } else {
-                            result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
-                        }
-                    },
-                    { failure ->
-                        val code = (failure as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
-                        result.retirementLaunchFailure(id, code)
-                    },
-                ) }
+                else activity.presentRetirement(id, result as? CredentialOperationAdmission) { outcome ->
+                    result.retirementReply(id, outcome, launch = true)
+                }
             }
             "cancelVaultRetirement" -> {
                 val id = VaultReviewScanRequest.parse(call.arguments)
                 if (id == null) result.error("invalid_argument", "Invalid wallet removal cancellation.", null)
-                else if (walletFlowId == id && walletFlowKind == 5 && walletFlow != null) walletFlow!!.close { cleanup ->
-                    val mapped = mapRustRetirementOutcome(
-                        if (cleanup.isSuccess) CredentialOutcome.CANCELLED else CredentialOutcome.CLEANUP_UNCERTAIN,
-                        targetCurrent = true,
-                    )
-                    if (retirementOutcomeIsError(mapped))
-                        result.error("vault_storage", "Wallet removal closure was not confirmed.", null)
-                    else result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
-                }
-                else {
+                else if (walletFlowId == id && walletFlowKind == 5 && walletFlow != null) {
+                    walletFlow!!.closeRetirement { outcome -> result.retirementReply(id, outcome, launch = false) }
+                } else {
                     val mapped = mapRustRetirementOutcome(CredentialOutcome.ABSENT, targetCurrent = false)
                     result.success(mapOf("version" to 1, "id" to id, "status" to retirementOutcomeName(mapped)))
                 }
@@ -167,6 +164,18 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         val engine = credentialFlutterEngine
         val scope = try { reserveScope(ScopeKind.WALLET, id) }
             catch (error: Exception) { completion(Result.failure(error)); return }
+        fun resolveOutcome(outcome: Result<Unit>): Result<Unit> {
+            val failureCode = (outcome.exceptionOrNull() as? VaultFailure)?.code
+            if (failureCode == VaultFailureCode.CUSTODY_CORRUPT || failureCode == VaultFailureCode.CUSTODY_MISSING) {
+                val invalidated = runCatching { activity.rustAdmission.transition { NativeBridge.viewingInvalidate() == 0 } }
+                    .getOrDefault(false)
+                if (!invalidated) {
+                    scope.owner.block()
+                    return Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+                }
+            }
+            return outcome
+        }
         fun finish(outcome: Result<Unit>) {
             if (walletFlowId == id) { walletFlow = null; walletFlowId = null; walletFlowKind = null }
             if (kind == 3) retiredPasscodeChangeId = id
@@ -182,7 +191,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             return
         }
         scope.credential = owner
-        flow = NativeWalletAction(activity, kind, owner) { finish(it) }
+        flow = NativeWalletAction(activity, kind, owner, resolveOutcome = ::resolveOutcome, completion = ::finish)
         walletFlow = flow; walletFlowId = id; walletFlowKind = kind
         scope.committed = true
         scope.relayedCleanup = true
@@ -224,7 +233,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
             result.error(androidVaultChannelCode(protectedFailureCode(begun.reply)), null, null)
             return
         }
-        revealWork.protectedDeadline = true
+        revealWork.protectedDeadline = relay::submittedDeadline
         relay.onFailure = { ticket, code -> activity.window.decorView.post { activity.nativeVault.protectedFailed(ticket, code) } }
         scope = try { reserveScope(ScopeKind.ACCOUNT, id, Admit.OWNED, existingWork = revealWork) }
             catch (error: Exception) {
@@ -367,7 +376,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
         }
         val target = signingPolicy?.wire?.toInt() ?: 0
         val op = try {
-            admission.admitSlot<NativeSettingsOperation> { workEffects, effects, current, settled, reply ->
+            admission.admitSettings { workEffects, effects, current, settled, reply, settingsFinished ->
                 NativeSettingsOperation(
                     workEffects = workEffects,
                     operationId = admission.operation,
@@ -375,7 +384,7 @@ internal sealed class AndroidWalletActions(activity: MainActivity) : AndroidWall
                     current = { current() && nativeScope === scope && scope.owner.isCurrent },
                     safe = { isForeground && screenIsInteractive() },
                     protect = { appPrivacyCover.reconsiderSafety() },
-                    revoked = { _, _ -> },
+                    settingsFinished = settingsFinished,
                     cancelParent = {},
                     settled = {
                         settingsEffects.close()

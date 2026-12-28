@@ -207,6 +207,9 @@ final class SharedRequestController extends ChangeNotifier {
   static const resourceLimitMessage = ControllerMessage(
     ControllerMessageCode.requestResourceLimit,
   );
+  static const unreviewableMemoMessage = ControllerMessage(
+    ControllerMessageCode.unreviewableMemo,
+  );
   static const externalSaplingRecipientMessage = ControllerMessage(
     ControllerMessageCode.externalSaplingRecipient,
   );
@@ -224,9 +227,6 @@ final class SharedRequestController extends ChangeNotifier {
   );
   static const consensusBranchExpiryMessage = ControllerMessage(
     ControllerMessageCode.consensusBranchExpiry,
-  );
-  static const multipleExternalRecipientsMessage = ControllerMessage(
-    ControllerMessageCode.multipleExternalRecipients,
   );
   static const expiryOutOfRangeMessage = ControllerMessage(
     ControllerMessageCode.expiryOutOfRange,
@@ -1799,6 +1799,12 @@ final class SharedRequestController extends ChangeNotifier {
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
     NativeFailure()
         when _matchesRequestRefusal(
+          failure,
+          VaultNativeStatus.unreviewableMemo,
+        ) =>
+      unreviewableMemoMessage,
+    NativeFailure()
+        when _matchesRequestRefusal(
               failure,
               VaultNativeStatus.externalSaplingRecipient,
             ) &&
@@ -1842,12 +1848,6 @@ final class SharedRequestController extends ChangeNotifier {
             ) &&
             (!signing) =>
       expiryOutOfRangeMessage,
-    NativeFailure()
-        when _matchesRequestRefusal(
-          failure,
-          VaultNativeStatus.multipleExternalRecipients,
-        ) =>
-      multipleExternalRecipientsMessage,
     NativeFailure()
         when _matchesRequestRefusal(
           failure,

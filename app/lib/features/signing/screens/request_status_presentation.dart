@@ -91,8 +91,8 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      SharedRequestController.unreviewableMemoMessage,
       SharedRequestController.expiryOutOfRangeMessage,
-      SharedRequestController.multipleExternalRecipientsMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),
       const ControllerMessage(
@@ -164,12 +164,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.consensusBranchExpiryMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryTooEarly);
   }
-  if (message == SharedRequestController.multipleExternalRecipientsMessage) {
-    return (
-      icon: VaultGlyph.warning,
-      title: ScreenCopy.multipleExternalRecipients,
-    );
-  }
   if (message == SharedRequestController.expiryOutOfRangeMessage) {
     return (icon: VaultGlyph.timerOff, title: ScreenCopy.expiryOutOfRange);
   }
@@ -200,6 +194,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if ({
     ControllerMessageCode.unsupportedRequest,
     ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {
     // After an approval attempt the refusal page is skipped; keep its heading.

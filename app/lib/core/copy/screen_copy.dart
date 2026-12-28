@@ -109,7 +109,7 @@ abstract final class ScreenCopy {
       : 'Approving ${amountWithUnit(amount, unit: unit)} to $recipients recipients';
   static String approvingTransactions(int count) =>
       'Approving $count transactions';
-  static const retryWalletPasscode = 'Enter wallet passcode';
+  static const retryWalletPasscode = 'Unlock vault';
   static const enterWalletPasscode = 'Enter this vault’s PIN or password';
   static const offlineUpdate = 'Update Vizor Vault';
 
@@ -473,6 +473,7 @@ abstract final class ScreenCopy {
   static const recipient = 'Recipient';
   static String recipients(int count) => '$count recipients';
   static const texAddress = 'TEX address';
+  static const sameRecipient = 'Same recipient in transparent format';
   static const texPaymentNote =
       'Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.';
   static const temporaryAddress = 'Temporary address';
@@ -613,9 +614,6 @@ abstract final class ScreenCopy {
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';
   static const expiryTooEarly = 'Expiry height is too early';
-  static const multipleExternalRecipients = 'Send to one recipient at a time';
-  static const multipleExternalRecipientsDetail =
-      'This payment has more than one external output. Create a separate payment for each in Vizor Wallet.';
   static const expiryOutOfRange = 'Expiry height is out of range';
   static const requestVerificationFailed = "Couldn't verify this request";
   static const requestNotApproved = 'Request not approved';
@@ -644,6 +642,9 @@ abstract final class ScreenCopy {
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
+  static const unreviewableMemoRefusal = 'Vault can’t review a hidden memo';
+  static const unreviewableMemoRefusalDetail =
+      'Vault won’t sign a request with a hidden memo. $prepareNewRequest';
   static const requestSizeRefusal = 'This request is too large to sign at once';
   static const requestSizeRefusalDetail =
       'In Vizor Wallet, send a smaller amount or split it into separate requests.';

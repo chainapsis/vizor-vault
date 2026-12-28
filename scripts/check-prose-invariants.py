@@ -10,7 +10,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
-PROD_RUST_CRATES = ("vault-protocol", "vault-core", "vault-store", "vault-mobile")
+PROD_RUST_CRATES = ("vizor-vault-protocol", "vizor-vault-core", "vizor-vault-store", "vizor-vault-mobile")
 RUST_STDIO_RE = re.compile(r"\b(?:println|eprintln|print|eprint|dbg)!")
 RUST_FORBIDDEN_ALLOW_RE = re.compile(
     r"\b(?:allow|expect|warn)\s*\([^)]*?\b(?:unsafe_code|clippy\s*::\s*all)\b", re.S)
@@ -67,22 +67,22 @@ def is_rust_test_file(path):
     )
 
 
-ALLOWED_UNSAFE_ALLOW_PATHS = {"crates/vault-core/src/inline_key_slot.rs"}
+ALLOWED_UNSAFE_ALLOW_PATHS = {"crates/vizor-vault-core/src/inline_key_slot.rs"}
 ALLOWED_CRATE_ROOT_TEST_FILES = {
-    "crates/vault-core/src/address_check_tests.rs",
-    "crates/vault-core/src/round_validation_tests.rs",
-    "crates/vault-protocol/src/owned_buffer_cleanup_tests.rs",
-    "crates/vault-protocol/src/signing_capacity_tests.rs",
-    "crates/vault-protocol/src/signing_request_cleanup_tests.rs",
-    "crates/vault-store/src/one_time_tests.rs",
+    "crates/vizor-vault-core/src/address_check_tests.rs",
+    "crates/vizor-vault-core/src/round_validation_tests.rs",
+    "crates/vizor-vault-protocol/src/owned_buffer_cleanup_tests.rs",
+    "crates/vizor-vault-protocol/src/signing_capacity_tests.rs",
+    "crates/vizor-vault-protocol/src/signing_request_cleanup_tests.rs",
+    "crates/vizor-vault-store/src/one_time_tests.rs",
 }
 
 
 def check_rust_invariants(root):
     errors = []
     for crate, expected in (
-        ("vault-protocol", "#![forbid(unsafe_code)]"),
-        ("vault-core", "#![cfg_attr(not(test), deny(unsafe_code))]"),
+        ("vizor-vault-protocol", "#![forbid(unsafe_code)]"),
+        ("vizor-vault-core", "#![cfg_attr(not(test), deny(unsafe_code))]"),
     ):
         lib = root / "crates" / crate / "src" / "lib.rs"
         if not lib.is_file():
@@ -91,9 +91,9 @@ def check_rust_invariants(root):
         if not rust_code(lib.read_text(encoding="utf-8")).lstrip().startswith(expected):
             errors.append(f"{lib.relative_to(root)}: missing {expected}")
 
-    manifest = root / "crates/vault-protocol/Cargo.toml"
+    manifest = root / "crates/vizor-vault-protocol/Cargo.toml"
     if manifest.exists() and not re.search(r'(?m)^\[lints\.rust\]\s+unsafe_code\s*=\s*"forbid"\s*$', manifest.read_text()):
-        errors.append("vault-protocol: missing Cargo unsafe_code forbid")
+        errors.append("vizor-vault-protocol: missing Cargo unsafe_code forbid")
     # Host-only fixture generators and the loopback simulator have their own
     # boundaries. New product crates must enter this scan automatically.
     roots = {root / "crates" / name for name in PROD_RUST_CRATES}
@@ -101,7 +101,7 @@ def check_rust_invariants(root):
         rel = manifest.relative_to(root)
         if set(rel.parts) & {"target", ".git", "artifacts", "build", ".dart_tool", ".fvm"}:
             continue
-        if rel.parent.as_posix() not in {"crates/vault-simulator", "crates/vault-test-host"}:
+        if rel.parent.as_posix() not in {"crates/vizor-vault-simulator", "crates/vizor-vault-test-host"}:
             roots.add(manifest.parent)
     for crate in sorted(roots):
         src_dir = crate / "src"
@@ -127,7 +127,7 @@ def check_rust_invariants(root):
                 errors.append(f"{rel}: unapproved unsafe_code lint")
             # A production #[path] must not make a test-named file exempt.
             for path_decl in re.finditer(r'#\[path\s*=\s*"([^"]+)"\]\s*(?:#\[[^\]]+\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*;', rs.read_text()):
-                if rel.as_posix() != "crates/vault-store/src/test_support.rs" and not is_rust_test_file(rel) and is_rust_test_file(Path(path_decl[1])) and not re.search(
+                if rel.as_posix() != "crates/vizor-vault-store/src/test_support.rs" and not is_rust_test_file(rel) and is_rust_test_file(Path(path_decl[1])) and not re.search(
                         r"#\[cfg\(test\)\]\s*$", path_decl.string[:path_decl.start()]):
                     errors.append(f"{rel}: production reference to test path {path_decl[1]}")
             prod = strip_rust_tests(code)

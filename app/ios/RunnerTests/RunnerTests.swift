@@ -27,6 +27,8 @@ class RunnerTests: XCTestCase {
     }
 
     for (version, expected) in [
+      (1, [UInt8]([8])),
+      (40, [UInt8]([8]) + (1..<1200).map { UInt8(truncatingIfNeeded: $0) }),
       (4, [UInt8]([8, 1, 16, 4, 0, 255, 128])),
       (10, [UInt8]([8, 1, 16, 4, 0, 255, 128])),
       (12, [UInt8]([8, 1, 16, 4]) + (0..<254).map { UInt8(($0 * 37 + 255) & 0xff) }),
@@ -105,6 +107,23 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(IOSQrFrameValidator.isValidHandle(String(repeating: "a", count: 64)))
     XCTAssertFalse(IOSQrFrameValidator.isValidHandle(String(repeating: "A", count: 64)))
     XCTAssertFalse(IOSQrFrameValidator.isValidHandle(String(repeating: "a", count: 63)))
+  }
+
+  func testUnifiedStatusRequiresExactKeysBooleanAndValidHandle() throws {
+    let handle = String(repeating: "a", count: 64)
+    for status in ["unifiedCandidate", "unifiedUnsupported", "unifiedPaused"] {
+      let value: [String: Any] = ["ok": true, "handle": handle, "status": status]
+      let data = try JSONSerialization.data(withJSONObject: value)
+      XCTAssertEqual(IOSQrCameraResponse.classify(data), status == "unifiedCandidate" ? .terminal : .progress)
+      XCTAssertEqual(IOSQrCameraResponse.platformPublication(data, unifiedCaptureOrigin: false), .suppress)
+      for (key, replacement) in [("ok", 1 as Any), ("extra", 0), ("handle", handle.uppercased())] {
+        var malformed = value
+        malformed[key] = replacement
+        let bytes = try JSONSerialization.data(withJSONObject: malformed)
+        XCTAssertEqual(IOSQrCameraResponse.classify(bytes), .invalid)
+        XCTAssertEqual(IOSQrCameraResponse.platformPublication(bytes, unifiedCaptureOrigin: true), .publish)
+      }
+    }
   }
 
   func testUnifiedOriginPublishesOnlyPlatformErrors() throws {

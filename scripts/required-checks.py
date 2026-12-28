@@ -495,12 +495,17 @@ def parse_mobile_nextest(raw):
             if start is not None:
                 gaps.append("duplicate_start")
             start = tuple(int(n or 0) for n in header.groups())
-        result = re.fullmatch(r"(PASS|FAIL|SKIP) \[[^]]*\] \([^)]+\) vault-mobile(?:::(\w+))? (\S+)", line)
+        result = re.fullmatch(r"(PASS|FAIL|SKIP) \[[^]]*\] \([^)]+\) [\w-]+(?:::([\w/-]+))? (\S+)", line)
         if result:
             if not start or summary:
                 gaps.append("outcome_outside_run")
             state, target, name = result.groups()
-            binary = "Running tests/" + target + ".rs" if target else "Running unittests src/lib.rs"
+            if target and target.startswith("bin/"):
+                binary = "Running unittests src/bin/" + target.removeprefix("bin/") + ".rs"
+            elif target:
+                binary = "Running tests/" + target + ".rs"
+            else:
+                binary = "Running unittests src/lib.rs"
             identity = binary + "::" + name
             if identity in seen:
                 gaps.append("duplicate:" + identity)
@@ -704,10 +709,16 @@ def collect_step(directory, check_id, specification, receipt):
     if kind == "rust":
         parsed = parse_rust(raw)
         if check_id == "host.doc-vault-mobile" and not any(
-                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vault_mobile::")
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vizor_vault_mobile::")
                 and "src/lib.rs" in row["id"] for row in parsed["outcomes"]):
             parsed["complete"] = False
             parsed["gaps"].append("missing_mobile_doc_example")
+        if check_id == "host.doc-vault-store" and not any(
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vizor_vault_store::")
+                and "src/native_operation.rs" in row["id"] and row["id"].endswith(" - compile fail")
+                for row in parsed["outcomes"]):
+            parsed["complete"] = False
+            parsed["gaps"].append("missing_store_compile_fail_doc")
         return parsed
     if kind == "labels":
         labels = re.findall(r"^ok: (.+)$", raw, re.MULTILINE)

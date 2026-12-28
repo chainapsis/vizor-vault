@@ -359,14 +359,17 @@ final class IOSWalletStorage {
   private init() {}
 
   func ensureInstalled() -> Bool {
-    #if DEBUG
-    if !Thread.isMainThread { testBeforeInstall?() }
-    #endif
-    lock.lock(); defer { lock.unlock() }
-    if installed { return true }
+    lock.lock()
+    if installed { lock.unlock(); return true }
+    lock.unlock()
     // File I/O and install belong to the Rust worker. A main-thread observation
     // before that bootstrap fails closed as unavailable instead of installing.
     guard !Thread.isMainThread else { return false }
+    #if DEBUG
+    testBeforeInstall?()
+    #endif
+    lock.lock(); defer { lock.unlock() }
+    if installed { return true }
     #if DEBUG
     let directory = testPath ?? Self.defaultDirectory
     #else

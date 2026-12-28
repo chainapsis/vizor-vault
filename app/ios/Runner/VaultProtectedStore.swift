@@ -128,17 +128,15 @@ final class IOSAccountExportOwner {
   private let cancelNative: (VaultNativeToken) -> UInt32
   let id: String
   let kind: IOSAccountExportKind
-  let deadline: TimeInterval
   private var token: VaultNativeToken
   private var phase = Phase.owned
   private var cancelRequested = false
   private var releaseVerified = true
 
-  init(_: IOSVaultCoordinator.StoreAccess, id: String, kind: IOSAccountExportKind, deadline: TimeInterval,
+  init(_: IOSVaultCoordinator.StoreAccess, id: String, kind: IOSAccountExportKind,
        token: inout VaultNativeToken, cancel: @escaping (VaultNativeToken) -> UInt32) {
     self.id = id
     self.kind = kind
-    self.deadline = deadline
     self.token = token
     cancelNative = cancel
     withUnsafeMutableBytes(of: &token) { _ = memset_s($0.baseAddress, $0.count, 0, $0.count) }

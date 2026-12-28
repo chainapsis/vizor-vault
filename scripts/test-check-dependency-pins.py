@@ -44,13 +44,13 @@ class DependencyPins(unittest.TestCase):
             check(packages, self.manifest, self.lock)
 
     def test_exact_secp_versions(self):
-        for crate in ("vault-core", "vault-store", "vault-test-host"):
+        for crate in ("vizor-vault-core", "vizor-vault-store", "vizor-vault-test-host"):
             for req in ("=99.0.0", "^0.33.1"):
                 with self.subTest(crate=crate, req=req):
                     self.change_cargo(crate, "secp256k1", req)
 
     def test_grapheme_pair(self):
-        self.change_cargo("vault-store", "unicode-segmentation", "=1.13.0")
+        self.change_cargo("vizor-vault-store", "unicode-segmentation", "=1.13.0")
         with self.assertRaisesRegex(ValueError, "characters"):
             check(self.packages, self.manifest.replace("characters: 1.4.1", "characters: 1.4.2"), self.lock)
 
@@ -65,7 +65,7 @@ class DependencyPins(unittest.TestCase):
     def test_source_overrides(self):
         for key, value in (("path", "/local"), ("source", "git+local"), ("registry", "mirror")):
             packages = deepcopy(self.packages)
-            dep = next(d for p in packages if p["name"] == "vault-core"
+            dep = next(d for p in packages if p["name"] == "vizor-vault-core"
                        for d in p["dependencies"] if d["name"] == "secp256k1")
             dep[key] = value
             with self.assertRaises(ValueError):

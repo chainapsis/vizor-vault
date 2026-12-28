@@ -51,7 +51,7 @@ def main():
         target_dir = Path(configured) if configured else ROOT / "target"
     if target_dir is not None and not target_dir.is_absolute():
         target_dir = ROOT / target_dir
-    library_path = args.library or target_dir / "debug" / ("libvault_mobile" + suffix)
+    library_path = args.library or target_dir / "debug" / ("libvizor_vault_mobile" + suffix)
     library = ctypes.CDLL(str(library_path))
     pointer = ctypes.POINTER(ctypes.c_uint8)
     functions = {

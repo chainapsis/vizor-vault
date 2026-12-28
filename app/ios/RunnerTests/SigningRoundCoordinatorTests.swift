@@ -153,7 +153,7 @@ extension SharedSpendTests {
 
   func testSigningRoundHiddenAcknowledgementPreservesNetworkCauseAndCleanup() {
     onMain {
-      for status: UInt32 in [5, 11, 34, 21, 26, 27, 28, 29, 31, 32, 30, 3, 9, 99] {
+      for status: UInt32 in [5, 11, 21, 26, 27, 28, 29, 31, 32, 30, 3, 9, 99] {
         let expected: IOSVaultFailure = [5: .expired, 32: .native, 99: .native, 9: .storage][status] ?? .rustStatus(status)
         let f = IOSSigningRoundFake(self); f.prepareStatus = status
         var completions = 0, observed: IOSVaultFailure?
@@ -692,6 +692,30 @@ extension SharedSpendTests {
   }
 
   // MARK: - Closing
+
+  func testLateReplacementReviewWaitsForTerminalReplyAfterRustBecomesIdle() {
+    onMain {
+      let f = IOSSigningRoundFake(self)
+      f.signedPredecessor()
+      f.holdsReview = true
+      f.review = { .failure(.cancelled) }
+      let handle = f.scanned(20)
+      var replies: [IOSVaultFailure?] = []
+      f.rounds.acknowledgeHidden(id: f.id, handle: handle) { replies.append($0.failure) }
+      XCTAssertNotNil(f.reviewed)
+      f.held = true
+      f.rounds.interrupt()
+      f.drain {
+        XCTAssertEqual(f.phase, VAULT_ROUND_PHASE_NONE)
+        f.reviewed?()
+        XCTAssertTrue(replies.isEmpty)
+        XCTAssertEqual(f.requests.last, VAULT_LIFECYCLE_ROUND_END)
+      }
+      XCTAssertEqual(replies, [.cancelled])
+      XCTAssertFalse(f.rounds.hasOwner)
+      XCTAssertFalse(f.owner.isCurrent)
+    }
+  }
 
   func testSigningRoundScanningTerminationDrainsBeforeClosingOwner() {
     onMain {

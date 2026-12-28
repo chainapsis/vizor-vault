@@ -306,12 +306,13 @@ internal sealed class VaultOperationLifecycle(
     protected fun cleanupResult(): Result<Unit> = if (hasCleanupFault) {
         Result.failure(VaultFailure(VaultFailureCode.STORAGE))
     } else Result.success(Unit)
-    protected fun reserve(deadline: Long): Reservation {
+    protected fun reserve(deadline: Long, authorizing: Boolean = false): Reservation {
         val exactOwner = owner()
         val use = exactOwner.acquireUse()
         var ticket: AndroidVaultLifetime.Ticket? = null
         try {
-            ticket = lifetime.reserve(deadline)
+            val awaitingCredential = authorizing && exactOwner.privateWork?.protectedDeadline != null
+            ticket = lifetime.reserve(if (awaitingCredential) AndroidVaultLifetime.NO_DEADLINE else deadline)
             return Reservation(ticket, exactOwner, use, credentialOwner(exactOwner))
         } catch (failure: Throwable) {
             ticket?.let { lifetime.cancel(it) }
