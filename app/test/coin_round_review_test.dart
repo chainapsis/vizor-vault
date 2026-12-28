@@ -73,6 +73,13 @@ void main() {
     });
   }
 
+  test('a malformed TEX address cannot reach the approval screen', () {
+    final raw = coinRoundCapture('linked_tex');
+    final recipient = raw['content']['members'][1]['review']['outputs'][0];
+    recipient['address'] = 'textest1${'q' * 32}';
+    expect(() => _decode(raw), throwsFormatException);
+  });
+
   for (final field in ['coin_funding', 'coin_warning']) {
     test('coin review requires a known Rust $field', () {
       for (final invalid in [null, 'unknown', 1]) {

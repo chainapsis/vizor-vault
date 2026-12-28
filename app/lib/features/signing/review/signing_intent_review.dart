@@ -166,6 +166,7 @@ class SigningIntentReview extends StatelessWidget {
       for (final output in outputs)
         _Recipient(
           address: output.address,
+          transparentAlias: output.transparentAlias,
           type: _addressType(output.addressKind),
           addressKind: output.addressKind,
           poolLabel: _poolLabel(output.pool),
@@ -364,6 +365,7 @@ class SigningIntentReview extends StatelessWidget {
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: recipient.address,
+              transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
               postQuantum:
                   recipient.addressKind == SpendAddressKind.quantumSafe,
@@ -457,6 +459,7 @@ class SigningIntentReview extends StatelessWidget {
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: recipient.address,
+              transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
               postQuantum:
                   recipient.addressKind == SpendAddressKind.quantumSafe,
@@ -544,6 +547,7 @@ String _addressType(SpendAddressKind kind) => switch (kind) {
 class _Recipient {
   const _Recipient({
     required this.address,
+    required this.transparentAlias,
     required this.type,
     this.amountZat,
     this.poolLabel,
@@ -554,6 +558,7 @@ class _Recipient {
     this.memo,
   });
   final String address, type;
+  final String? transparentAlias;
   final int? amountZat;
 
   /// A post-quantum output named as this vault's; signing proves the key.

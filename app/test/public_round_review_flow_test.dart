@@ -777,7 +777,9 @@ void main() {
       expect(rig.controller.presentationPending, isFalse);
       expect(rig.controller.canApprove, isTrue);
       expect(rig.controller.review, same(ready));
+      const alias = 't1JEqX7n7BoFB9YXmjrJdYE6iEQsDG4iECM';
       if (path == 'owned-transparent.json') {
+        expect(find.text(alias), findsOneWidget);
         expect(find.text(ScreenCopy.texAddress), findsOneWidget);
         expect(find.text(ScreenCopy.networkLabel), findsNothing);
       }
@@ -824,6 +826,7 @@ void main() {
       );
       expect(rig.controller.review, same(ready));
       if (path == 'owned-transparent.json') {
+        expect(find.text(alias), findsOneWidget);
         expect(find.text(ScreenCopy.transparentAddress), findsOneWidget);
         expect(find.text(ScreenCopy.oneTimeAddress), findsNothing);
       }

@@ -210,6 +210,7 @@ class PaymentCollectionReview extends StatelessWidget {
                   ? ScreenCopy.transparentAddress
                   : ScreenCopy.shieldedAddress,
               address: output.address,
+              transparentAlias: output.transparentAlias,
               transparent: output.pool == SpendPool.transparent,
               postQuantum: postQuantum,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),

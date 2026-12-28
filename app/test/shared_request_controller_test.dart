@@ -1609,6 +1609,7 @@ void main() {
 
   test('typed request refusals preserve cause before any approval', () async {
     for (final (code, expected) in [
+      ('unreviewable_memo', SharedRequestController.unreviewableMemoMessage),
       ('invalid_input', SharedRequestController.invalidInputMessage),
       ('binding_mismatch', SharedRequestController.bindingMismatchMessage),
       ('mixed_purpose', SharedRequestController.mixedPurposeMessage),

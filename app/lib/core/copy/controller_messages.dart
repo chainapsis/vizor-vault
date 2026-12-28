@@ -38,6 +38,7 @@ enum ControllerMessageCode {
   unsupportedRequestVersion,
   roundContinuationUnavailable,
   saplingUnsupported,
+  unreviewableMemo,
   externalSaplingRecipient,
   orchardInflow,
   saplingNewFunds,

@@ -956,6 +956,7 @@ final class UnifiedScanController extends ChangeNotifier {
     'binding_mismatch' => SharedRequestController.bindingMismatchMessage,
     'mixed_purpose' => SharedRequestController.mixedPurposeMessage,
     'signing_failed' => SharedRequestController.signingFailedMessage,
+    'unreviewable_memo' => SharedRequestController.unreviewableMemoMessage,
     'external_sapling_recipient' =>
       SharedRequestController.externalSaplingRecipientMessage,
     'orchard_inflow' => SharedRequestController.orchardInflowMessage,

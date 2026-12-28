@@ -60,27 +60,37 @@ void main() {
       );
       await openProductReviewDetails(tester);
       final review = round.members.single.review.review;
-      final shown = [
-        for (final element in find.byType(AddressBlock).evaluate())
-          if (element.findAncestorWidgetOfExactType<DetailRow>()
-              case final row?)
-            (row.label, row.value, (element.widget as AddressBlock).address),
-      ];
-      expect(shown, [
-        for (final output in review.outputs)
-          if (output.amountZat > 0 || output.role.paysRecipient)
-            (
-              switch (output.role) {
-                SpendOutputRole.externalPayment =>
-                  'To ${compactReviewAddress(output.address)}',
-                SpendOutputRole.claimedOwnPayment => ScreenCopy.toOwnAddress,
-                SpendOutputRole.ownedExternalPayment => 'To this vault',
-                SpendOutputRole.ownedInternal => retained,
-              },
-              round.network.amount(output.amountZat),
-              output.address,
-            ),
-      ]);
+      // A TEX output shows two spellings under one role and amount.
+      final addresses = <DetailRow, List<String>>{};
+      for (final element in find.byType(AddressBlock).evaluate()) {
+        final row = element.findAncestorWidgetOfExactType<DetailRow>();
+        if (row != null) {
+          (addresses[row] ??= []).add((element.widget as AddressBlock).address);
+        }
+      }
+      expect(
+        [
+          for (final entry in addresses.entries)
+            [entry.key.label, entry.key.value, ...entry.value],
+        ],
+        [
+          for (final output in review.outputs)
+            if (output.amountZat > 0 || output.role.paysRecipient)
+              [
+                switch (output.role) {
+                  SpendOutputRole.externalPayment =>
+                    'To ${compactReviewAddress(output.address)}',
+                  SpendOutputRole.claimedOwnPayment => ScreenCopy.toOwnAddress,
+                  SpendOutputRole.ownedExternalPayment => 'To this vault',
+                  SpendOutputRole.ownedInternal => retained,
+                },
+                round.network.amount(output.amountZat),
+                output.address,
+                if (output.addressKind == SpendAddressKind.tex)
+                  't1JEqX7n7BoFB9YXmjrJdYE6iEQsDG4iECM',
+              ],
+        ],
+      );
       expect(tester.takeException(), isNull);
     });
   }
