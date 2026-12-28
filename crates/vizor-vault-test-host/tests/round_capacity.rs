@@ -27,6 +27,7 @@ use vizor_vault_test_host::{
     },
     payment_fixture::{
         BuiltPayment, Payment, attach_spend_derivations, build_payment, build_tex_payment,
+        without_account_fvks,
     },
     pq_wallet::{COIN_VALUE, Output, Payment as QuantumSafePayment, PqWallet, Receiver},
     round_fixture,
@@ -320,6 +321,7 @@ struct Plan {
 /// built `pczt`: its counts, padding included, the amounts, coins and user
 /// addresses it put there, and its plan.
 fn planned_v6(name: String, network: NetworkId, pczt: Vec<u8>, plan: Plan) -> Planned {
+    let pczt = without_account_fvks(&pczt);
     let parsed = pczt::Pczt::parse(&pczt).unwrap();
     let orchard = parsed.orchard().actions().iter();
     let actions: Vec<_> = orchard.chain(parsed.ironwood().actions()).collect();
@@ -551,7 +553,7 @@ fn ordinary_members(network: NetworkId, widest: bool) -> Vec<Planned> {
 }
 
 /// The shape and view of a version 7 payment, from what its wallet chose and
-/// the fee. The fixture attaches no user address and no spend key path.
+/// the fee, before adding the external Ironwood user address.
 fn planned_v7(payment: &QuantumSafePayment, fee: u64) -> (SpendShape, CompactSignerView) {
     let (coins, quantum_safe) = (payment.coins.len(), payment.inputs.len());
     let notes = usize::from(payment.note.is_some());
@@ -644,7 +646,14 @@ fn quantum_safe_members(network: NetworkId) -> Vec<Planned> {
             wallet.build(payment)
         }
         .unwrap();
-        let (shape, view) = planned_v7(payment, unsigned.fee);
+        let (shape, mut view) = planned_v7(payment, unsigned.fee);
+        if payment
+            .outputs
+            .iter()
+            .any(|o| matches!(o.to, Receiver::Ironwood))
+        {
+            view.user_address_bytes = wallet.ironwood_recipient().unwrap().len();
+        }
         v7(name, unsigned.pczt, shape, view)
     };
     for coins in [1, 4, 16] {
@@ -895,7 +904,9 @@ fn check_members(network: NetworkId) {
             memo_bytes: 3 * 512,
             ..CompactSignerView::default()
         };
-        assert!(fixture.signer_pczt.len() <= view.upper_bound_bytes().unwrap());
+        assert!(
+            without_account_fvks(&fixture.signer_pczt).len() <= view.upper_bound_bytes().unwrap()
+        );
     }
 }
 
@@ -1015,11 +1026,11 @@ fn taken(account: &SigningAccountContext, planned: &Planned) -> (bool, bool) {
 }
 
 /// The notes one send can spend, as the planner and Vault both limit them.
-const MOST_ORCHARD_NOTES: usize = 56;
-const MOST_ORCHARD_NOTES_WITH_KEY_PATHS: usize = 54;
+const MOST_ORCHARD_NOTES: usize = 61;
+const MOST_ORCHARD_NOTES_WITH_KEY_PATHS: usize = 59;
 
 #[test]
-fn the_planner_and_vault_stop_at_the_same_note_count() {
+fn the_planner_covers_the_widest_compact_requests() {
     let account = account();
     for (key_paths, most) in [
         (false, MOST_ORCHARD_NOTES),
@@ -1038,7 +1049,15 @@ fn the_planner_and_vault_stop_at_the_same_note_count() {
                 };
                 let name = format!("{notes} Orchard notes, {key_paths} paths, {widest} widest");
                 let (planned, _) = planned_payment(NETWORK, name, shape);
-                assert_eq!(taken(&account, &planned), (fits, fits), "{}", planned.name);
+                // A 62-note request with small amounts still fits on the wire,
+                // but not at the conservative widths reserved by the planner.
+                let actual = fits || (!widest && !key_paths && notes == 62);
+                assert_eq!(
+                    taken(&account, &planned),
+                    (fits, actual),
+                    "{}",
+                    planned.name
+                );
             }
         }
     }
@@ -1090,8 +1109,8 @@ fn the_most_orchard_notes_of_one_request_per_transport_profile() {
         frames(&request, piece).map(|_| bytes)
     };
     for (key_paths, most, mobile) in [
-        (false, MOST_ORCHARD_NOTES, 36),
-        (true, MOST_ORCHARD_NOTES_WITH_KEY_PATHS, 34),
+        (false, MOST_ORCHARD_NOTES, 40),
+        (true, MOST_ORCHARD_NOTES_WITH_KEY_PATHS, 37),
     ] {
         let first = send(most, key_paths, 0);
         for (profile, piece, second) in [
@@ -1106,10 +1125,17 @@ fn the_most_orchard_notes_of_one_request_per_transport_profile() {
             println!(
                 "{profile}, key paths {key_paths}: {most} + {second} notes, {bytes} canonical request bytes"
             );
-            // One more note passes the Mobile profile, or the PCZT limit of
-            // the second send.
+            // One more note exceeds the mobile transport limit or the
+            // planner's per-member bound, even when short amounts fit.
             let over = send(second + 1, key_paths, most);
-            assert_eq!(encoded(&[&first, &over], piece), None);
+            if piece == MOBILE_FRAGMENT_BYTES {
+                assert_eq!(encoded(&[&first, &over], piece), None);
+            } else {
+                assert!(!CompactSignerView::fit_one_request(
+                    &policy,
+                    &[(first.shape, first.view), (over.shape, over.view)]
+                ));
+            }
         }
     }
 }

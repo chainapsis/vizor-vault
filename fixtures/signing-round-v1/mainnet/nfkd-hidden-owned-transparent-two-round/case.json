@@ -12,49 +12,49 @@
   "memberCount": 2,
   "members": [
     {
-      "effectHash": "9a3fe3716d3ef83c1db75c1f412c8c019f7e2a67ef7db6efe6017f015c009979",
+      "effectHash": "c52883dadd441e869168f85414d5f46620b4af5d4c8142962fbe3d245fa2b2ec",
       "ordinal": 0,
-      "originalBytes": 4905,
-      "originalSha256": "68a6ca596e9a95a248e070ada79155d30327bd0568181d777cadfce01b77ed9c",
+      "originalBytes": 4799,
+      "originalSha256": "e739e2ceea6ad6e8997afc0666f5b166af27b8675ebace52c4d28e5b5048d272",
       "requiredSignatures": [
         {
-          "actionIndex": 1,
-          "pool": "ironwood"
+          "actionIndex": 0,
+          "pool": "orchard"
         }
       ],
-      "shieldedSighash": "9a3fe3716d3ef83c1db75c1f412c8c019f7e2a67ef7db6efe6017f015c009979",
-      "signerBytes": 1354,
-      "signerSha256": "08b01a13b855813e67f8271a141d2369c5312b1a19c1508bb8a57cf816e5f5ef"
+      "shieldedSighash": "c52883dadd441e869168f85414d5f46620b4af5d4c8142962fbe3d245fa2b2ec",
+      "signerBytes": 1936,
+      "signerSha256": "f587ac72d2363ac6eba76e8bb4d03e71fa5bee1799ac2266877fd9084dd1cb11"
     },
     {
-      "effectHash": "d87f68d846bc63e709b8716908e1b64d449276a4ac4152d6977199276aee47ea",
+      "effectHash": "235a0c45f942b4017a5b8d6d7a23db7d3ec37f1a9eabc723b74c02113aa3764f",
       "ordinal": 0,
-      "originalBytes": 395,
-      "originalSha256": "40cba6d4c5901571fb7ad574b7fce4b8dd923c4c9ec0b0690ac328a29499bee9",
+      "originalBytes": 306,
+      "originalSha256": "621d2ae277436239d9f7bd13cb99bc1279951858f0356ae2d6420d4a918dba8c",
       "requiredSignatures": [
         {
           "actionIndex": 0,
           "pool": "transparent"
         }
       ],
-      "shieldedSighash": "c856e65980c4f83295054438ff306f5c7d4a401cea55373384b13e4d3458f10a",
-      "signerBytes": 268,
-      "signerSha256": "515e2bc024d30fb8ecc28a7b8117add55ffd8366699d92a2ef0f38d9ed2503ed"
+      "shieldedSighash": "11684f6bc8ba74ec7aeb04a91b07e668c6fd53489eb03f9effa4454ba597023e",
+      "signerBytes": 269,
+      "signerSha256": "c81d7148eff257513610a24c330fa40f7d9877b6614852b476937737bda3e91f"
     }
   ],
   "network": "mainnet",
   "originalAndSignerLabelsPreserved": true,
-  "producer": "build_owned_round_tex_fixture_for_seed_and_network",
+  "producer": "build_separate_round_fixture",
   "roundCount": 2,
   "rounds": [
     {
       "operationId": "0fb23ed6411088301cd4d45f26e56f70a981c98a18be0e3f28541d46b357c0a6",
-      "requestDigest": "f64b1a72b2dd29d7891d03693089f2cd922b4bac13568ba5339ad54e13dff7c5",
+      "requestDigest": "806de45ad4b818e94b2c5979331503266c781c698aa01a7b234965e175a79ef1",
       "requestIndex": 0
     },
     {
       "operationId": "6d835d5ac16f1e59edba511dc4b327dac8932de0a229d431f7460ca38983a482",
-      "requestDigest": "d2fb31fa0ca89560fee5ed4f5d24edf421b61c7ff501df0ba3cd04dc7452f80e",
+      "requestDigest": "9980bcccb9e87518258578acdf4838e87ca39f6067063017001907f662f5b2a6",
       "requestIndex": 1
     }
   ],

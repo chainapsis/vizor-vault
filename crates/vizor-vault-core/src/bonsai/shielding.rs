@@ -91,31 +91,57 @@ pub(super) fn check(
         let opened = sealed.open(&keys);
         if let Some((note, _, memo)) = &opened {
             // Even a zero-value note opened by this account must have no memo.
-            if note.value().inner() != value || memo != MemoBytes::empty().as_array() {
+            if memo != MemoBytes::empty().as_array() {
+                return Err(PqError::UnreviewableMemo);
+            }
+            if note.value().inner() != value {
                 return Err(PqError::Unsupported);
             }
         }
+        let declared = action.output().user_address().as_deref();
         if value == 0 {
+            // An external note cannot be scanned with the account IVKs.
+            if opened.is_none()
+                && crate::spend::recover_output_memo(action)
+                    .map_err(|_| PqError::Unsupported)?
+                    .is_some_and(|memo| {
+                        memo.iter().any(|byte| *byte != 0)
+                            && *memo != *MemoBytes::empty().as_array()
+                    })
+            {
+                return Err(PqError::UnreviewableMemo);
+            }
+            if declared.is_some() {
+                return Err(PqError::Unsupported);
+            }
             continue;
         }
         let output = funded.next().ok_or(PqError::Unsupported)?;
-        let kind = if owns_address(&ivks, &output.recipient) {
+        if let Some(address) = declared {
+            crate::verify_user_address(account.network, address, &output.recipient)
+                .map_err(|_| PqError::Unsupported)?;
+        }
+        let kind = if let Some(scope) = owned_scope(&ivks, &output.recipient) {
             // A failed scan of our own address cannot become a payment.
             let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
             if recipient != output.recipient {
                 return Err(PqError::Unsupported);
             }
-            PqOutputKind::Shielded
+            match scope {
+                Scope::Internal => PqOutputKind::Shielded,
+                Scope::External => PqOutputKind::ShieldedReceive,
+            }
         } else {
             let memo = crate::spend::recover_output_memo(action)
                 .map_err(|_| PqError::Unsupported)?
                 .ok_or(PqError::Unsupported)?;
             if *memo != *MemoBytes::empty().as_array() {
-                return Err(PqError::Unsupported);
+                return Err(PqError::UnreviewableMemo);
             }
+            declared.ok_or(PqError::Unsupported)?;
             PqOutputKind::ShieldedPayment
         };
-        review.push(reviewed(output, network, kind)?);
+        review.push(reviewed(output, network, kind, declared)?);
     }
     if funded.next().is_some() {
         return Err(PqError::Unsupported);
@@ -149,22 +175,30 @@ fn reviewed(
     output: &IronwoodOutput,
     network: NetworkType,
     kind: PqOutputKind,
+    declared: Option<&str>,
 ) -> Result<CoinOutput, PqError> {
-    let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
-    let address = unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
-        .map_err(|_| PqError::Unsupported)?;
+    let address = match declared {
+        Some(address) => address.to_owned(),
+        None => {
+            let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
+            unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
+                .map_err(|_| PqError::Unsupported)?
+                .encode(&network)
+        }
+    };
     Ok(CoinOutput {
         kind,
-        address: address.encode(&network),
+        address,
         value: output.value.into_u64(),
         claimed_own_key: false,
         unusual_index: false,
     })
 }
 
-fn owns_address(ivks: &[IncomingViewingKey; 2], address: &Address) -> bool {
+fn owned_scope(ivks: &[IncomingViewingKey; 2], address: &Address) -> Option<Scope> {
     ivks.iter()
-        .any(|ivk| ivk.address(address.diversifier()) == *address)
+        .zip([Scope::External, Scope::Internal])
+        .find_map(|(ivk, scope)| (ivk.address(address.diversifier()) == *address).then_some(scope))
 }
 
 #[cfg(test)]
@@ -185,15 +219,15 @@ mod tests {
         for index in [0u32, 1, 7, u32::MAX] {
             for scope in [Scope::External, Scope::Internal] {
                 let address = own.address_at(index, scope);
-                assert!(owns_address(&ivks, &address));
+                assert_eq!(owned_scope(&ivks, &address), Some(scope));
                 assert_eq!(own.scope_for_address(&address), Some(scope));
 
                 let foreign = other.address_at(index, scope);
-                assert!(!owns_address(&ivks, &foreign));
+                assert_eq!(owned_scope(&ivks, &foreign), None);
                 assert_eq!(own.scope_for_address(&foreign), None);
 
                 let mimic = other.to_ivk(scope).address(address.diversifier());
-                assert!(!owns_address(&ivks, &mimic));
+                assert_eq!(owned_scope(&ivks, &mimic), None);
                 assert_eq!(own.scope_for_address(&mimic), None);
             }
         }

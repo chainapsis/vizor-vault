@@ -248,7 +248,7 @@ fn replace_transparent(pczt: &Pczt, wire: &TransparentBundleWire) -> Pczt {
 fn wire(pczt: &Pczt) -> TransparentBundleWire {
     postcard::from_bytes(&postcard::to_allocvec(pczt.transparent()).unwrap()).unwrap()
 }
-fn flag_producer() -> (SigningAccountContext, SigningRoundRequest) {
+fn flag_producer(return_to_account: bool) -> (SigningAccountContext, SigningRoundRequest) {
     use transparent::{
         address::TransparentAddress,
         keys::{AccountPubKey, NonHardenedChildIndex, TransparentKeyScope},
@@ -291,6 +291,25 @@ fn flag_producer() -> (SigningAccountContext, SigningRoundRequest) {
     w.inputs[0].script_pubkey = script;
     w.inputs[0].bip32_derivation.clear();
     w.inputs[0].bip32_derivation.insert(pubkey, derivation());
+    if return_to_account {
+        let receiving =
+            AccountPubKey::deserialize(&c.transparent_context().serialized_account_pubkey())
+                .unwrap()
+                .derive_address_pubkey(
+                    TransparentKeyScope::EXTERNAL,
+                    NonHardenedChildIndex::from_index(1).unwrap(),
+                )
+                .unwrap();
+        let mut path = derivation();
+        path.derivation_path[3..].copy_from_slice(&[0, 1]);
+        let output = &mut w._outputs[0];
+        output.script_pubkey = TransparentAddress::from_pubkey(&receiving)
+            .script()
+            .to_bytes();
+        output.bip32_derivation.clear();
+        output.bip32_derivation.insert(receiving.serialize(), path);
+        output._user_address = None;
+    }
     let child = replace_transparent(&child, &w);
     let children = [parent, child]
         .into_iter()
@@ -318,8 +337,17 @@ fn flag_producer() -> (SigningAccountContext, SigningRoundRequest) {
     (c, req)
 }
 #[test]
+fn a_child_returning_funds_to_the_account_keeps_the_parent_warning() {
+    let (c, req) = flag_producer(true);
+    let prepared =
+        prepare_request(&c, SpendPolicy::provisional(req.network()), req, limits()).unwrap();
+    assert!(prepared.review().member_change_index_reviews()[0].unusual());
+    assert!(prepared.review().change_index_unusual());
+}
+
+#[test]
 fn real_linked_producer_retains_raw_true_and_binds_terminal_false() {
-    let (c, req) = flag_producer();
+    let (c, req) = flag_producer(false);
     for child in req.children() {
         if let Err(error) =
             ValidatedMember::validate(&c, SpendPolicy::provisional(req.network()), child.request())

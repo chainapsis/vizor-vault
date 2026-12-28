@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 30] = [
+pub(super) const ALL: [VaultNativeStatus; 31] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -39,6 +39,7 @@ pub(super) const ALL: [VaultNativeStatus; 30] = [
     MixedPurpose,
     ExpiryOutOfRange,
     PqTransparentNotOwned,
+    UnreviewableMemo,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,6 +109,7 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | OrchardInflow
         | SaplingNewFunds
         | MixedPurpose
+        | UnreviewableMemo
         | ExpiryOutOfRange
         | PqTransparentNotOwned => unreachable!("refusal_name names every request refusal"),
     }
@@ -177,6 +179,7 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | ExternalSaplingRecipient
         | OrchardInflow
         | SaplingNewFunds
+        | UnreviewableMemo
         | ExpiryOutOfRange => Admission::Prefixed,
         OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
             Admission::PrefixedAndBare

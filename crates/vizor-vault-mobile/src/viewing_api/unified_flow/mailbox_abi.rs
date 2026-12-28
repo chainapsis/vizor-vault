@@ -598,6 +598,7 @@ pub(super) fn unified_failure_name(status: u32) -> &'static str {
         29 => "sapling_new_funds",
         30 => "mixed_purpose",
         31 => "expiry_out_of_range",
+        35 => "unreviewable_memo",
         _ => "native",
     }
 }

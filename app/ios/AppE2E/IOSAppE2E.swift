@@ -1675,7 +1675,7 @@ private enum IOSSigningRoundE2E {
     case "base-ordinary-ironwood": expected = 8
     case "base-owned-sapling-ironwood": expected = 29
     case "base-external-sapling-ironwood": expected = 30
-    default: expected = selected.round == 0 ? 8 : 3
+    default: expected = selected.round == 0 ? 11 : 3
     }
     precondition(frames.count == expected && frames.allSatisfy(IOSQrFrameValidator.isValidFragment))
     precondition(frames.allSatisfy { frame in

@@ -1382,3 +1382,18 @@ fn settings_work_live_requires_the_exact_live_credential_kind() {
     assert_eq!(vault_work_end(credential), crate::VaultNativeStatus::Ok);
     assert_eq!(vault_work_end(setup), crate::VaultNativeStatus::Ok);
 }
+
+#[test]
+fn native_test_clock_restarts_only_after_work_drains() {
+    let _guard = crate::global_c_abi_test_guard();
+    let ticket = vault_work_begin(private_work::VAULT_WORK_CREDENTIAL);
+    assert_ne!(ticket, 0);
+    healthy_lock().unwrap().observe_clock(420_000);
+    assert_eq!(vault_test_reset_session_state(), VaultNativeStatus::Pending);
+    assert!(healthy_lock().unwrap().observe_clock(100) >= 420_000);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    assert_eq!(vault_test_reset_session_state(), VaultNativeStatus::Ok);
+    let mut viewing = healthy_lock().unwrap();
+    assert_eq!(viewing.scans.round.reported_ms(), 0);
+    assert_eq!(viewing.observe_clock(100), 100);
+}

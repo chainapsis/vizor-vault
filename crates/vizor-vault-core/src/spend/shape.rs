@@ -163,7 +163,7 @@ const fn varint_bytes(value: u64) -> usize {
 }
 
 /// A payment PCZT as the producer sends it to Vault: the pinned SDK's compact
-/// signer view (`SignerView::Compact`) of a version 5 or 6 transaction, or a
+/// signer view of a version 5 or 6 transaction with the account FVK removed, or a
 /// version 7 ZIP 374 PCZT.
 ///
 /// A count states how many of a part the PCZT has. The other fields only make
@@ -194,8 +194,7 @@ pub struct CompactSignerView {
     /// knows.
     pub spend_key_paths_cleared: bool,
     /// UTF-8 bytes of the user addresses attached to outputs of every pool.
-    /// A coin-funded member attaches none to its Quantum-Safe and Ironwood
-    /// outputs.
+    /// Include the full entered address of a coin-funded Ironwood payment.
     pub user_address_bytes: usize,
     /// Bytes of the memos on `recoverable_outputs`, without trailing zeros.
     /// An empty memo has none. Other outputs keep their whole ciphertext,
@@ -261,6 +260,8 @@ impl CompactSignerView {
     /// value tag, rho, seed, viewing key, witness, randomizer, key path, dummy
     /// key and proprietary fields.
     const COMPACT_SPEND_BYTES: usize = 1 + 33 + 33 + 1 + 44 + 1 + 33 + 33 + 97 + 1 + 33 + 1 + 1 + 1;
+    /// Real v5/v6 Orchard and Ironwood inputs omit the viewing key payload.
+    const VIEWING_KEY_BYTES: usize = 96;
     /// A compact output: commitment, ephemeral key, empty memo, outgoing
     /// ciphertext, address, value tag, seed, outgoing key, key path, user
     /// address, proprietary fields and the action's commitment randomness.
@@ -342,6 +343,12 @@ impl CompactSignerView {
         let dummies = actions
             .checked_add(self.sapling_spends)?
             .checked_sub(self.signed_spends)?;
+        // Sapling spends never carry this FVK. Count only the minimum
+        // number of signed compact actions guaranteed by a mixed shape.
+        let redacted = self
+            .signed_spends
+            .saturating_sub(self.sapling_spends)
+            .min(self.actions);
         let key_path = if self.spend_key_paths_cleared {
             0
         } else {
@@ -402,7 +409,8 @@ impl CompactSignerView {
         .into_iter()
         .try_fold(base, |total, (count, bytes)| {
             total.checked_add(count.checked_mul(bytes)?)
-        })
+        })?
+        .checked_sub(redacted.checked_mul(Self::VIEWING_KEY_BYTES)?)
     }
 
     /// Whether a signer PCZT of this shape stays within Vault's limit for one
@@ -868,7 +876,7 @@ mod tests {
                     signed_spends: 2,
                     ..silent
                 },
-                2 * (64 - 48),
+                2 * (64 + 96 - 48),
             ),
             (
                 CompactSignerView {
@@ -876,7 +884,7 @@ mod tests {
                     spend_key_paths_cleared: true,
                     ..silent
                 },
-                2 * 64,
+                2 * (64 + 96),
             ),
             (
                 CompactSignerView {
@@ -1150,7 +1158,7 @@ mod tests {
         let quantum_safe = signing_limits::MAX_PQ_INPUTS;
         assert_eq!(
             (coin_limit, outputs, transparent, quantum_safe),
-            (8 * 1024, 16, 20, 16)
+            (8 * 1024 + 256, 16, 20, 16)
         );
         for (fits, over) in [
             (coins(quantum_safe), coins(quantum_safe + 1)),

@@ -143,22 +143,25 @@ struct Keys {
 
 impl Keys {
     fn new(network: vizor_vault_protocol::NetworkId) -> Result<Self> {
+        Self::from_seed(network, &SYNTHETIC_VAULT_SEED)
+    }
+
+    fn from_seed(network: vizor_vault_protocol::NetworkId, seed: &[u8]) -> Result<Self> {
         let params = synthetic_schedule(network);
         let coin_type = params.network_type().coin_type();
         let account = zip32::AccountId::ZERO;
         let fvk = FullViewingKey::from(
-            &SpendingKey::from_zip32_seed(&SYNTHETIC_VAULT_SEED, coin_type, account)
+            &SpendingKey::from_zip32_seed(seed, coin_type, account)
                 .map_err(|_| anyhow::anyhow!("derive synthetic vault key"))?,
         );
         let recipient = FullViewingKey::from(
             &SpendingKey::from_zip32_seed(&SYNTHETIC_RECIPIENT_SEED, coin_type, account)
                 .map_err(|_| anyhow::anyhow!("derive synthetic recipient key"))?,
         );
-        let transparent =
-            transparent::keys::AccountPrivKey::from_seed(&params, &SYNTHETIC_VAULT_SEED, account)
-                .map_err(|error| anyhow::anyhow!("derive synthetic transparent key: {error:?}"))?
-                .to_account_pubkey();
-        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(&SYNTHETIC_VAULT_SEED)
+        let transparent = transparent::keys::AccountPrivKey::from_seed(&params, seed, account)
+            .map_err(|error| anyhow::anyhow!("derive synthetic transparent key: {error:?}"))?
+            .to_account_pubkey();
+        let fingerprint = zip32::fingerprint::SeedFingerprint::from_seed(seed)
             .context("synthetic seed fingerprint")?
             .to_bytes();
         Ok(Self {
@@ -226,6 +229,15 @@ pub fn build_payment(
     target_height: u32,
     payment: Payment,
 ) -> Result<BuiltPayment> {
+    build_for_keys(network, target_height, payment, &Keys::new(network)?)
+}
+
+fn build_for_keys(
+    network: vizor_vault_protocol::NetworkId,
+    target_height: u32,
+    payment: Payment,
+    keys: &Keys,
+) -> Result<BuiltPayment> {
     let Payment {
         orchard_notes,
         internal_orchard_notes,
@@ -252,7 +264,6 @@ pub fn build_payment(
         "change or an ephemeral coin takes the remainder"
     );
     ensure!(!(transparent_change && change > 0), "one kind of change");
-    let keys = Keys::new(network)?;
     let params = keys.params;
     let memo = if recipient_memo_bytes == 0 {
         MemoBytes::empty()
@@ -605,11 +616,62 @@ pub fn build_tex_payment(
     parent: &EphemeralCoin,
     tex: [u8; 20],
 ) -> Result<BuiltPayment> {
-    const FEE: u64 = 10_000;
     let keys = Keys::new(network)?;
+    let key = keys.transparent_key(TransparentKeyScope::EPHEMERAL, 2, parent.index)?;
+    spend_coin(&keys, target_height, parent, tex, key)
+}
+
+/// Two separately approved transactions use a regular receiving key. A
+/// temporary key may only be used when both legs are in the same request.
+pub(super) fn receiving_key_pair(
+    network: vizor_vault_protocol::NetworkId,
+    seed: &[u8],
+) -> Result<crate::round_tex_fixture::RoundTexFixtureBuild> {
+    let keys = Keys::from_seed(network, seed)?;
+    let height = crate::fixture::synthetic_nu6_3_target_height(network)?;
+    let parent = build_for_keys(
+        network,
+        height,
+        Payment {
+            orchard_notes: 1,
+            input_zat: 100_000,
+            transparent_change: true,
+            ..Payment::default()
+        },
+        &keys,
+    )?;
+    let key = keys.transparent_key(TransparentKeyScope::EXTERNAL, 0, 1)?;
+    let coin = EphemeralCoin {
+        index: 1,
+        output_index: 0,
+        value_zat: 100_000 - parent.fee_zat,
+        txid: crate::fixture::effect_hash(&parent.original_pczt)?,
+        public_key: key.0.serialize(),
+    };
+    let tex = [0x51; 20];
+    let child = spend_coin(&keys, height, &coin, tex, key)?;
+    let pczt = pczt::Pczt::parse(&parent.original_pczt).map_err(|e| anyhow::anyhow!("{e:?}"))?;
+    Ok(crate::round_tex_fixture::RoundTexFixtureBuild {
+        seed: seed.to_vec(),
+        funding_pczt: parent.original_pczt,
+        payment_pczt: child.original_pczt,
+        expiry_height: *pczt.global().expiry_height(),
+        ephemeral_output_index: coin.output_index,
+        ephemeral_index: coin.index,
+        ephemeral_pubkey: coin.public_key,
+        tex_address: zcash_keys::address::Address::Tex(tex).encode(&keys.params),
+    })
+}
+
+fn spend_coin(
+    keys: &Keys,
+    target_height: u32,
+    parent: &EphemeralCoin,
+    tex: [u8; 20],
+    (key, derivation): (secp256k1::PublicKey, Bip32Derivation),
+) -> Result<BuiltPayment> {
+    const FEE: u64 = 10_000;
     let params = keys.params;
-    let (key, derivation) =
-        keys.transparent_key(TransparentKeyScope::EPHEMERAL, 2, parent.index)?;
     ensure!(key.serialize() == parent.public_key, "ephemeral key");
     let mut builder = Builder::new(
         params,
@@ -742,4 +804,23 @@ fn funding_notes(
         witnessed.push((note, path.into()));
     }
     Ok((anchor.context("funding anchor")?, witnessed))
+}
+
+/// Match the wallet's compact request. Dummy spends need their random keys.
+pub fn without_account_fvks(bytes: &[u8]) -> Vec<u8> {
+    let parsed = pczt::Pczt::parse(bytes).unwrap();
+    let strip = |mut bundle: pczt::roles::redactor::orchard::OrchardRedactor<'_>,
+                 source: &pczt::orchard::Bundle| {
+        for (index, action) in source.actions().iter().enumerate() {
+            if action.spend().spend_auth_sig().is_none() {
+                bundle.redact_action(index, |mut a| a.clear_spend_fvk());
+            }
+        }
+    };
+    pczt::roles::redactor::Redactor::new(parsed.clone())
+        .redact_orchard_with(|b| strip(b, parsed.orchard()))
+        .redact_ironwood_with(|b| strip(b, parsed.ironwood()))
+        .finish()
+        .serialize()
+        .unwrap()
 }

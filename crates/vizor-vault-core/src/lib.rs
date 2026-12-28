@@ -441,10 +441,14 @@ fn verify_user_address(
         return Ok(());
     }
     let params = network_params(network);
-    let decoded = ZcashAddress::decode(&params, encoded).ok_or("invalid user address")?;
-    if decoded.encode(&params) != encoded {
+    // Preserve the ZIP 316 revision. Re-encoding a decoded receiver list
+    // can silently turn an R2 address into an R0 address.
+    let entered = zcash_address::ZcashAddress::try_from_encoded(encoded)
+        .map_err(|_| "invalid user address")?;
+    if entered.encode() != encoded {
         return Err("user address is not canonically encoded");
     }
+    let decoded = ZcashAddress::decode(&params, encoded).ok_or("invalid user address")?;
     match decoded {
         ZcashAddress::Unified(ua) if ua.orchard() == Some(recipient) => Ok(()),
         ZcashAddress::Unified(_) => Err("user address does not contain output receiver"),
@@ -452,35 +456,15 @@ fn verify_user_address(
     }
 }
 
-fn validate_external_review_addresses(
-    pczt: &Pczt,
-    account: &AccountContext,
-) -> Result<(), ReviewAddressInputError> {
+fn validate_review_addresses(pczt: &Pczt) -> Result<(), ReviewAddressInputError> {
     for bundle in [pczt.orchard(), pczt.ironwood()] {
         for action in bundle.actions() {
-            let Some(value) = action.output().value() else {
-                continue;
-            };
-            if *value == 0 {
-                continue;
-            }
-            // A valid or absent string cannot cause an early refusal. Ownership
-            // and receiver matching are always checked during pool analysis.
-            let Some(address) = action.output().user_address().as_deref() else {
-                continue;
-            };
-            let Err(error) = validate_review_address_input(address) else {
-                continue;
-            };
-            let Some(recipient) = action
-                .output()
-                .recipient()
-                .and_then(|bytes| Option::from(orchard::Address::from_raw_address_bytes(&bytes)))
-            else {
-                continue;
-            };
-            if account.orchard_scope(&recipient).is_none() {
-                return Err(error);
+            // Zero-output validation also checks memo recoverability so that
+            // an unreviewable message gets its own refusal.
+            if action.output().value().is_some_and(|value| value > 0)
+                && let Some(address) = action.output().user_address()
+            {
+                validate_review_address_input(address)?;
             }
         }
     }

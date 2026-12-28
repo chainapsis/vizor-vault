@@ -88,7 +88,7 @@ fn mixed_request() -> (
         )
         .unwrap();
         spend["recipient"] = serde_json::json!(recipient.to_raw_address_bytes().to_vec());
-        spend["fvk"] = serde_json::json!(fvk.to_bytes().to_vec());
+        spend["fvk"] = serde_json::Value::Null;
         spend["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
         let mut tag = vec![purpose];
         tag.extend_from_slice(&index.to_le_bytes());
@@ -142,7 +142,7 @@ fn validate(
 
 #[test]
 fn malformed_or_substituted_descriptors_never_reach_a_signable_review() {
-    use serde_json::{Value, json};
+    use serde_json::json;
     let (_, account, original) = mixed_request();
     let metadata = format!("/ironwood/actions/0/spend/proprietary/{}", key());
     for (path, replacement) in [
@@ -154,7 +154,6 @@ fn malformed_or_substituted_descriptors_never_reach_a_signable_review() {
             "/ironwood/actions/0/spend/fvk".to_owned(),
             json!(account.orchard_fvk.to_bytes().to_vec()),
         ),
-        ("/ironwood/actions/0/spend/fvk".to_owned(), Value::Null),
         (
             "/ironwood/actions/0/spend/rk".to_owned(),
             original["ironwood"]["actions"][2]["spend"]["rk"].clone(),

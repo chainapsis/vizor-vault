@@ -36,6 +36,14 @@ fn fixture(name: &str) -> ValidatedSpend {
 }
 
 fn zero_output_with_memo(memo: Value, omit_address: bool) -> (SigningRequest, AccountContext) {
+    zero_output(memo, omit_address, None)
+}
+
+fn zero_output(
+    memo: Value,
+    omit_address: bool,
+    sealed: Option<[u8; 512]>,
+) -> (SigningRequest, AccountContext) {
     // Three real inputs, so changing an output does not invalidate any
     // preauthorized dummy signature in the public producer fixture.
     let (request, account) = fixture_request("ordinary-multi-input");
@@ -84,6 +92,31 @@ fn zero_output_with_memo(memo: Value, omit_address: bool) -> (SigningRequest, Ac
     output["value"] = serde_json::json!(0);
     output["cmx"] = Value::Null;
     output["enc_ciphertext"] = memo;
+    if let Some(bytes) = sealed {
+        fn fixed<const N: usize>(value: &Value) -> [u8; N] {
+            serde_json::from_value::<Vec<u8>>(value.clone())
+                .unwrap()
+                .try_into()
+                .unwrap()
+        }
+        let rho = orchard::note::Rho::from_bytes(&fixed(&action["spend"]["nullifier"])).unwrap();
+        let output = &mut action["output"];
+        let note = orchard::Note::from_parts(
+            orchard::Address::from_raw_address_bytes(&fixed(&output["recipient"])).unwrap(),
+            orchard::value::NoteValue::from_raw(0),
+            rho,
+            orchard::note::RandomSeed::from_bytes(fixed(&output["rseed"]), &rho).unwrap(),
+            if pool == "ironwood" {
+                orchard::NoteVersion::V3
+            } else {
+                orchard::NoteVersion::V2
+            },
+        )
+        .unwrap();
+        let enc = orchard::note_encryption::OrchardNoteEncryption::new(None, note, bytes);
+        output["enc_ciphertext"] =
+            serde_json::json!({"Encrypted":enc.encrypt_note_plaintext().to_vec()});
+    }
     let encoded = serde_json::from_value::<pczt::v2::Pczt>(wire)
         .unwrap()
         .serialize();
@@ -175,6 +208,44 @@ fn fully_verified_zero_output_is_reviewed_without_blocking_signing() {
 }
 
 #[test]
+fn sealed_zero_output_requires_a_verified_recipient_for_a_message() {
+    let policy = SpendPolicy::provisional(NetworkId::Testnet);
+    let mut memo = [0; 512];
+    memo[..5].copy_from_slice(b"hello");
+    let (request, account) = zero_output(Value::Null, false, Some(memo));
+    let validate = |r| validate_fixture_member(policy, r, &account, SpendScope::Single);
+    let reviewed = validate(&request).unwrap();
+    let output = reviewed
+        .review()
+        .outputs
+        .iter()
+        .find(|o| o.amount_zat == 0 && o.memo.as_deref() == Some(memo.as_slice()))
+        .unwrap();
+    assert_eq!(output.role, OutputRole::ExternalPayment);
+    let mut bytes = request.pczt().to_vec();
+    let start = bytes
+        .windows(output.address.len())
+        .position(|b| b == output.address.as_bytes())
+        .unwrap();
+    bytes[start] = b'x';
+    let wrong = SigningRequest::new(
+        request.request_id,
+        request.network,
+        request.account_commitment,
+        bytes,
+    )
+    .unwrap();
+    let (missing, _) = zero_output(Value::Null, true, Some(memo));
+    for bad in [&wrong, &missing] {
+        assert!(matches!(validate(bad), Err(SpendError::UnreviewableMemo)));
+    }
+    let mut empty = [0; 512];
+    empty[0] = 0xf6;
+    let (allowed, _) = zero_output(Value::Null, true, Some(empty));
+    validate(&allowed).unwrap();
+}
+
+#[test]
 fn zero_output_plaintext_without_user_address_is_rejected() {
     let message = b"Public test memo on a zero-valued output";
     let (request, account) = zero_output_with_memo(
@@ -182,8 +253,13 @@ fn zero_output_plaintext_without_user_address_is_rejected() {
         true,
     );
     assert!(matches!(
-        validate_fixture_member(SpendPolicy::provisional(NetworkId::Testnet), &request, &account, SpendScope::Single),
-        Err(SpendError::InvalidCommitment(reason)) if reason.contains("incomplete zero-output review")
+        validate_fixture_member(
+            SpendPolicy::provisional(NetworkId::Testnet),
+            &request,
+            &account,
+            SpendScope::Single
+        ),
+        Err(SpendError::UnreviewableMemo)
     ));
 
     // The same non-empty memo with a verified address remains signable and

@@ -14,10 +14,7 @@ use orchard::{
 use pczt::{
     Pczt,
     orchard::EncCiphertext,
-    roles::{
-        signer::{Signer, SpendAuthSignature},
-        verifier::Verifier,
-    },
+    roles::{signer::Signer, verifier::Verifier},
 };
 #[cfg(test)]
 use sha2::{Digest as _, Sha256};
@@ -73,6 +70,19 @@ pub const PROVISIONAL_MAX_REVIEW_PROTOBUF_BYTES: usize =
     vizor_vault_protocol::signing_limits::MAX_REVIEW_PROTOBUF_BYTES;
 /// Fixed ZIP-317 revision-0 comparison baseline, not a signing fee limit.
 pub const ZIP317_REV0_MARGINAL_FEE_ZAT: u64 = 5_000;
+/// ZIP-317 from revision 2 on. A comparison too, not a signing fee limit.
+pub const ZIP317_REV2_MARGINAL_FEE_ZAT: u64 = 1_000;
+
+/// The marginal fee that wallets pay in the era a request names. Vault does not know the
+/// chain height, and Vizor changes the rate with NU7.
+const fn marginal_fee(branch: crate::SupportedConsensusBranch) -> u64 {
+    match branch {
+        crate::SupportedConsensusBranch::Nu6_3 => ZIP317_REV0_MARGINAL_FEE_ZAT,
+        crate::SupportedConsensusBranch::Nu7 | crate::SupportedConsensusBranch::Nu8 => {
+            ZIP317_REV2_MARGINAL_FEE_ZAT
+        }
+    }
+}
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
 /// Display-only recovery warning boundary for terminal transparent change.
 ///
@@ -334,10 +344,8 @@ pub struct SpendReview {
     pub fee_zat: u64,
     pub conventional_fee_zat: u64,
     pub fee_overpay_zat: u64,
-    /// Rust-verified transaction-local Internal-scope change index warning.
-    ///
-    /// A signing-round aggregate may clear this member fact when the output is
-    /// consumed by any verified manifest edge, including a later round.
+    /// Local warning for a distant address in any transparent key scope.
+    /// Round review excludes a verified hop spent solely on external payments.
     pub change_index_unusual: bool,
     pub external_payment_zat: u64,
     pub external_debit_zat: u64,
@@ -352,22 +360,17 @@ impl SpendReview {
     }
 }
 
-pub(crate) fn transparent_change_index_unusual_at(
-    output: &ReviewedTransparentOutput,
-    threshold: u32,
+pub(crate) fn distant_transparent_address(
+    classification: &TransparentOutputClassification,
 ) -> bool {
-    matches!(
-        output.classification,
-        TransparentOutputClassification::VerifiedChange {
-            scope: crate::transparent_inputs::TransparentInputScope::Internal,
-            child_index,
-            ..
-        } if child_index > threshold
-    )
+    matches!(classification,
+        TransparentOutputClassification::OwnedExternal { child_index, .. }
+        | TransparentOutputClassification::VerifiedChange { child_index, .. }
+            if *child_index > TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD)
 }
 
-pub(crate) fn transparent_change_index_unusual(output: &ReviewedTransparentOutput) -> bool {
-    transparent_change_index_unusual_at(output, TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD)
+fn transparent_change_index_unusual(output: &ReviewedTransparentOutput) -> bool {
+    distant_transparent_address(&output.classification)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -596,11 +599,11 @@ fn verify_response_inner(
     } else {
         pczt
     };
-    let mut signer =
-        Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+    let signer = Signer::new(pczt).map_err(|error| SpendError::Signing(format!("{error:?}")))?;
     if signer.shielded_sighash() != *validated.shielded_sighash() {
         return Err(SpendError::ReviewBinding);
     }
+    let pczt = signer.finish();
     for (signature, required) in response
         .signatures
         .iter()
@@ -624,26 +627,51 @@ fn verify_response_inner(
                 .map_err(|error| SpendError::TransparentInput(error.to_string()))?;
             }
             ReviewPool::Orchard | ReviewPool::Ironwood => {
-                let pool = match required.pool {
-                    ReviewPool::Orchard => orchard::ValuePool::Orchard,
-                    ReviewPool::Ironwood => orchard::ValuePool::Ironwood,
-                    _ => unreachable!(),
-                };
-                signer
-                    .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
-                        pool,
-                        usize::try_from(required.action_index).map_err(|_| SpendError::Overflow)?,
-                        signature.compact().map_err(|_| SpendError::ReviewBinding)?,
-                    ))
-                    .map_err(|error| SpendError::Signing(format!("{error:?}")))?;
+                verify_shielded_signature(
+                    &pczt,
+                    required,
+                    validated.shielded_sighash(),
+                    signature.compact().map_err(|_| SpendError::ReviewBinding)?,
+                )?;
             }
             ReviewPool::QuantumSafe => return Err(SpendError::ReviewBinding),
             ReviewPool::Sapling => {} // Non-mutating original-PCZT check above.
         }
     }
-    // All signature applications above are fallible. No updated PCZT is
-    // returned, so there is no need to serialize its bundles again.
     Ok(())
+}
+
+// Admission verified the randomized key against the selected account. Check
+// the response on that exact action without requiring the prover's FVK.
+pub(crate) fn verify_shielded_signature(
+    pczt: &Pczt,
+    location: &SignatureLocation,
+    sighash: &[u8; 32],
+    signature: [u8; 64],
+) -> Result<(), SpendError> {
+    use orchard::primitives::redpallas::{SpendAuth, VerificationKey};
+    let bundle = match location.pool {
+        ReviewPool::Orchard => pczt.orchard(),
+        ReviewPool::Ironwood => pczt.ironwood(),
+        _ => return Err(SpendError::ReviewBinding),
+    };
+    let spend = bundle
+        .actions()
+        .get(location.action_index as usize)
+        .ok_or(SpendError::ReviewBinding)?
+        .spend();
+    if spend.spend_auth_sig().is_some() {
+        return Err(SpendError::ReviewBinding);
+    }
+    VerificationKey::<SpendAuth>::try_from(*spend.rk())
+        .and_then(|rk| rk.verify(sighash, &signature.into()))
+        .map_err(|_| SpendError::Signing("invalid shielded signature".to_owned()))
+}
+
+impl From<pczt::roles::low_level_signer::OrchardParseError> for SpendError {
+    fn from(_: pczt::roles::low_level_signer::OrchardParseError) -> Self {
+        Self::Parse("invalid shielded signing bundle".to_owned())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -890,7 +918,7 @@ fn validate_spend_request_with_transparent(
         .payment(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(spend_preflight_error)?;
     validate_global(policy, &pczt)?;
-    crate::validate_external_review_addresses(&pczt, account).map_err(|error| match error {
+    crate::validate_review_addresses(&pczt).map_err(|error| match error {
         crate::ReviewAddressInputError::ResourceLimit => SpendError::ResourceAddress,
         crate::ReviewAddressInputError::InvalidInput => {
             SpendError::InvalidAddress("invalid user address".to_owned())
@@ -1063,7 +1091,7 @@ fn validate_spend_request_with_transparent(
     let fee_zat = total_input
         .checked_sub(total_output)
         .ok_or(SpendError::InvalidBalance)?;
-    let conventional_fee_zat = conventional_fee(total_actions)?;
+    let conventional_fee_zat = conventional_fee(policy.consensus_branch, total_actions)?;
     let fee_overpay_zat = fee_zat.saturating_sub(conventional_fee_zat);
 
     let external_payment_zat = outputs
@@ -1374,8 +1402,11 @@ pub fn fee_above_zip317_rev0(fee_zat: u64, logical_actions: u32) -> bool {
     fee_zat > zip317_rev0_fee(logical_actions)
 }
 
-fn conventional_fee(logical_actions: usize) -> Result<u64, SpendError> {
-    ZIP317_REV0_MARGINAL_FEE_ZAT
+fn conventional_fee(
+    branch: crate::SupportedConsensusBranch,
+    logical_actions: usize,
+) -> Result<u64, SpendError> {
+    marginal_fee(branch)
         .checked_mul(logical_actions.max(ZIP317_REV0_GRACE_ACTIONS as usize) as u64)
         .ok_or(SpendError::Overflow)
 }
@@ -1592,10 +1623,12 @@ fn analyze_pool(
                     let supplied_memo = memos.get(index).and_then(|memo| memo.as_deref().copied());
                     let mut recovered_memo = None;
                     let mut verified_opaque_counterpart = false;
-                    if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
+                    if supplied_memo.is_none() {
                         // All note, input, cv_net, cmx and same-expanded-receiver
                         // checks above precede this bounded read-only attempt.
                         recovered_memo = recover_output_memo(action).map_err(custom)?;
+                    }
+                    if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
                         if let Some(memo) = recovered_memo.as_ref() {
                             if !matches!(classify_memo(**memo), Ok(MemoKind::Empty)) {
                                 return Err(custom(format!(
@@ -1615,6 +1648,24 @@ fn analyze_pool(
                         }
                     }
                     let memo = supplied_memo.or_else(|| recovered_memo.as_ref().map(|memo| **memo));
+                    let nonempty = memo.is_some_and(|memo| {
+                        memo.iter().any(|byte| *byte != 0)
+                            && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
+                    });
+                    if let Some(address) = action.output().user_address() {
+                        let matches = action.output().recipient().is_some_and(|recipient| {
+                            crate::verify_user_address(policy.network, address, &recipient).is_ok()
+                        });
+                        if !matches {
+                            return Err(refuse(if nonempty {
+                                SpendError::UnreviewableMemo
+                            } else {
+                                SpendError::InvalidAddress(format!(
+                                    "action {index}: zero-output receiver mismatch"
+                                ))
+                            }));
+                        }
+                    }
                     let complete_review = (|| {
                         let memo = memo?;
                         let recipient = action.output().recipient().as_ref()?;
@@ -1628,8 +1679,6 @@ fn analyze_pool(
                             }
                             None => {
                                 let address = action.output().user_address().as_ref()?;
-                                crate::verify_user_address(policy.network, address, recipient)
-                                    .ok()?;
                                 (OutputRole::ExternalPayment, address.clone())
                             }
                         };
@@ -1646,13 +1695,8 @@ fn analyze_pool(
                     else {
                         // Known non-empty plaintext must never disappear into
                         // the padding count when display metadata is missing.
-                        if memo.is_some_and(|memo| {
-                            memo.iter().any(|byte| *byte != 0)
-                                && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
-                        }) {
-                            return Err(custom(format!(
-                                "action {index}: incomplete zero-output review"
-                            )));
+                        if nonempty {
+                            return Err(refuse(SpendError::UnreviewableMemo));
                         }
                         if has_sapling_input
                             && pool == ReviewPool::Orchard
@@ -1708,6 +1752,10 @@ fn analyze_pool(
                     .recipient()
                     .as_ref()
                     .ok_or_else(|| custom(format!("action {index}: missing recipient")))?;
+                if let Some(address) = action.output().user_address() {
+                    crate::verify_user_address(policy.network, address, recipient)
+                        .map_err(|e| custom(format!("action {index}: {e}")))?;
+                }
                 let (role, address) = match owned_scope {
                     Some(Scope::External) => (
                         OutputRole::OwnedExternalPayment,
@@ -1720,8 +1768,6 @@ fn analyze_pool(
                         let address = action.output().user_address().as_ref().ok_or_else(|| {
                             refuse(SpendError::MissingData(MissingData::RecipientAddress))
                         })?;
-                        crate::verify_user_address(policy.network, address, recipient)
-                            .map_err(|e| custom(format!("action {index}: {e}")))?;
                         (OutputRole::ExternalPayment, address.clone())
                     }
                 };
@@ -2202,6 +2248,8 @@ pub enum MissingData {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SpendError {
+    #[error("the request contains a memo that cannot be reviewed")]
+    UnreviewableMemo,
     #[error("transparent input or ownership validation failed: {0}")]
     TransparentInput(String),
     #[error("invalid policy field: {0}")]
@@ -2369,7 +2417,7 @@ mod tests {
     }
 
     #[test]
-    fn transparent_change_warning_is_internal_only_and_strictly_above_threshold() {
+    fn transparent_change_warning_covers_all_own_scopes_strictly_above_threshold() {
         use crate::transparent_inputs::TransparentInputScope;
 
         for (child_index, expected) in [(999, false), (1_000, false), (1_001, true)] {
@@ -2402,11 +2450,13 @@ mod tests {
                 scope: TransparentInputScope::Ephemeral,
                 child_index: 1_001,
             },
-            TransparentOutputClassification::External,
         ] {
             let output = transparent_output_with_classification(classification);
-            assert!(!transparent_change_index_unusual(&output));
+            assert!(transparent_change_index_unusual(&output));
         }
+        let external =
+            transparent_output_with_classification(TransparentOutputClassification::External);
+        assert!(!transparent_change_index_unusual(&external));
     }
 
     #[test]
@@ -2839,9 +2889,15 @@ mod tests {
 
     #[test]
     fn zip317_revision_zero_is_a_fixed_comparison_without_fee_admission() {
-        assert_eq!(conventional_fee(0).unwrap(), 10_000);
-        assert_eq!(conventional_fee(18).unwrap(), 90_000);
-        assert_eq!(conventional_fee(usize::MAX), Err(SpendError::Overflow));
+        use crate::SupportedConsensusBranch::*;
+        for (branch, unit) in [(Nu6_3, 5_000), (Nu7, 1_000), (Nu8, 1_000)] {
+            assert_eq!(conventional_fee(branch, 0).unwrap(), 2 * unit);
+            assert_eq!(conventional_fee(branch, 18).unwrap(), 18 * unit);
+            assert_eq!(
+                conventional_fee(branch, usize::MAX),
+                Err(SpendError::Overflow)
+            );
+        }
         assert_eq!(zip317_rev0_fee(0), 10_000);
         assert_eq!(zip317_rev0_fee(18), 90_000);
         for (actual, standard, surplus, warning) in [
@@ -3219,6 +3275,67 @@ mod tests {
             verify_spend_response(&validated, &response),
             Err(SpendError::ReviewBinding)
         );
+    }
+
+    #[test]
+    fn revalidation_checks_keyless_notes_against_the_selected_account() {
+        let (request, account) = fixture_request("ordinary-multi-input");
+        let mut wire = serde_json::to_value(
+            pczt::v2::Pczt::try_from(Pczt::parse(request.pczt()).unwrap()).unwrap(),
+        )
+        .unwrap();
+        for action in wire["ironwood"]["actions"].as_array_mut().unwrap() {
+            action["spend"]["fvk"] = serde_json::Value::Null;
+        }
+        let encode = |value| {
+            serde_json::from_value::<pczt::v2::Pczt>(value)
+                .unwrap()
+                .serialize()
+        };
+        let clean = SigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            encode(wire.clone()),
+        )
+        .unwrap();
+        let validate = || {
+            validate_fixture_member(
+                SpendPolicy::provisional(request.network),
+                &clean,
+                &account,
+                SpendScope::Single,
+            )
+            .unwrap()
+        };
+        validate().revalidate_exact().unwrap();
+        for field in ["nullifier", "rk", "recipient", "rho", "rseed", "alpha"] {
+            let mut bad = wire.clone();
+            let actions = &mut bad["ironwood"]["actions"];
+            actions[0]["spend"][field] = if field == "recipient" {
+                serde_json::json!(
+                    crate::public_test_contexts::account(request.network, "foreign-payment")
+                        .orchard_fvk
+                        .address_at(0u32, Scope::External)
+                        .to_raw_address_bytes()
+                        .to_vec()
+                )
+            } else {
+                actions[1]["spend"][field].clone()
+            };
+            let mut retained = validate();
+            *retained.exact_pczt = encode(bad);
+            // A mismatched digest alone would fail later as ReviewBinding.
+            assert!(
+                matches!(
+                    retained.revalidate_exact(),
+                    Err(SpendError::AccountMismatch
+                        | SpendError::InvalidCommitment(_)
+                        | SpendError::Parse(_))
+                ),
+                "{field}"
+            );
+        }
     }
 
     #[test]

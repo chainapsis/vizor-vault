@@ -1775,7 +1775,14 @@ mod tests {
 
     #[test]
     fn pinned_public_vectors_bind_the_original_and_refuse_changed_signatures() {
-        for destination in ["sapling", "ironwood", "external-ironwood"] {
+        for destination in [
+            "sapling",
+            "ironwood",
+            "external-ironwood",
+            "transparent",
+            "owned-transparent",
+            "transparent-script-hash",
+        ] {
             let request = public_case_request(destination).unwrap();
             let original = load_public_fixture(destination, "original.pczt").unwrap();
             let mut words = [0; 24];
@@ -1829,7 +1836,7 @@ mod tests {
                 verify_public_case_response(destination, &response.encode_sensitive().unwrap())
                     .is_err()
             );
-            if destination != "external-ironwood" {
+            if matches!(destination, "sapling" | "ironwood") {
                 assert_no_sapling_pgk(
                     &Pczt::parse(
                         &load_public_fixture(destination, "sanitized-checkpoint.pczt").unwrap(),

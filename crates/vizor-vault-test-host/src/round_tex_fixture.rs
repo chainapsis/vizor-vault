@@ -562,7 +562,33 @@ pub fn build_owned_round_tex_fixture_for_seed_and_network(
     seed: &[u8],
     network: NetworkId,
 ) -> Result<OwnedLinkedFixtureBuild> {
-    let fixture = build_round_tex_fixture_inner(network, seed)?;
+    check_pair(
+        seed,
+        network,
+        build_round_tex_fixture_inner(network, seed)?,
+        true,
+    )
+}
+
+/// Independent approvals spending a regular transparent receiving key.
+pub fn build_separate_round_fixture(
+    seed: &[u8],
+    network: NetworkId,
+) -> Result<OwnedLinkedFixtureBuild> {
+    check_pair(
+        seed,
+        network,
+        crate::payment_fixture::receiving_key_pair(network, seed)?,
+        false,
+    )
+}
+
+fn check_pair(
+    seed: &[u8],
+    network: NetworkId,
+    fixture: RoundTexFixtureBuild,
+    temporary: bool,
+) -> Result<OwnedLinkedFixtureBuild> {
     let funding_effect_hash = crate::fixture::effect_hash(&fixture.funding_pczt)?;
     let payment_effect_hash = crate::fixture::effect_hash(&fixture.payment_pczt)?;
     ensure!(
@@ -630,16 +656,23 @@ pub fn build_owned_round_tex_fixture_for_seed_and_network(
 
     let (account, transparent) = account_contexts_for_seed(network, seed)?;
     let outputs = classify_transparent_outputs(network, &funding, &transparent, 64)?;
-    ensure!(
-        matches!(
-            outputs[output_index].classification,
+    let index = match (&outputs[output_index].classification, temporary) {
+        (
             TransparentOutputClassification::VerifiedChange {
                 scope: vizor_vault_core::transparent_inputs::TransparentInputScope::Ephemeral,
                 child_index,
                 ..
-            } if child_index == fixture.ephemeral_index
-        ),
-        "owned funding output classification"
+            },
+            true,
+        )
+        | (TransparentOutputClassification::OwnedExternal { child_index, .. }, false) => {
+            *child_index
+        }
+        _ => anyhow::bail!("unexpected funding scope"),
+    };
+    ensure!(
+        index == fixture.ephemeral_index,
+        "owned funding output index"
     );
     let payment_inputs = validate_transparent_inputs(network, &payment, &transparent, 64)?;
     ensure!(payment_inputs.len() == 1, "owned payment validation count");

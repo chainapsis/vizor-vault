@@ -693,6 +693,30 @@ extension SharedSpendTests {
 
   // MARK: - Closing
 
+  func testLateReplacementReviewWaitsForTerminalReplyAfterRustBecomesIdle() {
+    onMain {
+      let f = IOSSigningRoundFake(self)
+      f.signedPredecessor()
+      f.holdsReview = true
+      f.review = { .failure(.cancelled) }
+      let handle = f.scanned(20)
+      var replies: [IOSVaultFailure?] = []
+      f.rounds.acknowledgeHidden(id: f.id, handle: handle) { replies.append($0.failure) }
+      XCTAssertNotNil(f.reviewed)
+      f.held = true
+      f.rounds.interrupt()
+      f.drain {
+        XCTAssertEqual(f.phase, VAULT_ROUND_PHASE_NONE)
+        f.reviewed?()
+        XCTAssertTrue(replies.isEmpty)
+        XCTAssertEqual(f.requests.last, VAULT_LIFECYCLE_ROUND_END)
+      }
+      XCTAssertEqual(replies, [.cancelled])
+      XCTAssertFalse(f.rounds.hasOwner)
+      XCTAssertFalse(f.owner.isCurrent)
+    }
+  }
+
   func testSigningRoundScanningTerminationDrainsBeforeClosingOwner() {
     onMain {
       let f = IOSSigningRoundFake(self), alias = f.begin()

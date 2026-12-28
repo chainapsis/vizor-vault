@@ -89,6 +89,7 @@ pub(super) fn analyze(
                 }
                 let role = match row.kind() {
                     PqOutputKind::Shielded => OutputRole::OwnedInternal,
+                    PqOutputKind::ShieldedReceive => OutputRole::OwnedExternalPayment,
                     PqOutputKind::ShieldedPayment => OutputRole::ExternalPayment,
                     _ => return Err(SpendError::ReviewBinding),
                 };

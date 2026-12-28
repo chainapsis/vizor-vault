@@ -5,12 +5,14 @@ use vizor_vault_test_host::pq_wallet::{Output, Payment, PqWallet, Receiver};
 
 use super::common::*;
 
-fn boundary(wallet: &PqWallet, account: &PqAccount, payment: &Payment, expected_fee: u64) {
+fn boundary(wallet: &PqWallet, account: &PqAccount, payment: &Payment, actions: u64) {
     let unsigned = wallet.build(payment).unwrap();
     assert_eq!(
-        unsigned.fee, expected_fee,
+        unsigned.fee,
+        actions * 5_000,
         "producer uses the standard rule"
     );
+    let expected_fee = actions * 1_000;
     for (fee, above) in [(expected_fee, false), (expected_fee + 1, true)] {
         let built = wallet.build_with_fee(payment, fee).unwrap();
         let validated = validate(wallet, account.network, &built.pczt);
@@ -32,7 +34,7 @@ fn pq_and_shielding_fee_boundaries_follow_aggregate_input_bytes() {
                 payment.inputs = (0..count).map(|_| wallet.input(0).unwrap()).collect();
                 // One admitted single-key input is 7,903 bytes. Round once, then add Ironwood.
                 let actions = (7_903usize * count).div_ceil(800) + shielded_actions;
-                boundary(&wallet, &account, &payment, actions as u64 * 5_000);
+                boundary(&wallet, &account, &payment, actions as u64);
             }
         }
     }
@@ -62,7 +64,7 @@ fn output_dominated_fees_count_actual_scripts_and_pq_outputs() {
             payment.outputs.extend(vec![own.clone(); 14]);
             payment.outputs.push(change);
             let actions = (output_bytes + 14 * 42 + 42).div_ceil(34);
-            boundary(&wallet, &account, &payment, actions as u64 * 5_000);
+            boundary(&wallet, &account, &payment, actions as u64);
         }
     }
 }
@@ -78,7 +80,7 @@ fn move_in_fee_boundaries_include_the_v7_sighash_record() {
                 .collect();
             // Upstream's P2PKH estimate is 150 bytes plus the two-byte v7 sighash record.
             let actions = (152 * count).div_ceil(160).max(2);
-            boundary(&wallet, &account, &payment, actions as u64 * 5_000);
+            boundary(&wallet, &account, &payment, actions as u64);
         }
     }
 }

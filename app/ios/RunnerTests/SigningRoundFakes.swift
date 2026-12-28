@@ -146,7 +146,7 @@ final class IOSSigningRoundFake {
     if !held, !approving { drain() }
   }
   /// The worker ended. A status other than zero means the cleanup is unprovable.
-  func drain(_ status: UInt32 = 0) {
+  func drain(_ status: UInt32 = 0, beforeReply: () -> Void = {}) {
     held = false
     let hidden = hides; hides = []
     hidden.forEach { $0(VAULT_LIFECYCLE_REPLY_ROUND_HIDDEN) }
@@ -157,6 +157,7 @@ final class IOSSigningRoundFake {
     candidate = false; closing = nil
     let answer = status != 0 ? VAULT_LIFECYCLE_REPLY_STORAGE
       : keeps ? VAULT_LIFECYCLE_REPLY_ROUND_RETAINED : VAULT_LIFECYCLE_REPLY_ROUND_CLOSED
+    beforeReply()
     running.replies.forEach { $0(answer) }
   }
 

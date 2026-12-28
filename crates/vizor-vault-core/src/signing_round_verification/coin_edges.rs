@@ -2,6 +2,7 @@
 use super::*;
 use crate::spend::{AddressKind, ReceiverKind};
 use crate::transparent_inputs::TransparentInputScope;
+use zcash_protocol::constants::{V5_TX_VERSION, V7_TX_VERSION};
 
 pub(super) fn check(
     members: &[OrderedValidatedMember<'_>],
@@ -38,10 +39,24 @@ pub(super) fn check(
                 return Err(Graph);
             }
         }
+        let facts = member.validated.verified_facts();
         if !member.validated.is_v7() {
+            // A temporary address is only the hop of a payment to somebody else.
+            for output in facts.transparent_outputs() {
+                let link = link_of(members, edges, member.ordinal, output);
+                if matches!(
+                    linked_classification(output, link),
+                    TransparentOutputClassification::VerifiedChange {
+                        scope: TransparentInputScope::Ephemeral,
+                        ..
+                    }
+                ) && !link.is_some_and(|link| link.pays_only_others)
+                {
+                    return Err(Graph);
+                }
+            }
             continue;
         }
-        let facts = member.validated.verified_facts();
         if !r.quantum_safe_inputs.is_empty() {
             for output in facts.transparent_outputs() {
                 let edge = edges.iter().find(|e| {
@@ -69,8 +84,21 @@ pub(super) fn check(
                 let [input] = b.transparent_inputs.as_slice() else {
                     return Err(Graph);
                 };
-                if !child.validated.is_v7()
+                // The second leg spends only an ordinary coin. Enforce the
+                // entire terminal TEX shape here for both transaction formats.
+                if !matches!(b.transaction_version, V5_TX_VERSION | V7_TX_VERSION)
+                    || !b.inputs.is_empty()
+                    || !b.quantum_safe_inputs.is_empty()
+                    || b.required_signatures.len() != 1
+                    || !child
+                        .validated
+                        .verified_facts()
+                        .shielded_outputs()
+                        .is_empty()
+                    || edges.iter().any(|e| e.parent_ordinal == child.ordinal)
                     || b.outputs.len() != 1
+                    || b.outputs[0].role != OutputRole::ExternalPayment
+                    || b.outputs[0].receiver_kind != ReceiverKind::Transparent
                     || b.outputs[0].address_kind != AddressKind::Tex
                     || b.expiry_height != r.expiry_height
                     || input.scope != TransparentInputScope::Ephemeral

@@ -118,6 +118,130 @@ fn every_bonsai_field_and_order_bind_the_independent_review() {
     }
 }
 #[test]
+fn coin_payments_refuse_a_sealed_memo_on_an_external_zero_output() {
+    let (w, c, p, l) = fixture();
+    let mut payment = w.shield().unwrap();
+    payment.outputs.push(Output {
+        to: Receiver::Ironwood,
+        value: Some(0),
+        origin: None,
+    });
+    payment.memo = b"hello".to_vec();
+    let bytes = w.build(&payment).unwrap().pczt;
+    assert!(matches!(
+        prepare_request(&c, p, round(&c, &[&bytes]), l),
+        Err(SigningRoundPrepareError::InvalidTransaction(
+            SpendError::UnreviewableMemo
+        ))
+    ));
+}
+
+#[test]
+fn a_transparent_only_unified_address_must_match_the_paid_script() {
+    use zcash_address::unified::{Address as Unified, Encoding, Receiver as Item, Revision, Uitem};
+    let (w, c, p, l) = fixture();
+    let mut payment = w.payment().unwrap();
+    payment.outputs[0].to = Receiver::PublicKeyHash([7; 20]);
+    for hash in [[7; 20], [8; 20]] {
+        let address = Unified::try_from_items(Revision::R2, vec![Uitem::Data(Item::P2pkh(hash))])
+            .unwrap()
+            .encode(&crate::network_params(NetworkId::Testnet).network_type());
+        let payment = w
+            .build_with_transparent_address(&payment, address.clone())
+            .unwrap();
+        let checked = prepare_request(&c, p, round(&c, &[&payment.pczt]), l);
+        if hash == [7; 20] {
+            assert_eq!(
+                checked
+                    .unwrap()
+                    .member_reviews()
+                    .next()
+                    .unwrap()
+                    .1
+                    .payment()
+                    .unwrap()
+                    .outputs[0]
+                    .address,
+                address
+            );
+        } else {
+            assert!(checked.is_err());
+        }
+    }
+}
+
+#[test]
+fn sixteen_coins_preserve_the_entered_ironwood_address_and_require_the_paid_receiver() {
+    use zcash_address::unified::{Address as Unified, Encoding, Receiver as Item, Revision, Uitem};
+    for network in [NetworkId::Testnet, NetworkId::Mainnet] {
+        let (w, c, p, l) = fixture_on(network);
+        let mut payment = w.shield().unwrap();
+        payment.inputs = vec![w.input(0).unwrap(); 16];
+        payment.outputs[0].to = Receiver::Ironwood;
+        let bytes = w.build(&payment).unwrap().pczt;
+        let entered = w.ironwood_recipient().unwrap();
+        let tag = postcard::to_allocvec(&Some(&entered)).unwrap();
+        let offset = bytes.windows(tag.len()).position(|w| w == tag).unwrap();
+        let restate = |address: Option<&str>| {
+            let mut bytes = bytes.clone();
+            bytes.splice(
+                offset..offset + tag.len(),
+                postcard::to_allocvec(&address).unwrap(),
+            );
+            bytes
+        };
+        let net = crate::network_params(network).network_type();
+        let original = c
+            .validate_member(p, &request_for(&c, &bytes), SpendScope::Single)
+            .unwrap();
+        let row = &original.review().outputs[0];
+        assert_eq!(row.address, entered);
+        let receiver = Item::Orchard(row.receiver.as_slice().try_into().unwrap());
+        for revision in [Revision::R0, Revision::R2] {
+            for multiple in [false, true] {
+                let mut items = vec![Uitem::Data(receiver.clone())];
+                if multiple {
+                    items.push(Uitem::Data(Item::P2pkh([7; 20])));
+                    items.push(Uitem::Data(Item::Sapling(
+                        c.account_context()
+                            .sapling_dfvk()
+                            .default_address()
+                            .1
+                            .to_bytes(),
+                    )));
+                }
+                let address = Unified::try_from_items(revision, items)
+                    .unwrap()
+                    .encode(&net);
+                let bytes = restate(Some(&address));
+                let checked = prepare_request(&c, p, round(&c, &[&bytes]), l).unwrap();
+                assert_eq!(
+                    checked
+                        .member_reviews()
+                        .next()
+                        .unwrap()
+                        .1
+                        .payment()
+                        .unwrap()
+                        .outputs[0]
+                        .address,
+                    address
+                );
+            }
+        }
+        let wrong = crate::orchard_only_address(
+            network,
+            &c.account_context()
+                .orchard_fvk
+                .address_at(0u32, Scope::External),
+        );
+        for bad in [None, Some(wrong.as_str()), Some("invalid")] {
+            assert!(prepare_request(&c, p, round(&c, &[&restate(bad)]), l).is_err());
+        }
+    }
+}
+
+#[test]
 fn shielding_signs_the_same_effects_with_both_dummy_paths_or_neither() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let (w, c, p, l) = fixture_on(network);
@@ -437,17 +561,91 @@ fn sixteen_coins_beside_two_outputs_plan_and_sign_and_a_larger_one_is_refused() 
         .unwrap();
         assert_eq!(signatures.len(), 16);
 
-        // Another change output passes the limit. On Testnet, whose coin type
-        // takes one byte less in every key origin, Vault still has room for
-        // it and the bound, which serves both networks, does not.
-        payment.outputs.insert(1, change.clone());
-        let (plans, _, checked) = measure(&payment);
-        assert!(!plans);
-        assert_eq!(checked.is_ok(), network == NetworkId::Testnet);
-        payment.outputs.insert(1, change);
-        let (plans, _, checked) = measure(&payment);
-        assert!(!plans && checked.is_err());
+        // Fill the new address allowance with additional change outputs.
+        // The first member beyond the byte cap must also fail planning.
+        loop {
+            payment.outputs.insert(1, change.clone());
+            let (plans, _, checked) = measure(&payment);
+            if checked.is_err() {
+                assert!(!plans);
+                break;
+            }
+        }
     }
+}
+
+#[test]
+fn distant_ephemeral_hops_do_not_warn_when_the_child_pays_only_others() {
+    let (w, c, p, l) = fixture();
+    let pair = w.linked_tex_from(0, 1001, true, 1).unwrap();
+    for child in [&pair.child.pczt, &w.v5_tex_child(&pair.payment).unwrap()] {
+        let verified = prepare_request(&c, p, round(&c, &[&pair.parent.pczt, child]), l).unwrap();
+        assert!(!verified.review().change_index_unusual());
+    }
+}
+
+#[test]
+fn shielded_coin_returns_distinguish_receiving_and_change_addresses() {
+    let (w, c, p, l) = fixture();
+    for (scope, role) in [
+        (Scope::External, OutputRole::OwnedExternalPayment),
+        (Scope::Internal, OutputRole::OwnedInternal),
+    ] {
+        let mut payment = w.shield().unwrap();
+        payment.outputs[0].to = w.own_shielded(scope, 0).unwrap();
+        let built = w.build(&payment).unwrap();
+        let checked = prepare_request(&c, p, round(&c, &[&built.pczt]), l).unwrap();
+        assert_eq!(
+            checked
+                .member_reviews()
+                .next()
+                .unwrap()
+                .1
+                .payment()
+                .unwrap()
+                .outputs[0]
+                .role,
+            role
+        );
+    }
+}
+
+#[test]
+fn ordinary_tex_child_must_be_the_only_payment_and_match_expiry() {
+    let (w, c, p, l) = fixture();
+    let pair = w.linked_tex(false).unwrap();
+    let validate = |payment: &Payment| {
+        let child = w.v5_tex_child(payment).unwrap();
+        prepare_request(&c, p, round(&c, &[&pair.parent.pczt, &child]), l)
+    };
+    let checked = validate(&pair.payment).unwrap();
+    assert_eq!(
+        checked
+            .member_reviews()
+            .nth(1)
+            .unwrap()
+            .1
+            .payment()
+            .unwrap()
+            .transaction_version,
+        V5_TX_VERSION
+    );
+    let mut changed = pair.payment.clone();
+    changed.expiry_height += 1;
+    assert!(matches!(
+        validate(&changed),
+        Err(SigningRoundPrepareError::Graph)
+    ));
+    changed = pair.payment.clone();
+    changed.outputs.push(Output {
+        to: Receiver::PublicKeyHash([0x62; 20]),
+        value: Some(30_000),
+        origin: None,
+    });
+    assert!(matches!(
+        validate(&changed),
+        Err(SigningRoundPrepareError::Graph)
+    ));
 }
 
 #[test]
@@ -569,8 +767,8 @@ fn move_in_signatures_verify_only_for_the_original_request() {
     assert_eq!(
         hash.as_bytes(),
         &[
-            174, 94, 193, 222, 53, 225, 51, 135, 116, 137, 6, 37, 60, 111, 161, 103, 35, 131, 1,
-            194, 197, 232, 137, 57, 160, 20, 231, 213, 60, 62, 117, 192
+            163, 17, 51, 51, 200, 3, 100, 133, 14, 141, 117, 132, 4, 74, 47, 202, 18, 145, 244,
+            146, 106, 129, 131, 35, 43, 98, 240, 193, 70, 113, 105, 0
         ]
     );
     let (signed, _) = w.sign_coins_itself(&unsigned).unwrap();

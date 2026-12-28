@@ -550,9 +550,34 @@ impl PqWallet {
         })
     }
 
+    /// An R2 address with a second receiver for external Ironwood payments.
+    pub fn ironwood_recipient(&self) -> Result<String> {
+        use zcash_address::unified::{Address, Encoding, Receiver, Revision, Uitem};
+        Address::try_from_items(
+            Revision::R2,
+            vec![
+                Uitem::Data(Receiver::Orchard(
+                    public_shielded_address()?.to_raw_address_bytes(),
+                )),
+                Uitem::Data(Receiver::P2pkh([5; 20])),
+            ],
+        )
+        .map(|ua| ua.encode(&self.network))
+        .map_err(|e| anyhow!("{e:?}"))
+    }
+
     /// Funds the payment's coins and writes its unsigned PCZT.
     pub fn build(&self, payment: &Payment) -> Result<Unsigned> {
         self.build_with_rule(payment, &FeeRule::standard(), None)
+    }
+
+    /// Attaches a user-entered address to the first ordinary output.
+    pub fn build_with_transparent_address(
+        &self,
+        payment: &Payment,
+        address: String,
+    ) -> Result<Unsigned> {
+        self.build_with_rule(payment, &FeeRule::standard(), Some(address))
     }
 
     /// Builds valid commitments at an explicit fee for fee-warning boundary tests.
@@ -713,6 +738,27 @@ impl PqWallet {
             .map_err(|e| anyhow!("{e:?}"))?
             .pczt_parts;
         // A finished PCZT cannot be edited, so derivations go into its parts.
+        if payment
+            .outputs
+            .iter()
+            .any(|o| matches!(o.to, Receiver::Ironwood))
+        {
+            let recipient = public_shielded_address()?;
+            let address = self.ironwood_recipient()?;
+            let bundle = parts.ironwood.as_mut().context("Ironwood output")?;
+            for i in 0..bundle.actions().len() {
+                if bundle.actions()[i].output().recipient().as_ref() == Some(&recipient) {
+                    bundle
+                        .update_with(|mut b| {
+                            b.update_action_with(i, |mut action| {
+                                action.set_output_user_address(address.clone());
+                                Ok(())
+                            })
+                        })
+                        .map_err(|e| anyhow!("{e:?}"))?;
+                }
+            }
+        }
         if let Some(bundle) = parts.transparent.as_mut() {
             if let Some(address) = tex {
                 bundle

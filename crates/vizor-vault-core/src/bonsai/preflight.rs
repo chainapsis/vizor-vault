@@ -26,7 +26,6 @@ const PQ_PUBLIC_KEY_BYTES: usize = 40;
 const MAX_OUTPUT_KEY_ORIGINS: usize = 4;
 // m / purpose' / coin type' / account' / scope / child.
 const BIP44_PATH_STEPS: u64 = 5;
-const MAX_USER_ADDRESS_BYTES: usize = 64;
 // A one-byte push, a 40-byte Bonsai key and OP_CHECKPQSIG.
 const SINGLE_KEY_BODY_BYTES: usize = 42;
 // ZIP 374. Version 4 was the format before it.
@@ -210,7 +209,7 @@ fn parse_coin_member(
             _ => return Err(PqError::Unsupported),
         }
         if r.option()? {
-            r.blob(MAX_USER_ADDRESS_BYTES)?; // user_address
+            r.blob(crate::MAX_REVIEW_ADDRESS_BYTES)?; // user_address
         }
         r.absent_collection()?; // proprietary
     }
@@ -448,7 +447,7 @@ impl<'a> Reader<'a> {
         // The wallet proves with the originals. Both dummy witnesses may
         // be omitted from the signing copy, but never just one. Reserve
         // the omitted paths and maximum-width u32 positions so the same
-        // 8 KiB budget still bounds the full coin member.
+        // byte budget still bounds the full coin member.
         let (first, present) = self.ironwood_action(None)?;
         let (second, _) = self.ironwood_action(Some(present))?;
         let omitted = if present {
@@ -520,7 +519,9 @@ impl<'a> Reader<'a> {
         self.required_array::<32>()?; // rseed
         self.absent_option()?; // ock
         self.absent_option()?; // zip32_derivation
-        self.absent_option()?; // user_address
+        if self.option()? {
+            self.blob(crate::MAX_REVIEW_ADDRESS_BYTES)?; // user_address
+        }
         self.absent_collection()?; // proprietary
 
         self.required_array::<32>()?; // rcv
@@ -1109,7 +1110,8 @@ mod tests {
         let short_second = bytes_of(&with(fields.clone(), "witness", &[0]));
         let compact = [&[2][..], &short_first, &short_second].concat();
         let full = [&[2][..], &first, &bytes_of(&fields)].concat();
-        for (bytes, limit) in [(&full, 8192), (&compact, 6134)] {
+        let limit = vizor_vault_protocol::signing_limits::MAX_PQ_PCZT_BYTES;
+        for (bytes, limit) in [(&full, limit), (&compact, limit - 2058)] {
             assert!(Reader { bytes }.ironwood(limit).is_ok());
             assert_eq!(
                 Reader { bytes }.ironwood(limit + 1),
@@ -1143,6 +1145,10 @@ mod tests {
             pczt(&testnet(&bytes)).map(|_| ())
         };
         for &(name, ref bytes) in &fields {
+            if name == "user address" {
+                assert_eq!(until(name, &[1, 0xff, 0x7f]), Err(PqError::ResourceLimit));
+                continue;
+            }
             // Present where it must be absent, or absent where it must be present.
             let claim = match bytes[0] {
                 0 => 1,

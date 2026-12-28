@@ -170,7 +170,7 @@ pub(super) fn replay_cases(root: &Path) -> Result<()> {
             "case": case.directory,
             "network": network_label(case.network),
             "identityProfile": case.identity.label(),
-            "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_round_tex_fixture_for_seed_and_network" },
+            "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_separate_round_fixture" },
             "memberCount": count,
             "roundCount": count,
                 "accountCommitment": hex32(pairing.account_commitment.as_bytes()),

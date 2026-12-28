@@ -74,7 +74,7 @@ fn mixed_request() -> (
         )
         .unwrap();
         spend["recipient"] = serde_json::json!(recipient.to_raw_address_bytes().to_vec());
-        spend["fvk"] = serde_json::json!(fvk.to_bytes().to_vec());
+        spend["fvk"] = serde_json::Value::Null;
         spend["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
         let mut tag = vec![purpose];
         tag.extend_from_slice(&index.to_le_bytes());
@@ -204,7 +204,7 @@ fn selected_request(
             .into();
         spend["rk"] = serde_json::json!(rk);
         spend["recipient"] = serde_json::json!(recipient.to_raw_address_bytes().to_vec());
-        spend["fvk"] = serde_json::json!(fvk.to_bytes().to_vec());
+        spend["fvk"] = serde_json::Value::Null;
         spend["nullifier"] = serde_json::json!(note.nullifier(&fvk).to_bytes());
         let output = &mut action["output"];
         let address =

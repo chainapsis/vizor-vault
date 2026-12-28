@@ -43,7 +43,7 @@
       "sha256": "2ee0c225867b6869b4e5dd2aee8a866f288fa365ab67fd5601b3baef790d4408"
     },
     {
-      "bytes": 9671,
+      "bytes": 9672,
       "network": "testnet",
       "origin": "Sapling inputs with external Ironwood payment",
       "path": "payments/external-ironwood.json",
@@ -51,12 +51,12 @@
       "profile": "signing_request",
       "purpose": "payment",
       "request_digest": "d7c76c0b09b457d81299279f09577ddbfd72b53ccb2b6712eb8dd6e9bdc03f4b",
-      "review_binding": "a1f7d2cbd337359adf85be1c01e7d7144ddeb9c8ee950c9eb36d125f56e4ecde",
+      "review_binding": "c2632f23504406f2dfc558a77f629ad72672bfa3be6390693f44e0e80d43b794",
       "schema_version": 1,
-      "sha256": "32475b1ae81d7d0c9b6258fba45126507dda77a36aa9cdd8494b0d438cc405d0"
+      "sha256": "8c4dd14aa7f4c01f60e504c704d950b8895da15eed1991f8566af191fa50e8cc"
     },
     {
-      "bytes": 6578,
+      "bytes": 6579,
       "network": "testnet",
       "origin": "Sapling inputs with owned external transparent output",
       "path": "payments/owned-transparent.json",
@@ -64,12 +64,12 @@
       "profile": "signing_request",
       "purpose": "payment",
       "request_digest": "8cfb3aad03cece65482c83e819dce6b997a4ed46b2cee3664e93ceac4dd7f477",
-      "review_binding": "9a7477329cae12352f5ee56b12ef7a57cb2ee71d011c21c8540d9abfd278dcaf",
+      "review_binding": "138cab9891826e6f7331a320e69fde6ebe56b1de2f18b21f9682da12000d7c67",
       "schema_version": 1,
-      "sha256": "22dc4ce025cf4fa583476da5cf98e95c6de4144498f71e2dc4b47e29dd58518b"
+      "sha256": "addc13f88a8c978d9c1c6cde61396d51b9424b88b05df7fbdb95106a971d7ceb"
     },
     {
-      "bytes": 6571,
+      "bytes": 6572,
       "network": "testnet",
       "origin": "Sapling inputs with external transparent script-hash output",
       "path": "payments/transparent-script-hash.json",
@@ -77,12 +77,12 @@
       "profile": "signing_request",
       "purpose": "payment",
       "request_digest": "67ed792d35b1f89e94f8a35b55ae2ff7df4986dad4620277207ac3cc31175675",
-      "review_binding": "342ef0bfa603486341c6f9f1cd897b61e20abc222389f19fcf37a0b183bd3824",
+      "review_binding": "2776a1db82ca92fd1592fec1b5eb5bb646310648a00bdfeee4a0419d4e217bc0",
       "schema_version": 1,
-      "sha256": "c0bb963c48958253d829ae71fab79af96bfaba48622339d75859fcd881c6c11c"
+      "sha256": "12aee6a69ac8230746aee00f3d840a10f812cfe0f9dc022c3d9491f7bc984260"
     },
     {
-      "bytes": 6575,
+      "bytes": 6576,
       "network": "testnet",
       "origin": "Sapling inputs with external transparent output",
       "path": "payments/transparent.json",
@@ -90,9 +90,9 @@
       "profile": "signing_request",
       "purpose": "payment",
       "request_digest": "d58efbe84c2e23980e04a4325d3a67dae27defb7a0e97f8d68bd08ff526918dd",
-      "review_binding": "c492b9fb7a5c80f3dabf79333afb7bd23bdb7c12b48e12879f7eb449139f4f82",
+      "review_binding": "f88116772a178c8ca62ef1fe4434b6906015cbced10222aada9acacd67f6e769",
       "schema_version": 1,
-      "sha256": "e629a14076b5a3e4aa080c29ec502bf8f95c55e7b88476442aa0710f3d2d9202"
+      "sha256": "52fb1385b6ff37413ef717e1223a0ca4ae0c172d3c43b83b9287483b83177159"
     },
     {
       "bytes": 5389,

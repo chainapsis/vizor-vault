@@ -1120,8 +1120,8 @@ pub mod wallet_selection;
 
 /// XCTest isolation after all native workers and viewing payloads have drained.
 /// This symbol is absent from every device and non-testable build.
-#[cfg(feature = "native-test-isolation")]
-#[unsafe(no_mangle)]
+#[cfg(any(test, feature = "native-test-isolation"))]
+#[cfg_attr(feature = "native-test-isolation", unsafe(no_mangle))]
 pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
     crate::ffi_guard(
         || {
@@ -1137,9 +1137,11 @@ pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
                 || viewing.selection.wallet.is_some()
                 || viewing.selection.base_ready.is_some()
                 || viewing.selection.pending.is_some()
-                || viewing.selection.pending_hidden.is_some()
-                || viewing.selection.active_hidden.is_some()
-                || viewing.selection.closing_hidden.is_some()
+                || viewing.blocks_passphrase_account()
+                || viewing.lifecycle.private_work.kinds() != 0
+                || !viewing.scans.round.workers_drained()
+                || viewing.scans.round.accepted.is_some()
+                || viewing.scans.round.closing.is_some()
                 || !viewing
                     .lifecycle
                     .session_control
@@ -1147,6 +1149,9 @@ pub extern "C" fn vault_test_reset_session_state() -> VaultNativeStatus {
             {
                 return VaultNativeStatus::Pending;
             }
+            // A fixture may have jumped minutes ahead of the device. Only a
+            // drained test boundary starts a new timeline, never a wallet reset.
+            viewing.scans.round.reset_clock_for_native_test();
             VaultNativeStatus::Ok
         },
         || crate::VaultNativeStatus::Internal,

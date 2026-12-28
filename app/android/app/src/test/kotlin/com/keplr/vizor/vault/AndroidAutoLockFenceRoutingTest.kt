@@ -79,8 +79,12 @@ class AndroidAutoLockFenceRoutingTest {
         val engine = ReflectionHelpers.getField<FlutterEngine>(activity, "credentialFlutterEngine")
         val events = mutableListOf<AppPrivacyTuple>()
         privacy.bind(engine, events::add)
+        // This return starts from a known wallet. Supply the inventory before
+        // attach can start an asynchronous read against the empty JVM host.
+        privacy.observeInventory(PrivacyInventory.OCCUPIED)
         privacy.attach(engine) {}
         shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(AppPrivacyState.LOCKED, events.last().state)
         val selection = activity.sessionSelection
         val driver = selection.driver as TestSessionDriver
         val lock = activity.lifecycleDriver

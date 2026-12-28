@@ -99,6 +99,7 @@ impl Authorization for Effects {
 
 fn pq_error(error: PqError) -> SpendError {
     match error {
+        PqError::UnreviewableMemo => SpendError::UnreviewableMemo,
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         PqError::ReviewChanged => SpendError::ReviewBinding,
         PqError::WrongAccount => SpendError::AccountMismatch,
@@ -153,6 +154,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     )
     .map_err(|error| match error {
         PqError::ResourceLimit => SpendError::ResourceCollections,
+        PqError::UnreviewableMemo => SpendError::UnreviewableMemo,
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         _ => SpendError::Parse("version 3 PCZT".to_owned()),
     })?
@@ -261,15 +263,17 @@ pub(super) fn analyze<R: SpendRequestView>(
         return Err(SpendError::InvalidBalance);
     }
 
-    // The pinned NU8 fee rule over the same verified shapes. Its marginal fee fixes the
-    // logical action count that the review shows.
-    let conventional_fee_zat =
+    // The pinned NU8 fee rule over the same verified shapes counts the logical actions
+    // that the review shows, at whatever rate the library holds. The comparison uses the
+    // rate of the era.
+    let rule_fee =
         bonsai::conventional_round_fee(&pczt, &params, target, action_count).map_err(pq_error)?;
-    let total_actions = usize::try_from(conventional_fee_zat / ZIP317_REV0_MARGINAL_FEE_ZAT)
-        .map_err(|_| SpendError::Overflow)?;
-    if conventional_fee_zat % ZIP317_REV0_MARGINAL_FEE_ZAT != 0 || total_actions < action_count {
+    let rule_rate = zcash_primitives::transaction::fees::zip317::MARGINAL_FEE.into_u64();
+    let total_actions = usize::try_from(rule_fee / rule_rate).map_err(|_| SpendError::Overflow)?;
+    if rule_fee % rule_rate != 0 || total_actions < action_count {
         return Err(SpendError::UnsupportedShape("version 7 fee rule"));
     }
+    let conventional_fee_zat = conventional_fee(policy.consensus_branch, total_actions)?;
     // A Bonsai signature pays for its byte weight. That weight is not a
     // collection of actions and cannot drive allocations or the action bound.
     let total_actions = if quantum_safe_inputs.is_empty() {
@@ -935,7 +939,8 @@ mod tests {
         assert!(validated.is_v7());
         assert_eq!(review.transaction_version, V7_TX_VERSION);
         assert_eq!(review.fee_zat, unsigned.fee);
-        assert_eq!(review.conventional_fee_zat, unsigned.fee);
+        assert_eq!(review.conventional_fee_zat, 5_000);
+        assert!(review.fee_above_standard());
 
         let quantum_safe: Vec<_> = review
             .outputs

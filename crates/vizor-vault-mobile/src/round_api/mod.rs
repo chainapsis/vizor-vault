@@ -620,6 +620,11 @@ impl RoundRuntime {
         self.clock.observe(now_ms)
     }
 
+    #[cfg(any(test, feature = "native-test-isolation"))]
+    pub(super) fn reset_clock_for_native_test(&mut self) {
+        self.clock = clock::ActionClock::default();
+    }
+
     pub(super) fn reported_ms(&self) -> u64 {
         self.clock.reported_ms
     }

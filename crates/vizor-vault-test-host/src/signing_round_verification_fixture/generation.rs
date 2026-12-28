@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     fixture::build_independent_batch_item_for_seed_and_network,
-    round_tex_fixture::build_owned_round_tex_fixture_for_seed_and_network,
+    round_tex_fixture::build_separate_round_fixture,
 };
 use vizor_vault_protocol::{AccountCommitment, RequestId};
 
@@ -212,7 +212,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
         "case": case.directory,
         "network": network_label(case.network),
         "identityProfile": case.identity.label(),
-        "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_owned_round_tex_fixture_for_seed_and_network" },
+        "producer": match case.shape { CaseShape::Ordinary | CaseShape::Independent => "build_independent_batch_item_for_seed_and_network", CaseShape::OwnedTransparent => "build_separate_round_fixture" },
         "memberCount": members.len(), "roundCount": round_count,
         "accountCommitment": hex32(pairing.account_commitment.as_bytes()),
         "rounds": round_summaries,
@@ -254,7 +254,7 @@ fn build_members(
             None,
         ),
         CaseShape::OwnedTransparent => {
-            let v = build_owned_round_tex_fixture_for_seed_and_network(seed, case.network)?;
+            let v = build_separate_round_fixture(seed, case.network)?;
             (
                 vec![v.funding_pczt, v.payment_pczt],
                 Some((v.ephemeral_output_index, v.payment_input_index)),

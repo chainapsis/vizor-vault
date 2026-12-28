@@ -171,7 +171,7 @@ enum NativePaymentFixtures {
     guard paths.count == 10, expected.count == 10,
           Set(files.keys) == paths.union(["manifest.json"]),
           let data = files["manifest.json"],
-          hash(data) == "dbf2fef9ba712cf944d33119507589dacaa4a70071bad61decc16b0d551ca087"
+          hash(data) == "84691dc0115540a344f62d57d61e98fa841429c9d1d4a62029d0e618d64bf624"
     else { throw Failure.inventory }
     let manifest = try object(data)
     return try verifyRows(manifest, paths: paths, files: files, reportOn: reportOn)

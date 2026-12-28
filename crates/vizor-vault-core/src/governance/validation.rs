@@ -168,7 +168,6 @@ impl ValidatedVotingDelegation {
         &self,
         response: &vizor_vault_protocol::SigningResponse,
     ) -> Result<(), GovernanceValidationError> {
-        use pczt::roles::signer::SpendAuthSignature;
         if response.request_id != self.request.request_id
             || response.account_commitment != self.request.account_commitment
             || response.request_digest != self.request.request_digest
@@ -181,20 +180,19 @@ impl ValidatedVotingDelegation {
         }
         let pczt =
             Pczt::parse(self.request.pczt()).map_err(|_| GovernanceValidationError::Structure)?;
-        let mut signer = Signer::new(pczt).map_err(|_| GovernanceValidationError::Verification)?;
+        let signer = Signer::new(pczt).map_err(|_| GovernanceValidationError::Verification)?;
         if signer.shielded_sighash() != *self.shielded_sighash() {
             return Err(GovernanceValidationError::Verification);
         }
-        signer
-            .apply_orchard_spend_auth_signature(&SpendAuthSignature::from_parts(
-                orchard::ValuePool::Ironwood,
-                0,
-                response.signatures[0]
-                    .compact()
-                    .map_err(|_| GovernanceValidationError::Request)?,
-            ))
-            .map_err(|_| GovernanceValidationError::Verification)?;
-        Ok(())
+        crate::spend::verify_shielded_signature(
+            &signer.finish(),
+            &SIGNATURES[0],
+            self.shielded_sighash(),
+            response.signatures[0]
+                .compact()
+                .map_err(|_| GovernanceValidationError::Request)?,
+        )
+        .map_err(|_| GovernanceValidationError::Verification)
     }
 
     #[cfg(test)]
