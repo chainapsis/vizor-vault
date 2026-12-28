@@ -91,20 +91,13 @@ Please report suspected vulnerabilities privately as described in
 
 ## Documentation
 
-- [Rust crate releases](.github/CRATE_RELEASE.md) for the protocol and signer libraries.
-- [Vault simulator](crates/vizor-vault-simulator/README.md) for cross-repository tests.
-- [Security policy](SECURITY.md): reporting, threat model and severity.
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor
-  Wallet, validation boundaries and modules, including
-  [Bonsai signing in vizor-vault-core](crates/vizor-vault-core/src/bonsai/mod.rs).
+  Wallet, validation boundaries and modules.
 - [Security baseline](docs/SECURITY.md): trust assumptions, custody, backup,
   recovery, installation and updates.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.
-- [Localization glossary](docs/GLOSSARY.md) for English, Korean and Simplified Chinese terminology.
-- [Wallet feature parity](docs/WALLET_PARITY.md): which Vizor Wallet features
-  work for Vault accounts and the planned work for the rest.
-- [Agent instructions](AGENTS.md): rules for agents and reviewers working in
-  this repository.
+- [Wallet feature parity](docs/WALLET_PARITY.md): supported Vizor Wallet
+  features for Vault accounts.
 
 ## License
 
