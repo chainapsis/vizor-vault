@@ -26,23 +26,8 @@ final class NativeSupportDiagnostic {
     'viewing-install',
     'viewing-cleanup',
     'signing-protected-read',
-    'signing-custody-validate',
-    'signing-network-status',
-    'signing-round-approve',
-    'signing-round-finish',
-    'signing-response-handle',
-    'signing-round-redisplay',
-    'signing-metadata-match',
-    'signing-round-match',
-    'signing-lifetime',
-    'signing-admission',
-    'signing-response-frame-0',
-    'android-encrypt-init',
-    'android-encrypt-aad',
-    'android-encrypt-final',
-    'android-decrypt-init',
-    'android-decrypt-aad',
-    'android-decrypt-final',
+    ..._nativeStatusPhases,
+    ..._keystoreStatusPhases,
   };
 
   static const _nativeStatusPhases = {
@@ -68,9 +53,25 @@ final class NativeSupportDiagnostic {
     'android-decrypt-final',
   };
 
-  static const _signingReasons = {
-    'cancelled',
-    'auth-failed',
+  static const _authenticationReasons = {'cancelled', 'auth-failed'};
+
+  static const _authorizationReasons = {
+    'expired',
+    'denied',
+    'unavailable',
+    'missing',
+    'corrupt',
+  };
+
+  static const _operationReasons = {
+    'storage',
+    'inactive',
+    'busy',
+    'invalid-input',
+  };
+
+  static const _signingStatusReasons = {
+    ..._authenticationReasons,
     'interaction-not-allowed',
     'not-available',
     'item-not-found',
@@ -78,17 +79,13 @@ final class NativeSupportDiagnostic {
     'missing-entitlement',
     'invalid-parameter',
     'unexpected-keychain',
-    'expired',
-    'denied',
-    'unavailable',
-    'missing',
-    'corrupt',
+    ..._authorizationReasons,
     'network-mismatch',
     'native',
-    'storage',
-    'inactive',
-    'busy',
-    'invalid-input',
+    ..._operationReasons,
+  };
+
+  static const _iosSigningCodes = {
     'IOS-A00',
     'IOS-A01',
     'IOS-A02',
@@ -99,18 +96,7 @@ final class NativeSupportDiagnostic {
     'IOS-A07',
   };
 
-  static const _androidReasons = {
-    'cancelled',
-    'expired',
-    'denied',
-    'unavailable',
-    'missing',
-    'corrupt',
-    'storage',
-    'inactive',
-    'busy',
-    'invalid-input',
-    'auth-failed',
+  static const _keystoreReasons = {
     'keystore',
     'user-not-authenticated',
     'invalid-key',
@@ -118,32 +104,21 @@ final class NativeSupportDiagnostic {
     'crypto',
   };
 
+  static const _signingReasons = {
+    ..._signingStatusReasons,
+    ..._iosSigningCodes,
+  };
+
+  static const _androidReasons = {
+    ..._authenticationReasons,
+    ..._authorizationReasons,
+    ..._operationReasons,
+    ..._keystoreReasons,
+  };
+
   static const reasons = {
-    'cancelled',
-    'auth-failed',
-    'interaction-not-allowed',
-    'not-available',
-    'item-not-found',
-    'decode',
-    'missing-entitlement',
-    'invalid-parameter',
-    'unexpected-keychain',
-    'expired',
-    'denied',
-    'unavailable',
-    'missing',
-    'corrupt',
-    'network-mismatch',
-    'native',
-    'storage',
-    'inactive',
-    'busy',
-    'invalid-input',
-    'keystore',
-    'user-not-authenticated',
-    'invalid-key',
-    'authentication-tag',
-    'crypto',
+    ..._signingStatusReasons,
+    ..._keystoreReasons,
     'capture-unsafe',
     'capture-unknown',
     'capture-detected',
@@ -155,14 +130,7 @@ final class NativeSupportDiagnostic {
     'viewing-absent',
     'viewing-pending',
     'viewing-internal',
-    'IOS-A00',
-    'IOS-A01',
-    'IOS-A02',
-    'IOS-A03',
-    'IOS-A04',
-    'IOS-A05',
-    'IOS-A06',
-    'IOS-A07',
+    ..._iosSigningCodes,
   };
 
   factory NativeSupportDiagnostic.fromNative(Object? source) {
