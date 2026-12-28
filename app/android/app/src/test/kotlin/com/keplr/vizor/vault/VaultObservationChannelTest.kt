@@ -24,18 +24,24 @@ class VaultObservationChannelTest {
         var busy = false
         var state = VaultInventoryState.EMPTY
         var fail = false
+        var inspectionThread: Thread? = null
         var value: Any? = null
         var error: String? = null
         var message: String? = null
 
-        private val channel = VaultObservationChannel(
+        val channel = VaultObservationChannel(
             admission, storage, worker, ui,
             refusal = { facts ->
                 if (storage.hasCleanupFault) VaultFailureCode.STORAGE
                 else if (!foreground || facts == AdmissionFact.STALE) VaultFailureCode.INACTIVE
                 else if (busy) VaultFailureCode.BUSY else null
             },
-            inventory = { events += "inspect"; AndroidVaultInventory(state) },
+            inventory = {
+                inspectionThread = Thread.currentThread()
+                events += "inspect"
+                check(!fail)
+                AndroidVaultInventory(state)
+            },
             capacity = { events += "inspect"; check(!fail); false },
             capabilities = { events += "probe"; check(!fail); mapOf("status" to "sample") },
             observePrivacy = { privacy(it); events += "privacy:$it" },
@@ -58,13 +64,14 @@ class VaultObservationChannelTest {
         val f = Fixture().apply { foreground = false }
         val window = WindowActivity()
         val frames = mutableListOf<AppPrivacyTuple>()
-        val gate = AppPrivacyCoverGate(TestPrivacyDriver(), { false }, {}, {}, frames::add)
+        val gate = AppPrivacyCoverGate(TestPrivacyDriver(deferred = true), { false }, {}, {}, frames::add)
         gate.attach()
         val initial = frames.single()
         fun activate() {
             f.events += "active"
             f.foreground = true
             gate.requireProtection(force = true)
+            f.channel.readPrivacyInventory { gate.observeInventory(checkNotNull(it)) }
         }
         fun ready(frame: AppPrivacyTuple) = gate.ready(frame, { true },
             { window.focused && f.foreground }, { true }, { false }).fields()["status"]
@@ -80,11 +87,47 @@ class VaultObservationChannelTest {
         frames.clear()
         repeat(2) { window.focus(true, ::activate, { fail("Unexpected deactivation") }) }
         assertEquals(listOf("error", "active"), f.events)
-        assertEquals("released", ready(frames.single()))
+        val deferred = frames.single()
+        assertEquals("unsafe", ready(deferred))
+        val worker = Thread { f.worker.step() }
+        worker.start()
+        worker.join()
+        assertSame(worker, f.inspectionThread)
+        assertTrue(gate.held)
+        f.ui.step()
+        assertEquals(AppPrivacyState.EMPTY, frames.last().state)
+        assertEquals("stale", ready(deferred))
+        assertEquals("released", ready(frames.last()))
         f.dispatch("vaultInventory")
         f.worker.step()
         f.ui.step()
-        assertEquals(listOf("error", "active", "inspect", "privacy:EMPTY", "encode", "success"), f.events)
+        assertEquals(listOf("error", "active", "inspect", "inspect", "privacy:EMPTY", "encode", "success"), f.events)
+    }
+
+    @Test fun initialPrivacyDiscardsStaleObservationsAndReportsStorageFailuresAsUnavailable() {
+        for (invalidate in listOf<(Fixture) -> Unit>(
+            { it.admission.transition {} }, { it.storage.reserveOwner().close() },
+            { it.foreground = false }, { it.busy = true },
+        )) {
+            val f = Fixture()
+            val delivered = mutableListOf<PrivacyInventory?>()
+            f.channel.readPrivacyInventory { delivered.add(it) }
+            f.worker.step()
+            invalidate(f)
+            f.ui.step()
+            assertNull(delivered.single())
+        }
+        val f = Fixture().apply { fail = true }
+        val delivered = mutableListOf<PrivacyInventory?>()
+        f.channel.readPrivacyInventory { delivered.add(it) }
+        f.worker.step()
+        assertTrue(delivered.isEmpty())
+        f.ui.step()
+        assertEquals(PrivacyInventory.UNAVAILABLE, delivered.single())
+        f.storage.block()
+        f.channel.readPrivacyInventory { delivered.add(it) }
+        assertEquals(listOf(PrivacyInventory.UNAVAILABLE, PrivacyInventory.UNAVAILABLE), delivered)
+        assertTrue(f.worker.empty())
     }
 
     @Test fun completedSetupThenInventoryAndEntryKeepThePublicFrame() {
