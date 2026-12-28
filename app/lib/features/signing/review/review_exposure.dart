@@ -14,7 +14,7 @@ String? reviewExposure(
       CoinWarning.shieldedRecipient =>
         ScreenCopy.shieldedRecipientPublicSourceDetail,
       CoinWarning.texPayment => ScreenCopy.texPaymentNote,
-      CoinWarning.payment => ScreenCopy.quantumSafeFundsPaymentNote,
+      CoinWarning.payment => ScreenCopy.postQuantumFundsPaymentNote,
       CoinWarning.batchPayment ||
       CoinWarning.batchPaymentCrossPool => ScreenCopy.reviewDisclosure(
         publicCount: round.presentation.publicRecipientCount!,
@@ -23,9 +23,9 @@ String? reviewExposure(
         movesBetweenPools:
             round.presentation.coinWarning == CoinWarning.batchPaymentCrossPool,
       ),
-      CoinWarning.shielding => ScreenCopy.quantumSafeFundsShieldNote,
-      CoinWarning.moveOut => ScreenCopy.quantumSafeFundsMoveOutNote,
-      CoinWarning.moveIn => ScreenCopy.quantumSafeFundsMoveInNote,
+      CoinWarning.shielding => ScreenCopy.postQuantumFundsShieldNote,
+      CoinWarning.moveOut => ScreenCopy.postQuantumFundsMoveOutNote,
+      CoinWarning.moveIn => ScreenCopy.postQuantumFundsMoveInNote,
       CoinWarning.move => ScreenCopy.transparentAmountsDetail,
     };
   }
@@ -33,7 +33,7 @@ String? reviewExposure(
   // only that transaction, never the aggregate batch or its other members.
   if (round == null && spends.length == 1 && spends.single.isCoinFundedV7) {
     final spend = spends.single;
-    final quantumSafe = spend.quantumSafeInputs.isNotEmpty;
+    final postQuantum = spend.quantumSafeInputs.isNotEmpty;
     final destinations = spend.paymentDestinations;
     final external = destinations.where(
       (o) => o.role == SpendOutputRole.externalPayment,
@@ -45,20 +45,20 @@ String? reviewExposure(
       (o) => o.pool == SpendPool.transparent,
     );
     if (external.isEmpty) {
-      if (!quantumSafe && claimedOwn) {
-        return ScreenCopy.quantumSafeFundsMoveInNote;
+      if (!postQuantum && claimedOwn) {
+        return ScreenCopy.postQuantumFundsMoveInNote;
       }
-      if (!claimedOwn && (quantumSafe || destinations.isEmpty)) {
-        if (quantumSafe && publicOutput) {
-          return ScreenCopy.quantumSafeFundsMoveOutNote;
+      if (!claimedOwn && (postQuantum || destinations.isEmpty)) {
+        if (postQuantum && publicOutput) {
+          return ScreenCopy.postQuantumFundsMoveOutNote;
         }
         return spend.shieldedValueIncreaseZat > 0
-            ? ScreenCopy.quantumSafeFundsShieldNote
+            ? ScreenCopy.postQuantumFundsShieldNote
             : ScreenCopy.transparentAmountsDetail;
       }
     }
     if (external.every((o) => o.pool == SpendPool.transparent)) {
-      return ScreenCopy.quantumSafeFundsPaymentNote;
+      return ScreenCopy.postQuantumFundsPaymentNote;
     }
     if (!claimedOwn && external.every((o) => o.pool != SpendPool.transparent)) {
       return publicOutput

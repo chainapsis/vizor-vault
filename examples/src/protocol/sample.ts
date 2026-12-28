@@ -53,7 +53,7 @@ export function loadSampleTestnetAccount(): AccountExport {
   return account;
 }
 
-export type DemoScenario = 'shielded' | 'quantum' | 'verify-addr' | 'wrong-net';
+export type DemoScenario = 'shielded' | 'postQuantum' | 'verify-addr' | 'wrong-net';
 
 export function buildDemoSigningRequest(params: {
   account: AccountExport;

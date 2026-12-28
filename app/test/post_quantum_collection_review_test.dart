@@ -24,8 +24,8 @@ import 'support/shared_spend_fixture_service.dart';
 import 'support/spend_review_fixtures.dart';
 import 'support/vault_semantic_finders.dart';
 
-/// A version 7 payment to another wallet's Quantum-Safe address and to this
-/// vault's own Quantum-Safe address, routed as the product routes it. The
+/// A version 7 payment to another wallet's post-quantum address and to this
+/// vault's own post-quantum address, routed as the product routes it. The
 /// member comes from a Rust capture with its outputs replaced; display only.
 NativeSigningRoundReview _round() {
   final capture = independentReviewCapture('ordinary-send-review.json');
@@ -37,7 +37,7 @@ NativeSigningRoundReview _round() {
   final change = (member['outputs'] as List)
       .cast<Map<String, dynamic>>()
       .firstWhere((output) => output['role'] == 'owned_internal');
-  Map<String, dynamic> quantumSafe(int index, String role, int amount) => {
+  Map<String, dynamic> postQuantum(int index, String role, int amount) => {
     'pool': 'transparent',
     'action_index': index,
     'role': role,
@@ -57,8 +57,8 @@ NativeSigningRoundReview _round() {
         value,
   ];
   member['outputs'] = [
-    quantumSafe(0, 'external_payment', 300000),
-    quantumSafe(1, 'claimed_own_payment', 200000),
+    postQuantum(0, 'external_payment', 300000),
+    postQuantum(1, 'claimed_own_payment', 200000),
     change,
   ];
   return NativeSigningRoundReview.fromNative(
@@ -105,12 +105,12 @@ void main() {
     (tester) async {
       await pumpProductReview(tester, coinRoundCapture('move_in_external'));
       await openProductReviewDetails(tester);
-      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOneWidget);
+      expect(find.text(ScreenCopy.postQuantumFundsPaymentNote), findsOneWidget);
       expect(
         find.descendant(
           of: find.byType(ReviewPoolFlow),
           matching: find.byWidgetPredicate(
-            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolQuantumSafe,
+            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolPostQuantum,
           ),
         ),
         findsOneWidget,
@@ -119,10 +119,10 @@ void main() {
   );
 
   testWidgets(
-    'batch distinguishes mixed and Quantum-Safe rows and keeps member warnings local',
+    'batch distinguishes mixed and post-quantum rows and keeps member warnings local',
     (tester) async {
       final source = coinRoundCapture('batch_send');
-      // Only the second transaction has two Quantum-Safe recipients.
+      // Only the second transaction has two post-quantum recipients.
       final outputs =
           source['content']['members'][1]['review']['outputs'] as List;
       outputs[0] = {
@@ -144,7 +144,7 @@ void main() {
         tester
             .widgetList<PoolBadge>(find.byType(PoolBadge))
             .map((badge) => badge.label),
-        [ScreenCopy.mixed, ScreenCopy.quantumSafeAddressKind],
+        [ScreenCopy.mixed, ScreenCopy.postQuantumAddressKind],
       );
       await openProductReviewDetails(tester);
       expect(find.byType(RoundDetailsScreen), findsOneWidget);
@@ -156,10 +156,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(second);
       await tester.pumpAndSettle();
-      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOneWidget);
+      expect(find.text(ScreenCopy.postQuantumFundsPaymentNote), findsOneWidget);
       await openProductReviewDetails(tester);
       expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-      expect(find.text(ScreenCopy.quantumSafeFundsPaymentNote), findsOneWidget);
+      expect(find.text(ScreenCopy.postQuantumFundsPaymentNote), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byType(PaymentDetailsScreen), findsNothing);
@@ -170,7 +170,7 @@ void main() {
     },
   );
 
-  testWidgets('a collection names Quantum-Safe outputs by kind and claim', (
+  testWidgets('a collection names post-quantum outputs by kind and claim', (
     tester,
   ) async {
     final round = _round();
@@ -205,7 +205,7 @@ void main() {
             find.byType(ReviewInputAddressBadge),
           )
           .map((badge) => badge.kind),
-      [ReviewInputAddressKind.quantumSafe, ReviewInputAddressKind.quantumSafe],
+      [ReviewInputAddressKind.postQuantum, ReviewInputAddressKind.postQuantum],
     );
     expect(
       tester
@@ -214,7 +214,7 @@ void main() {
       isEmpty,
     );
     expect(
-      find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+      find.text(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
       findsOneWidget,
     );
 
@@ -231,24 +231,24 @@ void main() {
       );
       await tester.pumpAndSettle();
       final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
-      expect(card.quantumSafe, isTrue);
+      expect(card.postQuantum, isTrue);
       if (index == 0) {
-        expect(card.kind, ScreenCopy.quantumSafeAddress);
+        expect(card.kind, ScreenCopy.postQuantumAddress);
         expect(find.byType(Note), findsNothing);
       } else {
         expect(card.kind, ScreenCopy.paymentToOwnAddress);
         expect(
-          find.text(ScreenCopy.quantumSafeOwnPaymentCheckedAtSigning),
+          find.text(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
           findsOneWidget,
         );
       }
     }
   });
 
-  testWidgets('details label a claimed own Quantum-Safe payment as ours', (
+  testWidgets('details label a claimed own post-quantum payment as ours', (
     tester,
   ) async {
-    final review = spendReviewFixture('quantum-safe');
+    final review = spendReviewFixture('post-quantum');
     final claimed = review.outputs.singleWhere(
       (output) => output.role == SpendOutputRole.claimedOwnPayment,
     );

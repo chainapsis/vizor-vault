@@ -21,7 +21,7 @@ enum VaultGlyph {
   pause,
   people,
   play,
-  poolQuantumSafe,
+  poolPostQuantum,
   poolShield,
   poolTransparent,
   qr,
@@ -56,7 +56,7 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.pause => _pause,
   VaultGlyph.people => _people,
   VaultGlyph.play => _play,
-  VaultGlyph.poolQuantumSafe => _poolQuantumSafe,
+  VaultGlyph.poolPostQuantum => _poolPostQuantum,
   VaultGlyph.poolShield => _poolShield,
   VaultGlyph.poolTransparent => _poolTransparent,
   VaultGlyph.qr => _qr,
@@ -545,7 +545,7 @@ final Path _play = Path()
   ..lineTo(7.5, 5.1)
   ..close();
 
-final Path _poolQuantumSafe = Path()
+final Path _poolPostQuantum = Path()
   ..moveTo(20.952631, 14.108794)
   ..lineTo(18.302631, 18.698793)
   ..quadraticBezierTo(17.085077, 20.8076, 14.65, 20.8076)

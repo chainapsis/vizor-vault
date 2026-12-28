@@ -271,7 +271,7 @@ void main() {
       final address = receiveDisplayFixture({
         'ok': true,
         'kind': 'receiveAddress',
-        'quantumSafe': quantumSafeHalfFixture(),
+        'quantumSafe': postQuantumHalfFixture(),
         'network': kSignerNetwork,
         'address':
             '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${'a' * 76}',

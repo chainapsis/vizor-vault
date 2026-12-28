@@ -86,7 +86,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.bindingMismatchMessage,
       SharedRequestController.mixedPurposeMessage,
       SharedRequestController.signingFailedMessage,
-      SharedRequestController.quantumStorageNotOwnedMessage,
+      SharedRequestController.postQuantumNotOwnedMessage,
       SharedRequestController.resourceLimitMessage,
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
@@ -151,10 +151,10 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if (message == SharedRequestController.signingFailedMessage) {
     return (icon: VaultGlyph.warning, title: ScreenCopy.requestSigningFailed);
   }
-  if (message == SharedRequestController.quantumStorageNotOwnedMessage) {
+  if (message == SharedRequestController.postQuantumNotOwnedMessage) {
     return (
-      icon: VaultGlyph.poolQuantumSafe,
-      title: ScreenCopy.quantumSafeAddressNotOwnedTitle,
+      icon: VaultGlyph.poolPostQuantum,
+      title: ScreenCopy.postQuantumAddressNotOwnedTitle,
     );
   }
   if (message == SharedRequestController.resourceLimitMessage) {

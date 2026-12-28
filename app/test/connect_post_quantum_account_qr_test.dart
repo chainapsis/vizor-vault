@@ -25,26 +25,26 @@ import 'support/design_capture.dart' show precacheVisibleImages;
 import 'support/passphrase_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
-/// The selected network's account display, with or without Quantum-Safe keys.
-AccountDisplay _display({required bool quantumStorage}) =>
+/// The selected network's account display, with or without post-quantum keys.
+AccountDisplay _display({required bool includePostQuantumKeys}) =>
     AccountDisplay.fromNative(
       currentAccountDisplayFixture((m) {
-        if (quantumStorage) m['quantumStorage'] = true;
+        if (includePostQuantumKeys) m['quantumStorage'] = true;
       }),
     );
 
 class _Account extends RecordingAccountService
     implements QuantumStorageAccountClient {
-  final quantumStorageReveals = <String>[];
-  Future<AccountDisplay> Function()? onQuantumStorageReveal;
+  final postQuantumReveals = <String>[];
+  Future<AccountDisplay> Function()? onPostQuantumReveal;
 
   @override
-  Future<AccountDisplay> revealQuantumSafeAccount(String id) async {
-    quantumStorageReveals.add(id);
-    if (onQuantumStorageReveal == null) {
+  Future<AccountDisplay> revealPostQuantumAccount(String id) async {
+    postQuantumReveals.add(id);
+    if (onPostQuantumReveal == null) {
       throw const NativeFailure('vault_cancelled');
     }
-    return onQuantumStorageReveal!();
+    return onPostQuantumReveal!();
   }
 }
 
@@ -98,8 +98,9 @@ Future<_Harness> _open(
   tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
   final signer = VaultController(CustodyObservationNative());
   final account = _Account();
-  account.onReveal = () async => _display(quantumStorage: false);
-  account.onQuantumStorageReveal = () async => _display(quantumStorage: true);
+  account.onReveal = () async => _display(includePostQuantumKeys: false);
+  account.onPostQuantumReveal = () async =>
+      _display(includePostQuantumKeys: true);
   final controller = AppController(
     signer,
     passphraseService: PassphraseFake(),
@@ -162,7 +163,7 @@ void main() {
         Future<AccountDisplay> expire() async =>
             throw const NativeFailure('vault_expired');
         harness.account.onReveal = expire;
-        harness.account.onQuantumStorageReveal = expire;
+        harness.account.onPostQuantumReveal = expire;
         await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
         await tester.pumpAndSettle();
         expect(harness.controller.accountDisplay, isNull);
@@ -180,9 +181,9 @@ void main() {
     (Size(320, 740), 2.0),
     (Size(393, 852), 1.0),
   ]) {
-    for (final quantum in [true, false]) {
+    for (final postQuantum in [true, false]) {
       testWidgets(
-        'Testnet $size at $scale reaches ${quantum ? "Quantum-Safe keys" : "Shielded only"}',
+        'Testnet $size at $scale reaches ${postQuantum ? "post-quantum keys" : "Shielded only"}',
         (tester) async {
           final harness = await _open(
             tester,
@@ -211,7 +212,7 @@ void main() {
           await tester.drag(page, const Offset(0, -120));
           await tester.pumpAndSettle();
           expect(tester.getRect(primary), pinned);
-          if (!quantum) {
+          if (!postQuantum) {
             await tester.ensureVisible(alternate);
             await tester.pumpAndSettle();
             expect(alternate.hitTestable(), findsOneWidget);
@@ -220,17 +221,17 @@ void main() {
           }
           expect(tester.getSemantics(primary).label, 'Show QR');
           expect(harness.account.reveals, isEmpty);
-          expect(harness.account.quantumStorageReveals, isEmpty);
+          expect(harness.account.postQuantumReveals, isEmpty);
           await tester.tap(primary);
           await tester.pumpAndSettle();
           expect(
-            harness.account.quantumStorageReveals,
-            hasLength(quantum ? 1 : 0),
+            harness.account.postQuantumReveals,
+            hasLength(postQuantum ? 1 : 0),
           );
-          expect(harness.account.reveals, hasLength(quantum ? 0 : 1));
+          expect(harness.account.reveals, hasLength(postQuantum ? 0 : 1));
           expect(
-            harness.controller.accountDisplay!.carriesQuantumStorage,
-            quantum,
+            harness.controller.accountDisplay!.carriesPostQuantumKeys,
+            postQuantum,
           );
           final qr = find.byKey(const ValueKey('qr-plate-square'));
           await tester.ensureVisible(qr);
@@ -247,8 +248,8 @@ void main() {
           expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
           final done = vaultControl(VaultSemanticIds.accountExportHide);
           expect(done.hitTestable(), findsOneWidget);
-          if (quantum) {
-            final badge = find.text(ScreenCopy.carriesQuantumSafeKeys);
+          if (postQuantum) {
+            final badge = find.text(ScreenCopy.carriesPostQuantumKeys);
             await tester.ensureVisible(badge);
             await tester.pumpAndSettle();
             expect(badge.hitTestable(), findsOneWidget);
@@ -257,7 +258,7 @@ void main() {
               lessThanOrEqualTo(size.width - 24),
             );
           } else {
-            expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
+            expect(find.text(ScreenCopy.carriesPostQuantumKeys), findsNothing);
           }
           expect(done.hitTestable(), findsOneWidget);
           await tester.tap(done);
@@ -272,7 +273,7 @@ void main() {
     tester,
   ) async {
     final harness = await _open(tester, network: 2);
-    expect(harness.controller.accountQuantumStorageAvailable, isTrue);
+    expect(harness.controller.accountPostQuantumKeysAvailable, isTrue);
     expect(find.text(ScreenCopy.showQr), findsOneWidget);
     expect(find.text(ScreenCopy.shieldedOnly), findsOneWidget);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
@@ -280,16 +281,16 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(harness.account.reveals, hasLength(1));
-    expect(harness.account.quantumStorageReveals, isEmpty);
-    expect(harness.controller.accountDisplay!.carriesQuantumStorage, isFalse);
+    expect(harness.account.postQuantumReveals, isEmpty);
+    expect(harness.controller.accountDisplay!.carriesPostQuantumKeys, isFalse);
   });
 
-  test('Quantum-Safe keys must match the selected network', () async {
+  test('Post-quantum keys must match the selected network', () async {
     await _selectNetwork(2);
-    final plain = _display(quantumStorage: false);
-    expect(plain.carriesQuantumStorage, isFalse);
-    final carrying = _display(quantumStorage: true);
-    expect(carrying.carriesQuantumStorage, isTrue);
+    final plain = _display(includePostQuantumKeys: false);
+    expect(plain.carriesPostQuantumKeys, isFalse);
+    final carrying = _display(includePostQuantumKeys: true);
+    expect(carrying.carriesPostQuantumKeys, isTrue);
     expect(carrying.frames, hasLength(2));
     for (final value in <Object?>[false, 1, 'true', null]) {
       expect(
@@ -301,7 +302,10 @@ void main() {
       );
     }
     await _selectNetwork(1);
-    expect(_display(quantumStorage: true).carriesQuantumStorage, isTrue);
+    expect(
+      _display(includePostQuantumKeys: true).carriesPostQuantumKeys,
+      isTrue,
+    );
     expect(
       () => AccountDisplay.fromNative(
         currentAccountDisplayFixture(
@@ -310,7 +314,10 @@ void main() {
       ),
       throwsA(isA<NativeFailure>()),
     );
-    expect(_display(quantumStorage: false).carriesQuantumStorage, isFalse);
+    expect(
+      _display(includePostQuantumKeys: false).carriesPostQuantumKeys,
+      isFalse,
+    );
   });
 
   // Each page renders in its own test, so no state carries from one to the next.
@@ -320,7 +327,7 @@ void main() {
       tester,
     ) async {
       final harness = await _open(tester, network: network);
-      expect(harness.controller.accountQuantumStorageAvailable, isTrue);
+      expect(harness.controller.accountPostQuantumKeysAvailable, isTrue);
       expect(find.text(ScreenCopy.showQr), findsOneWidget);
       expect(find.text(ScreenCopy.shieldedOnly), findsOneWidget);
       rendered['$network'] = await _pixels(tester, harness.boundary);
@@ -342,21 +349,21 @@ void main() {
     final primary = vaultControl(VaultSemanticIds.accountExportApprove);
     expect(tester.getSemantics(primary).label, ScreenCopy.showQr);
     final shielded = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
-    final quantum = vaultControl(VaultSemanticIds.accountExportQuantumSafe);
+    final postQuantum = vaultControl(VaultSemanticIds.accountExportPostQuantum);
     expect(
-      find.text('Quantum-Safe payments are public on chain.'),
+      find.text('Post-quantum payments are public on chain.'),
       findsOneWidget,
     );
-    expect(find.text('You can add Quantum-Safe keys later.'), findsOneWidget);
+    expect(find.text('You can add post-quantum keys later.'), findsOneWidget);
     expect(
-      tester.getRect(quantum).bottom,
+      tester.getRect(postQuantum).bottom,
       lessThanOrEqualTo(tester.getRect(shielded).top),
     );
     expect(
       tester.getRect(shielded).bottom,
       lessThanOrEqualTo(tester.getRect(primary).top),
     );
-    for (final row in [shielded, quantum]) {
+    for (final row in [shielded, postQuantum]) {
       expect(
         tester.getSemantics(row).getSemanticsData().flagsCollection.isChecked,
         ui.CheckedState.isFalse,
@@ -368,16 +375,16 @@ void main() {
         ui.CheckedState.isTrue,
       );
       expect(harness.account.reveals, isEmpty);
-      expect(harness.account.quantumStorageReveals, isEmpty);
+      expect(harness.account.postQuantumReveals, isEmpty);
     }
     await tester.tap(primary);
     await tester.pumpAndSettle();
-    expect(harness.account.quantumStorageReveals, hasLength(1));
+    expect(harness.account.postQuantumReveals, hasLength(1));
     expect(harness.account.reveals, isEmpty);
     final display = harness.controller.accountDisplay!;
-    expect(display.carriesQuantumStorage, isTrue);
+    expect(display.carriesPostQuantumKeys, isTrue);
     expect(find.text(ScreenCopy.carriesShielded), findsOneWidget);
-    expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsOneWidget);
+    expect(find.text(ScreenCopy.carriesPostQuantumKeys), findsOneWidget);
   });
 
   testWidgets('shielded only takes the account QR without keys', (
@@ -389,10 +396,10 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(harness.account.reveals, hasLength(1));
-    expect(harness.account.quantumStorageReveals, isEmpty);
-    expect(harness.controller.accountDisplay!.carriesQuantumStorage, isFalse);
+    expect(harness.account.postQuantumReveals, isEmpty);
+    expect(harness.controller.accountDisplay!.carriesPostQuantumKeys, isFalse);
     expect(find.text(ScreenCopy.carriesShielded), findsNothing);
-    expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
+    expect(find.text(ScreenCopy.carriesPostQuantumKeys), findsNothing);
     expect(find.text(ScreenCopy.done), findsOneWidget);
   });
 
@@ -400,12 +407,13 @@ void main() {
     tester,
   ) async {
     // Either path refuses an account QR of the other kind and shows nothing.
-    for (final quantumStorage in [true, false]) {
+    for (final includePostQuantumKeys in [true, false]) {
       final harness = await _open(tester, network: 2);
-      harness.account.onReveal = () async => _display(quantumStorage: true);
-      harness.account.onQuantumStorageReveal = () async =>
-          _display(quantumStorage: false);
-      if (!quantumStorage) {
+      harness.account.onReveal = () async =>
+          _display(includePostQuantumKeys: true);
+      harness.account.onPostQuantumReveal = () async =>
+          _display(includePostQuantumKeys: false);
+      if (!includePostQuantumKeys) {
         await tester.tap(
           vaultControl(VaultSemanticIds.accountExportShieldedOnly),
         );
@@ -415,7 +423,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(harness.controller.accountDisplay, isNull);
       expect(harness.controller.accountMessage, isNotNull);
-      expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
+      expect(find.text(ScreenCopy.carriesPostQuantumKeys), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }
     // Mainnet shielded-only export carries no keys.
@@ -425,24 +433,20 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
     expect(plain.account.reveals, hasLength(1));
-    expect(plain.controller.accountDisplay!.carriesQuantumStorage, isFalse);
-    expect(find.text(ScreenCopy.carriesQuantumSafeKeys), findsNothing);
+    expect(plain.controller.accountDisplay!.carriesPostQuantumKeys, isFalse);
+    expect(find.text(ScreenCopy.carriesPostQuantumKeys), findsNothing);
   });
 
   testWidgets(
-    'a refused Quantum-Safe keys account QR is unavailable, not a custody warning',
+    'a refused post-quantum keys account QR is unavailable, not a custody warning',
     (tester) async {
       for (final code in ['vault_unavailable', 'vault_denied']) {
         final harness = await _open(tester, network: 2);
-        harness.account.onQuantumStorageReveal = () async =>
+        harness.account.onPostQuantumReveal = () async =>
             throw NativeFailure(code);
         await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
         await tester.pumpAndSettle();
-        expect(
-          harness.account.quantumStorageReveals,
-          hasLength(1),
-          reason: code,
-        );
+        expect(harness.account.postQuantumReveals, hasLength(1), reason: code);
         expect(
           harness.controller.accountMessage,
           AppMessage.accountRevealActive,
@@ -468,8 +472,8 @@ void main() {
     final harness = await _open(tester, network: 1);
     await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
     await tester.pumpAndSettle();
-    expect(harness.account.quantumStorageReveals, hasLength(1));
+    expect(harness.account.postQuantumReveals, hasLength(1));
     expect(harness.account.reveals, isEmpty);
-    expect(harness.controller.accountDisplay!.carriesQuantumStorage, isTrue);
+    expect(harness.controller.accountDisplay!.carriesPostQuantumKeys, isTrue);
   });
 }

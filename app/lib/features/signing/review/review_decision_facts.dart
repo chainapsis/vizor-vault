@@ -41,7 +41,7 @@ List<Widget> reviewOutputRows(
             ? 'To this vault'
             : ScreenCopy.change,
         value: review.network.amount(output.amountZat),
-        // The Quantum-Safe type travels with the output into details, where
+        // The post-quantum type travels with the output into details, where
         // the review's own badge view is not shown.
         below: output.addressKind == SpendAddressKind.quantumSafe
             ? Column(
@@ -50,7 +50,7 @@ List<Widget> reviewOutputRows(
                   AddressBlock(output.address),
                   const SizedBox(height: 6),
                   const ReviewInputAddressBadge(
-                    kind: ReviewInputAddressKind.quantumSafe,
+                    kind: ReviewInputAddressKind.postQuantum,
                   ),
                 ],
               )
@@ -118,7 +118,7 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
       below: const Align(
         alignment: Alignment.centerLeft,
         child: ReviewInputAddressBadge(
-          kind: ReviewInputAddressKind.quantumSafe,
+          kind: ReviewInputAddressKind.postQuantum,
         ),
       ),
     ),

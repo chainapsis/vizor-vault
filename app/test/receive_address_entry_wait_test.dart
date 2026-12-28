@@ -26,7 +26,7 @@ import 'support/vault_semantic_finders.dart';
 AccountDisplay _display(String symbol) => receiveDisplayFixture({
   'ok': true,
   'kind': 'receiveAddress',
-  'quantumSafe': quantumSafeHalfFixture(),
+  'quantumSafe': postQuantumHalfFixture(),
   'network': kSignerNetwork,
   'address': '${kSignerNetwork == 'mainnet' ? 'u1' : 'utest1'}${symbol * 76}',
   'frameSize': 21,

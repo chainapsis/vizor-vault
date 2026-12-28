@@ -33,7 +33,7 @@ class AddressScanSession {
 
 class AddressVerification {
   static const _pqReceive = 0x20;
-  bool get isQuantumSafe => receiverMask == _pqReceive;
+  bool get isPostQuantum => receiverMask == _pqReceive;
 
   AddressVerification._({
     required this.handle,

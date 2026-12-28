@@ -7,7 +7,7 @@ import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/theme/theme.dart';
 
 /// Display categories only; native address purposes and policy stay unchanged.
-enum ReviewInputAddressKind { shielded, transparent, oneTime, tex, quantumSafe }
+enum ReviewInputAddressKind { shielded, transparent, oneTime, tex, postQuantum }
 
 class ReviewInputAddressBadge extends StatelessWidget {
   const ReviewInputAddressBadge({super.key, required this.kind});
@@ -39,9 +39,9 @@ class ReviewInputAddressBadge extends StatelessWidget {
         scheme.secondary,
       ),
       // Public on chain like transparent, but in primary ink with its pool sign.
-      ReviewInputAddressKind.quantumSafe => (
-        ScreenCopy.quantumSafeAddress,
-        VaultGlyph.poolQuantumSafe,
+      ReviewInputAddressKind.postQuantum => (
+        ScreenCopy.postQuantumAddress,
+        VaultGlyph.poolPostQuantum,
         c.ink,
       ),
     };

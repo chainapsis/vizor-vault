@@ -20,7 +20,7 @@ final class _AccountReveal {
   int _epoch = 0;
   bool _showReceiveAddress = false;
   bool _receiveAddressOpening = false;
-  bool _receiveQuantumSafe = false;
+  bool _receivePostQuantum = false;
   bool _leavingForScan = false;
 
   _PrivateRead? get read => _read;
@@ -35,7 +35,7 @@ final class _AccountReveal {
   bool get closing =>
       _app._privateOwner.isKind(PrivateOperationKind.account) &&
       _app._privateOwner.current!.phase == PrivateOperationPhase.closing;
-  AppMessage get _expiredMessage => accountQuantumStorageAvailable
+  AppMessage get _expiredMessage => accountPostQuantumKeysAvailable
       ? AppMessage.accountDisplayChoiceExpired
       : AppMessage.accountDisplayExpired;
 
@@ -75,12 +75,12 @@ final class _AccountReveal {
 
   bool get showingReceiveAddress => _showReceiveAddress;
 
-  /// My address shows the Quantum-Safe address instead of the shielded one.
-  bool get receiveQuantumSafe => _showReceiveAddress && _receiveQuantumSafe;
+  /// My address shows the post-quantum address instead of the shielded one.
+  bool get receivePostQuantum => _showReceiveAddress && _receivePostQuantum;
 
-  /// Connect Vizor Wallet offers the account QR with Quantum-Safe keys
+  /// Connect Vizor Wallet offers the account QR with post-quantum keys
   /// beside the shielded-only one, under the same conditions.
-  bool get accountQuantumStorageAvailable => !_showReceiveAddress;
+  bool get accountPostQuantumKeysAvailable => !_showReceiveAddress;
 
   /// Done, Back or a revocation left the page. Its private pixels are already
   /// gone and only native cleanup remains, so the shell shows the page it
@@ -118,7 +118,7 @@ final class _AccountReveal {
     _app._newPrivateRoute();
     _showReceiveAddress = receiveAddress;
     _receiveAddressOpening = receiveAddress;
-    _receiveQuantumSafe = false;
+    _receivePostQuantum = false;
     acknowledged = false;
     message = null;
     _app._dispatch(AppEvent.openAccount);
@@ -128,20 +128,20 @@ final class _AccountReveal {
 
   /// One display carries both addresses, so a switch only changes which one is
   /// painted. The shielded address stays the same until Rotate.
-  void selectReceiveAddress({required bool quantumSafe}) {
+  void selectReceiveAddress({required bool postQuantum}) {
     if (!_showReceiveAddress ||
-        _receiveQuantumSafe == quantumSafe ||
+        _receivePostQuantum == postQuantum ||
         _app.busy ||
         _app.homeConnectionBlocked) {
       return;
     }
-    _receiveQuantumSafe = quantumSafe;
+    _receivePostQuantum = postQuantum;
     _notify();
   }
 
   Future<void> rotateReceiveAddress() async {
     if (!_showReceiveAddress ||
-        _receiveQuantumSafe ||
+        _receivePostQuantum ||
         display == null ||
         _app.busy ||
         _app.homeConnectionBlocked) {
@@ -208,14 +208,14 @@ final class _AccountReveal {
     _notify();
   }
 
-  /// Shows the account QR, or My address. [quantumStorage] asks for the account
-  /// QR with Quantum-Safe keys, which only Connect Vizor Wallet offers.
-  Future<void> reveal({bool quantumStorage = false}) async {
+  /// Shows the account QR, or My address. [includePostQuantumKeys] asks for the account
+  /// QR with post-quantum keys, which only Connect Vizor Wallet offers.
+  Future<void> reveal({bool includePostQuantumKeys = false}) async {
     if (_app.busy ||
         biometricPolicyChanged ||
         !_app.hasLockedVault ||
         !_app.hasAccountContextName ||
-        (quantumStorage && !accountQuantumStorageAvailable) ||
+        (includePostQuantumKeys && !accountPostQuantumKeysAvailable) ||
         (!acknowledged && !_showReceiveAddress) ||
         (_showReceiveAddress && _app.homeConnectionBlocked) ||
         _app.stage != AppStage.accountReveal ||
@@ -238,9 +238,9 @@ final class _AccountReveal {
       if (_app._disposed || epoch != _epoch || !_app._active) return;
       final account = _client;
       final result = await NativeOutcome.capture(() {
-        if (quantumStorage) {
+        if (includePostQuantumKeys) {
           if (account is QuantumStorageAccountClient) {
-            return account.revealQuantumSafeAccount(id);
+            return account.revealPostQuantumAccount(id);
           }
           throw const NativeFailure('account_unavailable');
         }
@@ -252,7 +252,7 @@ final class _AccountReveal {
       }, operation: NativeOperation.account);
       final display = result.valueOrThrow;
       if (_showReceiveAddress != (display.receiveAddress != null) ||
-          display.carriesQuantumStorage != quantumStorage) {
+          display.carriesPostQuantumKeys != includePostQuantumKeys) {
         display.close();
         throw const NativeFailure('invalid_account_display');
       }
@@ -305,10 +305,10 @@ final class _AccountReveal {
             ? biometricPolicyChangeAppMessage(policyChange)
             : switch (failure.code) {
                 'vault_expired' => _expiredMessage,
-                // A Quantum-Safe reveal refused for its viewing context or
+                // A post-quantum reveal refused for its viewing context or
                 // selection is unavailable now, not a sign of damaged custody.
                 'vault_unavailable' || 'vault_denied'
-                    when quantumStorage || _showReceiveAddress =>
+                    when includePostQuantumKeys || _showReceiveAddress =>
                   AppMessage.accountRevealActive,
                 'vault_denied' || 'vault_cancelled' =>
                   failure.diagnostic == null

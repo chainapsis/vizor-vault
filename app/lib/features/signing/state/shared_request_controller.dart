@@ -201,8 +201,8 @@ final class SharedRequestController extends ChangeNotifier {
   static const signingFailedMessage = ControllerMessage(
     ControllerMessageCode.requestSigningFailed,
   );
-  static const quantumStorageNotOwnedMessage = ControllerMessage(
-    ControllerMessageCode.quantumStorageNotOwned,
+  static const postQuantumNotOwnedMessage = ControllerMessage(
+    ControllerMessageCode.postQuantumNotOwned,
   );
   static const resourceLimitMessage = ControllerMessage(
     ControllerMessageCode.requestResourceLimit,
@@ -1762,7 +1762,7 @@ final class SharedRequestController extends ChangeNotifier {
           failure,
           VaultNativeStatus.pqTransparentNotOwned,
         ) =>
-      quantumStorageNotOwnedMessage,
+      postQuantumNotOwnedMessage,
     NativeFailure()
         when _matchesRequestRefusal(
               failure,

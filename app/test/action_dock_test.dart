@@ -224,7 +224,7 @@ void main() {
           }
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
           if (scenario == 'account') {
-            final caption = find.text('You can add Quantum-Safe keys later.');
+            final caption = find.text('You can add post-quantum keys later.');
             expect(
               tester.getRect(lowerAction).contains(tester.getCenter(caption)),
               isTrue,

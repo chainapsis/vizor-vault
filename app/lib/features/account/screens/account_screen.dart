@@ -190,7 +190,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const SizedBox(height: 8),
-                      if (display.carriesQuantumStorage) ...[
+                      if (display.carriesPostQuantumKeys) ...[
                         const _CarriesPools(),
                         SizedBox(height: roomy ? 12 : 8),
                       ],
@@ -349,7 +349,7 @@ class _AccountQrContentBox extends RenderBox
 }
 
 /// What this account QR hands to Vizor Wallet, as the pools it carries. Shown
-/// only when the QR carries Quantum-Safe keys.
+/// only when the QR carries post-quantum keys.
 class _CarriesPools extends StatelessWidget {
   const _CarriesPools();
 
@@ -392,12 +392,12 @@ class _CarriesPools extends StatelessWidget {
         pill(
           ExcludeSemantics(
             child: VaultIcon(
-              VaultGlyph.poolQuantumSafe,
+              VaultGlyph.poolPostQuantum,
               size: 16,
               color: c.ink,
             ),
           ),
-          ScreenCopy.carriesQuantumSafeKeys,
+          ScreenCopy.carriesPostQuantumKeys,
         ),
       ],
     );

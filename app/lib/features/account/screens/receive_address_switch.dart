@@ -5,25 +5,25 @@ part of 'receive_address_screen.dart';
 class _AddressPages extends StatefulWidget {
   const _AddressPages({
     required this.page,
-    required this.quantumSafe,
+    required this.postQuantum,
     required this.onChanged,
     required this.onSettle,
     required this.shielded,
-    required this.quantum,
+    required this.postQuantumPlate,
     required this.details,
     required this.availableHeight,
     required this.maxSide,
   });
 
   final AnimationController page;
-  final bool quantumSafe;
+  final bool postQuantum;
 
   /// Null while the choice cannot change.
   final ValueChanged<bool>? onChanged;
 
   /// The finger left. The screen moves [page] to the chosen side.
   final VoidCallback onSettle;
-  final Widget shielded, quantum, details;
+  final Widget shielded, postQuantumPlate, details;
   final double availableHeight, maxSide;
 
   @override
@@ -68,8 +68,8 @@ class _AddressPagesState extends State<_AddressPages> {
     widget.onSettle();
   }
 
-  void _choose(bool quantumSafe) {
-    if (quantumSafe != widget.quantumSafe) widget.onChanged?.call(quantumSafe);
+  void _choose(bool postQuantum) {
+    if (postQuantum != widget.postQuantum) widget.onChanged?.call(postQuantum);
   }
 
   @override
@@ -124,12 +124,12 @@ class _AddressPagesState extends State<_AddressPages> {
                   place(
                     widget.shielded,
                     -page,
-                    !widget.quantumSafe && page == 0,
+                    !widget.postQuantum && page == 0,
                   ),
                   place(
-                    widget.quantum,
+                    widget.postQuantumPlate,
                     1 - page,
-                    widget.quantumSafe && page == 1,
+                    widget.postQuantum && page == 1,
                   ),
                 ],
               );
@@ -145,16 +145,16 @@ class _AddressPagesState extends State<_AddressPages> {
 /// label cannot fit on one line beside the other, the choices stack instead.
 class _AddressKindSwitch extends StatelessWidget {
   const _AddressKindSwitch({
-    required this.quantumSafe,
+    required this.postQuantum,
     required this.onChanged,
   });
 
-  final bool quantumSafe;
+  final bool postQuantum;
   final ValueChanged<bool>? onChanged;
 
   static const _labels = [
     ScreenCopy.shieldedAddressKind,
-    ScreenCopy.quantumSafeAddressKind,
+    ScreenCopy.postQuantumAddressKind,
   ];
 
   @override
@@ -165,7 +165,7 @@ class _AddressKindSwitch extends StatelessWidget {
       fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
     );
     Widget option(bool value, String identifier, {bool sliding = false}) {
-      final selected = value == quantumSafe;
+      final selected = value == postQuantum;
       final label = _labels[value ? 1 : 0];
       return Pressable(
         identifier: identifier,
@@ -230,14 +230,18 @@ class _AddressKindSwitch extends StatelessWidget {
               false,
               VaultSemanticIds.receiveAddressShielded,
             );
-            final quantum = option(
+            final postQuantumOption = option(
               true,
-              VaultSemanticIds.receiveAddressQuantumSafe,
+              VaultSemanticIds.receiveAddressPostQuantum,
             );
             if (widest + 24 > side) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [shielded, const SizedBox(height: 4), quantum],
+                children: [
+                  shielded,
+                  const SizedBox(height: 4),
+                  postQuantumOption,
+                ],
               );
             }
             return Stack(
@@ -249,7 +253,7 @@ class _AddressKindSwitch extends StatelessWidget {
                   curve: Curves.easeOut,
                   top: 0,
                   bottom: 0,
-                  left: quantumSafe ? side + 4 : 0,
+                  left: postQuantum ? side + 4 : 0,
                   width: side,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -272,7 +276,7 @@ class _AddressKindSwitch extends StatelessWidget {
                     Expanded(
                       child: option(
                         true,
-                        VaultSemanticIds.receiveAddressQuantumSafe,
+                        VaultSemanticIds.receiveAddressPostQuantum,
                         sliding: true,
                       ),
                     ),
