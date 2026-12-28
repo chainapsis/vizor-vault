@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_INSPECTION_APK = ROOT / "app/build/app/outputs/apk/inspection/app-inspection-unsigned.apk"
 DEFAULT_RELEASE_APK = ROOT / "app/build/app/outputs/flutter-apk/app-release.apk"
 DEFAULT_OUTPUT = ROOT / "artifacts/android-artifact.json"
+BUILD_TOOLS_VERSION = "36.0.0"
 BASE_PACKAGE = "com.keplr.vizor.vault"
 
 
@@ -65,14 +66,6 @@ def read_local_sdk():
     return None
 
 
-def version_key(value):
-    return tuple(
-        int(part) if part.isdigit() else part.lower()
-        for part in re.split(r"([0-9]+)", value)
-        if part
-    )
-
-
 def find_build_tools():
     candidates = [
         os.environ.get("ANDROID_SDK_ROOT"),
@@ -84,13 +77,9 @@ def find_build_tools():
     sdk = next((Path(item) for item in candidates if item and Path(item).is_dir()), None)
     if sdk is None:
         raise RuntimeError("Android SDK not found in the environment or app/android/local.properties")
-    directories = []
-    for directory in (sdk / "build-tools").iterdir():
-        if (directory / "aapt2").is_file() and (directory / "apksigner").is_file():
-            directories.append(directory)
-    if not directories:
-        raise RuntimeError(f"No installed Android build-tools with aapt2 and apksigner under {sdk}")
-    selected = max(directories, key=lambda item: version_key(item.name))
+    selected = sdk / "build-tools" / BUILD_TOOLS_VERSION
+    if not all((selected / tool).is_file() for tool in ("aapt2", "apksigner")):
+        raise RuntimeError(f"Install Android build-tools;{BUILD_TOOLS_VERSION} under {sdk}")
     return sdk, selected, selected / "aapt2", selected / "apksigner"
 
 
@@ -334,6 +323,21 @@ def permission_declaration_is_signature(manifest_tree, signature_permission):
     )
 
 
+def signing_identity(output):
+    # Build Tools 36 numbers signers. Version 37 labels them by scheme.
+    counts = re.findall(r"^Number of signers: (.*)$", output, re.M)
+    names = re.findall(r"^(.+) certificate DN: (.+)$", output, re.M)
+    pins = re.findall(r"^(.+) certificate SHA-256 digest: (.*)$", output, re.M)
+    if counts != ["1"] or len(names) != 1 or len(pins) != 1:
+        raise ValueError("Expected a single APK signing certificate")
+    label, name = names[0]
+    signer, pin = pins[0]
+    if (label != signer or not re.fullmatch(r"Signer #1|V(?:1|2|3\.[012]) Signer:", label)
+            or not re.fullmatch(r"[0-9a-fA-F]{64}", pin)):
+        raise ValueError("Unexpected APK signing certificate format")
+    return name, pin.lower()
+
+
 def assess_signing(profile, returncode, output, expected_certificate_sha256=None):
     if profile == "inspection":
         normalized = output.lower()
@@ -385,12 +389,7 @@ def assess_signing(profile, returncode, output, expected_certificate_sha256=None
             "productionReleaseIdentityValidated": False,
             "assessment": "Production release signature did not verify.",
         }
-    certificate_dn = match_one(r"^Signer #1 certificate DN: (.+)$", output, "certificate DN")
-    certificate_sha256 = match_one(
-        r"^Signer #1 certificate SHA-256 digest: ([0-9a-f]+)$", output,
-        "certificate SHA-256",
-    ).lower()
-    signer_count = int(match_one(r"^Number of signers: ([0-9]+)$", output, "signer count"))
+    certificate_dn, certificate_sha256 = signing_identity(output)
     schemes = {
         match.group(1): match.group(2) == "true"
         for match in re.finditer(
@@ -400,12 +399,12 @@ def assess_signing(profile, returncode, output, expected_certificate_sha256=None
         )
     }
     development_signed = "CN=Android Debug" in certificate_dn
-    identity_valid = signer_count == 1 and not development_signed and certificate_sha256 == expected
+    identity_valid = not development_signed and certificate_sha256 == expected
     return {
         "valid": identity_valid,
         "verified": True,
         "schemes": schemes,
-        "signerCount": signer_count,
+        "signerCount": 1,
         "certificateDn": certificate_dn,
         "certificateSha256": certificate_sha256,
         "developmentSigned": development_signed,

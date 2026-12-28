@@ -93,4 +93,8 @@ def build(kind):
 
 
 if __name__ == "__main__":
-    build(sys.argv[1])
+    try:
+        build(sys.argv[1])
+    except subprocess.CalledProcessError as error:
+        # The command line may contain a signing alias or certificate pin.
+        sys.exit(error.returncode)
