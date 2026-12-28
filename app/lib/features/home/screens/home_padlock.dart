@@ -67,16 +67,34 @@ extension _HomePadlock on _HomeContentState {
   /// key tracks the finger 1:1 on screen.
   double get _insertTravel => UnlockMotion.keyInsertDistance * _framing.scale;
 
-  /// The camera for this frame: framed so the lock fills the home slot, then
-  /// orbited by the current tilt.
-  PerspectiveCamera _cameraAt(Duration elapsed) {
+  static const double _wakeFrameStep = 1 / 60;
+  static const double _gyroIdleTimeout = 0.1;
+
+  void _onSceneTick(Duration elapsed, double _) {
     final previous = _lastFrame;
     _lastFrame = elapsed;
-    if (_shown && !_reduceMotion) {
-      _tilt.tick(
-        previous == null ? 0 : (elapsed - previous).inMicroseconds / 1e6,
-      );
+    if (!_shown || _reduceMotion) return;
+    final dt = previous == null || elapsed < previous
+        ? (_tilt.hasPendingMotion ? _wakeFrameStep : 0.0)
+        : (elapsed - previous).inMicroseconds / 1e6;
+    _tilt.tick(dt);
+    if (_tiltTicking) {
+      if (_gyroSamplesSinceTick) {
+        _gyroSamplesSinceTick = false;
+        _idleTiltSeconds = 0;
+      } else {
+        _idleTiltSeconds += dt;
+      }
+      if (_tilt.isAtRest ||
+          (!_tilt.hasPendingMotion && _idleTiltSeconds >= _gyroIdleTimeout)) {
+        _setTiltTicking(false);
+      }
     }
+  }
+
+  /// The camera for this frame: framed so the lock fills the home slot, then
+  /// orbited by the current tilt.
+  PerspectiveCamera _cameraAt(Duration _) {
     if (_reduceMotion) return _camera();
     if (!_intro) return _camera(yaw: _tilt.yaw, pitch: _tilt.pitch);
     // The first home: the lock turns in, swells, hangs and drops.
@@ -165,6 +183,7 @@ extension _HomePadlock on _HomeContentState {
     shackle.position =
         _shackleRestPosition + vm.Vector3(0, pose.shackleLift, 0);
     _keyDisintegration?.update(_keyExit.value);
+    _poseRepaint.notify();
   }
 
   /// Scroll offsets change the paint transform without changing layout size.

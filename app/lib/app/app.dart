@@ -148,6 +148,14 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     prepareExplicitLock: _prepareExplicitLock,
     initialStage: AppStage.loading,
   );
+  late final Listenable _startupListenable = Listenable.merge([
+    _appController.appearance,
+    _appController.pinShuffle,
+  ]);
+  late final Listenable _shellListenable = Listenable.merge([
+    _appController,
+    _credentials,
+  ]);
 
   Future<bool> _prepareExplicitLock() async {
     final frame = Completer<void>();
@@ -466,10 +474,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        _appController.appearance,
-        _appController.pinShuffle,
-      ]),
+      listenable: _startupListenable,
       builder: (context, _) =>
           !_appController.appearance.ready || !_appController.pinShuffle.ready
           ? const SizedBox.shrink()
@@ -489,8 +494,37 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     themeMode: _appController.appearance.themeMode,
     scrollBehavior: const VaultScrollBehavior(),
     builder: (context, child) => ListenableBuilder(
-      listenable: Listenable.merge([_appController, _credentials]),
-      builder: (context, _) => VaultIdentityScope(
+      listenable: _shellListenable,
+      child: VaultKeyboardHost(
+        preference: _appController.vaultKeyboard,
+        child: VaultKeyboardToolbar(
+          child: SetupProgressScope(
+            listenable: _shellListenable,
+            shouldReset: () => _appController.stage == AppStage.welcome,
+            builder: (context) => CredentialRoutePresenter(
+              credentials: _credentials,
+              destinationIdentity: (
+                _appController.walletPresentationEpoch,
+                _appController.stage,
+                _appController.section,
+                _appController.requests.phase,
+                _appController.accountDisplay,
+                _appController.setupFlow.publicFrame,
+              ),
+              child: ListenableBuilder(
+                listenable: _privacy,
+                child: child!,
+                builder: (context, navigator) => VaultBackGate(
+                  blocked:
+                      _effectiveCover || _credentials.hasOpaquePresentation,
+                  child: navigator!,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      builder: (context, shellChild) => VaultIdentityScope(
         name: _appController.homeWalletName,
         shortId: _appController.walletDisplayIdentity?.shortId,
         child: AppPrivacyHost(
@@ -510,35 +544,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
           onRetry: _appController.canRetryFailure
               ? _appController.retryFailure
               : null,
-          child: VaultKeyboardHost(
-            preference: _appController.vaultKeyboard,
-            child: VaultKeyboardToolbar(
-              child: SetupProgressScope(
-                listenable: _appController,
-                shouldReset: () => _appController.stage == AppStage.welcome,
-                builder: (context) => CredentialRoutePresenter(
-                  credentials: _credentials,
-                  destinationIdentity: (
-                    _appController.walletPresentationEpoch,
-                    _appController.stage,
-                    _appController.section,
-                    _appController.requests.phase,
-                    _appController.accountDisplay,
-                    _appController.setupFlow.publicFrame,
-                  ),
-                  child: ListenableBuilder(
-                    listenable: _privacy,
-                    child: child!,
-                    builder: (context, navigator) => VaultBackGate(
-                      blocked:
-                          _effectiveCover || _credentials.hasOpaquePresentation,
-                      child: navigator!,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          child: shellChild!,
         ),
       ),
     ),
