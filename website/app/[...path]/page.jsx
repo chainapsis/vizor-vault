@@ -31,7 +31,7 @@ export default async function Page({ params }) {
   const previous = siblings[index - 1],
     next = siblings[index + 1];
   return (
-    <Shell section={section}>
+    <Shell section={section} slug={slug}>
       <Structured page={page} />
       <DocsPage
         toc={toc}

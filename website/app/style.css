@@ -1,5 +1,5 @@
 @import "tailwindcss";
-@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/lib/default-colors.css";
 @import "fumadocs-ui/css/preset.css";
 @font-face {
   font-family: Geist;
@@ -14,18 +14,50 @@
   font-family: GeistMono;
   src: url(/GeistMono-Regular.ttf);
 }
+@font-face {
+  font-family: VaultSerif;
+  src: url(/YoungSerif-Medium.ttf);
+  font-display: swap;
+}
 @theme {
   --font-sans: Geist, sans-serif;
   --font-mono: GeistMono, monospace;
 }
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+/* The app's colours (app/lib/core/design/theme/tokens.dart) and its rule:
+   neutral first, crimson only for links and marks. */
 :root {
+  --color-fd-background: #f7f7f7;
+  --color-fd-foreground: #141818;
+  --color-fd-card: #fff;
+  --color-fd-muted: #ebebeb;
+  --color-fd-muted-foreground: #626767;
+  --color-fd-border: #e1e1e1;
   --color-fd-primary: #a83861;
-  --wash: #f6ebef;
+  --color-fd-popover: var(--color-fd-card);
+  --color-fd-secondary: var(--color-fd-muted);
+  --color-fd-accent: var(--color-fd-muted);
+  --color-fd-card-foreground: var(--color-fd-foreground);
+  --color-fd-popover-foreground: var(--color-fd-foreground);
+  --color-fd-secondary-foreground: var(--color-fd-foreground);
+  --color-fd-accent-foreground: var(--color-fd-foreground);
   --line: var(--color-fd-border);
+  /* The hero, the code and the diagram are dark in both themes. */
+  --panel: #141818;
+  --cloud: 247 247 247;
+  --mark: #ee568d;
 }
 .dark {
-  --color-fd-primary: #fa91b4;
-  --wash: #32111d;
+  --color-fd-background: #1b1f1f;
+  --color-fd-foreground: #f7f7f7;
+  --color-fd-card: #232828;
+  --color-fd-muted: #2d3232;
+  --color-fd-muted-foreground: #a3a4a4;
+  --color-fd-border: #353a3a;
+  --color-fd-primary: #d9718f;
 }
 .brand,
 .tools,
@@ -44,16 +76,18 @@
   justify-content: space-between;
   font-size: 13px;
   font-weight: 600;
-  color: var(--color-fd-primary);
 }
-.actions,
-.sample,
-.sequence {
-  border: 1px solid var(--line);
-  border-radius: 10px;
+#nd-page h1 {
+  font:
+    clamp(36px, 4vw, 46px) / 1.1 VaultSerif,
+    serif;
+  letter-spacing: -0.03em;
 }
 .actions {
   position: relative;
+  background: var(--color-fd-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
   color: var(--color-fd-muted-foreground);
   gap: 0;
   font-weight: 400;
@@ -72,7 +106,7 @@
   position: absolute;
   right: 0;
   top: 110%;
-  background: var(--color-fd-background);
+  background: var(--color-fd-card);
   border: 1px solid var(--line);
   padding: 5px;
   border-radius: 10px;
@@ -81,8 +115,7 @@
   z-index: 5;
 }
 .actions :is(button, a, summary):hover {
-  background: var(--wash);
-  color: var(--color-fd-primary);
+  color: var(--color-fd-foreground);
 }
 .guide {
   overflow-wrap: anywhere;
@@ -90,20 +123,41 @@
 }
 .guide h2,
 .guide h3 {
-  scroll-margin-top: 110px;
   letter-spacing: -0.025em;
 }
 .guide a {
   color: var(--color-fd-primary);
   text-underline-offset: 4px;
 }
+.guide > p:first-child {
+  font-size: 18px;
+  color: var(--color-fd-muted-foreground);
+}
 .guide blockquote {
-  background: var(--wash);
-  border: 0;
-  padding: 1px 18px;
-  border-radius: 12px;
-  font-size: 14px;
+  position: relative;
+  background: var(--color-fd-card);
+  border: 1px solid var(--line);
+  padding: 1px 18px 1px 38px;
+  border-radius: 16px;
+  font-size: 15px;
   font-style: normal;
+  font-weight: 400;
+}
+.guide blockquote:before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 24px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.sample,
+.sequence {
+  background: var(--panel);
+  color: rgb(var(--cloud));
+  border-radius: 18px;
 }
 .sample {
   overflow: hidden;
@@ -112,8 +166,9 @@
 .sample figcaption {
   display: flex;
   justify-content: space-between;
-  padding: 9px 15px;
-  background: var(--color-fd-muted);
+  padding: 12px 20px;
+  border-bottom: 1px solid rgb(var(--cloud) / 0.1);
+  color: rgb(var(--cloud) / 0.6);
   font: 12px GeistMono;
   text-transform: uppercase;
   margin: 0;
@@ -123,28 +178,32 @@
 }
 .sample pre {
   overflow: auto;
-  padding: 16px;
+  padding: 18px 4px;
   margin: 0;
   font: 13px/1.7 GeistMono;
   white-space: pre;
 }
-.dark .shiki,
-.dark .shiki span {
+.shiki,
+.shiki span {
   color: var(--shiki-dark) !important;
-  background: var(--shiki-dark-bg) !important;
+  background: none !important;
+}
+/* Comments carry instructions here, and the theme's grey is too dim. */
+.shiki span[style*="--shiki-dark:#6A737D"] {
+  color: #969d9d !important;
 }
 .sequence {
   display: grid;
   grid-template-columns: 1fr 30% 1fr;
-  padding: 20px 8px;
+  padding: 24px 16px;
   align-items: center;
   text-align: center;
   gap: 22px 0;
   font-size: clamp(12px, 2vw, 14px);
 }
 .sequence b {
-  background: var(--color-fd-muted);
-  border-radius: 8px;
+  background: rgb(var(--cloud) / 0.08);
+  border-radius: 12px;
   padding: 10px 0;
 }
 .sequence b + b {
@@ -154,24 +213,45 @@
 .sequence i {
   display: block;
 }
+.sequence small {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgb(var(--cloud) / 0.6);
+}
 .sequence strong {
-  color: var(--color-fd-primary);
+  color: var(--mark);
 }
 .sequence i {
   font: 28px/1 Geist;
 }
 .sequence footer {
   grid-column: 1/-1;
-  border-top: 1px solid var(--line);
+  border-top: 1px solid rgb(var(--cloud) / 0.12);
   padding-top: 16px;
 }
 .guide table {
-  display: block;
-  overflow: auto;
+  display: table;
+  width: 100%;
+  background: var(--color-fd-card);
+  border-color: var(--line);
+  border-radius: 16px;
 }
-.guide td,
-.guide th {
+.guide :is(td, th) {
   min-width: 130px;
+  padding: 12px 18px;
+  border-inline: 0;
+  background: none;
+  vertical-align: top;
+}
+.guide th {
+  color: var(--color-fd-muted-foreground);
+}
+/* Narrow screens scroll a wide table instead of the page. */
+@container (max-width: 609px) {
+  .guide table {
+    display: block;
+    overflow: auto;
+  }
 }
 .brand img {
   border-radius: 7px;
@@ -199,35 +279,159 @@
   margin-top: 0;
 }
 :root {
-  --fd-banner-height: 48px;
+  --fd-banner-height: 68px;
 }
-.sections {
+.top {
   position: sticky;
   top: 0;
   z-index: 25;
-  display: flex;
-  align-items: stretch;
-  justify-content: center;
-  gap: clamp(16px, 4vw, 42px);
-  height: var(--fd-banner-height);
   background: var(--color-fd-background);
   border-bottom: 1px solid var(--line);
+}
+.landing .top {
+  position: static;
+  border: 0;
+}
+.mast,
+.mast nav:not([popover]),
+.landing-controls,
+.find-docs {
+  display: flex;
+  align-items: center;
+}
+/* As wide as the guide pages, or as the text on the landing page. */
+.mast {
+  height: var(--fd-banner-height);
+  max-width: 97rem;
+  margin: auto;
+  padding-inline: 24px;
+  gap: clamp(24px, 6vw, 90px);
+}
+.landing .mast {
+  width: min(1140px, 90%);
+  padding: 0;
+}
+.mast nav:not([popover]) {
+  gap: 32px;
   font-size: 14px;
   font-weight: 600;
 }
-.sections a {
-  display: flex;
+.mast nav:not([popover]) a {
+  display: grid;
   align-items: center;
+  height: var(--fd-banner-height);
+  border-block: 2px solid transparent;
   color: var(--color-fd-muted-foreground);
-  border-bottom: 2px solid transparent;
 }
-.sections a[aria-current],
-.sections a:hover {
-  color: var(--color-fd-primary);
-  border-color: currentColor;
+.mast nav:not([popover]) a:is(:hover, [aria-current]) {
+  color: var(--color-fd-foreground);
+}
+.mast nav:not([popover]) a[aria-current] {
+  border-bottom-color: var(--color-fd-primary);
+}
+.landing-controls {
+  margin-left: auto;
+  gap: 14px;
+}
+.find-docs {
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--color-fd-card);
+  font-size: 14px;
+  color: var(--color-fd-muted-foreground);
+}
+.find-docs kbd {
+  margin-left: 38px;
+  font-size: 12px;
+}
+.switch-mode,
+.open-menu {
+  padding: 8px;
+}
+.mast button {
+  cursor: pointer;
+}
+.mast button:hover {
+  color: var(--color-fd-foreground);
+}
+.open-menu {
+  display: none;
+}
+#menu {
+  inset: calc(var(--fd-banner-height) + 4px) 10px auto;
+  width: auto;
+  padding: 8px;
+  background: var(--color-fd-card);
+  color: var(--color-fd-foreground);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 20px 60px #0003;
+}
+#menu :is(strong, a) {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+#menu strong {
+  padding-bottom: 4px;
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
+}
+#menu a[aria-current] {
+  background: var(--color-fd-muted);
+  font-weight: 600;
+}
+@media (max-width: 1000px) {
+  .find-docs kbd {
+    display: none;
+  }
+  .mast nav:not([popover]) {
+    gap: 18px;
+  }
+}
+@media (max-width: 767px) {
+  :root {
+    --fd-banner-height: 60px;
+  }
+  .mast {
+    padding-inline: 16px;
+    gap: 0;
+  }
+  .mast nav:not([popover]),
+  .mast .find-docs span {
+    display: none;
+  }
+  .mast .find-docs {
+    padding: 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  .landing-controls {
+    gap: 6px;
+  }
+  .open-menu {
+    display: block;
+    margin: 0 -8px 0 6px;
+  }
 }
 .guide :is(h2, h3) {
-  scroll-margin-top: 162px;
+  scroll-margin-top: calc(var(--fd-banner-height) + 60px);
+}
+
+#nd-sidebar {
+  background: none;
+}
+a[data-active="true"][aria-current="page"] {
+  background: var(--color-fd-muted);
+  color: var(--color-fd-foreground);
+  font-weight: 600;
+}
+#nd-toc a[data-active="true"] {
+  color: var(--color-fd-foreground);
 }
 
 div:has(> .guide) {
@@ -239,8 +443,8 @@ div:has(> .guide) {
   justify-content: center;
   gap: 6%;
   padding: 24px 16px;
-  background: linear-gradient(135deg, var(--wash), var(--color-fd-muted));
-  border-radius: 18px;
+  background: var(--color-fd-muted);
+  border-radius: 24px;
 }
 .shot {
   display: flex;
@@ -267,7 +471,7 @@ div:has(> .guide) {
   width: 26px;
   height: 26px;
   border-radius: 50%;
-  background: #252529dd
+  background: #141818dd
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' stroke='white' fill='none' stroke-width='1.6'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='m12 12 6 6M5 8h6M8 5v6'/%3E%3C/svg%3E")
     center/16px no-repeat;
 }
@@ -352,16 +556,21 @@ body:has(.viewer[open]) {
   margin: 0 0 8px auto;
   cursor: pointer;
 }
-.guide ol li > strong:first-child {
-  color: var(--color-fd-primary);
-}
 .guide ol li {
   margin-bottom: 16px;
 }
+.guide strong {
+  font-weight: 600;
+}
+.guide .phone {
+  margin-right: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--color-fd-card);
+  font-size: 13px;
+}
 @media (max-width: 480px) {
-  .sections {
-    font-size: 13px;
-  }
   .tools {
     font-size: 12px;
   }
@@ -392,7 +601,9 @@ body:has(.viewer[open]) {
   color: var(--color-fd-muted-foreground);
 }
 .crumbs span,
-.crumbs a:hover,
+.crumbs a:hover {
+  color: var(--color-fd-foreground);
+}
 .missing nav a {
   color: var(--color-fd-primary);
 }
@@ -482,8 +693,8 @@ body:has(.viewer[open]) {
 }
 .section-tools button:hover,
 .filters button[aria-pressed="true"] {
-  background: var(--wash);
-  color: var(--color-fd-primary);
+  background: var(--color-fd-muted);
+  color: var(--color-fd-foreground);
 }
 .finder button,
 .missing button {
@@ -504,13 +715,14 @@ body:has(.viewer[open]) {
 }
 .next-pages a {
   width: 49%;
-  border-radius: 14px;
+  border-radius: 18px;
   border: 1px solid var(--line);
+  background: var(--color-fd-card);
   padding: 16px;
   overflow-wrap: anywhere;
 }
 .next-pages a:hover {
-  border-color: var(--color-fd-primary);
+  border-color: var(--color-fd-muted-foreground);
 }
 .next-pages a:has(small):last-child:not(:first-child),
 .next-pages a[rel="next"] {
@@ -528,7 +740,7 @@ body:has(.viewer[open]) {
   margin: 9dvh auto auto;
   max-height: 80dvh;
   width: min(620px, 94vw);
-  background: var(--color-fd-background);
+  background: var(--color-fd-card);
   color: var(--color-fd-foreground);
   border-radius: 18px;
   border: 1px solid var(--line);
@@ -581,7 +793,7 @@ body:has(.finder[open]) {
   background: var(--color-fd-muted);
 }
 #matches small {
-  color: var(--color-fd-primary);
+  color: var(--color-fd-muted-foreground);
   font-size: 12px;
 }
 #matches span,
@@ -606,10 +818,10 @@ body:has(.finder[open]) {
   color: var(--color-fd-primary);
 }
 .missing h1 {
-  font-size: clamp(36px, 5vw, 60px);
-  line-height: 1;
-  letter-spacing: -0.04em;
-  font-weight: 600;
+  font:
+    clamp(36px, 5vw, 60px) / 1.1 VaultSerif,
+    serif;
+  letter-spacing: -0.03em;
 }
 .missing nav {
   gap: 20px;
@@ -617,16 +829,6 @@ body:has(.finder[open]) {
 }
 .missing .landing-controls {
   margin: 0;
-  display: flex;
-  gap: 16px;
-}
-.missing .find-docs {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 16px;
-  border-radius: 10px;
-  border: 1px solid var(--line);
 }
 @media (max-width: 600px) {
   .tools .crumbs {

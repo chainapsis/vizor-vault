@@ -1,4 +1,4 @@
-import { roots, routes } from "../routes";
+import { routes } from "../routes";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -9,12 +9,12 @@ import {
   Send,
   ArrowLeftRight,
 } from "lucide-react";
-import LandingControls from "./landing-controls";
+import AsciiField from "./ascii-field";
+import Header from "./header";
 import Actions from "./actions";
 import Viewer from "./viewer";
 import "./landing.css";
 
-const paths = Object.entries(roots);
 const steps = [
   [
     ScanLine,
@@ -39,30 +39,21 @@ const steps = [
 export default function Landing() {
   return (
     <div className="landing">
-      <header>
-        <div className="landing-wrap mast">
-          <a className="brand" href={routes.home}>
-            <img src="/vault.png" width="34" height="34" alt="" />
-            Vizor Vault
-          </a>
-          <nav aria-label="Documentation">
-            {paths.map(([name, url]) => (
-              <a key={url} href={url}>
-                {name}
-              </a>
-            ))}
-          </nav>
-          <LandingControls />
-        </div>
-      </header>
+      <link
+        rel="preload"
+        href="/YoungSerif-Medium.ttf"
+        as="font"
+        type="font/ttf"
+        crossOrigin="anonymous"
+      />
+      <Header />
       <main>
         <section className="landing-hero" id="two-phones-one-wallet">
+          <AsciiField />
           <div className="landing-wrap split">
             <div className="pitch">
               <span className="release">Pre-release</span>
-              <h1>
-                Turn your spare phone into an <em>offline Zcash signer.</em>
-              </h1>
+              <h1>Turn your spare phone into an offline Zcash signer.</h1>
               <p>
                 Keep your spending keys in Vizor Vault. Use Vizor Wallet on your
                 everyday phone to check your balance and send ZEC. The two
@@ -83,7 +74,6 @@ export default function Landing() {
               aria-label="Vizor Wallet and Vizor Vault previews"
             >
               <div className="phones">
-                <div className="orbit" aria-hidden="true"></div>
                 <button
                   className="handset first"
                   data-zoom

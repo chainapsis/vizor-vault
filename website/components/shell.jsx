@@ -1,4 +1,3 @@
-import { roots, routes } from "../routes";
 import { DocsLayout } from "fumadocs-ui/layouts/docs";
 import {
   ArrowLeftRight,
@@ -11,6 +10,7 @@ import {
   ShieldCheck,
   Smartphone,
 } from "lucide-react";
+import Header from "./header";
 import chapters from "../chapters.json";
 
 const icons = {
@@ -25,7 +25,7 @@ const icons = {
   reference: Braces,
 };
 
-export default function Shell({ section, children }) {
+export default function Shell({ section, slug, children }) {
   const tree = {
     name: section,
     children: chapters
@@ -38,28 +38,14 @@ export default function Shell({ section, children }) {
 
   return (
     <>
-      <nav className="sections" aria-label="Documentation">
-        {Object.entries(roots).map(([label, url]) => (
-          <a
-            key={url}
-            href={url}
-            aria-current={section === label ? "true" : undefined}
-          >
-            {label}
-          </a>
-        ))}
-      </nav>
+      <Header section={section} slug={slug} />
       <DocsLayout
         tree={tree}
-        nav={{
-          url: routes.home,
-          title: (
-            <span className="brand">
-              <img src="/vault.png" alt="" width="30" />
-              Vizor Vault
-            </span>
-          ),
-        }}
+        nav={{ enabled: false }}
+        slots={{ navTitle: false }}
+        searchToggle={{ enabled: false }}
+        themeSwitch={{ enabled: false }}
+        sidebar={{ collapsible: false }}
       >
         {children}
       </DocsLayout>

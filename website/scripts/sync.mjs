@@ -178,7 +178,13 @@ function addPage(slug, section) {
         }),
       );
     }
-  const html = md.renderer.render(tokens, md.options, {});
+  // A step that starts with "**Vault** · " shows the phone's name as a label.
+  const html = md.renderer
+    .render(tokens, md.options, {})
+    .replace(
+      /<li><strong>(Vault|Wallet)<\/strong> · /g,
+      '<li><strong class="phone">$1</strong> ',
+    );
   pages.push({
     title,
     slug,
