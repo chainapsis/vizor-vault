@@ -1,6 +1,6 @@
 # Security Policy
 
-Report suspected vulnerabilities privately to the maintainers with commit, synthetic reproduction steps, and expected impact. Never send real recovery phrases, seeds, or keys. Security fixes target `develop` ([current contract](docs/SECURITY.md#current-contract)).
+Report suspected security vulnerabilities privately to [support@vizor.cash](mailto:support@vizor.cash) with `[security]` in the subject line, including the commit, synthetic reproduction steps, and expected impact. Never send real recovery phrases, seeds, or keys. Security fixes target `develop` ([current contract](docs/SECURITY.md#current-contract)).
 
 ## Threat model
 
