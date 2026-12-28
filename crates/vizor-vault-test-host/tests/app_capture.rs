@@ -22,7 +22,7 @@ fn package_and_cli_share_one_pinned_capture() {
     verifier.args([case, "0"]).arg(&frame_file);
     assert!(packager.arg(&package).status().unwrap().success());
 
-    for (index, count) in [8, 3].into_iter().enumerate() {
+    for (index, count) in [11, 3].into_iter().enumerate() {
         let path = package
             .join("base-owned-transparent-two-round/rounds")
             .join(format!("{index:03}-request-frames.json"));

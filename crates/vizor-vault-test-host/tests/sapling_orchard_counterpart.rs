@@ -977,25 +977,28 @@ fn multiple_positive_actions_each_retain_their_own_opaque_counterpart() {
 }
 
 #[test]
-fn recovered_nonempty_rule_does_not_change_no_sapling_admission() {
+fn recovered_nonempty_memo_without_sapling_is_admitted_and_reviewed() {
     let original = build_scenario(Scope::External, 1, false, viewing_key(), Layout::Standard);
     let mut memo = [0; 512];
     memo[..9].copy_from_slice(b"synthetic");
     let encrypted = encrypted_memo(&original, memo);
     let index = candidate(&encrypted);
-    let admitted = validate(&encrypted)
-        .expect("without Sapling, existing opaque encrypted memo behavior remains");
-    assert_eq!(
+    let admitted = validate(&encrypted).expect("recoverable Orchard memo without Sapling inputs");
+    assert!(
         admitted
             .review()
             .opaque_zero_outputs
             .iter()
-            .find(|count| count.pool == ReviewPool::Orchard)
-            .unwrap()
-            .count,
-        1
+            .all(|count| count.pool != ReviewPool::Orchard)
     );
-    assert!(!admitted.review().outputs.iter().any(|output| output.pool == ReviewPool::Orchard && output.action_index == index as u32));
+    let output = admitted
+        .review()
+        .outputs
+        .iter()
+        .find(|output| output.pool == ReviewPool::Orchard && output.action_index == index as u32)
+        .expect("review must include the recovered memo");
+    assert_eq!(output.memo_kind, SpendMemoKind::Text);
+    assert_eq!(output.memo.as_deref(), Some(memo.as_slice()));
     assert!(
         !admitted
             .review()

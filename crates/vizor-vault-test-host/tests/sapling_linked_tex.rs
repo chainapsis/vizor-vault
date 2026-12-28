@@ -109,6 +109,13 @@ fn sapling_linked_tex_rejects_wrong_edge_even_when_members_are_individually_vali
     assert_eq!(edge.parent_ordinal(), 0);
     assert_eq!(edge.action_index(), 0);
     assert!(edge.value_zat() > 0);
+    let transparent = linked
+        .review()
+        .pools()
+        .iter()
+        .find(|pool| pool.pool() == PoolId::Transparent)
+        .unwrap();
+    assert_eq!(transparent.owned_output_zat(), edge.value_zat());
     for field in ["prevout_txid", "prevout_index", "value"] {
         let mut mutated = wire(Pczt::parse(&child).unwrap());
         let input = &mut mutated["transparent"]["inputs"][0];
@@ -133,31 +140,12 @@ fn sapling_linked_tex_rejects_wrong_edge_even_when_members_are_individually_vali
                 .expect("negative must reach graph verification, not fail member admission");
         }
         let result = prepare_request(&context(), policy, round(members), limits());
-        if field == "value" {
-            // An exact outpoint with inconsistent facts is an invalid dependency.
-            assert!(matches!(result, Err(SigningRoundPrepareError::Graph)));
-        } else {
-            // Independent requests carry no claimed edge. The parent
-            // has its own ownership derivation even without consumption.
-            let independent = result.expect("two independently valid members");
-            assert_eq!(independent.member_reviews().count(), 2);
-            assert!(independent.review().verified_intermediates().is_empty());
-            assert_ne!(independent.review().binding(), linked.review().binding());
-            assert_eq!(independent.review().pools(), linked.review().pools());
-            let transparent = independent
-                .review()
-                .pools()
-                .iter()
-                .find(|p| p.pool() == PoolId::Transparent)
-                .unwrap();
-            assert_eq!(transparent.owned_output_zat(), edge.value_zat());
-            assert_eq!(independent.review().fee_zat(), linked.review().fee_zat());
-            assert_eq!(
-                independent.review().total_leaving_zat(),
-                linked.review().total_leaving_zat(),
-                "unmatched {field}"
-            );
-        }
+        // A wrong outpoint strands the ephemeral parent output. A wrong value
+        // contradicts the parent even when the outpoint still matches.
+        assert!(
+            matches!(result, Err(SigningRoundPrepareError::Graph)),
+            "accepted a broken TEX link after mutating {field}"
+        );
     }
 }
 
