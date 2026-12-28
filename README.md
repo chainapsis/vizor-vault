@@ -105,3 +105,7 @@ Please report suspected vulnerabilities privately as described in
   work for Vault accounts and the planned work for the rest.
 - [Agent instructions](AGENTS.md): rules for agents and reviewers working in
   this repository.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
