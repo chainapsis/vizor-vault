@@ -13,7 +13,7 @@ path = "src/main.rs"
 [dependencies]
 # The production C ABI and its network and resource constants.
 vault-mobile = { path = "../vault-mobile" }
-vault-protocol = { path = "../vault-protocol" }
+vault-protocol = { package = "vizor-vault-protocol", path = "../vault-protocol" }
 
 # Typed control messages and borrowed native display metadata (same as mobile).
 serde = { version = "1", features = ["derive"] }
@@ -28,7 +28,7 @@ png = "0.17"
 
 [dev-dependencies]
 # Construct public synthetic governance requests and receiver variants in tests only.
-vault-core = { path = "../vault-core" }
+vault-core = { package = "vizor-vault-core", path = "../vault-core" }
 sha2 = "=0.10.9"
 pczt = { workspace = true, features = ["signer"] }
 zcash_address.workspace = true

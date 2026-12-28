@@ -1344,49 +1344,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "vault-core"
-version = "0.1.0"
-dependencies = [
- "blake2b_simd",
- "postcard",
- "secp256k1",
- "secrecy",
- "serde",
- "serde_with",
- "sha2 0.10.9",
- "thiserror",
- "unicode-normalization",
- "vault-protocol",
- "zakura-address",
- "zakura-halo2-poseidon",
- "zakura-keys",
- "zakura-note-encryption",
- "zakura-one-time-ivk",
- "zakura-orchard",
- "zakura-pasta-curves",
- "zakura-pczt",
- "zakura-pq-keys",
- "zakura-primitives",
- "zakura-protocol",
- "zakura-sapling-crypto",
- "zakura-sinsemilla",
- "zakura-transparent",
- "zakura-zcash-script",
- "zcash_spec",
- "zeroize",
- "zip32 0.2.1",
-]
-
-[[package]]
-name = "vault-protocol"
-version = "0.1.0"
-dependencies = [
- "crc",
- "sha2 0.10.9",
- "zeroize",
-]
-
-[[package]]
 name = "vault-store"
 version = "0.1.0"
 dependencies = [
@@ -1405,8 +1362,8 @@ dependencies = [
  "thiserror",
  "unicode-normalization",
  "unicode-segmentation",
- "vault-core",
- "vault-protocol",
+ "vizor-vault-core",
+ "vizor-vault-protocol",
  "zakura-address",
  "zakura-keys",
  "zakura-orchard",
@@ -1439,9 +1396,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "vault-core",
- "vault-protocol",
  "vault-store",
+ "vizor-vault-core",
+ "vizor-vault-protocol",
  "wasm-bindgen",
  "zakura-address",
  "zakura-keys",
@@ -1454,6 +1411,49 @@ dependencies = [
  "zakura-transparent",
  "zcashlabs-shardtree",
  "zip32 0.2.1",
+]
+
+[[package]]
+name = "vizor-vault-core"
+version = "0.1.0"
+dependencies = [
+ "blake2b_simd",
+ "postcard",
+ "secp256k1",
+ "secrecy",
+ "serde",
+ "serde_with",
+ "sha2 0.10.9",
+ "thiserror",
+ "unicode-normalization",
+ "vizor-vault-protocol",
+ "zakura-address",
+ "zakura-halo2-poseidon",
+ "zakura-keys",
+ "zakura-note-encryption",
+ "zakura-one-time-ivk",
+ "zakura-orchard",
+ "zakura-pasta-curves",
+ "zakura-pczt",
+ "zakura-pq-keys",
+ "zakura-primitives",
+ "zakura-protocol",
+ "zakura-sapling-crypto",
+ "zakura-sinsemilla",
+ "zakura-transparent",
+ "zakura-zcash-script",
+ "zcash_spec",
+ "zeroize",
+ "zip32 0.2.1",
+]
+
+[[package]]
+name = "vizor-vault-protocol"
+version = "0.1.0"
+dependencies = [
+ "crc",
+ "sha2 0.10.9",
+ "zeroize",
 ]
 
 [[package]]

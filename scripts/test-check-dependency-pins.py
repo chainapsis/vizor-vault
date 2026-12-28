@@ -44,7 +44,7 @@ class DependencyPins(unittest.TestCase):
             check(packages, self.manifest, self.lock)
 
     def test_exact_secp_versions(self):
-        for crate in ("vault-core", "vault-store", "vault-test-host"):
+        for crate in ("vizor-vault-core", "vault-store", "vault-test-host"):
             for req in ("=99.0.0", "^0.33.1"):
                 with self.subTest(crate=crate, req=req):
                     self.change_cargo(crate, "secp256k1", req)
@@ -65,7 +65,7 @@ class DependencyPins(unittest.TestCase):
     def test_source_overrides(self):
         for key, value in (("path", "/local"), ("source", "git+local"), ("registry", "mirror")):
             packages = deepcopy(self.packages)
-            dep = next(d for p in packages if p["name"] == "vault-core"
+            dep = next(d for p in packages if p["name"] == "vizor-vault-core"
                        for d in p["dependencies"] if d["name"] == "secp256k1")
             dep[key] = value
             with self.assertRaises(ValueError):

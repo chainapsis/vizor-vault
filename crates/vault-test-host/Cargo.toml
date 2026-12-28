@@ -60,11 +60,11 @@ bip39 = { version = "=2.2.2", default-features = false, features = ["zeroize", "
 # requests, at the versions vault-core signs with. zakura-core; MIT OR Apache-2.0.
 zakura-pq-keys = { workspace = true }
 # Custody-free transaction validation under test. This workspace.
-vault-core = { path = "../vault-core" }
+vault-core = { package = "vizor-vault-core", path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
 vault-store = { path = "../vault-store", features = ["test-authorization"] }
 # QR wire messages and Protobuf transport under test. This workspace.
-vault-protocol = { path = "../vault-protocol" }
+vault-protocol = { package = "vizor-vault-protocol", path = "../vault-protocol" }
 # Fixture digests and manifest hashes. RustCrypto; MIT OR Apache-2.0.
 sha2 = "0.10"
 # Note commitment trees for synthetic anchors. MIT OR Apache-2.0.

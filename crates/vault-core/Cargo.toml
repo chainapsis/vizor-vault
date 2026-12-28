@@ -1,10 +1,16 @@
 [package]
-name = "vault-core"
+name = "vizor-vault-core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = ["crates-io"]
+description = "Transaction validation, review and offline signing for Vizor Vault on Zcash"
+repository = "https://github.com/chainapsis/vizor-vault"
+include = ["/src/**", "/README.md"]
 license.workspace = true
+
+[lib]
+name = "vault_core"
 
 [dependencies]
 # NFC checks on user-visible voting titles, using the store's pinned version.
@@ -34,7 +40,7 @@ secp256k1 = { version = "=0.33.1", features = ["lowmemory"] }
 # Seed owner required by the signer's interface; clears on drop. Apache-2.0 OR MIT.
 secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 # QR wire messages, digests and bounds shared with Vizor. This workspace.
-vault-protocol = { path = "../vault-protocol" }
+vault-protocol = { package = "vizor-vault-protocol", version = "=0.1.0", path = "../vault-protocol" }
 # Derives for PCZT wire projections and review serialization. serde-rs; MIT OR Apache-2.0.
 serde = { version = "1", default-features = false, features = ["derive"] }
 # Fixed-size array map keys in transparent PCZT wire projections. MIT OR Apache-2.0.

@@ -66,7 +66,7 @@ def check(packages, manifest, lock):
         if re.search(r"""(?m)^\s*(?:<<:|['"](?:characters|flutter_scene|hooks|source|description|name|url|version)['"]\s*:)""", text):
             raise ValueError("ambiguous pub mapping")
     pins = {crate: cargo_pin(packages, crate, "secp256k1")
-            for crate in ("vault-core", "vault-store", "vault-test-host")}
+            for crate in ("vizor-vault-core", "vault-store", "vault-test-host")}
     if len(set(pins.values())) != 1:
         raise ValueError(f"secp256k1 mismatch {pins}")
     deps = section(manifest, "dependencies")

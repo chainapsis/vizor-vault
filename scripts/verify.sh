@@ -95,12 +95,13 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-check-wallet-parity python3 -I -B scripts/check-wallet-parity.py --self-test
   run_check host.check-wallet-parity python3 -I -B scripts/check-wallet-parity.py
   run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py -v
-  run_check host.wire-protocol cargo test --locked -p vault-protocol
+  run_check host.wire-protocol cargo test --locked -p vizor-vault-protocol
   run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py -v
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
   run_check host.generate-vault-icons python3 -I -B scripts/generate-vault-icons.py --check
   run_check host.subset-material-symbols python3 -I -B scripts/subset-material-symbols.py --check
   run_check host.test-check-clean-source python3 scripts/test-check-clean-source.py -v
+  run_check host.test-crate-release python3 -I scripts/test-crate-release.py
   run_check host.test-crate-boundaries python3 scripts/test-crate-boundaries.py
   run_check host.test-verify-ios-native-vault python3 scripts/test-verify-ios-native-vault.py -v
   run_check host.test-mobile-abi-harness python3 scripts/test-mobile-abi-harness.py
@@ -135,7 +136,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-mobile cargo nextest run --locked -p vault-mobile --no-fail-fast --status-level skip --final-status-level none --color never
   run_check host.doc-vault-mobile cargo test --locked -p vault-mobile --doc
   run_check host.test-vault-simulator cargo test --locked --release -p vault-simulator
-  run_check host.test-vault-core cargo nextest run --locked -p vault-core --no-fail-fast --status-level skip --final-status-level none --color never
+  run_check host.test-vault-core cargo nextest run --locked -p vizor-vault-core --no-fail-fast --status-level skip --final-status-level none --color never
   run_check host.test-vault-store cargo nextest run --locked -p vault-store --features test-authorization --no-fail-fast --status-level skip --final-status-level none --color never
   run_check host.doc-vault-store cargo test --locked -p vault-store --features test-authorization --doc
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings

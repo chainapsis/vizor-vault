@@ -64,9 +64,9 @@ zip32 = { workspace = true }
 # Clears owned seed, key, signature and payload buffers on drop; 1.9.1 keeps Zeroizing Debug output opaque. RustCrypto; Apache-2.0 OR MIT.
 zeroize = { version = "1.9.1", features = ["serde"] }
 # Immutable transaction validation and viewing contexts. This workspace.
-vault-core = { path = "../vault-core" }
+vault-core = { package = "vizor-vault-core", path = "../vault-core" }
 # QR wire messages, digests and bounds. This workspace.
-vault-protocol = { path = "../vault-protocol" }
+vault-protocol = { package = "vizor-vault-protocol", path = "../vault-protocol" }
 
 [dev-dependencies]
 # Computed-prefix coordinate decoding in moved native unit tests. BlueOak-1.0.0.

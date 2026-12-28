@@ -139,7 +139,7 @@ class ExecutionReceipts(unittest.TestCase):
     def test_real_registry_covers_current_check_entry_points(self):
         registry = checks.load_registry(Path(__file__).resolve().parents[1])
         rows = {row["id"]: row for row in registry["checks"]}
-        self.assertEqual(rows["host.wire-protocol"]["argv"], ["cargo", "test", "--locked", "-p", "vault-protocol"])
+        self.assertEqual(rows["host.wire-protocol"]["argv"], ["cargo", "test", "--locked", "-p", "vizor-vault-protocol"])
         self.assertEqual(rows["host.name-boundary"]["argv"], ["python3", "-I", "-B", "scripts/test-account-qr-name-boundary.py", "-v"])
         self.assertEqual(rows["android.jvm.debug"]["format"], "junit")
         self.assertEqual(rows["android.jvm.e2e"]["format"], "junit")

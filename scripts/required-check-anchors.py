@@ -376,7 +376,8 @@ def rust_tests(path, modules=(), mod_rs=True):
 
 def crate_roots(root, argv):
     """The crate root files that a registered `cargo test -p` command compiles."""
-    crate = root / "crates" / argv[argv.index("-p") + 1]
+    package = argv[argv.index("-p") + 1]
+    crate = root / "crates" / package.removeprefix("vizor-")
     if "--bin" in argv:
         return [crate / "src/bin" / (argv[argv.index("--bin") + 1] + ".rs")]
     targets = [crate / "src/lib.rs", crate / "src/main.rs"]

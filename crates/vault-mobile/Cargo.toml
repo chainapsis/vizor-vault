@@ -21,11 +21,11 @@ hex = "0.4"
 # QR module matrices for account, receive-address and signing round response frames; no image backend. MIT OR Apache-2.0.
 qrcode = { version = "=0.14.1", default-features = false }
 # Custody-free transaction validation and reviews. This workspace.
-vault-core = { path = "../vault-core" }
+vault-core = { package = "vizor-vault-core", path = "../vault-core" }
 # Native custody, storage and secret signing. This workspace.
 vault-store = { path = "../vault-store" }
 # Protobuf QR frames and signing round codecs. This workspace.
-vault-protocol = { path = "../vault-protocol" }
+vault-protocol = { package = "vizor-vault-protocol", path = "../vault-protocol" }
 # Derives the bounded native review and display metadata contracts. serde-rs; MIT OR Apache-2.0.
 serde = { version = "1", features = ["derive"] }
 # Writes and strictly re-validates review and display metadata. serde-rs; MIT OR Apache-2.0.

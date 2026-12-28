@@ -1,10 +1,16 @@
 [package]
-name = "vault-protocol"
+name = "vizor-vault-protocol"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-publish.workspace = true
+publish = ["crates-io"]
+description = "Bounded QR transport and message codecs for the Vizor Vault offline signer"
+repository = "https://github.com/chainapsis/vizor-vault"
+include = ["/src/**", "/README.md", "/PROTOCOL.md"]
 license.workspace = true
+
+[lib]
+name = "vault_protocol"
 
 # Exact versions are pinned in Cargo.lock. Vizor depends on the same crates.
 [dependencies]

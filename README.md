@@ -10,6 +10,7 @@ See the [current contract and release status](docs/SECURITY.md#current-contract)
 
 ## Documentation
 
+- [Rust crate releases](.github/CRATE_RELEASE.md) for the protocol and signer libraries.
 - [Vault simulator](crates/vault-simulator/README.md) for cross-repository tests.
 - [Security policy](SECURITY.md): reporting, threat model and severity.
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor,

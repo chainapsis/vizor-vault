@@ -1,6 +1,6 @@
 # Vizor Vault Wire Protocol
 
-Normative QR wire contract implemented by `crates/vault-protocol` and verified by `cargo test --locked -p vault-protocol` and `scripts/check-hash-domains.py`.
+Normative QR wire contract implemented by `crates/vault-protocol` and verified by `cargo test --locked -p vizor-vault-protocol` and `scripts/check-hash-domains.py`.
 
 ## Encoding and limits
 

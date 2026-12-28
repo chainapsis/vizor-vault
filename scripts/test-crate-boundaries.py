@@ -30,7 +30,7 @@ def package(name, dependencies):
 
 class CrateBoundaryTests(unittest.TestCase):
     def test_qr_bench_is_rejected_even_when_not_selected(self):
-        product = {"name": "vault-protocol", "features": {}, "targets": [{"name": "signing_limits"}]}
+        product = {"name": "vizor-vault-protocol", "features": {}, "targets": [{"name": "signing_limits"}]}
         mobile.reject_bench_targets({"packages": [product]}, ["app/lib/main.dart"])
         for change in ({"features": {"qr-signing-bench": []}}, {"name": "vault_qr_bench"},
                        {"targets": [{"name": "vaultbench"}]}):
@@ -56,7 +56,7 @@ class CrateBoundaryTests(unittest.TestCase):
                         mobile.check_product_sources({"packages": []})
 
     def test_mobile_graph_refuses_unified_bench_and_host_test_features(self):
-        for dependency in ("vault-protocol v1|qr-signing-bench", "vault-store v1|test-authorization"):
+        for dependency in ("vizor-vault-protocol v1|qr-signing-bench", "vault-store v1|test-authorization"):
             with self.subTest(dependency=dependency), mock.patch("sys.argv", ["check-mobile-boundary"]), \
                     mock.patch.object(mobile, "check_product_sources"), \
                     mock.patch.object(mobile.subprocess, "check_output", side_effect=["{}", dependency]):
@@ -95,7 +95,7 @@ class CrateBoundaryTests(unittest.TestCase):
         metadata = json.loads(subprocess.check_output(
             ["cargo", "metadata", "--locked", "--offline", "--no-deps", "--format-version", "1"],
             cwd=Path(__file__).resolve().parents[1], text=True))
-        package = next(item for item in metadata["packages"] if item["name"] == "vault-core")
+        package = next(item for item in metadata["packages"] if item["name"] == "vizor-vault-core")
         dev = {item["name"] for item in package["dependencies"] if item.get("kind") == "dev"}
         self.assertEqual(dev - core.CORE_ALLOWED_DEV_DEPENDENCIES, set())
 
@@ -103,7 +103,7 @@ class CrateBoundaryTests(unittest.TestCase):
         self.assertEqual(core.validate_core_manifest({"dependencies": {"orchard": {}, "sapling": {}, "pczt": {}, "sha2": {}, "zeroize": {}}}), [])
 
     def inspect_core_metadata(self, dependencies, tree):
-        metadata = {"packages": [{"name": "vault-core", "dependencies": dependencies, "features": {}}]}
+        metadata = {"packages": [{"name": "vizor-vault-core", "dependencies": dependencies, "features": {}}]}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             with mock.patch.object(core, "ROOT", root), \
@@ -121,7 +121,7 @@ class CrateBoundaryTests(unittest.TestCase):
             with self.subTest(package=name, alias=alias):
                 status, report = self.inspect_core_metadata(
                     [{"name": name, "rename": alias, "features": []}],
-                    f"vault-core v0.1.0|\n{name} v0.1.0|\n",
+                    f"vizor-vault-core v0.1.0|\n{name} v0.1.0|\n",
                 )
                 self.assertEqual(status, 1)
                 self.assertIn({"package": expected, "features": [],
@@ -131,24 +131,24 @@ class CrateBoundaryTests(unittest.TestCase):
         status, report = self.inspect_core_metadata(
             [{"name": "orchard", "rename": "validation", "features": []},
              {"name": "sha2", "rename": "public_digest", "features": []}],
-            "vault-core v0.1.0|\norchard v5.4.0|\ngetrandom v0.4.3|\nsubtle v2.6.1|\nsha2 v0.10.9|\n",
+            "vizor-vault-core v0.1.0|\norchard v5.4.0|\ngetrandom v0.4.3|\nsubtle v2.6.1|\nsha2 v0.10.9|\n",
         )
         self.assertEqual(status, 0)
         self.assertEqual(report["violations"], [])
 
     def test_mobile_requires_the_direct_store_edge(self):
-        for dependencies in [[], ["vault-core"]]:
+        for dependencies in [[], ["vizor-vault-core"]]:
             with self.subTest(dependencies=dependencies), self.assertRaises(AssertionError):
-                mobile.validate_mobile_privileges({"packages": [package("vault-mobile", dependencies)]}, {"vault-mobile", "vault-core"})
+                mobile.validate_mobile_privileges({"packages": [package("vault-mobile", dependencies)]}, {"vault-mobile", "vizor-vault-core"})
 
     def test_unreachable_fixture_host_does_not_gain_mobile_authority(self):
-        metadata = {"packages": [package("vault-mobile", ["vault-core", "vault-store"]), package("vault-store", ["vault-core"]), package("vault-test-host", ["vault-store"])]}
-        self.assertEqual(mobile.validate_mobile_privileges(metadata, {"vault-mobile", "vault-core", "vault-store"}), ["vault-mobile"])
+        metadata = {"packages": [package("vault-mobile", ["vizor-vault-core", "vault-store"]), package("vault-store", ["vizor-vault-core"]), package("vault-test-host", ["vault-store"])]}
+        self.assertEqual(mobile.validate_mobile_privileges(metadata, {"vault-mobile", "vizor-vault-core", "vault-store"}), ["vault-mobile"])
 
     def test_another_reachable_consumer_is_rejected(self):
-        metadata = {"packages": [package("vault-mobile", ["vault-store"]), package("vault-core", ["vault-store"])]}
+        metadata = {"packages": [package("vault-mobile", ["vault-store"]), package("vizor-vault-core", ["vault-store"])]}
         with self.assertRaises(AssertionError):
-            mobile.validate_mobile_privileges(metadata, {"vault-mobile", "vault-store", "vault-core"})
+            mobile.validate_mobile_privileges(metadata, {"vault-mobile", "vault-store", "vizor-vault-core"})
 
     def test_store_is_not_a_common_forbidden_mobile_package(self):
         self.assertNotIn("vault-store", core.FORBIDDEN_PACKAGES)
