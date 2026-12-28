@@ -54,7 +54,9 @@ only).
 [FVM](https://fvm.app/) with Flutter 3.50.0 (`app/.fvmrc`), plus Android SDK,
 NDK 28.2.13676358 and JDK 21+ (for Android) or macOS with Xcode (for iOS).
 
-Run the host verification checks:
+For host verification, use Python 3.11 or newer with the packages in
+[`design/icons/requirements.txt`](design/icons/requirements.txt) and install
+[`cargo-nextest`](https://nexte.st/). Run the checks from the repository root.
 
 ```sh
 bash scripts/verify.sh host
