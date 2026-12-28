@@ -6,7 +6,7 @@ use crate::{
     MessageKind, NetworkId, PoolId, ReviewHash, ScopedSaplingProofKey, SigningRequest,
     logical_manifest::LogicalOperationId, protobuf, signing_limits, validate_action_signatures,
 };
-use std::{collections::HashSet, time::Duration};
+use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
 /// Bounded transport progress for one closed-codec signing-round request.
@@ -75,7 +75,12 @@ impl SigningRoundRequestReassembler {
         now: Duration,
     ) -> Result<SigningRoundRequestReceiveStatus, Error> {
         self.inner
-            .receive(fragment, now, SigningRoundRequest::decode)
+            .receive(fragment, now, |bytes| {
+                match protobuf::decode_frame(MessageKind::RoundRequest, bytes)? {
+                    crate::Message::SigningRoundRequest(request) => Ok(request),
+                    _ => Err(Error::InvalidProtobuf),
+                }
+            })
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
                     unique_fragments,
@@ -92,7 +97,7 @@ impl SigningRoundRequestReassembler {
                     expected_fragments,
                 },
                 BoundedReceiveStatus::Complete(request) => {
-                    SigningRoundRequestReceiveStatus::Complete(Box::new(request))
+                    SigningRoundRequestReceiveStatus::Complete(request)
                 }
             })
     }
@@ -182,7 +187,7 @@ impl SigningRoundResponseReassembler {
         let has_bonsai = self.inner.pending_bonsai;
         self.inner
             .receive(fragment, now, |bytes| {
-                SigningRoundResponse::decode_for_pending(bytes, has_bonsai)
+                SigningRoundResponse::decode_for_pending(&bytes, has_bonsai)
             })
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
@@ -498,13 +503,6 @@ fn validate_request_shape(
     if children.is_empty() || children.len() > signing_limits::MEMBERS {
         return Err(invalid("request member count"));
     }
-    let mut ids = HashSet::new();
-    let mut hashes = HashSet::new();
-    ids.try_reserve(children.len())
-        .map_err(|_| Error::ResourceLimit)?;
-    hashes
-        .try_reserve(children.len())
-        .map_err(|_| Error::ResourceLimit)?;
     let mut total = 0usize;
     for (ordinal, child) in children.iter().enumerate() {
         if child.ordinal as usize != ordinal {
@@ -520,7 +518,11 @@ fn validate_request_shape(
         if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
             return Err(Error::ResourceLimit);
         }
-        if !ids.insert(child.request.request_id) || !hashes.insert(child.request.request_digest) {
+        // At most 64 members. Compare in place without allocating two sets.
+        if children[..ordinal].iter().any(|prior| {
+            prior.request.request_id == child.request.request_id
+                || prior.request.request_digest == child.request.request_digest
+        }) {
             return Err(invalid("duplicate child request"));
         }
     }
@@ -532,23 +534,24 @@ fn compute_request_digest(
     account: AccountCommitment,
     children: &[SigningRoundRequestChild],
 ) -> Result<SigningRoundDigest, Error> {
-    let bytes = protobuf::encode(crate::MAX_SIGNING_ENVELOPE_BYTES, |w| {
-        w.bytes(1, operation_id.as_bytes())?;
-        w.number(2, network as u32)?;
-        w.bytes(3, account.as_bytes())?;
-        for child in children {
-            w.nested(4, |w| {
-                w.number(1, child.ordinal)?;
-                w.bytes(2, child.request.request_id.as_bytes())?;
-                w.bytes(3, child.request.request_digest.as_bytes())
-            })?;
-        }
-        Ok(())
-    })?;
-    Ok(SigningRoundDigest::new(crate::domain_hash(
+    let hash = protobuf::hash(
         crate::hash_domains::INDEPENDENT_REQUEST,
-        &bytes,
-    )))
+        crate::MAX_SIGNING_ENVELOPE_BYTES,
+        |w| {
+            w.bytes(1, operation_id.as_bytes())?;
+            w.number(2, network as u32)?;
+            w.bytes(3, account.as_bytes())?;
+            for child in children {
+                w.nested(4, |w| {
+                    w.number(1, child.ordinal)?;
+                    w.bytes(2, child.request.request_id.as_bytes())?;
+                    w.bytes(3, child.request.request_digest.as_bytes())
+                })?;
+            }
+            Ok(())
+        },
+    )?;
+    Ok(SigningRoundDigest::new(hash))
 }
 fn invalid(reason: &'static str) -> Error {
     Error::InvalidSigningRound(reason)

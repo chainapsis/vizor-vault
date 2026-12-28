@@ -216,9 +216,18 @@ impl Drop for TemporaryAccountExport {
 }
 
 impl FreshVaultSigningContext {
+    #[cfg(test)]
     pub(crate) fn from_material(
         material: VaultMaterial,
         passphrase: Option<&crate::passphrase::NativePassphrase>,
+    ) -> Result<Self, VaultError> {
+        Self::derive(material, passphrase, None)
+    }
+
+    fn derive(
+        material: VaultMaterial,
+        passphrase: Option<&crate::passphrase::NativePassphrase>,
+        authorized: Option<&VaultProcessViewingIdentity>,
     ) -> Result<Self, VaultError> {
         let seed = match passphrase {
             Some(passphrase) => material.seed_with_passphrase(passphrase)?,
@@ -234,11 +243,25 @@ impl FreshVaultSigningContext {
         )
         .map(crate::inline_key_slot::InlineKeySlot::new)
         .map_err(|_| VaultError::DerivationFailed)?;
-        let identity = material.process_viewing_identity_from_seed_and_keys(
+        let export = TemporaryAccountExport::new(material.account_export_from_keys(
             seed.as_slice(),
             orchard.as_ref(),
             transparent.as_ref(),
-        )?;
+        )?);
+        // A process account is immutable and was decoded and canonicalized at
+        // construction. Reuse its public tables only on exact UFVK, network,
+        // index, commitment AND seed fingerprint equality. Rebuild the binding
+        // from the fresh export and compare it independently with both snapshots.
+        let identity = match authorized {
+            Some(view)
+                if export
+                    .export()
+                    .same_account_and_fingerprint(view.signing_account.account_export()) =>
+            {
+                VaultMaterial::bind_identity(export, view.signing_account.clone())
+            }
+            _ => VaultMaterial::identity_from_export(export)?,
+        };
         if orchard::keys::FullViewingKey::from(orchard.as_ref()).to_bytes()
             != identity.binding.orchard_fvk
         {
@@ -997,6 +1020,13 @@ impl VaultMaterial {
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
         let signing_account = SigningAccountContext::from_account_export(export.export())
             .map_err(|_| VaultError::DerivationFailed)?;
+        Ok(Self::bind_identity(export, signing_account))
+    }
+
+    fn bind_identity(
+        export: TemporaryAccountExport,
+        signing_account: SigningAccountContext,
+    ) -> VaultProcessViewingIdentity {
         let account = signing_account.account_context();
         let transparent_account_pubkey = account.transparent_account_pubkey();
         let exported = export.export();
@@ -1009,11 +1039,11 @@ impl VaultMaterial {
             seed_fingerprint: *exported.seed_fingerprint.as_bytes(),
             transparent_account_pubkey,
         };
-        Ok(VaultProcessViewingIdentity {
+        VaultProcessViewingIdentity {
             signing_account,
             binding,
             prepared_pq_address: None,
-        })
+        }
     }
 
     pub fn into_process_viewing_identity(self) -> Result<VaultProcessViewingIdentity, VaultError> {
@@ -1030,21 +1060,31 @@ impl VaultMaterial {
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
         let network = self.network;
         let index = self.account_index;
+        let derive_orchard = &|| {
+            let sk = crate::derive_spending_key(network, index, seed)
+                .map_err(|_| VaultError::DerivationFailed)?;
+            Ok::<_, VaultError>(FullViewingKey::from(sk.as_ref()).to_bytes())
+        };
+        let derive_pq = &|| vault_core::bonsai::prepare_receive_address(seed, network, index);
         // Only borrow the seed. Private keys stay in their deriving thread's
         // erasing slots and every worker joins before the caller drops the seed.
         std::thread::scope(|scope| {
-            let orchard = std::thread::Builder::new()
-                .spawn_scoped(scope, || {
-                    let sk = crate::derive_spending_key(network, index, seed)
-                        .map_err(|_| VaultError::DerivationFailed)?;
-                    Ok::<_, VaultError>(FullViewingKey::from(sk.as_ref()).to_bytes())
-                })
-                .map_err(|_| VaultError::DerivationFailed)?;
-            let pq = std::thread::Builder::new()
-                .spawn_scoped(scope, || {
-                    vault_core::bonsai::prepare_receive_address(seed, network, index)
-                })
-                .map_err(|_| VaultError::DerivationFailed)?;
+            let orchard = vault_core::worker_budget::try_acquire().and_then(|permit| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let _permit = permit;
+                        derive_orchard()
+                    })
+                    .ok()
+            });
+            let pq = vault_core::worker_budget::try_acquire().and_then(|permit| {
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || {
+                        let _permit = permit;
+                        derive_pq()
+                    })
+                    .ok()
+            });
             let transparent = transparent::keys::AccountPrivKey::from_seed(
                 &crate::network_params(network),
                 seed,
@@ -1054,7 +1094,10 @@ impl VaultMaterial {
             .map_err(|_| VaultError::DerivationFailed)?;
             let sapling = crate::derive_sapling_dfvk(network, index, seed)
                 .map_err(|_| VaultError::DerivationFailed)?;
-            let orchard = orchard.join().map_err(|_| VaultError::DerivationFailed)??;
+            let orchard = match orchard {
+                Some(handle) => handle.join().map_err(|_| VaultError::DerivationFailed)??,
+                None => derive_orchard()?,
+            };
             let export = TemporaryAccountExport::new(self.export_viewing_keys(
                 seed,
                 orchard,
@@ -1066,9 +1109,12 @@ impl VaultMaterial {
             let account = identity
                 .pq_account()
                 .map_err(|_| VaultError::DerivationFailed)?;
+            let pq_address = match pq {
+                Some(handle) => handle.join().map_err(|_| VaultError::DerivationFailed)?,
+                None => derive_pq(),
+            };
             identity.prepared_pq_address = Some(
-                pq.join()
-                    .map_err(|_| VaultError::DerivationFailed)?
+                pq_address
                     .and_then(|address| address.bind(&account))
                     .map_err(|_| VaultError::DerivationFailed)?,
             );
@@ -1180,16 +1226,16 @@ impl VaultMaterial {
                 SigningRoundFinishError::LeaseMismatch,
             ));
         }
-        let context = FreshVaultSigningContext::from_material(self, passphrase)
-            .map_err(VaultSigningRoundFinishError::Material)?;
-        if authorized_identity.is_some_and(|identity| !identity.matches(context.identity())) {
-            return Err(VaultSigningRoundFinishError::Round(
-                SigningRoundFinishError::IdentityMismatch,
-            ));
-        }
-        operation
-            .finish_with_context(context)
-            .map_err(VaultSigningRoundFinishError::Round)
+        operation.finish_with_context(authorized_identity, || {
+            let context = FreshVaultSigningContext::derive(self, passphrase, authorized_identity)
+                .map_err(VaultSigningRoundFinishError::Material)?;
+            if authorized_identity.is_some_and(|identity| !identity.matches(context.identity())) {
+                return Err(VaultSigningRoundFinishError::Round(
+                    SigningRoundFinishError::IdentityMismatch,
+                ));
+            }
+            Ok(context)
+        })
     }
 
     /// Synthetic fixture passphrase variant of [`Self::finish_signing_round`].
@@ -1869,6 +1915,28 @@ mod tests {
             .unwrap();
         view.binding.account_commitment.0[0] ^= 1;
         assert!(view.account_export().is_err());
+    }
+
+    #[test]
+    fn fresh_context_rebuilds_binding_from_custody_even_with_authorized_tables() {
+        let words = synthetic_words();
+        let passphrase = native_passphrase("caf\u{e9}");
+        let normalized = native_passphrase("cafe\u{301}");
+        let mut view = confirmed(&words)
+            .process_viewing_identity_with_passphrase(&passphrase)
+            .unwrap();
+        let fresh = |view: &VaultProcessViewingIdentity, pass| {
+            FreshVaultSigningContext::derive(confirmed(&words), pass, Some(view)).unwrap()
+        };
+        reset_temporary_ufvk_cleanup();
+        assert!(view.matches(fresh(&view, Some(&normalized)).identity()));
+        assert_eq!(temporary_ufvk_cleanup(), (1, 0));
+        assert!(!view.matches(fresh(&view, None).identity()));
+        view.binding.seed_fingerprint[0] ^= 1;
+        assert!(!view.matches(fresh(&view, Some(&passphrase)).identity()));
+        view.binding.seed_fingerprint[0] ^= 1;
+        view.binding.transparent_account_pubkey[1] ^= 1;
+        assert!(!view.matches(fresh(&view, Some(&passphrase)).identity()));
     }
 
     #[test]

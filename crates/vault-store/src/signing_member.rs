@@ -28,25 +28,7 @@ pub(crate) fn revalidate(
     signing: &crate::native_vault::FreshVaultSigningContext,
 ) -> Result<RevalidatedSigningMember, MemberError> {
     let validated = match member.purpose() {
-        SigningPurpose::Payment => {
-            let fresh = member
-                .revalidate_exact(context)
-                .map_err(MemberError::Validation)?;
-            let payment = fresh
-                .as_payment()
-                .ok_or(MemberError::Spend(SpendError::ReviewBinding))?;
-            // Exact revalidation retains the original immutable account/context.
-            // Check the complete selected identity before any member can sign.
-            if !signing.verify_account(payment.account_context()) {
-                return Err(MemberError::Spend(SpendError::SeedMismatch));
-            }
-            if let Some(transparent) = payment.transparent_context()
-                && !signing.verify_transparent_context(transparent)
-            {
-                return Err(MemberError::Spend(SpendError::SeedMismatch));
-            }
-            fresh
-        }
+        SigningPurpose::Payment => return ExactPayment::check(member, context)?.bind(signing),
         SigningPurpose::VotingDelegation => {
             if !signing.verify_signing_account(context) {
                 return Err(MemberError::Voting(GovernanceValidationError::Account));
@@ -57,6 +39,43 @@ pub(crate) fn revalidate(
         }
     };
     Ok(RevalidatedSigningMember { validated })
+}
+
+// No signing methods. The payment validator rechecks its own immutable
+// account, request and review without consulting any secret.
+pub(crate) struct ExactPayment(ValidatedMember);
+
+impl ExactPayment {
+    pub(crate) fn check(
+        member: ValidatedMember,
+        context: &SigningAccountContext,
+    ) -> Result<Self, MemberError> {
+        if member.as_payment().is_none() {
+            return Err(MemberError::Spend(SpendError::ReviewBinding));
+        }
+        member
+            .revalidate_exact(context)
+            .map(Self)
+            .map_err(MemberError::Validation)
+    }
+
+    pub(crate) fn bind(
+        self,
+        signing: &crate::native_vault::FreshVaultSigningContext,
+    ) -> Result<RevalidatedSigningMember, MemberError> {
+        let payment = self
+            .0
+            .as_payment()
+            .ok_or(MemberError::Spend(SpendError::ReviewBinding))?;
+        if !signing.verify_account(payment.account_context())
+            || payment
+                .transparent_context()
+                .is_some_and(|t| !signing.verify_transparent_context(t))
+        {
+            return Err(MemberError::Spend(SpendError::SeedMismatch));
+        }
+        Ok(RevalidatedSigningMember { validated: self.0 })
+    }
 }
 
 // This non-Clone owner exists only after exact validation and fresh native identity.

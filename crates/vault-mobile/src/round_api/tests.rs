@@ -920,7 +920,10 @@ fn closed_policy_bounds_review_reservation_before_publication() {
     let snapshot = review(begun.review()).unwrap();
     let data = snapshot.data.as_ref().unwrap();
     assert!(!data.payload.is_empty());
-    assert_eq!(data.payload.capacity(), limits.max_review_bytes());
+    // SRVW v2 reserves the exact canonical envelope for this one member.
+    assert_eq!(data.payload.len(), 1_999);
+    assert_eq!(data.payload.capacity(), data.payload.len());
+    assert!(data.payload.capacity() <= limits.max_review_bytes());
     assert_eq!(data.review_json.capacity(), data.review_json.len());
     assert!(data.review_json.len() <= crate::MAX_OUTPUT_BYTES);
     let weak = Arc::downgrade(data);

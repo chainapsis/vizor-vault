@@ -404,3 +404,42 @@ fn bonsai_tuple_lengths_and_counts_are_pool_and_round_bound() {
         143
     );
 }
+
+#[test]
+fn assembled_request_transfers_the_largest_child_and_checks_every_digest() {
+    for sizes in [
+        &[128usize][..],
+        &[64, 4096, 128],
+        &[4096, 128],
+        &[128, 4096],
+    ] {
+        let request = ordinary(sizes).unwrap();
+        let mut encoded = request.encode_sensitive().unwrap();
+        let allocation = encoded.as_ptr();
+        let Message::SigningRoundRequest(restored) =
+            protobuf::decode_frame(MessageKind::RoundRequest, std::mem::take(&mut encoded))
+                .unwrap()
+        else {
+            panic!("wrong message kind");
+        };
+        assert!(*restored == request);
+        let largest = sizes.iter().enumerate().max_by_key(|(_, n)| **n).unwrap().0;
+        assert_eq!(
+            restored.children()[largest].request().pczt().as_ptr(),
+            allocation
+        );
+        for child in request.children() {
+            let mut altered = request.encode_sensitive().unwrap();
+            let digest = child.request().request_digest.as_bytes();
+            let at = altered
+                .windows(digest.len())
+                .position(|part| part == digest)
+                .unwrap();
+            altered[at] ^= 1;
+            assert_eq!(
+                protobuf::decode_frame(MessageKind::RoundRequest, altered).err(),
+                Some(Error::RequestDigestMismatch)
+            );
+        }
+    }
+}

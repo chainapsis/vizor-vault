@@ -157,6 +157,9 @@ pub(crate) fn sign_transparent_inputs_prepared(
     if fresh != reviewed {
         return Err(TransparentInputError::ReviewBinding);
     }
+    if reviewed.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut resolved = pczt.clone();
     resolved
         .resolve_fields()

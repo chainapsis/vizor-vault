@@ -2,9 +2,8 @@
 
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
 use crc::{CRC_32_ISO_HDLC, Crc};
-use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -843,15 +842,12 @@ pub fn compute_account_commitment(
     canonical_ufvk: &str,
 ) -> Result<AccountCommitment, Error> {
     validate_ufvk(canonical_ufvk)?;
-    let preimage = protobuf::encode(MAX_UFVK_BYTES + 16, |w| {
+    let digest = protobuf::sha256(hash_domains::ACCOUNT, MAX_UFVK_BYTES + 16, |w| {
         w.number(1, network as u32)?;
         w.number(2, account_index)?;
         w.bytes(3, canonical_ufvk.as_bytes())
     })?;
-    Ok(AccountCommitment(domain_hash(
-        hash_domains::ACCOUNT,
-        &preimage,
-    )))
+    Ok(AccountCommitment(digest))
 }
 
 pub fn compute_request_digest(
@@ -861,20 +857,13 @@ pub fn compute_request_digest(
     exact_pczt: &[u8],
 ) -> Result<RequestDigest, Error> {
     validate_pczt(exact_pczt)?;
-    let preimage = protobuf::encode(MAX_PCZT_BYTES + 80, |w| {
+    let digest = protobuf::hash(hash_domains::REQUEST, MAX_PCZT_BYTES + 80, |w| {
         w.bytes(1, request_id.as_bytes())?;
         w.number(2, network as u32)?;
         w.bytes(3, account_commitment.as_bytes())?;
         w.bytes(4, exact_pczt)
     })?;
-    Ok(RequestDigest(domain_hash(hash_domains::REQUEST, &preimage)))
-}
-
-fn domain_hash(domain: &[u8], canonical_bytes: &[u8]) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update(domain);
-    hasher.update(canonical_bytes);
-    hasher.finalize().into()
+    Ok(RequestDigest(digest))
 }
 
 fn validate_pczt(pczt: &[u8]) -> Result<(), Error> {
@@ -939,7 +928,7 @@ struct BoundedQrReassembler {
     metadata: Option<frame::Meta>,
     attempts: usize,
     cumulative_cost: usize,
-    rows: BTreeMap<usize, Zeroizing<Vec<u8>>>,
+    rows: erasure::Rows,
     unique: usize,
 }
 
@@ -1016,7 +1005,7 @@ impl QrReassembler {
             return Err(Error::UnsupportedRequest);
         }
         self.inner
-            .receive(fragment, now, |body| Message::decode_for_kind(kind, body))
+            .receive(fragment, now, |body| protobuf::decode_frame(kind, body))
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
                     unique_fragments,
@@ -1052,7 +1041,7 @@ impl BoundedQrReassembler {
             metadata: None,
             attempts: 0,
             cumulative_cost: 0,
-            rows: BTreeMap::new(),
+            rows: erasure::Rows::default(),
             unique: 0,
         }
     }
@@ -1073,7 +1062,7 @@ impl BoundedQrReassembler {
         &mut self,
         fragment: &[u8],
         now: Duration,
-        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+        decode: impl FnOnce(Zeroizing<Vec<u8>>) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
         let result = self.receive_inner(fragment, now, decode);
         if result.is_err() {
@@ -1086,7 +1075,7 @@ impl BoundedQrReassembler {
         &mut self,
         fragment: &[u8],
         now: Duration,
-        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+        decode: impl FnOnce(Zeroizing<Vec<u8>>) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
         let family = frame_kind(fragment);
         if family == MessageKind::Unknown {

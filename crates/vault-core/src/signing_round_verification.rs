@@ -4,7 +4,6 @@
 //! cryptography. It grants no native approval, signing, original-PCZT
 //! application, producer-completion, or publication authority.
 
-use std::panic::resume_unwind;
 use zeroize::Zeroize;
 mod coin_edges;
 mod review_binding;
@@ -13,10 +12,7 @@ use review_binding::independent_review_binding;
 use vault_protocol::{
     ActionSignature, MAX_SIGNING_ROUND_AGGREGATE_SIGNATURES, PoolId, QrFrameEncoder, ReviewHash,
     SigningResponse,
-    signing_round::{
-        SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
-        SigningRoundResponseItem,
-    },
+    signing_round::{SigningRoundRequest, SigningRoundResponse, SigningRoundResponseItem},
 };
 
 struct BoundMemberResponse(SigningResponse);
@@ -419,7 +415,8 @@ pub fn prepare_request(
     request: SigningRoundRequest,
     limits: SigningRoundLimits,
 ) -> Result<PreparedCustodyFreeRound, SigningRoundPrepareError> {
-    prepare_round(context, policy, request, limits).map(|state| PreparedCustodyFreeRound { state })
+    prepare_round(context, policy, request, limits, true)
+        .map(|state| PreparedCustodyFreeRound { state })
 }
 
 pub(crate) fn prepare_round(
@@ -427,6 +424,7 @@ pub(crate) fn prepare_round(
     policy: SpendPolicy,
     request: SigningRoundRequest,
     limits: SigningRoundLimits,
+    custody_free: bool,
 ) -> Result<PreparedRoundState, SigningRoundPrepareError> {
     if request.network() != policy.network || request.network() != context.account_export().network
     {
@@ -440,7 +438,62 @@ pub(crate) fn prepare_round(
     {
         return Err(SigningRoundPrepareError::ResourceLimit);
     }
-    let members = validate_members(context, policy, request.children())?;
+    let mut members = Vec::new();
+    members
+        .try_reserve_exact(request.children().len())
+        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+    // Keep at most one resolved legacy PCZT, never in the signing owner.
+    // A multi-member request must not multiply the retained memory budget.
+    if let [child] = request.children()
+        && custody_free
+    {
+        members.push(
+            ValidatedMember::validate_for(
+                context,
+                policy,
+                child.request(),
+                crate::spend::ValidationTarget::Response,
+            )
+            .map_err(map_member_prepare_error)?,
+        );
+    } else {
+        // At most two members in flight, each with at most three action
+        // helpers. Keep large members serial to bound concurrent scratch.
+        // Join before inspecting errors so wire order always wins.
+        let validate = |child: &vault_protocol::signing_round::SigningRoundRequestChild| {
+            ValidatedMember::validate(context, policy, child.request())
+                .map_err(map_member_prepare_error)
+        };
+        for pair in request.children().chunks(2) {
+            if let [first, second] = pair
+                && pair
+                    .iter()
+                    .all(|child| child.request().pczt().len() <= 2048)
+                && let Some(permit) = crate::worker_budget::try_acquire()
+            {
+                let (a, b) = std::thread::scope(|scope| {
+                    let job = std::thread::Builder::new().spawn_scoped(scope, move || {
+                        let _permit = permit;
+                        validate(second)
+                    });
+                    let a = validate(first);
+                    let b = match job {
+                        Ok(job) => job
+                            .join()
+                            .unwrap_or(Err(SigningRoundPrepareError::Validation)),
+                        Err(_) => validate(second),
+                    };
+                    (a, b)
+                });
+                members.push(a?);
+                members.push(b?);
+            } else {
+                for child in pair {
+                    members.push(validate(child)?);
+                }
+            }
+        }
+    }
     let fact_count = members
         .iter()
         .try_fold(0usize, |sum, member| sum.checked_add(member.fact_count()?))
@@ -457,62 +510,26 @@ pub(crate) fn prepare_round(
     if member_resource_bytes(&members)? > limits.max_review_bytes {
         return Err(SigningRoundPrepareError::ResourceLimit);
     }
-    let mut refs = Vec::new();
-    refs.try_reserve_exact(members.len())
-        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
-    for (child, validated) in request.children().iter().zip(&members) {
-        refs.push((child.ordinal(), SigningMemberRef::from(validated)));
-    }
-    let review = compute_candidate_review(&request, &refs, &limits)?;
+    let review = if let ([child], [member]) = (request.children(), members.as_slice()) {
+        compute_candidate_review(
+            &request,
+            &[(child.ordinal(), SigningMemberRef::from(member))],
+            &limits,
+        )?
+    } else {
+        let mut refs = Vec::new();
+        refs.try_reserve_exact(members.len())
+            .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+        for (child, validated) in request.children().iter().zip(&members) {
+            refs.push((child.ordinal(), SigningMemberRef::from(validated)));
+        }
+        compute_candidate_review(&request, &refs, &limits)?
+    };
     Ok(PreparedRoundState {
         request,
         members,
         review,
         limits,
-    })
-}
-
-/// Validates members side by side, as signing revalidates them, and keeps request order:
-/// the first refused member decides the error.
-fn validate_members(
-    context: &SigningAccountContext,
-    policy: SpendPolicy,
-    children: &[SigningRoundRequestChild],
-) -> Result<Vec<ValidatedMember>, SigningRoundPrepareError> {
-    const WORKERS: usize = 4;
-    let validate = |child: &SigningRoundRequestChild| {
-        ValidatedMember::validate(context, policy, child.request())
-            .map_err(map_member_prepare_error)
-    };
-    let mut members = Vec::new();
-    members
-        .try_reserve_exact(children.len())
-        .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(WORKERS)
-        .min(children.len());
-    if workers < 2 {
-        for child in children {
-            members.push(validate(child)?);
-        }
-        return Ok(members);
-    }
-    std::thread::scope(|scope| {
-        let mut jobs = Vec::with_capacity(workers);
-        for chunk in children.chunks(children.len().div_ceil(workers)) {
-            let checked = move || chunk.iter().map(validate).collect::<Result<Vec<_>, _>>();
-            jobs.push(
-                std::thread::Builder::new()
-                    .spawn_scoped(scope, checked)
-                    .map_err(|_| SigningRoundPrepareError::ResourceLimit)?,
-            );
-        }
-        for job in jobs {
-            // A panic still unwinds to the caller's boundary.
-            members.extend(job.join().unwrap_or_else(|panic| resume_unwind(panic))?);
-        }
-        Ok(members)
     })
 }
 
@@ -600,7 +617,7 @@ impl PreparedRoundState {
     }
 
     fn verify_response(
-        self,
+        mut self,
         canonical_response: &[u8],
     ) -> Result<VerifiedCustodyFreeRound, SigningRoundVerificationError> {
         let response =
@@ -637,7 +654,7 @@ impl PreparedRoundState {
         for ((item, member), child) in response
             .children()
             .iter()
-            .zip(&self.members)
+            .zip(&mut self.members)
             .zip(self.request.children())
         {
             let request = child.request();
@@ -727,25 +744,36 @@ pub(crate) fn compute_candidate_review(
     let binding_budget = current_review_budget(members, limits)?;
     let mut review = match first.1 {
         SigningMemberRef::Payment(_) => {
-            let mut refs = Vec::new();
-            refs.try_reserve_exact(members.len())
-                .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
-            for (ordinal, member) in members {
-                let SigningMemberRef::Payment(validated) = member else {
-                    return Err(SigningRoundPrepareError::MixedPurpose);
-                };
-                refs.push(OrderedValidatedMember {
+            let single;
+            let mut multiple = Vec::new();
+            let refs = if let [(ordinal, SigningMemberRef::Payment(validated))] = members {
+                single = [OrderedValidatedMember {
                     ordinal: *ordinal,
                     validated,
-                });
-            }
+                }];
+                single.as_slice()
+            } else {
+                multiple
+                    .try_reserve_exact(members.len())
+                    .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
+                for (ordinal, member) in members {
+                    let SigningMemberRef::Payment(validated) = member else {
+                        return Err(SigningRoundPrepareError::MixedPurpose);
+                    };
+                    multiple.push(OrderedValidatedMember {
+                        ordinal: *ordinal,
+                        validated,
+                    });
+                }
+                multiple.as_slice()
+            };
             let (graph, edges) =
-                check_verified_request(request, &refs, limits.max_facts).map_err(|e| match e {
+                check_verified_request(request, refs, limits.max_facts).map_err(|e| match e {
                     GraphCheckError::GrowthOverflow => SigningRoundPrepareError::ResourceLimit,
                     _ => SigningRoundPrepareError::Graph,
                 })?;
-            coin_edges::check(&refs, &edges)?;
-            aggregate_review(&graph, &edges, &refs)?
+            coin_edges::check(refs, &edges)?;
+            aggregate_review(&graph, &edges, refs)?
         }
         SigningMemberRef::VotingDelegation(_) => {
             let mut refs = Vec::new();
@@ -1022,8 +1050,7 @@ fn aggregate_review(
             unusual: member_change_index_unusual,
         });
     }
-    let mut pools_ids = vec![PoolId::Transparent, PoolId::Orchard, PoolId::Ironwood];
-    if members.iter().any(|member| {
+    let pools_ids: &[PoolId] = if members.iter().any(|member| {
         member
             .validated
             .review()
@@ -1031,15 +1058,22 @@ fn aggregate_review(
             .iter()
             .any(|input| input.pool == ReviewPool::Sapling)
     }) {
-        pools_ids.insert(1, PoolId::Sapling);
-    }
+        &[
+            PoolId::Transparent,
+            PoolId::Sapling,
+            PoolId::Orchard,
+            PoolId::Ironwood,
+        ]
+    } else {
+        &[PoolId::Transparent, PoolId::Orchard, PoolId::Ironwood]
+    };
     let mut pools = Vec::new();
     pools
         .try_reserve_exact(pools_ids.len())
         .map_err(|_| SigningRoundPrepareError::ResourceLimit)?;
     let mut signed_sum = 0i128;
     let mut external_sum = 0u64;
-    for pool in pools_ids {
+    for &pool in pools_ids {
         let index = pool_index(pool)?;
         let net = i128::from(inputs[index]) - i128::from(owned[index]);
         signed_sum = signed_sum

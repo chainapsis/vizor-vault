@@ -1,6 +1,102 @@
 //! Bounded binary frame codec. The encoded bytes are the QR Byte segment.
 use super::*;
-const CRC: Crc<u32> = Crc::<u32>::new(&CRC_32_ISO_HDLC);
+use crate::sensitive::{SensitiveWriter, Write as _};
+use std::sync::Mutex;
+
+// Table-free reflected CRC-32/ISO-HDLC. For a 32-bit step the outgoing
+// feedback bits are q = x / (1 + z * 0xedb88320) mod z^32 over GF(2).
+// The modular reciprocal is 0xf7011641. Retain the high 32 product bits
+// of q * (z * 0xedb88320). Only the final 0..3 bytes need scalar steps.
+#[inline]
+const fn crc_word(x: u32) -> u32 {
+    let q = x
+        ^ (x << 6)
+        ^ (x << 9)
+        ^ (x << 10)
+        ^ (x << 12)
+        ^ (x << 16)
+        ^ (x << 24)
+        ^ (x << 25)
+        ^ (x << 26)
+        ^ (x << 28)
+        ^ (x << 29)
+        ^ (x << 30)
+        ^ (x << 31);
+    q ^ (q >> 1)
+        ^ (q >> 2)
+        ^ (q >> 4)
+        ^ (q >> 5)
+        ^ (q >> 7)
+        ^ (q >> 8)
+        ^ (q >> 10)
+        ^ (q >> 11)
+        ^ (q >> 12)
+        ^ (q >> 16)
+        ^ (q >> 22)
+        ^ (q >> 23)
+        ^ (q >> 26)
+}
+
+// Columns of the linear map that advances a partial CRC by n zero words.
+// Indices are fragment lengths and public bit positions. The mask, never
+// the memory address, depends on the checksum.
+const STRIPE: usize = 128;
+static ADVANCE: [[u32; 32]; 3 * STRIPE + 1] = {
+    let mut table = [[0; 32]; 3 * STRIPE + 1];
+    let mut bit = 0;
+    while bit < 32 {
+        table[0][bit] = 1 << bit;
+        let mut n = 1;
+        while n < table.len() {
+            table[n][bit] = crc_word(table[n - 1][bit]);
+            n += 1;
+        }
+        bit += 1;
+    }
+    table
+};
+
+fn advance(value: u32, words: usize) -> u32 {
+    let mut out = 0;
+    for (i, &column) in ADVANCE[words].iter().enumerate() {
+        out ^= column & 0u32.wrapping_sub((value >> i) & 1);
+    }
+    out
+}
+
+fn crc32(bytes: &[u8]) -> u32 {
+    let (mut words, tail) = bytes.as_chunks::<4>();
+    let mut crc = !0u32;
+    // Break the long dependency chain into four contiguous CRC streams.
+    // Only the first stream receives the incoming state. Fold the other
+    // three back in order using CRC(a || b) = advance(CRC(a), |b|) ^ CRC_0(b).
+    while words.len() >= 32 {
+        let n = (words.len() / 4).min(STRIPE);
+        let (a, rest) = words.split_at(n);
+        let (b, rest) = rest.split_at(n);
+        let (c, rest) = rest.split_at(n);
+        let (d, rest) = rest.split_at(n);
+        let (mut x, mut y, mut z, mut w) = (crc, 0, 0, 0);
+        for i in 0..n {
+            x = crc_word(x ^ u32::from_le_bytes(a[i]));
+            y = crc_word(y ^ u32::from_le_bytes(b[i]));
+            z = crc_word(z ^ u32::from_le_bytes(c[i]));
+            w = crc_word(w ^ u32::from_le_bytes(d[i]));
+        }
+        crc = advance(x, 3 * n) ^ advance(y, 2 * n) ^ advance(z, n) ^ w;
+        words = rest;
+    }
+    for word in words {
+        crc = crc_word(crc ^ u32::from_le_bytes(*word));
+    }
+    for &byte in tail {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xedb88320 & 0u32.wrapping_sub(crc & 1));
+        }
+    }
+    !crc
+}
 type Bytes = Zeroizing<Vec<u8>>;
 
 fn put(out: &mut Vec<u8>, key: u8, mut n: usize) {
@@ -49,10 +145,15 @@ impl Meta {
         self.len.div_ceil(2 * self.k) * 2
     }
 }
+struct Cycle {
+    data: Bytes,
+    repairs: bool,
+}
+
 pub struct QrFrameEncoder {
     kind: MessageKind,
     meta: Meta,
-    data: Bytes,
+    cycle: Mutex<Cycle>,
     packing: usize,
     emitted: usize,
 }
@@ -60,6 +161,9 @@ impl QrFrameEncoder {
     pub fn new(message: &Message, piece: usize) -> Result<Self, Error> {
         if message.message_type() == MessageKind::Account {
             return Self::for_account(message);
+        }
+        if let Message::SigningRoundRequest(request) = message {
+            return Self::for_signing_round_request(request, piece);
         }
         Self::build(
             message.message_type(),
@@ -115,12 +219,11 @@ impl QrFrameEncoder {
         request: &signing_round::SigningRoundRequest,
         piece: usize,
     ) -> Result<Self, Error> {
-        Self::build(
-            MessageKind::RoundRequest,
-            &request.encode_sensitive()?,
-            piece,
-            None,
-        )
+        request.validate_for_encode()?;
+        let len = protobuf::encoded_len(|w| protobuf::request(w, request))?;
+        Self::build_with(MessageKind::RoundRequest, len, piece, None, |sink| {
+            protobuf::request(&mut protobuf::Writer(sink), request)
+        })
     }
     pub fn for_signing_round_response(
         response: &signing_round::SigningRoundResponse,
@@ -139,14 +242,26 @@ impl QrFrameEncoder {
         piece: usize,
         account_frames: Option<usize>,
     ) -> Result<Self, Error> {
+        Self::build_with(kind, body.len(), piece, account_frames, |sink| {
+            sink.write_all(body).map_err(|_| Error::ResourceLimit)
+        })
+    }
+
+    // Reserve the final padded storage once, before emitting any private data.
+    fn build_with(
+        kind: MessageKind,
+        len: usize,
+        piece: usize,
+        account_frames: Option<usize>,
+        write: impl FnOnce(&mut SensitiveWriter) -> Result<(), Error>,
+    ) -> Result<Self, Error> {
         if !(2..=MAX_FRAGMENT_DATA_BYTES).contains(&piece) {
             return Err(Error::FragmentDataLimit(piece));
         }
         let limits = kind.codec_limits();
-        if kind == MessageKind::Account && body.len() > crate::MAX_ACCOUNT_BODY_BYTES {
+        if kind == MessageKind::Account && len > crate::MAX_ACCOUNT_BODY_BYTES {
             return Err(Error::ResourceLimit);
         }
-        let len = body.len();
         if len == 0 || len > limits.envelope_bytes {
             return Err(Error::EnvelopeTooLarge(len));
         }
@@ -160,7 +275,7 @@ impl QrFrameEncoder {
                 }
             }
             MessageKind::RoundResponse if piece == signing_limits::RESPONSE_FRAGMENT_BYTES => {
-                count = body.len().div_ceil(piece);
+                count = len.div_ceil(piece);
                 if count <= MAX_FRAGMENT_COUNT as usize / 2 {
                     packing = 2;
                 }
@@ -174,20 +289,28 @@ impl QrFrameEncoder {
         if k == 0 || k > limits.source_parts as usize || k > len.div_ceil(2) {
             return Err(Error::FragmentCountLimit(k as u32));
         }
-        let meta = Meta {
+        let mut meta = Meta {
             len,
-            checksum: CRC.checksum(body),
+            checksum: 0,
             k,
         };
         if meta.size() * packing > MAX_FRAGMENT_DATA_BYTES {
             return Err(Error::FragmentDataLimit(meta.size() * packing));
         }
-        let mut data = Zeroizing::new(vec![0; k * meta.size()]);
-        data[..len].copy_from_slice(body);
+        let padded = k * meta.size();
+        let mut sink = SensitiveWriter::try_with_capacity(padded)?;
+        write(&mut sink)?;
+        sink.write_all(&[0; 2 * MAX_SIGNING_ROUND_REQUEST_SOURCE_PARTS as usize][..padded - len])
+            .map_err(|_| Error::ResourceLimit)?;
+        let data = sink.finish().map_err(|_| Error::InvalidProtobuf)?;
+        meta.checksum = crc32(&data[..len]);
         Ok(Self {
             kind,
             meta,
-            data,
+            cycle: Mutex::new(Cycle {
+                data,
+                repairs: false,
+            }),
             packing,
             emitted: 0,
         })
@@ -213,7 +336,16 @@ impl QrFrameEncoder {
         }
         let first = (seq as usize - 1) * self.packing;
         let size = self.meta.size();
-        let mut out = Zeroizing::new(Vec::with_capacity(size * self.packing + MAX_QR_OVERHEAD));
+        let bytes = size * self.packing;
+        // Four one-byte field tags, two fixed32s with tags and the prefix.
+        let overhead = 18
+            + [self.meta.len, self.meta.k, first, bytes]
+                .into_iter()
+                .map(|n| 1 + usize::from(n >= 128) + usize::from(n >= 16384))
+                .sum::<usize>();
+        let mut out = Zeroizing::new(Vec::new());
+        out.try_reserve_exact(bytes + overhead)
+            .map_err(|_| Error::ResourceLimit)?;
         out.extend_from_slice(&[8, 1, 16, self.kind as u8]);
         put(&mut out, 24, self.meta.len);
         out.push(37);
@@ -221,16 +353,18 @@ impl QrFrameEncoder {
         put(&mut out, 40, self.meta.k);
         put(&mut out, 48, first);
         put(&mut out, 58, size * self.packing);
-        for index in first..first + self.packing {
-            if index < self.meta.k {
-                out.extend_from_slice(&self.data[index * size..(index + 1) * size]);
-            } else {
-                let base = out.len();
-                out.resize(base + size, 0);
-                erasure::parity(&self.data, index, &mut out[base..]);
+        // Packing divides k, so a frame never straddles the two cycles.
+        let repairs = first >= self.meta.k;
+        let start = first % self.meta.k * size;
+        {
+            let mut cycle = self.cycle.lock().map_err(|_| Error::InvalidQrFrame)?;
+            if cycle.repairs != repairs {
+                erasure::switch_cycle(&mut cycle.data, size, repairs)?;
+                cycle.repairs = repairs;
             }
+            out.extend_from_slice(&cycle.data[start..start + bytes]);
         }
-        let crc = CRC.checksum(&out);
+        let crc = crc32(&out);
         out.push(69);
         out.extend_from_slice(&crc.to_le_bytes());
         Ok(out)
@@ -266,7 +400,7 @@ fn parse(
         return Err(Error::InvalidQrFrame);
     }
     let (payload, mut end) = input.split_at(bytes);
-    if fixed(&mut end, 69)? != CRC.checksum(&raw[..raw.len() - 5]) {
+    if fixed(&mut end, 69)? != crc32(&raw[..raw.len() - 5]) {
         return Err(Error::InvalidQrFrame);
     }
     if len == 0
@@ -310,7 +444,7 @@ impl BoundedQrReassembler {
         &mut self,
         family: MessageKind,
         fragment: &[u8],
-        decode: impl FnOnce(&[u8]) -> Result<T, Error>,
+        decode: impl FnOnce(Bytes) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
         let (meta, first, payload) = parse(fragment, family, self.limits)?;
         if self.metadata.is_some_and(|m| m != meta) {
@@ -320,12 +454,12 @@ impl BoundedQrReassembler {
         let previous = self.rows.len();
         for (i, shard) in payload.chunks_exact(meta.size()).enumerate() {
             let id = first + i;
-            if let Some(old) = self.rows.get(&id) {
-                if old.as_slice() != shard {
+            if let Some(old) = self.rows.get(id, meta.size()) {
+                if old != shard {
                     return Err(Error::MixedSession);
                 }
             } else if self.rows.len() < meta.k {
-                self.rows.insert(id, Zeroizing::new(shard.to_vec()));
+                self.rows.insert(id, shard, meta.k)?;
             }
         }
         if previous == self.rows.len() {
@@ -344,20 +478,26 @@ impl BoundedQrReassembler {
                 expected_fragments: meta.k as u32,
             });
         }
-        let mut source = erasure::restore(&self.rows, meta.k, meta.size())?;
+        // Detach the complete session before consuming its storage. Every
+        // validation exit below, including a decoder failure, leaves an empty
+        // receiver. Only the detached slot map is used to check surplus rows.
+        let mut rows = std::mem::take(&mut self.rows);
+        self.reset();
+        let mut source = rows.restore(meta.k, meta.size())?;
         // Rows beyond the decoding threshold in the last QR must agree too.
         for (offset, shard) in payload.chunks_exact(meta.size()).enumerate() {
             let id = first + offset;
-            if self.rows.contains_key(&id) {
+            if rows.contains(id) {
                 continue;
             }
-            let mut check = Zeroizing::new(vec![0; meta.size()]);
+            let mut scratch = Zeroizing::new([0u8; MAX_FRAGMENT_DATA_BYTES]);
+            let check = &mut scratch[..meta.size()];
             if id < meta.k {
                 check.copy_from_slice(&source[id * meta.size()..(id + 1) * meta.size()]);
             } else {
-                erasure::parity(&source, id, &mut check);
+                erasure::parity(&source, id, check);
             }
-            if check.as_slice() != shard {
+            if check != shard {
                 return Err(Error::MixedSession);
             }
         }
@@ -365,12 +505,10 @@ impl BoundedQrReassembler {
             return Err(Error::InvalidQrFrame);
         }
         source.truncate(meta.len);
-        if CRC.checksum(&source) != meta.checksum {
+        if crc32(&source) != meta.checksum {
             return Err(Error::MixedSession);
         }
-        let result = decode(&source)?;
-        self.reset();
-        Ok(BoundedReceiveStatus::Complete(result))
+        decode(source).map(BoundedReceiveStatus::Complete)
     }
 }
 

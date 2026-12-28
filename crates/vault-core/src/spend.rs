@@ -19,8 +19,9 @@ use pczt::{
         verifier::Verifier,
     },
 };
+#[cfg(test)]
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 use thiserror::Error;
 use zcash_keys::address::Address as ZcashAddress;
 use zcash_primitives::transaction::fees::zip317::P2PKH_STANDARD_OUTPUT_SIZE;
@@ -38,9 +39,8 @@ use crate::verified_facts::{
     VerifiedShieldedInputFact, VerifiedShieldedOutputFact, VerifiedSpendFacts,
 };
 use crate::{
-    AccountContext, MemoKind, ReviewNetwork, account_scopes::AccountScopes, bounded, classify_memo,
-    coin_type, custom, decode_global, network_params, orchard_only_address, pczt_verify,
-    transaction_effect_hash,
+    AccountContext, MemoKind, ReviewNetwork, bounded, classify_memo, coin_type, custom,
+    decode_global, network_params, orchard_only_address, pczt_verify,
 };
 use vault_protocol::{
     NetworkId, PoolId, RequestDigest, RequestId, ReviewHash, SigningRequest, SigningResponse,
@@ -49,6 +49,8 @@ use vault_protocol::{
 use zcash_script::script::Evaluable;
 use zeroize::Zeroizing;
 
+mod action_checks;
+mod effects;
 #[path = "spend/sapling.rs"]
 mod sapling_spend;
 pub(crate) use sapling_spend::SaplingKeyScope;
@@ -378,7 +380,16 @@ pub enum RevalidatedTransaction {
     V7(Box<pczt::v3::Pczt>),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ValidationTarget {
+    Review,
+    Response,
+    Revalidation,
+}
+
 pub struct ValidatedSpend {
+    // Only for a custody-free single-member round. Never handed to signing.
+    response_pczt: Option<Box<Pczt>>,
     resolved: Option<RevalidatedTransaction>,
     exact_pczt: Zeroizing<Vec<u8>>,
     policy: SpendPolicy,
@@ -405,8 +416,8 @@ fn preflight_spend_bytes_with_transparent(
     bytes: &[u8],
     allow_transparent: bool,
 ) -> Result<(), SpendError> {
-    bounded::preflight_spend(bytes, policy.max_signer_pczt_bytes).map_err(spend_preflight_error)?;
-    let pczt = Pczt::parse(bytes).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
+    let pczt = bounded::preflight_spend(bytes, policy.max_signer_pczt_bytes)
+        .map_err(spend_preflight_error)?;
     validate_global(policy, &pczt)?;
     validate_shape_limits(policy, &pczt, &SpendScope::Single)?;
     if !allow_transparent && !pczt.transparent().inputs().is_empty() {
@@ -422,6 +433,7 @@ pub(crate) fn spend_preflight_error(error: crate::Error) -> SpendError {
         crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
         crate::Error::PcztTooLarge => SpendError::ResourceBytes(error.to_string()),
         crate::Error::CollectionTooLarge => SpendError::ResourceCollections,
+        crate::Error::Parse(message) => SpendError::Parse(message),
         _ => SpendError::Parse(error.to_string()),
     }
 }
@@ -446,7 +458,7 @@ impl ValidatedSpend {
 
     /// Revalidates the exact retained request and review without native authority.
     pub fn revalidate_exact(self) -> Result<Self, SpendError> {
-        revalidate_validated_spend(&self)
+        revalidate_validated_spend(self)
     }
 
     pub fn request_id(&self) -> &RequestId {
@@ -500,9 +512,25 @@ impl ValidatedSpend {
 /// Verifies an exact child response against the validator-owned Compact PCZT
 /// and retained facts. This grants no signing or original-PCZT application
 /// authority and returns no partially verified signature set.
+#[cfg(test)]
 pub(crate) fn verify_spend_response(
     validated: &ValidatedSpend,
     response: &SigningResponse,
+) -> Result<(), SpendError> {
+    verify_response_inner(validated, response, None)
+}
+
+impl ValidatedSpend {
+    pub(crate) fn verify_response(&mut self, response: &SigningResponse) -> Result<(), SpendError> {
+        let resolved = self.response_pczt.take();
+        verify_response_inner(self, response, resolved.map(|pczt| *pczt))
+    }
+}
+
+fn verify_response_inner(
+    validated: &ValidatedSpend,
+    response: &SigningResponse,
+    resolved: Option<Pczt>,
 ) -> Result<(), SpendError> {
     if response.request_id != validated.request_id
         || response.account_commitment != validated.account_commitment
@@ -527,8 +555,11 @@ pub(crate) fn verify_spend_response(
     if validated.is_v7() {
         return v7::verify_response(validated, response);
     }
-    let pczt = Pczt::parse(&validated.exact_pczt)
-        .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
+    let pczt = match resolved {
+        Some(pczt) => pczt,
+        None => Pczt::parse(&validated.exact_pczt)
+            .map_err(|error| SpendError::Parse(format!("{error:?}")))?,
+    };
     let pczt = if response
         .signatures
         .iter()
@@ -608,28 +639,29 @@ pub(crate) fn verify_spend_response(
             ReviewPool::Sapling => {} // Non-mutating original-PCZT check above.
         }
     }
-    let _verified = signer.finish();
+    // All signature applications above are fallible. No updated PCZT is
+    // returned, so there is no need to serialize its bundles again.
     Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct RevalidationBinding {
+struct RevalidationBinding<'a> {
     request_digest: RequestDigest,
     effect_hash: [u8; 32],
     sighash: [u8; 32],
     review_hash: ReviewHash,
-    required: Vec<SignatureLocation>,
+    required: &'a [SignatureLocation],
     scope: SpendScope,
 }
 
-impl From<&ValidatedSpend> for RevalidationBinding {
-    fn from(value: &ValidatedSpend) -> Self {
+impl<'a> From<&'a ValidatedSpend> for RevalidationBinding<'a> {
+    fn from(value: &'a ValidatedSpend) -> Self {
         Self {
             request_digest: value.request_digest,
             effect_hash: value.review.effect_hash,
             sighash: value.review.shielded_sighash,
             review_hash: value.review_hash,
-            required: value.review.required_signatures.clone(),
+            required: &value.review.required_signatures,
             scope: value.review.scope.clone(),
         }
     }
@@ -642,18 +674,34 @@ struct PoolAnalysis {
     required: Vec<SignatureLocation>,
     input_zat: u64,
     output_zat: u64,
-    opaque_zero_output_count: u32,
-    unqualified_sapling_padding: bool,
     action_count: usize,
     required_input_dependencies: Vec<VerifiedShieldedInputFact>,
     verified_output_dependencies: Vec<VerifiedShieldedOutputFact>,
 }
 
-#[derive(Clone, Copy)]
+struct PoolSummary {
+    pczt: Pczt,
+    input_zat: u64,
+    output_zat: u64,
+    opaque_zero_output_count: u32,
+    unqualified_sapling_padding: bool,
+    action_count: usize,
+}
+
+// Both pools append in wire order. Reserve once instead of growing five
+// independent arrays again when the second bundle is joined to the first.
+struct PoolRows {
+    inputs: Vec<SpendInput>,
+    outputs: Vec<SpendOutput>,
+    required: Vec<SignatureLocation>,
+    required_input_dependencies: Vec<VerifiedShieldedInputFact>,
+    verified_output_dependencies: Vec<VerifiedShieldedOutputFact>,
+}
+
 struct PoolReviewContext<'a> {
-    sighash: [u8; 32],
+    rows: PoolRows,
+    digests: &'a mut effects::SpendDigests,
     has_sapling_input: bool,
-    scopes: &'a AccountScopes<'a>,
 }
 
 struct TransparentOutputAnalysis {
@@ -711,14 +759,17 @@ pub(crate) fn validate_spend_with_transparent_context(
     account: &AccountContext,
     transparent: &TransparentAccountContext,
     scope: SpendScope,
+    target: ValidationTarget,
+    inspected: Option<bounded::Inspected<'_>>,
 ) -> Result<ValidatedSpend, SpendError> {
     validate_spend_request_with_transparent(
         policy,
-        request,
+        Cow::Borrowed(request),
         account,
         scope,
         Some(transparent),
-        false,
+        target,
+        inspected,
     )
     .map_err(|error| match error {
         // Checks stop at the first problem, and to this account the owner's change
@@ -726,7 +777,7 @@ pub(crate) fn validate_spend_with_transparent_context(
         SpendError::MissingData(_)
         | SpendError::InvalidCommitment(_)
         | SpendError::TransparentInput(_)
-            if spends_foreign_note(request.pczt(), &account.orchard_fvk) =>
+            if spends_foreign_note(request.pczt(), account) =>
         {
             SpendError::AccountMismatch
         }
@@ -736,22 +787,23 @@ pub(crate) fn validate_spend_with_transparent_context(
 
 /// Whether a version 5 or 6 transaction spends an Orchard or Ironwood note of another
 /// account. This only explains a refusal: the pool analysis verifies every spend.
-fn spends_foreign_note(bytes: &[u8], fvk: &orchard::keys::FullViewingKey) -> bool {
+fn spends_foreign_note(bytes: &[u8], account: &AccountContext) -> bool {
     let Ok(mut pczt) = Pczt::parse(bytes) else {
         return false;
     };
-    let one_time_inputs = crate::one_time_spend::input_hints(&pczt).unwrap_or_default();
+    let mut hints = [None; PROVISIONAL_MAX_ACTIONS_PER_POOL];
+    let one_time_inputs = crate::one_time_spend::input_hints(&pczt, &mut hints).unwrap_or_default();
     if pczt.resolve_fields().is_err() {
         return false;
     }
-    let scopes = AccountScopes::new(fvk);
+    let fvk = &account.orchard_fvk;
     let foreign = |spend: &orchard::pczt::Spend, hint: Option<crate::one_time_spend::InputHint>| {
         let (Some(value), Some(recipient)) = (spend.value(), spend.recipient()) else {
             return false;
         };
         value.inner() != 0
             && match hint.map(|hint| hint.derive(fvk)) {
-                None => scopes.scope_of(recipient).is_none(),
+                None => account.orchard_scope(recipient).is_none(),
                 Some(Ok(derived)) => *recipient != derived.address_at(0u64, Scope::External),
                 Some(Err(_)) => false,
             }
@@ -780,13 +832,14 @@ fn spends_foreign_note(bytes: &[u8], fvk: &orchard::keys::FullViewingKey) -> boo
         && found
 }
 
-fn validate_spend_request_with_transparent<R: SpendRequestView>(
+fn validate_spend_request_with_transparent(
     policy: SpendPolicy,
-    request: &R,
+    request: Cow<'_, SigningRequest>,
     account: &AccountContext,
     scope: SpendScope,
     transparent_context: Option<&TransparentAccountContext>,
-    retain_resolved: bool,
+    target: ValidationTarget,
+    inspected: Option<bounded::Inspected<'_>>,
 ) -> Result<ValidatedSpend, SpendError> {
     policy.validate()?;
     if request.network() != policy.network || account.network != policy.network {
@@ -806,16 +859,18 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
             mut review,
             facts,
             pq_claims,
-        } = v7::analyze(policy, request, account, transparent, scope)?;
+        } = v7::analyze(policy, request.as_ref(), account, transparent, scope)?;
         stabilize_review_size(&mut review, policy.max_review_protobuf_bytes)?;
         let review_hash = ReviewHash::new(hash_review(&review)?);
         return Ok(ValidatedSpend {
-            resolved: retain_resolved.then(|| RevalidatedTransaction::V7(Box::new(pczt))),
-            exact_pczt: Zeroizing::new(request.pczt().to_vec()),
+            response_pczt: None,
+            resolved: (target == ValidationTarget::Revalidation)
+                .then(|| RevalidatedTransaction::V7(Box::new(pczt))),
             policy,
             request_id: request.request_id(),
             account_commitment: request.account_commitment(),
             request_digest: request.request_digest(),
+            exact_pczt: retain_pczt(request),
             review_hash,
             account: account.clone(),
             transparent_context: Some(transparent.clone()),
@@ -824,13 +879,16 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
             pq_claims,
         });
     }
-    bounded::preflight_spend(request.pczt(), policy.max_signer_pczt_bytes)
+    let inspected = match inspected {
+        Some(checked) => checked,
+        None => bounded::inspect(request.pczt(), policy.max_signer_pczt_bytes)
+            .map_err(spend_preflight_error)?,
+    };
+    let mut pczt = inspected
+        .payment(request.pczt(), policy.max_signer_pczt_bytes)
         .map_err(spend_preflight_error)?;
-
-    let mut pczt = Pczt::parse(request.pczt()).map_err(|e| SpendError::Parse(format!("{e:?}")))?;
     validate_global(policy, &pczt)?;
-    let scopes = AccountScopes::new(&account.orchard_fvk);
-    crate::validate_external_review_addresses(&pczt, &scopes).map_err(|error| match error {
+    crate::validate_external_review_addresses(&pczt, account).map_err(|error| match error {
         crate::ReviewAddressInputError::ResourceLimit => SpendError::ResourceAddress,
         crate::ReviewAddressInputError::InvalidInput => {
             SpendError::InvalidAddress("invalid user address".to_owned())
@@ -855,42 +913,60 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         None => Vec::new(),
     };
 
-    let one_time_inputs = crate::one_time_spend::input_hints(&pczt)?;
+    let mut hints = [None; PROVISIONAL_MAX_ACTIONS_PER_POOL];
+    let one_time_inputs = crate::one_time_spend::input_hints(&pczt, &mut hints)?;
     let orchard_memos = capture_memos(pczt.orchard());
     let ironwood_memos = capture_memos(pczt.ironwood());
     pczt.resolve_fields()
         .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
-    let signer =
-        Signer::new(pczt.clone()).map_err(|e| SpendError::Parse(format!("signer: {e:?}")))?;
-    let sighash = signer.shielded_sighash();
-    let sapling = sapling_spend::analyze(policy, pczt, account.sapling_dfvk(), sighash)?;
+    let (pczt, mut digests) = effects::SpendDigests::start(pczt)?;
+    let sapling = sapling_spend::analyze(policy, pczt, account, digests.sighash())?;
     if sapling.input_zat != 0 {
-        sapling_spend::require_payment_destinations(&sapling.pczt, &scopes)?;
+        sapling_spend::require_payment_destinations(&sapling.pczt, account)?;
     }
-    let pool_context = PoolReviewContext {
-        sighash,
+    let capacity = sapling.pczt.orchard().actions().len() + sapling.pczt.ironwood().actions().len();
+    let mut pool_context = PoolReviewContext {
+        rows: PoolRows {
+            inputs: Vec::with_capacity(capacity),
+            outputs: Vec::with_capacity(
+                capacity + sapling.outputs.len() + sapling.pczt.transparent().outputs().len(),
+            ),
+            required: Vec::with_capacity(
+                capacity + sapling.required.len() + transparent_inputs.len(),
+            ),
+            required_input_dependencies: Vec::with_capacity(capacity),
+            verified_output_dependencies: Vec::with_capacity(capacity),
+        },
+        digests: &mut digests,
         has_sapling_input: sapling.input_zat != 0,
-        scopes: &scopes,
     };
 
     let orchard = analyze_pool(
         policy,
         sapling.pczt,
         ReviewPool::Orchard,
-        &account.orchard_fvk,
+        account,
         &orchard_memos,
         &[],
-        pool_context,
+        &mut pool_context,
     )?;
     let ironwood = analyze_pool(
         policy,
         orchard.pczt,
         ReviewPool::Ironwood,
-        &account.orchard_fvk,
+        account,
         &ironwood_memos,
-        &one_time_inputs,
-        pool_context,
+        one_time_inputs,
+        &mut pool_context,
     )?;
+    let PoolRows {
+        mut inputs,
+        mut outputs,
+        mut required,
+        required_input_dependencies: mut dependency_inputs,
+        verified_output_dependencies: mut dependency_outputs,
+    } = pool_context.rows;
+    let (effect_hash, sighash) = digests.finish()?;
     // Each Orchard Action records qualification independently. Finish both
     // pool analyses first so existing commitment/inflow refusals keep priority.
     if sapling.input_zat != 0
@@ -902,8 +978,8 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     }
     let pczt = ironwood.pczt;
 
-    let transparent_output_analysis =
-        analyze_transparent_outputs(policy.network, &pczt, transparent_context)?;
+    let (pczt, transparent_output_analysis) =
+        analyze_transparent_outputs(policy.network, pczt, transparent_context)?;
     let change_index_unusual = transparent_output_analysis
         .facts
         .iter()
@@ -926,29 +1002,21 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     .filter_map(|(pool, count)| (count != 0).then_some(OpaqueZeroOutputCount { pool, count }))
     .collect();
 
-    let mut dependency_inputs = orchard.required_input_dependencies;
-    dependency_inputs.extend(ironwood.required_input_dependencies);
     dependency_inputs.extend(sapling.required_input_dependencies);
-    let mut dependency_outputs = orchard.verified_output_dependencies;
-    dependency_outputs.extend(ironwood.verified_output_dependencies);
     dependency_outputs.extend(sapling.verified_output_dependencies);
 
-    let mut inputs = orchard.inputs;
-    inputs.extend(ironwood.inputs);
     inputs.extend(sapling.inputs);
-    let mut unique_inputs = BTreeSet::new();
-    if inputs
-        .iter()
-        .any(|input| !unique_inputs.insert((input.pool as u8, input.nullifier)))
-    {
+    // Each pool has a small, hard-capped action count. Compare exact pairs
+    // in place instead of allocating a tree for every transaction.
+    if inputs.iter().enumerate().any(|(i, input)| {
+        inputs[..i]
+            .iter()
+            .any(|prev| prev.pool == input.pool && prev.nullifier == input.nullifier)
+    }) {
         return Err(SpendError::DuplicateInput);
     }
-    let mut outputs = orchard.outputs;
-    outputs.extend(ironwood.outputs);
     outputs.extend(sapling.outputs);
     outputs.extend(transparent_output_analysis.review);
-    let mut required = orchard.required;
-    required.extend(ironwood.required);
     required.extend(sapling.required);
     required.extend(transparent_inputs.iter().map(|input| SignatureLocation {
         pool: ReviewPool::Transparent,
@@ -1015,8 +1083,6 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         .checked_add(fee_zat)
         .ok_or(SpendError::Overflow)?;
 
-    let effect_hash = transaction_effect_hash(pczt.clone())
-        .map_err(|e| SpendError::InvalidCommitment(e.to_string()))?;
     let required_signature_count = required.len() as u32;
 
     let global = pczt.global();
@@ -1106,13 +1172,21 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
         transparent_outputs: transparent_output_analysis.facts,
     };
 
+    let (resolved, response_pczt) = match target {
+        ValidationTarget::Review => (None, None),
+        ValidationTarget::Response => (None, Some(Box::new(pczt))),
+        ValidationTarget::Revalidation => {
+            (Some(RevalidatedTransaction::Legacy(Box::new(pczt))), None)
+        }
+    };
     Ok(ValidatedSpend {
-        resolved: retain_resolved.then(|| RevalidatedTransaction::Legacy(Box::new(pczt))),
-        exact_pczt: Zeroizing::new(request.pczt().to_vec()),
+        resolved,
+        response_pczt,
         policy,
         request_id: request.request_id(),
         account_commitment: request.account_commitment(),
         request_digest: request.request_digest(),
+        exact_pczt: retain_pczt(request),
         review_hash,
         account: account.clone(),
         transparent_context: transparent_context.cloned(),
@@ -1122,25 +1196,33 @@ fn validate_spend_request_with_transparent<R: SpendRequestView>(
     })
 }
 
-fn revalidate_validated_spend(validated: &ValidatedSpend) -> Result<ValidatedSpend, SpendError> {
+fn retain_pczt(request: Cow<'_, SigningRequest>) -> Zeroizing<Vec<u8>> {
+    Zeroizing::new(match request {
+        Cow::Borrowed(request) => request.pczt().to_vec(),
+        Cow::Owned(request) => request.into_pczt(),
+    })
+}
+
+fn revalidate_validated_spend(mut validated: ValidatedSpend) -> Result<ValidatedSpend, SpendError> {
     if ReviewHash::new(hash_review(&validated.review)?) != validated.review_hash {
         return Err(SpendError::ReviewBinding);
     }
-    let expected = RevalidationBinding::from(validated);
     let request = SigningRequest::new(
         validated.request_id,
         validated.policy.network,
         validated.account_commitment,
-        validated.exact_pczt.to_vec(),
+        std::mem::take(&mut *validated.exact_pczt),
     )
     .map_err(|e| SpendError::Protocol(e.to_string()))?;
+    let expected = RevalidationBinding::from(&validated);
     let fresh = validate_spend_request_with_transparent(
         validated.policy,
-        &request,
+        Cow::Owned(request),
         &validated.account,
         validated.review.scope.clone(),
         validated.transparent_context.as_ref(),
-        true,
+        ValidationTarget::Revalidation,
+        None,
     )?;
     if RevalidationBinding::from(&fresh) != expected {
         return Err(SpendError::ReviewBinding);
@@ -1178,7 +1260,13 @@ fn validate_sapling_sources(
 }
 
 fn validate_global(policy: SpendPolicy, pczt: &Pczt) -> Result<(), SpendError> {
-    let global = pczt.global();
+    validate_global_fields(policy, pczt.global())
+}
+
+fn validate_global_fields(
+    policy: SpendPolicy,
+    global: &pczt::common::Global,
+) -> Result<(), SpendError> {
     let version_ok = match *global.tx_version() {
         V5_TX_VERSION => *global.version_group_id() == V5_VERSION_GROUP_ID,
         V6_TX_VERSION => *global.version_group_id() == V6_VERSION_GROUP_ID,
@@ -1313,12 +1401,12 @@ fn stabilize_review_size(
     ))
 }
 
-fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<[u8; 512]>> {
+fn capture_memos(bundle: &pczt::orchard::Bundle) -> Vec<Option<Zeroizing<[u8; 512]>>> {
     bundle
         .actions()
         .iter()
         .map(|action| match action.output().enc_ciphertext() {
-            EncCiphertext::MemoPlaintext(memo) => Some(memo.to_memo()),
+            EncCiphertext::MemoPlaintext(memo) => Some(Zeroizing::new(memo.to_memo())),
             EncCiphertext::Encrypted(_) => None,
         })
         .collect()
@@ -1385,16 +1473,12 @@ fn analyze_pool(
     policy: SpendPolicy,
     pczt: Pczt,
     pool: ReviewPool,
-    fvk: &orchard::keys::FullViewingKey,
-    memos: &[Option<[u8; 512]>],
+    account: &AccountContext,
+    memos: &[Option<Zeroizing<[u8; 512]>>],
     one_time_inputs: &[Option<crate::one_time_spend::InputHint>],
-    context: PoolReviewContext<'_>,
-) -> Result<PoolAnalysis, SpendError> {
-    let PoolReviewContext {
-        sighash,
-        has_sapling_input,
-        scopes,
-    } = context;
+    context: &mut PoolReviewContext<'_>,
+) -> Result<PoolSummary, SpendError> {
+    let has_sapling_input = context.has_sapling_input;
     let raw_bundle = match pool {
         ReviewPool::Orchard => pczt.orchard(),
         ReviewPool::Ironwood => pczt.ironwood(),
@@ -1406,17 +1490,19 @@ fn analyze_pool(
     let has_one_time = one_time_inputs.iter().any(Option::is_some);
     let mut has_base_internal_marker = false;
     let mut has_delegation_action = false;
-    let mut inputs = Vec::new();
-    let mut outputs = Vec::new();
-    let mut required = Vec::new();
+    let PoolRows {
+        inputs,
+        outputs,
+        required,
+        required_input_dependencies,
+        verified_output_dependencies,
+    } = &mut context.rows;
     let mut input_zat = 0u64;
     let mut output_zat = 0u64;
     let mut opaque_zero_output_count = 0u32;
     let mut unqualified_sapling_padding = false;
     let mut action_count = 0usize;
     let mut declared = None;
-    let mut required_input_dependencies = Vec::new();
-    let mut verified_output_dependencies = Vec::new();
 
     // The verifier's own error carries only text, so a typed refusal is kept here.
     let mut refusal = None;
@@ -1431,6 +1517,7 @@ fn analyze_pool(
             if action_count > policy.max_actions_per_pool {
                 return Err(custom("per-pool action limit exceeded"));
             }
+            context.digests.collect(pool, bundle).map_err(&mut refuse)?;
             let expected_flags = match pool {
                 ReviewPool::Orchard => 0b0000_0011,
                 ReviewPool::Ironwood => 0b0000_0111,
@@ -1440,30 +1527,22 @@ fn analyze_pool(
                 return Err(custom("non-canonical pool flags"));
             }
             bundle.verify_cross_address_restriction()?;
-            for (index, action) in bundle.actions().iter().enumerate() {
-                if action.spend().dummy_sk().is_some() {
-                    return Err(custom(format!("action {index}: dummy key disclosed")));
-                }
-                action
-                    .verify_cv_net()
-                    .map_err(pczt_verify("cv_net", index))?;
-                action
-                    .output()
-                    .verify_note_commitment(action.spend())
-                    .map_err(pczt_verify("note commitment", index))?;
+            let mut checked =
+                [const { Err(SpendError::ReviewBinding) }; PROVISIONAL_MAX_ACTIONS_PER_POOL];
+            let slots = checked
+                .get_mut(..action_count)
+                .ok_or_else(|| custom("per-pool action limit exceeded"))?;
+            action_checks::check(bundle.actions(), pool, account, one_time_inputs, slots);
+            for (index, (action, result)) in bundle.actions().iter().zip(checked).enumerate() {
+                let action_checks::CheckedAction {
+                    spend_value,
+                    output_value,
+                    dependency,
+                    input_scope,
+                    output_scope: owned_scope,
+                } = result.map_err(&mut refuse)?;
                 let output_commitment = action.output().cmx().to_bytes();
-                let spend_value = action
-                    .spend()
-                    .value()
-                    .ok_or_else(|| custom(format!("action {index}: missing spend value")))?
-                    .inner();
-                let output_value = action
-                    .output()
-                    .value()
-                    .ok_or_else(|| custom(format!("action {index}: missing output value")))?
-                    .inner();
-                ensure_money(spend_value).map_err(|_| custom("input exceeds MAX_MONEY"))?;
-                ensure_money(output_value).map_err(|_| custom("output exceeds MAX_MONEY"))?;
+                let hint = one_time_inputs.get(index).copied().flatten();
                 input_zat = input_zat
                     .checked_add(spend_value)
                     .ok_or_else(|| custom("input overflow"))?;
@@ -1471,127 +1550,30 @@ fn analyze_pool(
                     .checked_add(output_value)
                     .ok_or_else(|| custom("output overflow"))?;
 
-                let is_preauthorized_dummy = spend_value == 0
-                    && action.spend().spend_auth_sig().is_some()
-                    && action.spend().verify_nullifier(None).is_ok()
-                    && action.spend().verify_rk(None).is_ok();
-                // A real spend must randomize the selected account's key.
-                // Verified, preauthorized padding has its own dummy identity.
-                if !is_preauthorized_dummy
-                    && action
-                        .spend()
-                        .alpha()
-                        .is_some_and(|alpha| alpha.to_bytes() == [0; 32])
-                {
-                    return Err(custom("zero spend randomizer"));
-                }
-                let hint = one_time_inputs.get(index).copied().flatten();
-                if is_preauthorized_dummy && hint.is_some() {
-                    return Err(custom("one-time metadata on dummy input"));
-                }
-                let derived = hint
-                    .map(|hint| hint.derive(fvk))
-                    .transpose()
-                    .map_err(|_| custom("one-time input derivation"))?;
-                let input_fvk = derived.as_ref().unwrap_or(fvk);
-                if !is_preauthorized_dummy {
-                    match action.spend().fvk() {
-                        Some(embedded) if embedded != input_fvk => {
-                            return Err(refuse(SpendError::AccountMismatch));
-                        }
-                        None if hint.is_some() => {
-                            return Err(refuse(SpendError::MissingData(MissingData::NoteData)));
-                        }
-                        _ => {}
-                    }
-                    let recipient = action
-                        .spend()
-                        .recipient()
-                        .ok_or_else(|| refuse(SpendError::MissingData(MissingData::NoteData)))?;
-                    let owned = if hint.is_some() {
-                        recipient == input_fvk.address_at(0u64, orchard::keys::Scope::External)
-                    } else {
-                        scopes.scope_of(&recipient).is_some()
-                    };
-                    if !owned {
-                        return Err(refuse(SpendError::AccountMismatch));
-                    }
-                }
-                if is_preauthorized_dummy {
-                    let signature = action
-                        .spend()
-                        .spend_auth_sig()
-                        .as_ref()
-                        .expect("dummy classification checked the signature");
-                    action
-                        .spend()
-                        .rk()
-                        .verify(&sighash, signature)
-                        .map_err(|_| custom(format!("action {index}: invalid dummy signature")))?;
-                    inputs.push(SpendInput {
-                        pool,
-                        action_index: index as u32,
-                        value_zat: 0,
-                        nullifier: action.spend().nullifier().to_bytes(),
-                        randomized_key: action.spend().rk().into(),
-                        authorization: InputAuthorization::PreauthorizedDummy,
-                        address_source: AddressSource::Standard,
-                    });
-                } else if let Err(error) = action
-                    .spend()
-                    .verify_nullifier(Some(input_fvk))
-                    .and_then(|()| action.spend().verify_rk(Some(input_fvk)))
-                {
-                    return Err(refuse(unowned_spend(&error)));
-                } else {
-                    if action.spend().spend_auth_sig().is_some() {
-                        return Err(custom(format!(
-                            "action {index}: owned spend already signed"
-                        )));
-                    }
+                let is_preauthorized_dummy = dependency.is_none();
+                let authorization = if let Some(fact) = dependency {
+                    required_input_dependencies.push(fact);
                     required.push(SignatureLocation {
                         pool,
                         action_index: index as u32,
                     });
-                    let recipient = action.spend().recipient().ok_or_else(|| {
-                        custom(format!("action {index}: missing spend recipient"))
-                    })?;
-                    let rho = action
-                        .spend()
-                        .rho()
-                        .ok_or_else(|| custom(format!("action {index}: missing spend rho")))?;
-                    let rseed = action
-                        .spend()
-                        .rseed()
-                        .ok_or_else(|| custom(format!("action {index}: missing spend rseed")))?;
-                    let note = Note::from_parts(
-                        recipient,
-                        NoteValue::from_raw(spend_value),
-                        rho,
-                        rseed,
-                        *action.spend().note_version(),
-                    )
-                    .into_option()
-                    .ok_or_else(|| custom(format!("action {index}: invalid spend note")))?;
-                    required_input_dependencies.push(VerifiedShieldedInputFact {
-                        pool,
-                        action_index: index as u32,
-                        value_zat: spend_value,
-                        recipient: recipient.to_raw_address_bytes(),
-                        nullifier: action.spend().nullifier().to_bytes(),
-                        note_commitment: ExtractedNoteCommitment::from(note.commitment())
-                            .to_bytes(),
-                    });
-                    inputs.push(SpendInput {
-                        pool,
-                        action_index: index as u32,
-                        value_zat: spend_value,
-                        nullifier: action.spend().nullifier().to_bytes(),
-                        randomized_key: action.spend().rk().into(),
-                        authorization: InputAuthorization::Required,
-                        address_source: hint.map_or(AddressSource::Standard, |hint| hint.source()),
-                    });
-                }
+                    InputAuthorization::Required
+                } else {
+                    context
+                        .digests
+                        .verify_dummy(index, action.spend())
+                        .map_err(&mut refuse)?;
+                    InputAuthorization::PreauthorizedDummy
+                };
+                inputs.push(SpendInput {
+                    pool,
+                    action_index: index as u32,
+                    value_zat: spend_value,
+                    nullifier: action.spend().nullifier().to_bytes(),
+                    randomized_key: action.spend().rk().into(),
+                    authorization,
+                    address_source: hint.map_or(AddressSource::Standard, |hint| hint.source()),
+                });
 
                 // Governance metadata is outside the sighash. Reserve the
                 // delegation shape regardless of who controls the hotkey.
@@ -1601,16 +1583,11 @@ fn analyze_pool(
                     has_delegation_action = true;
                 }
 
-                let output_scope = action
-                    .output()
-                    .recipient()
-                    .as_ref()
-                    .and_then(|recipient| scopes.scope_of(recipient));
-                if pool == ReviewPool::Ironwood && output_scope == Some(Scope::Internal) {
+                if pool == ReviewPool::Ironwood && owned_scope == Some(Scope::Internal) {
                     has_base_internal_marker = true;
                 }
                 if output_value == 0 {
-                    let supplied_memo = memos.get(index).and_then(|memo| *memo);
+                    let supplied_memo = memos.get(index).and_then(|memo| memo.as_deref().copied());
                     let mut recovered_memo = None;
                     let mut verified_opaque_counterpart = false;
                     if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
@@ -1630,25 +1607,23 @@ fn analyze_pool(
                                 && !is_preauthorized_dummy
                                 && hint.is_none()
                                 && action.spend().spend_auth_sig().is_none()
-                                && action.spend().recipient().is_some_and(|recipient| {
-                                    scopes.scope_of(&recipient) == Some(Scope::External)
-                                })
-                                && output_scope.is_some()
+                                && input_scope == Some(Scope::External)
+                                && owned_scope.is_some()
                                 && action.output().user_address().is_none();
                         }
                     }
                     let memo = supplied_memo.or_else(|| recovered_memo.as_ref().map(|memo| **memo));
                     let complete_review = (|| {
+                        let memo = memo?;
                         let recipient = action.output().recipient().as_ref()?;
-                        let (role, address) = match output_scope {
+                        let (role, address) = match owned_scope {
                             Some(Scope::External) => (
                                 OutputRole::OwnedExternalPayment,
-                                orchard_only_address(policy.network, recipient),
+                                account.owned_address(recipient),
                             ),
-                            Some(Scope::Internal) => (
-                                OutputRole::OwnedInternal,
-                                orchard_only_address(policy.network, recipient),
-                            ),
+                            Some(Scope::Internal) => {
+                                (OutputRole::OwnedInternal, account.owned_address(recipient))
+                            }
                             None => {
                                 let address = action.output().user_address().as_ref()?;
                                 crate::verify_user_address(policy.network, address, recipient)
@@ -1656,13 +1631,13 @@ fn analyze_pool(
                                 (OutputRole::ExternalPayment, address.clone())
                             }
                         };
-                        let memo = memo?;
                         let memo_kind = match classify_memo(memo).ok()? {
                             MemoKind::Empty => SpendMemoKind::Empty,
                             MemoKind::Text => SpendMemoKind::Text,
                             MemoKind::Arbitrary => SpendMemoKind::Arbitrary,
                         };
-                        let address_kind = classify_address_kind(policy.network, &address).ok()?;
+                        // Both the local encoder and verify_user_address require a UA.
+                        let address_kind = AddressKind::Unified;
                         Some((role, address, memo, memo_kind, address_kind))
                     })();
                     let Some((role, address, memo, memo_kind, address_kind)) = complete_review
@@ -1731,15 +1706,14 @@ fn analyze_pool(
                     .recipient()
                     .as_ref()
                     .ok_or_else(|| custom(format!("action {index}: missing recipient")))?;
-                let (role, address) = match output_scope {
+                let (role, address) = match owned_scope {
                     Some(Scope::External) => (
                         OutputRole::OwnedExternalPayment,
-                        orchard_only_address(policy.network, recipient),
+                        account.owned_address(recipient),
                     ),
-                    Some(Scope::Internal) => (
-                        OutputRole::OwnedInternal,
-                        orchard_only_address(policy.network, recipient),
-                    ),
+                    Some(Scope::Internal) => {
+                        (OutputRole::OwnedInternal, account.owned_address(recipient))
+                    }
                     None => {
                         let address = action.output().user_address().as_ref().ok_or_else(|| {
                             refuse(SpendError::MissingData(MissingData::RecipientAddress))
@@ -1751,7 +1725,7 @@ fn analyze_pool(
                 };
                 let memo = memos
                     .get(index)
-                    .and_then(|memo| *memo)
+                    .and_then(|memo| memo.as_deref().copied())
                     .ok_or_else(|| refuse(SpendError::MissingData(MissingData::Memo)))?;
                 let memo_kind = match classify_memo(memo)
                     .map_err(|e| custom(format!("action {index}: {e}")))?
@@ -1773,8 +1747,8 @@ fn analyze_pool(
                     pool,
                     action_index: index as u32,
                     role,
-                    address_kind: classify_address_kind(policy.network, &address)
-                        .map_err(|e| custom(format!("action {index}: {e}")))?,
+                    // Local Orchard-only UA or a verified canonical UA.
+                    address_kind: AddressKind::Unified,
                     // Ironwood currently uses the Orchard receiver encoding; the selected
                     // action pool remains independently visible in `pool`.
                     receiver_kind: ReceiverKind::Orchard,
@@ -1819,35 +1793,40 @@ fn analyze_pool(
     if pool == ReviewPool::Orchard {
         require_no_orchard_inflow(input_zat, output_zat)?;
     }
-    Ok(PoolAnalysis {
+    Ok(PoolSummary {
         pczt,
-        inputs,
-        outputs,
-        required,
         input_zat,
         output_zat,
         opaque_zero_output_count,
         unqualified_sapling_padding,
         action_count,
-        required_input_dependencies,
-        verified_output_dependencies,
     })
 }
 
 fn analyze_transparent_outputs(
     network: NetworkId,
-    pczt: &Pczt,
+    pczt: Pczt,
     context: Option<&TransparentAccountContext>,
-) -> Result<TransparentOutputAnalysis, SpendError> {
-    let mut result = Vec::new();
-    let mut facts = Vec::new();
+) -> Result<(Pczt, TransparentOutputAnalysis), SpendError> {
+    if pczt.transparent().outputs().is_empty() {
+        // into_effects already parsed and checked the entire bundle.
+        return Ok((
+            pczt,
+            TransparentOutputAnalysis {
+                review: Vec::new(),
+                facts: Vec::new(),
+            },
+        ));
+    }
+    let mut result = Vec::with_capacity(pczt.transparent().outputs().len());
     let classifications = context
         .map(|context| {
-            classify_transparent_outputs(network, pczt, context, PROVISIONAL_MAX_REVIEW_ITEMS)
+            classify_transparent_outputs(network, &pczt, context, PROVISIONAL_MAX_REVIEW_ITEMS)
         })
         .transpose()?;
     let mut missing_address = false;
-    Verifier::new(pczt.clone())
+    let mut external = Vec::new();
+    let pczt = Verifier::new(pczt)
         .with_transparent::<String, _>(|bundle| {
             if context.is_none() && !bundle.inputs().is_empty() {
                 return Err(pczt::roles::verifier::TransparentError::Custom(
@@ -1926,17 +1905,14 @@ fn analyze_transparent_outputs(
                         "output {index}: value exceeds MAX_MONEY"
                     ))
                 })?;
-                facts.push(
-                    classifications
-                        .as_ref()
-                        .map(|items| items[index].clone())
-                        .unwrap_or_else(|| ReviewedTransparentOutput {
-                            action_index: index as u32,
-                            value_zat,
-                            script_pubkey: output.script_pubkey().to_bytes(),
-                            classification: TransparentOutputClassification::External,
-                        }),
-                );
+                if classifications.is_none() {
+                    external.push(ReviewedTransparentOutput {
+                        action_index: index as u32,
+                        value_zat,
+                        script_pubkey: output.script_pubkey().to_bytes(),
+                        classification: TransparentOutputClassification::External,
+                    });
+                }
                 result.push(SpendOutput {
                     pool: ReviewPool::Transparent,
                     action_index: index as u32,
@@ -1958,11 +1934,15 @@ fn analyze_transparent_outputs(
             } else {
                 SpendError::InvalidAddress(format!("{e:?}"))
             }
-        })?;
-    Ok(TransparentOutputAnalysis {
-        review: result,
-        facts,
-    })
+        })?
+        .finish();
+    Ok((
+        pczt,
+        TransparentOutputAnalysis {
+            review: result,
+            facts: classifications.unwrap_or(external),
+        },
+    ))
 }
 
 fn classify_address_kind(network: NetworkId, address: &str) -> Result<AddressKind, &'static str> {
@@ -2000,11 +1980,15 @@ fn sum_outputs(outputs: &[SpendOutput], pool: ReviewPool) -> Result<u64, SpendEr
 }
 
 fn hash_review(review: &SpendReview) -> Result<[u8; 32], SpendError> {
-    let encoded = encode_review_protobuf(review)?;
-    let mut hasher = Sha256::new();
-    hasher.update(vault_protocol::hash_domains::SPEND_REVIEW);
-    hasher.update(encoded.as_slice());
-    Ok(hasher.finalize().into())
+    if review.schema_version != SPEND_REVIEW_SCHEMA_VERSION {
+        return Err(SpendError::ReviewBinding);
+    }
+    protobuf::sha256(
+        vault_protocol::hash_domains::SPEND_REVIEW,
+        PROVISIONAL_MAX_REVIEW_PROTOBUF_BYTES,
+        |w| write_review(w, review),
+    )
+    .map_err(|_| SpendError::ResourceReviewBytes)
 }
 
 /// Canonical schema-1 review encoding. The scope is explicit, including zero.
@@ -2358,7 +2342,15 @@ pub(crate) fn validate_fixture_member(
         account.transparent_account_pubkey(),
     )
     .map_err(|e| SpendError::TransparentInput(e.to_string()))?;
-    validate_spend_with_transparent_context(policy, request, account, &transparent, scope)
+    validate_spend_with_transparent_context(
+        policy,
+        request,
+        account,
+        &transparent,
+        scope,
+        ValidationTarget::Review,
+        None,
+    )
 }
 
 #[cfg(test)]
@@ -2546,7 +2538,7 @@ mod tests {
         ))
         .unwrap();
         let context = Some(signing.transparent_context());
-        let declared = analyze_transparent_outputs(network, &pczt, context).unwrap();
+        let (pczt, declared) = analyze_transparent_outputs(network, pczt, context).unwrap();
         assert_eq!(declared.review[0].role, OutputRole::ExternalPayment);
         let stripped = pczt::roles::redactor::Redactor::new(pczt)
             .redact_transparent_with(|mut bundle| {
@@ -2554,7 +2546,7 @@ mod tests {
             })
             .finish();
         assert!(matches!(
-            analyze_transparent_outputs(network, &stripped, context),
+            analyze_transparent_outputs(network, stripped, context),
             Err(SpendError::MissingData(MissingData::RecipientAddress))
         ));
     }
@@ -2668,6 +2660,76 @@ mod tests {
             let validated = fixture(name);
             assert_eq!(validated.review.schema_version, 1, "{name}");
         }
+    }
+
+    #[test]
+    fn revalidated_digests_match_the_pinned_signer_and_effects() {
+        for name in [
+            "v5-orchard-to-transparent",
+            "v6-ironwood-to-transparent",
+            "v6-both-input-pools",
+            "immediate-migration-1-inputs",
+            "preparation-fanout-0",
+            "ordinary-positive-change",
+        ] {
+            let reviewed = fixture(name);
+            let retained = reviewed.pczt().as_ptr();
+            let mut pczt = Pczt::parse(reviewed.pczt()).unwrap();
+            pczt.resolve_fields().unwrap();
+            let expected = Signer::new(pczt.clone()).unwrap().shielded_sighash();
+            let txid = crate::transaction_effect_hash(pczt).unwrap();
+            let fresh = reviewed.revalidate_exact().unwrap();
+            assert_eq!(retained, fresh.pczt().as_ptr());
+            assert_eq!(fresh.shielded_sighash(), &expected, "{name}");
+            assert_eq!(fresh.effect_hash(), &txid, "{name}");
+        }
+    }
+
+    #[test]
+    fn precomputed_scopes_match_full_viewing_key_for_both_scopes_and_rotation() {
+        let (_, account) = fixture_request("ordinary-positive-change");
+        for scope in [Scope::External, Scope::Internal] {
+            for index in [0u64, 1, 97, u64::MAX] {
+                let receiver = account.orchard_fvk.address_at(index, scope);
+                assert_eq!(
+                    account.orchard_scope(&receiver),
+                    account.orchard_fvk.scope_for_address(&receiver)
+                );
+                assert!(
+                    account.owned_address(&receiver)
+                        == orchard_only_address(account.network(), &receiver)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn changed_orchard_padding_signature_fails_after_both_pools_are_collected() {
+        let (request, account) = fixture_request("immediate-migration-1-inputs");
+        let pczt = Pczt::parse(request.pczt()).unwrap();
+        let signature = pczt
+            .orchard()
+            .actions()
+            .iter()
+            .find_map(|a| a.spend().spend_auth_sig().as_ref())
+            .expect("Orchard padding");
+        let mut bytes = Zeroizing::new(request.pczt().to_vec());
+        let at = bytes
+            .windows(signature.len())
+            .position(|w| w == signature)
+            .unwrap();
+        bytes[at] ^= 1;
+        let changed = SigningRequest::new(
+            request.request_id,
+            request.network,
+            request.account_commitment,
+            std::mem::take(&mut *bytes),
+        )
+        .unwrap();
+        assert!(matches!(
+            validate_fixture_member(SpendPolicy::provisional(request.network), &changed, &account, SpendScope::Single),
+            Err(SpendError::InvalidCommitment(reason)) if reason.contains("invalid dummy signature")
+        ));
     }
 
     #[test]
@@ -3162,7 +3224,7 @@ mod tests {
         let mut request_substitution = fixture("ordinary-positive-change");
         request_substitution.exact_pczt = fixture("ordinary-zero-change").exact_pczt;
         assert_eq!(
-            revalidate_validated_spend(&request_substitution).err(),
+            revalidate_validated_spend(request_substitution).err(),
             Some(SpendError::ReviewBinding)
         );
 
@@ -3181,7 +3243,7 @@ mod tests {
             .remove(zero_position);
         assert_eq!(location.action_index, zero_position as u32);
         assert_eq!(
-            revalidate_validated_spend(&omitted_zero_spend).err(),
+            revalidate_validated_spend(omitted_zero_spend).err(),
             Some(SpendError::ReviewBinding)
         );
 
@@ -3190,7 +3252,7 @@ mod tests {
         changed_review.review.fee_zat += 1;
         changed_review.review.required_signatures[0].pool = ReviewPool::Ironwood;
         assert_eq!(
-            revalidate_validated_spend(&changed_review).err(),
+            revalidate_validated_spend(changed_review).err(),
             Some(SpendError::ReviewBinding)
         );
     }

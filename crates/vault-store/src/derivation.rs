@@ -8,6 +8,7 @@ use orchard::keys::SpendingKey;
 use vault_core::AccountContext;
 use vault_core::{Error, NetworkId};
 use vault_core::{VaultAccountIndex, zip32_account};
+use zip32::{ChildIndex, hardened_only::HardenedOnlyKey};
 
 pub(crate) fn derive_sapling_dfvk(
     network: NetworkId,
@@ -28,9 +29,23 @@ pub(crate) fn derive_spending_key(
     index: VaultAccountIndex,
     seed: &[u8],
 ) -> Result<InlineKeySlot<SpendingKey>, Error> {
-    SpendingKey::from_zip32_seed(seed, coin_type(network), zip32_account(index))
-        .map(InlineKeySlot::new)
-        .map_err(|e| Error::KeyDerivation(format!("{e:?}")))
+    validate_seed(seed)?;
+    // Match zakura-orchard 7's m/32'/coin_type'/account'. Each node
+    // must be a valid SpendingKey (including both IVKs). Extended key
+    // parent tags are serialization metadata and never enter child derivation.
+    type Node = HardenedOnlyKey<vault_core::OrchardZip32>;
+    let checked = |node: &Node| {
+        SpendingKey::from_bytes(*node.parts().0)
+            .into_option()
+            .map(InlineKeySlot::new)
+            .ok_or_else(|| Error::KeyDerivation("InvalidSpendingKey".into()))
+    };
+    let mut node = InlineKeySlot::new(Node::master(&[seed]));
+    for child in [32, coin_type(network), index.value()] {
+        drop(checked(node.as_ref())?);
+        node = InlineKeySlot::new(node.as_ref().derive_child(ChildIndex::hardened(child)));
+    }
+    checked(node.as_ref())
 }
 
 pub(crate) fn validate_seed(seed: &[u8]) -> Result<(), Error> {
@@ -161,6 +176,26 @@ mod receive_issuance_tests {
                     Some((note, recipient)),
                 );
                 assert!(try_compact_note_decryption(&domain, &foreign_ivk, &action).is_none());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod account_path_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_hardened_path_matches_orchard_extended_derivation() {
+        let index = VaultAccountIndex::SELECTED;
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            for seed in [&[0u8; 32][..], &[0x85; 64], &[0xff; 252]] {
+                let reference = InlineKeySlot::new(
+                    SpendingKey::from_zip32_seed(seed, coin_type(network), zip32_account(index))
+                        .unwrap(),
+                );
+                let actual = derive_spending_key(network, index, seed).unwrap();
+                assert!(actual.as_ref().to_bytes() == reference.as_ref().to_bytes());
             }
         }
     }

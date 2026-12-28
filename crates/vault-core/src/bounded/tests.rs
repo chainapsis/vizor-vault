@@ -398,3 +398,38 @@ fn rejects_raw_size_before_deserialization() {
         Err(Error::PcztTooLarge)
     ));
 }
+
+#[test]
+fn inspection_is_bound_to_the_original_slice_and_the_callers_byte_limit() {
+    for branch in [BranchId::Nu6, BranchId::Nu6_3] {
+        let bytes = global_metadata(branch, &[("vendor:test", vec![7])]);
+        let checked = inspect(&bytes, MAX_PCZT_BYTES).unwrap();
+        assert!(checked.payment(&bytes.clone(), MAX_PCZT_BYTES).is_err());
+        let checked = inspect(&bytes, MAX_PCZT_BYTES).unwrap();
+        assert!(matches!(
+            checked.payment(&bytes, bytes.len() - 1),
+            Err(Error::PcztTooLarge)
+        ));
+        let parsed = preflight_spend(&bytes, bytes.len()).unwrap();
+        assert_eq!(
+            parsed.serialize().unwrap(),
+            Pczt::parse(&bytes).unwrap().serialize().unwrap()
+        );
+    }
+}
+
+#[test]
+fn streaming_bundle_rejects_oversize_action_counts_before_payload() {
+    for skip_orchard in [false, true] {
+        let mut wire = empty_v2_pczt();
+        assert!(wire.ends_with(&[0, 0]));
+        wire.truncate(wire.len() - if skip_orchard { 1 } else { 2 });
+        wire.extend([1, (MAX_PREFLIGHT_ACTIONS + 1) as u8]);
+        // Postcard limits size_hint to the remaining byte count.
+        wire.resize(wire.len() + MAX_PREFLIGHT_ACTIONS + 1, 0);
+        assert!(matches!(
+            inspect(&wire, MAX_PCZT_BYTES),
+            Err(Error::CollectionTooLarge)
+        ));
+    }
+}

@@ -3,7 +3,7 @@
 use super::*;
 use crate::inline_key_slot::SaplingKeySlot;
 use pasta_curves::group::ff::PrimeField;
-use sapling::{Node, Note, keys::PreparedIncomingViewingKey, zip32::DiversifiableFullViewingKey};
+use sapling::{Node, Note};
 use zcash_note_encryption::{try_note_decryption, try_output_recovery_with_ock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,14 +39,12 @@ impl ValidatedSpend {
     ) -> Result<(), SpendError> {
         for key in keys {
             let fvk = match key.scope() {
-                vault_protocol::SaplingProofKeyScope::External => {
-                    self.account.sapling_dfvk().fvk().clone()
-                }
+                vault_protocol::SaplingProofKeyScope::External => self.account.sapling_dfvk().fvk(),
                 vault_protocol::SaplingProofKeyScope::Internal => {
-                    self.account.sapling_dfvk().to_internal_fvk()
+                    &self.account.viewing.sapling_internal
                 }
             };
-            checked_proof_key(&fvk, key.key_bytes())?;
+            checked_proof_key(fvk, key.key_bytes())?;
         }
         Ok(())
     }
@@ -66,7 +64,7 @@ fn fact_scope(
 ) -> Result<SaplingKeyScope, SpendError> {
     let address =
         sapling::PaymentAddress::from_bytes(&fact.recipient).ok_or(SpendError::ReviewBinding)?;
-    match scope_for_address(validated.account.sapling_dfvk(), &address) {
+    match scope_for_address(&validated.account, &address) {
         Some(zip32::Scope::External) => Ok(SaplingKeyScope::External),
         Some(zip32::Scope::Internal) => Ok(SaplingKeyScope::Internal),
         None => Err(SpendError::ReviewBinding),
@@ -104,13 +102,25 @@ impl From<pczt::sapling::ParseError> for SpendError {
 }
 
 pub(super) fn scope_for_address(
-    key: &DiversifiableFullViewingKey,
+    account: &AccountContext,
     address: &sapling::PaymentAddress,
 ) -> Option<zip32::Scope> {
     let diversifier = *address.diversifier();
-    if key.diversified_address(diversifier).as_ref() == Some(address) {
+    if account
+        .sapling_dfvk()
+        .diversified_address(diversifier)
+        .as_ref()
+        == Some(address)
+    {
         Some(zip32::Scope::External)
-    } else if key.diversified_change_address(diversifier).as_ref() == Some(address) {
+    } else if account
+        .viewing
+        .sapling_internal
+        .vk
+        .to_payment_address(diversifier)
+        .as_ref()
+        == Some(address)
+    {
         Some(zip32::Scope::Internal)
     } else {
         None
@@ -124,8 +134,8 @@ fn invalid() -> SpendError {
 pub(super) fn analyze(
     policy: SpendPolicy,
     pczt: Pczt,
-    dfvk: &DiversifiableFullViewingKey,
-    sighash: [u8; 32],
+    account: &AccountContext,
+    sighash: Option<[u8; 32]>,
 ) -> Result<PoolAnalysis, SpendError> {
     let action_count = pczt
         .sapling()
@@ -139,8 +149,6 @@ pub(super) fn analyze(
         required: Vec::new(),
         input_zat: 0,
         output_zat: 0,
-        opaque_zero_output_count: 0,
-        unqualified_sapling_padding: false,
         action_count,
         required_input_dependencies: Vec::new(),
         verified_output_dependencies: Vec::new(),
@@ -148,8 +156,10 @@ pub(super) fn analyze(
     if result.action_count == 0 {
         return Ok(result);
     }
+    let sighash = sighash.ok_or(SpendError::ReviewBinding)?;
     let wire_anchor = *result.pczt.sapling().anchor();
-    let internal = dfvk.to_internal_fvk();
+    let dfvk = account.sapling_dfvk();
+    let internal = &account.viewing.sapling_internal;
     let mut failure = None;
     let checked = Verifier::new(result.pczt).with_sapling::<(), _>(|bundle| {
         let validate = (|| -> Result<(), SpendError> {
@@ -193,14 +203,14 @@ pub(super) fn analyze(
                 } else {
                     // Do not rely on verify_nullifier's dummy exception to
                     // establish selected-account ownership, even at zero value.
-                    let scope =
-                        scope_for_address(dfvk, &recipient).ok_or(SpendError::AccountMismatch)?;
+                    let scope = scope_for_address(account, &recipient)
+                        .ok_or(SpendError::AccountMismatch)?;
                     if spend.proof_generation_key().is_some() || spend.spend_auth_sig().is_some() {
                         return Err(invalid());
                     }
                     let fvk = match scope {
                         zip32::Scope::External => dfvk.fvk(),
-                        zip32::Scope::Internal => &internal,
+                        zip32::Scope::Internal => internal,
                     };
                     spend.verify_nullifier(Some(fvk)).map_err(|_| invalid())?;
                     spend.verify_rk(Some(fvk)).map_err(|_| invalid())?;
@@ -260,7 +270,7 @@ pub(super) fn analyze(
                 output.verify_note_commitment().map_err(|_| invalid())?;
                 let recipient = output.recipient().ok_or_else(invalid)?;
                 let value = output.value().ok_or_else(invalid)?.inner();
-                let scope = scope_for_address(dfvk, &recipient).ok_or_else(|| {
+                let scope = scope_for_address(account, &recipient).ok_or_else(|| {
                     if value == 0 {
                         invalid()
                     } else {
@@ -279,9 +289,9 @@ pub(super) fn analyze(
                 let domain = sapling::note_encryption::SaplingDomain::new(
                     sapling::note_encryption::Zip212Enforcement::On,
                 );
-                let ivk = PreparedIncomingViewingKey::new(&dfvk.to_ivk(scope));
+                let ivk = &account.viewing.sapling[usize::from(scope == Scope::Internal)];
                 let (note, address, memo) =
-                    try_note_decryption(&domain, &ivk, &description).ok_or_else(invalid)?;
+                    try_note_decryption(&domain, ivk, &description).ok_or_else(invalid)?;
                 if address != recipient
                     || note.value().inner() != value
                     || note.cmu() != *output.cmu()
@@ -396,7 +406,7 @@ pub(super) fn analyze(
 
 pub(super) fn require_payment_destinations(
     pczt: &Pczt,
-    scopes: &AccountScopes<'_>,
+    account: &AccountContext,
 ) -> Result<(), SpendError> {
     if pczt
         .transparent()
@@ -420,7 +430,7 @@ pub(super) fn require_payment_destinations(
             let bytes = action.output().recipient().ok_or_else(invalid)?;
             let recipient = Option::from(orchard::Address::from_raw_address_bytes(&bytes))
                 .ok_or_else(invalid)?;
-            if scopes.scope_of(&recipient).is_none() {
+            if account.orchard_scope(&recipient).is_none() {
                 return Err(invalid());
             }
         }

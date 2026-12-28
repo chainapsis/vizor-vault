@@ -16,7 +16,8 @@ use zeroize::Zeroizing;
 
 use crate::{
     native_vault::FreshVaultSigningContext, native_vault::VaultProcessViewingIdentity,
-    native_vault::VaultViewingIdentityBinding, signing_member::MemberError,
+    native_vault::VaultSigningRoundFinishError, native_vault::VaultViewingIdentityBinding,
+    signing_member::MemberError,
 };
 use vault_core::spend::SpendPolicy;
 
@@ -111,34 +112,42 @@ impl PreparedSigningRound {
     pub fn encode_member_review_payload(
         &self,
     ) -> Result<Zeroizing<Vec<u8>>, SigningRoundProjectionError> {
-        let mut encoded = Zeroizing::new(Vec::new());
-        // Reserve the bound before writing private reviews: growing later
-        // would release an earlier allocation without zeroizing its bytes.
-        encoded
-            .try_reserve_exact(self.limits.max_review_bytes())
-            .map_err(|_| SigningRoundProjectionError::ResourceLimit)?;
-        #[cfg(test)]
-        let initial_capacity = encoded.capacity();
-        encoded.extend_from_slice(b"SRVW\x02");
-        encoded.extend_from_slice(
-            &u32::try_from(self.state.members().len())
-                .map_err(|_| SigningRoundProjectionError::ResourceLimit)?
-                .to_be_bytes(),
-        );
+        use SigningRoundProjectionError::ResourceLimit;
+        let count = self.state.members().len();
+        let mut reviews = Vec::new();
+        reviews
+            .try_reserve_exact(count)
+            .map_err(|_| ResourceLimit)?;
+        // Keep each canonical review in a zeroizing owner, including on
+        // failure, and size the complete envelope before writing any bytes.
+        let mut size = 9usize;
         for (ordinal, member) in self.state.members() {
             let review = Zeroizing::new(
                 member
                     .canonical_review_bytes()
                     .map_err(|_| SigningRoundProjectionError::Protocol)?,
             );
-            let next = encoded
-                .len()
+            size = size
                 .checked_add(9)
-                .and_then(|value| value.checked_add(review.len()))
-                .ok_or(SigningRoundProjectionError::ResourceLimit)?;
-            if next > self.limits.max_review_bytes() {
-                return Err(SigningRoundProjectionError::ResourceLimit);
-            }
+                .and_then(|n| n.checked_add(review.len()))
+                .filter(|n| *n <= self.limits.max_review_bytes())
+                .ok_or(ResourceLimit)?;
+            reviews.push((ordinal, member, review));
+        }
+        if size > self.limits.max_review_bytes() {
+            return Err(ResourceLimit);
+        }
+        let mut encoded = Zeroizing::new(Vec::new());
+        encoded.try_reserve_exact(size).map_err(|_| ResourceLimit)?;
+        #[cfg(test)]
+        let initial_capacity = encoded.capacity();
+        encoded.extend_from_slice(b"SRVW\x02");
+        encoded.extend_from_slice(
+            &u32::try_from(count)
+                .map_err(|_| ResourceLimit)?
+                .to_be_bytes(),
+        );
+        for (ordinal, member, review) in reviews {
             encoded.extend_from_slice(&ordinal.to_be_bytes());
             encoded.push(match member.purpose() {
                 vault_core::signing_round_verification::SigningPurpose::Payment => 0,
@@ -153,6 +162,7 @@ impl PreparedSigningRound {
             #[cfg(test)]
             assert_eq!(encoded.capacity(), initial_capacity);
         }
+        debug_assert_eq!(encoded.len(), size);
         Ok(encoded)
     }
 
@@ -213,8 +223,9 @@ impl NativeSigningRoundOperation {
     /// The caller has already matched the lease before deriving `context`.
     pub(crate) fn finish_with_context(
         self,
-        mut context: FreshVaultSigningContext,
-    ) -> Result<CompletedSigningRound, SigningRoundFinishError> {
+        authorized: Option<&VaultProcessViewingIdentity>,
+        derive: impl FnOnce() -> Result<FreshVaultSigningContext, VaultSigningRoundFinishError>,
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
         let PreparedSigningRound {
             state,
             identity,
@@ -224,148 +235,185 @@ impl NativeSigningRoundOperation {
             #[cfg(test)]
             revalidation_failure,
         } = self.prepared;
-        let (request, members, prepared_review, limits) = state.into_parts();
-        if &identity != context.identity().binding() {
-            return Err(SigningRoundFinishError::IdentityMismatch);
-        }
-        let mut fresh = Vec::new();
-        fresh
-            .try_reserve_exact(members.len())
-            .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        // Complete every exact revalidation before rebuilding the review or
-        // granting workers any access to prepared signing keys.
-        ordered_members(members.len(), members, &mut fresh, |member| {
-            crate::signing_member::revalidate(
-                member,
-                context.identity().signing_account(),
-                &context,
-            )
-            .map_err(|error| map_member_finish_error(error, SigningRoundFinishError::Revalidation))
-        })?;
-        #[cfg(test)]
-        if revalidation_failure.is_some_and(|ordinal| ordinal < fresh.len()) {
-            return Err(SigningRoundFinishError::Revalidation);
-        }
-        #[cfg(test)]
-        if SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.replace(false)) {
-            return Err(SigningRoundFinishError::ResourceLimit);
-        }
-        let mut refs = Vec::new();
-        refs.try_reserve_exact(fresh.len())
-            .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for (child, member) in request.children().iter().zip(&fresh) {
-            refs.push((child.ordinal(), member.as_ref()));
-        }
-        let review = compute_candidate_review(&request, &refs, &limits)
-            .map_err(map_aggregate_finish_error)?;
-        if review != prepared_review {
-            return Err(SigningRoundFinishError::BindingMismatch);
-        }
-        let mut expected = Vec::new();
-        expected
-            .try_reserve_exact(fresh.len())
-            .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for (child, member) in request.children().iter().zip(&fresh) {
-            let mut coordinates = Vec::new();
-            coordinates
-                .try_reserve_exact(member.as_ref().required_signatures().len())
-                .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-            for location in member.as_ref().required_signatures() {
-                coordinates.push((
-                    vault_protocol::PoolId::from(location.pool),
-                    location.action_index,
-                ));
+        let (request, mut members, prepared_review, limits) = state.into_parts();
+        // A single payment revalidates against its own immutable account.
+        // Overlap that work with fresh custody derivation only after lease
+        // acceptance. Neither seed nor spending keys enter the helper.
+        let (mut context, checked) = if let Some(view) = authorized
+            && view.binding() == &identity
+            && matches!(members.as_slice(), [m] if m.as_payment().is_some())
+            && let Some(permit) = vault_core::worker_budget::try_acquire()
+        {
+            let members = &mut members;
+            std::thread::scope(|scope| {
+                let job = std::thread::Builder::new().spawn_scoped(scope, move || {
+                    let _permit = permit;
+                    let member = members.pop().expect("single payment");
+                    crate::signing_member::ExactPayment::check(member, view.signing_account())
+                });
+                let result = derive();
+                let checked = job.ok().map(|job| job.join());
+                result.map(|context| (context, checked))
+            })?
+        } else {
+            (derive()?, None)
+        };
+        let finish = || -> Result<CompletedSigningRound, SigningRoundFinishError> {
+            if &identity != context.identity().binding() {
+                return Err(SigningRoundFinishError::IdentityMismatch);
             }
-            expected.push((child.ordinal(), coordinates));
-        }
-        let has_bonsai = expected.iter().any(|(_, coords)| {
-            coords
-                .iter()
-                .any(|(pool, _)| *pool == vault_protocol::PoolId::QuantumSafe)
-        });
-        let mut transparent_children = BTreeSet::new();
-        let mut sapling_scopes = BTreeSet::new();
-        for member in &fresh {
-            member.collect_transparent_children(&mut transparent_children);
-            member
-                .collect_sapling_scopes(&mut sapling_scopes)
+            let mut fresh = Vec::new();
+            fresh
+                .try_reserve_exact(request.children().len())
+                .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+            // Complete every exact revalidation before rebuilding the review or
+            // granting workers any access to prepared signing keys.
+            if let Some(checked) = checked {
+                fresh.push(
+                    checked
+                        .map_err(|_| SigningRoundFinishError::Revalidation)?
+                        .and_then(|member| member.bind(&context))
+                        .map_err(|error| {
+                            map_member_finish_error(error, SigningRoundFinishError::Revalidation)
+                        })?,
+                );
+            }
+            ordered_members(members.len(), members, &mut fresh, |member| {
+                crate::signing_member::revalidate(
+                    member,
+                    context.identity().signing_account(),
+                    &context,
+                )
                 .map_err(|error| {
                     map_member_finish_error(error, SigningRoundFinishError::Revalidation)
-                })?;
-        }
-        // Every claimed own Quantum-Safe key is derived from the seed before any
-        // member signs. A false claim signs nothing.
-        let mut pq_claims = Vec::new();
-        for member in &fresh {
-            member.collect_pq_own_key_claims(&mut pq_claims);
-        }
-        let proven = (!pq_claims.is_empty() || fresh.iter().any(|member| member.coin_funded()))
-            .then(|| context.prove_pq_own_keys(&pq_claims))
-            .transpose()
-            .map_err(|error| match error {
-                vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
-                _ => SigningRoundFinishError::Signing,
+                })
             })?;
-        // Keep the results private until every child and coordinate has passed.
-        let mut states = Vec::new();
-        states
-            .try_reserve_exact(fresh.len())
-            .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        for (ordinal, member) in fresh.into_iter().enumerate() {
-            states.push(
-                member
-                    .sign_coins(proven.as_ref(), &review, prepared_review.binding(), ordinal)
-                    .map_err(|error| match error {
-                        vault_core::bonsai::PqError::NotOwned => {
-                            SigningRoundFinishError::PqKeyNotOwned
-                        }
-                        vault_core::bonsai::PqError::ReviewChanged => {
-                            SigningRoundFinishError::BindingMismatch
-                        }
-                        _ => SigningRoundFinishError::Signing,
-                    })?,
-            );
-        }
-        let signing_keys = context
-            .prepare_signing_keys(transparent_children, sapling_scopes)
-            .map_err(|_| SigningRoundFinishError::Revalidation)?;
-        let mut items = Vec::new();
-        items
-            .try_reserve_exact(states.len())
-            .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
-        sign_members(states, &signing_keys, &mut items)?;
-        if items.len() != expected.len() {
-            return Err(SigningRoundFinishError::BindingMismatch);
-        }
-        for ((_ordinal, expected), item) in expected.into_iter().zip(&items) {
-            let actual = item.signatures();
-            if actual.len() != expected.len()
-                || actual
-                    .iter()
-                    .zip(&expected)
-                    .any(|(actual, expected)| (actual.pool, actual.action_index) != *expected)
-            {
+            #[cfg(test)]
+            if revalidation_failure.is_some_and(|ordinal| ordinal < fresh.len()) {
+                return Err(SigningRoundFinishError::Revalidation);
+            }
+            #[cfg(test)]
+            if SIGNING_ROUND_FINISH_RESOURCE_FAULT.with(|fault| fault.replace(false)) {
+                return Err(SigningRoundFinishError::ResourceLimit);
+            }
+            let mut refs = Vec::new();
+            refs.try_reserve_exact(fresh.len())
+                .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+            for (child, member) in request.children().iter().zip(&fresh) {
+                refs.push((child.ordinal(), member.as_ref()));
+            }
+            let review = compute_candidate_review(&request, &refs, &limits)
+                .map_err(map_aggregate_finish_error)?;
+            if review != prepared_review {
                 return Err(SigningRoundFinishError::BindingMismatch);
             }
-        }
-        let sapling_proof_keys = signing_keys
-            .into_sapling_proof_keys(context.identity().signing_account().account_context())
-            .map_err(|_| SigningRoundFinishError::Revalidation)?;
-        let typed_response = SigningRoundResponse::new_for_pending(
-            &request,
-            ReviewHash::new(*review.binding().as_bytes()),
-            items,
-            sapling_proof_keys,
-            has_bonsai,
-        )
-        .map_err(|_| SigningRoundFinishError::Protocol)?;
-        let canonical_response = typed_response
-            .encode_sensitive()
+            let mut expected = Vec::new();
+            expected
+                .try_reserve_exact(fresh.len())
+                .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+            for (child, member) in request.children().iter().zip(&fresh) {
+                let mut coordinates = Vec::new();
+                coordinates
+                    .try_reserve_exact(member.as_ref().required_signatures().len())
+                    .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+                for location in member.as_ref().required_signatures() {
+                    coordinates.push((
+                        vault_protocol::PoolId::from(location.pool),
+                        location.action_index,
+                    ));
+                }
+                expected.push((child.ordinal(), coordinates));
+            }
+            let has_bonsai = expected.iter().any(|(_, coords)| {
+                coords
+                    .iter()
+                    .any(|(pool, _)| *pool == vault_protocol::PoolId::QuantumSafe)
+            });
+            let mut transparent_children = BTreeSet::new();
+            let mut sapling_scopes = BTreeSet::new();
+            for member in &fresh {
+                member.collect_transparent_children(&mut transparent_children);
+                member
+                    .collect_sapling_scopes(&mut sapling_scopes)
+                    .map_err(|error| {
+                        map_member_finish_error(error, SigningRoundFinishError::Revalidation)
+                    })?;
+            }
+            // Every claimed own Quantum-Safe key is derived from the seed before any
+            // member signs. A false claim signs nothing.
+            let mut pq_claims = Vec::new();
+            for member in &fresh {
+                member.collect_pq_own_key_claims(&mut pq_claims);
+            }
+            let proven = (!pq_claims.is_empty() || fresh.iter().any(|member| member.coin_funded()))
+                .then(|| context.prove_pq_own_keys(&pq_claims))
+                .transpose()
+                .map_err(|error| match error {
+                    vault_core::bonsai::PqError::NotOwned => SigningRoundFinishError::PqKeyNotOwned,
+                    _ => SigningRoundFinishError::Signing,
+                })?;
+            // Keep the results private until every child and coordinate has passed.
+            let mut states = Vec::new();
+            states
+                .try_reserve_exact(fresh.len())
+                .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+            for (ordinal, member) in fresh.into_iter().enumerate() {
+                states.push(
+                    member
+                        .sign_coins(proven.as_ref(), &review, prepared_review.binding(), ordinal)
+                        .map_err(|error| match error {
+                            vault_core::bonsai::PqError::NotOwned => {
+                                SigningRoundFinishError::PqKeyNotOwned
+                            }
+                            vault_core::bonsai::PqError::ReviewChanged => {
+                                SigningRoundFinishError::BindingMismatch
+                            }
+                            _ => SigningRoundFinishError::Signing,
+                        })?,
+                );
+            }
+            let signing_keys = context
+                .prepare_signing_keys(transparent_children, sapling_scopes)
+                .map_err(|_| SigningRoundFinishError::Revalidation)?;
+            let mut items = Vec::new();
+            items
+                .try_reserve_exact(states.len())
+                .map_err(|_| SigningRoundFinishError::ResourceLimit)?;
+            sign_members(states, &signing_keys, &mut items)?;
+            if items.len() != expected.len() {
+                return Err(SigningRoundFinishError::BindingMismatch);
+            }
+            for ((_ordinal, expected), item) in expected.into_iter().zip(&items) {
+                let actual = item.signatures();
+                if actual.len() != expected.len()
+                    || actual
+                        .iter()
+                        .zip(&expected)
+                        .any(|(actual, expected)| (actual.pool, actual.action_index) != *expected)
+                {
+                    return Err(SigningRoundFinishError::BindingMismatch);
+                }
+            }
+            let sapling_proof_keys = signing_keys
+                .into_sapling_proof_keys(context.identity().signing_account().account_context())
+                .map_err(|_| SigningRoundFinishError::Revalidation)?;
+            let typed_response = SigningRoundResponse::new_for_pending(
+                &request,
+                ReviewHash::new(*review.binding().as_bytes()),
+                items,
+                sapling_proof_keys,
+                has_bonsai,
+            )
             .map_err(|_| SigningRoundFinishError::Protocol)?;
-        Ok(CompletedSigningRound {
-            typed_response,
-            canonical_response,
-        })
+            let canonical_response = typed_response
+                .encode_sensitive()
+                .map_err(|_| SigningRoundFinishError::Protocol)?;
+            Ok(CompletedSigningRound {
+                typed_response,
+                canonical_response,
+            })
+        };
+        finish().map_err(VaultSigningRoundFinishError::Round)
     }
 }
 
@@ -483,24 +531,34 @@ fn ordered_members<T: Send, R: Send>(
     apply: impl Fn(T) -> Result<R, SigningRoundFinishError> + Sync,
 ) -> Result<(), SigningRoundFinishError> {
     let apply = &apply;
-    let workers = pending
-        .min(4)
-        .min(std::thread::available_parallelism().map_or(1, usize::from));
-    if workers < 2 {
+    if pending < 2 {
         for state in states {
             items.push(apply(state)?);
         }
         return Ok(());
     }
+    let (mut permits, helpers) = vault_core::worker_budget::acquire_up_to(pending - 1);
+    if helpers == 0 {
+        for state in states {
+            items.push(apply(state)?);
+        }
+        return Ok(());
+    }
+    let lanes = helpers + 1;
     std::thread::scope(|scope| {
-        let mut jobs = Vec::with_capacity(workers);
-        let width = states.len().div_ceil(workers);
+        let width = states.len().div_ceil(lanes);
         let mut remaining = states.into_iter();
+        let first: Vec<_> = remaining.by_ref().take(width).collect();
+        let mut jobs = Vec::with_capacity(helpers);
+        let mut slot = 0;
         while !remaining.as_slice().is_empty() {
             let batch: Vec<_> = remaining.by_ref().take(width).collect();
+            let permit = permits[slot].take().expect("permit acquired per batch");
+            slot += 1;
             jobs.push(
                 std::thread::Builder::new()
                     .spawn_scoped(scope, move || {
+                        let _permit = permit;
                         batch
                             .into_iter()
                             .map(apply)
@@ -508,6 +566,9 @@ fn ordered_members<T: Send, R: Send>(
                     })
                     .map_err(|_| SigningRoundFinishError::ResourceLimit)?,
             );
+        }
+        for state in first {
+            items.push(apply(state)?);
         }
         for job in jobs {
             items.extend(job.join().map_err(|_| SigningRoundFinishError::Signing)??);
