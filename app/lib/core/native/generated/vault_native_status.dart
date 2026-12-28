@@ -77,7 +77,8 @@ enum VaultNativeStatus {
     33,
     VaultNativeStatusCategory.refusal,
     'pq_transparent_not_owned',
-  );
+  ),
+  unreviewableMemo(35, VaultNativeStatusCategory.refusal, 'unreviewable_memo');
 
   const VaultNativeStatus(this.wireValue, this.category, this.refusalName);
 
@@ -117,6 +118,7 @@ const vaultUnifiedScanRefusalNames = <String>{
   'sapling_new_funds',
   'mixed_purpose',
   'expiry_out_of_range',
+  'unreviewable_memo',
 };
 
 /// Refusal codes the credential admission boundary decodes, as channels spell them.
@@ -139,4 +141,5 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_orchard_inflow',
   'vault_sapling_new_funds',
   'vault_expiry_out_of_range',
+  'vault_unreviewable_memo',
 };

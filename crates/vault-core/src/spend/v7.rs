@@ -99,6 +99,7 @@ impl Authorization for Effects {
 
 fn pq_error(error: PqError) -> SpendError {
     match error {
+        PqError::UnreviewableMemo => SpendError::UnreviewableMemo,
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         PqError::ReviewChanged => SpendError::ReviewBinding,
         PqError::WrongAccount => SpendError::AccountMismatch,
@@ -153,6 +154,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     )
     .map_err(|error| match error {
         PqError::ResourceLimit => SpendError::ResourceCollections,
+        PqError::UnreviewableMemo => SpendError::UnreviewableMemo,
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         _ => SpendError::Parse("version 3 PCZT".to_owned()),
     })?

@@ -68,6 +68,8 @@ const ZIP_333: u32 = 333;
 /// Why a request was refused. Carries no request data.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PqError {
+    #[error("the request contains a memo that cannot be reviewed")]
+    UnreviewableMemo,
     #[error("the request or transaction is for another network")]
     WrongNetwork,
     #[error("the request is for another account")]

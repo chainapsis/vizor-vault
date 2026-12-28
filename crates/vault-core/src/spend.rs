@@ -1612,10 +1612,12 @@ fn analyze_pool(
                     let supplied_memo = memos.get(index).and_then(|memo| memo.as_deref().copied());
                     let mut recovered_memo = None;
                     let mut verified_opaque_counterpart = false;
-                    if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
+                    if supplied_memo.is_none() {
                         // All note, input, cv_net, cmx and same-expanded-receiver
                         // checks above precede this bounded read-only attempt.
                         recovered_memo = recover_output_memo(action).map_err(custom)?;
+                    }
+                    if has_sapling_input && pool == ReviewPool::Orchard && supplied_memo.is_none() {
                         if let Some(memo) = recovered_memo.as_ref() {
                             if !matches!(classify_memo(**memo), Ok(MemoKind::Empty)) {
                                 return Err(custom(format!(
@@ -1638,6 +1640,9 @@ fn analyze_pool(
                     let complete_review = (|| {
                         let memo = memo?;
                         let recipient = action.output().recipient().as_ref()?;
+                        if let Some(address) = action.output().user_address() {
+                            crate::verify_user_address(policy.network, address, recipient).ok()?;
+                        }
                         let (role, address) = match owned_scope {
                             Some(Scope::External) => (
                                 OutputRole::OwnedExternalPayment,
@@ -1648,8 +1653,6 @@ fn analyze_pool(
                             }
                             None => {
                                 let address = action.output().user_address().as_ref()?;
-                                crate::verify_user_address(policy.network, address, recipient)
-                                    .ok()?;
                                 (OutputRole::ExternalPayment, address.clone())
                             }
                         };
@@ -1670,9 +1673,7 @@ fn analyze_pool(
                             memo.iter().any(|byte| *byte != 0)
                                 && !matches!(classify_memo(memo), Ok(MemoKind::Empty))
                         }) {
-                            return Err(custom(format!(
-                                "action {index}: incomplete zero-output review"
-                            )));
+                            return Err(refuse(SpendError::UnreviewableMemo));
                         }
                         if has_sapling_input
                             && pool == ReviewPool::Orchard
@@ -2222,6 +2223,8 @@ pub enum MissingData {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum SpendError {
+    #[error("the request contains a memo that cannot be reviewed")]
+    UnreviewableMemo,
     #[error("transparent input or ownership validation failed: {0}")]
     TransparentInput(String),
     #[error("invalid policy field: {0}")]
