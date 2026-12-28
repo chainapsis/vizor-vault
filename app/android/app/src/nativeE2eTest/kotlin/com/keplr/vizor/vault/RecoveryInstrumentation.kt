@@ -1831,8 +1831,8 @@ class RecoveryInstrumentation : Instrumentation() {
             "base-ordinary-ironwood" to 0 -> 8
             "base-owned-sapling-ironwood" to 0 -> 29
             "base-external-sapling-ironwood" to 0 -> 30
-            "base-owned-transparent-two-round" to 0 -> 8
-            "nfkd-hidden-owned-transparent-two-round" to 0 -> 8
+            "base-owned-transparent-two-round" to 0 -> 11
+            "nfkd-hidden-owned-transparent-two-round" to 0 -> 11
             else -> 3
         })
         val request = targetContext.assets.open("$root-request.pb").use { it.readBytes() }
