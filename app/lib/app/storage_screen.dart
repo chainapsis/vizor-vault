@@ -34,13 +34,24 @@ class StorageScreen extends StatelessWidget {
         (problem.kind == VaultProblemKind.inconsistent &&
             problem.inspectionCode == VaultInspectionCode.iosMarkerMissing);
     final support = explained ? null : VaultProblemDetails.content(problem);
+    final full = controller.showStorageFull;
+    // A capacity notice must not hide a separate custody or cleanup fault.
+    final explainFull = full && problem.requiresRestart;
     final result = VaultResult(
-      variant: recoveryPrimary || (!explained && support != null)
+      variant: explainFull
+          ? VaultResultVariant.retry
+          : recoveryPrimary || (!explained && support != null)
           ? VaultResultVariant.recoveryBlocked
           : VaultResultVariant.retry,
       handlesSystemBack: false,
-      title: problem.title,
-      detail: problem.description,
+      title: explainFull ? ShellCopy.storageFullTitle : problem.title,
+      detail: explainFull ? ShellCopy.storageFullBody : problem.description,
+      supplement: full && !explainFull
+          ? const Text(
+              '${ShellCopy.storageFullTitle}. ${ShellCopy.storageFullBody}',
+              textAlign: TextAlign.center,
+            )
+          : null,
       supportDetails: support,
       primaryAction: VaultResultAction(
         key: const ValueKey('storage-primary-action-dock'),

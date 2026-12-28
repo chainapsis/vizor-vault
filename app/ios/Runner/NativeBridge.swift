@@ -85,6 +85,15 @@ final class NativeBridge {
   private var credentialChannel: IOSCredentialChannel?
   private var credentialMessenger: FlutterBinaryMessenger?
   private weak var privacyWindow: UIWindow?
+  private var observedPrivacyInventory: IOSAppPrivacyCover.Inventory = .deferred
+  private var privacyInventoryRefreshGeneration: UInt64 = 0
+  private var privacyInventoryRefreshInFlight = false
+  private var pendingPrivacyAttachEngine: ObjectIdentifier?
+  private let bootstrapObservationLock = NSLock()
+  private var preInstallUnavailableObserved = false
+  #if DEBUG
+  private var testPrivacyInventoryWaiters: [() -> Void] = []
+  #endif
   private var credentialBackgroundEpoch: UInt64 = 0
   private var privateWorkEffects = IOSPrivateWorkEffects { IOSRustPrivateWork(kind: $0) }
   private lazy var rustSettingsRelay = IOSRustSettingsRelay(
@@ -152,6 +161,15 @@ final class NativeBridge {
         self.accountDisplayId = nil
         self.accountRevealObservation = nil
       },
+      observePostDeleteInventory: { [weak self] in
+        guard let self else { return .deferred }
+        return Self.privacyInventory(self.inspectVaultInventory())
+      },
+      onPostDeleteInventory: { [weak self] inventory in
+        guard let self, inventory != .deferred else { return }
+        self.privacyInventoryRefreshGeneration &+= 1
+        self.observedPrivacyInventory = inventory
+      },
       biometryDisplayName: { IOSVaultBiometrics.displayName() },
       lockAfterCancelledUnlock: { [multiWallet] in try multiWallet.lockUntilSettled() },
       unlockCompletedPayload: { [weak self] in
@@ -159,6 +177,8 @@ final class NativeBridge {
         let opened = self.inspectVaultObservation()
         guard opened.state == .locked,
               case .ready = self.selectedWalletReadiness() else { return nil }
+        self.privacyInventoryRefreshGeneration &+= 1
+        self.observedPrivacyInventory = .occupied
         return ["version": 2, "status": "opened", "inventory": opened.wire]
       },
       selectedSession: { [weak self] in try? self?.multiWallet.selectionSession().wire },
@@ -285,6 +305,11 @@ final class NativeBridge {
     func publishMultiWalletRetirement(publicFramePainted: Bool) {
       owner.publishMultiWalletRetirement(SessionCall(), publicFramePainted: publicFramePainted)
     }
+    func recordPrivacyInventory(_ inventory: IOSAppPrivacyCover.Inventory,
+                                selectionChanged: Bool = false,
+                                settle: Bool = false) {
+      owner.recordPrivacyInventory(inventory, selectionChanged: selectionChanged, settle: settle)
+    }
     #if DEBUG
     var testCapacityReached: (() throws -> Bool)? { owner.testCapacityReached }
     #endif
@@ -350,6 +375,9 @@ final class NativeBridge {
     var call: SessionCall { SessionCall() }
     func publishSessionState() -> Bool { owner.publishSessionState() }
     func interruptWordDisplay(_ reason: String) { owner.interruptWordDisplay(reason) }
+    func schedulePrivacyInventoryObservation(force: Bool = false) {
+      owner.schedulePrivacyInventoryObservation(force: force)
+    }
 
     var wordCoverReason: String? {
       get { owner.wordCoverReason }
@@ -490,36 +518,154 @@ final class NativeBridge {
   var requiresPrivacyCover: Bool {
     privacyCover.requiresCover || blocksPrivacyCoverRemoval
   }
+  private var hasUnobservedPrivacyInventory: Bool {
+    observedPrivacyInventory == .deferred && !coreCleanupFault && !sessionLockPending
+  }
   private var blocksPrivacyCoverRemoval: Bool {
     let guidance = privacyCover.isPublicGuidance
-    return !protectedDataAvailable || wordDisplayCleanupFault ||
+    return !protectedDataAvailable || wordDisplayCleanupFault || hasUnobservedPrivacyInventory ||
       (!guidance && (sessionLockPending || nonWordCoreCleanupFault)) ||
       // An admitted account display is private content, not pending cleanup.
       // hasAccountReveal retains lifecycle/capture revocation for that content.
       cameraAdapter.requiresPrivacyCover || cameraAdapter.hasCleanupFault() || accountCleanup.isBusy || signingRounds.requiresPrivacyCover ||
       addressScans.requiresPrivacyCover || unifiedScans.requiresPrivacyCover
   }
-  /// Raw OS observations only. Deferred inventory is not a native decision
-  /// about the selected/viewing identity or an outstanding Rust Lock.
+  /// Raw OS observations only. Storage inventory is observed off the main
+  /// thread on rustQueue; deferred inventory never touches Keychain or disk.
   private var privacyNativeFacts: UInt32 {
-    var facts: UInt32 = 0
+    var facts: UInt32 = observedPrivacyInventory.rawValue
     if lifecycleGate.foregroundActive, protectedDataAvailable,
        privacyWindow != nil, accountDisplayIsSafe { facts |= VAULT_PRIVACY_OS_SAFE }
     if wordDisplayBorrow?.isOpen == true || setupFlow?.quizDisplayActive == true { facts |= VAULT_PRIVACY_WORD_BORROW }
     if coreCleanupFault { facts |= VAULT_PRIVACY_NATIVE_FAULT }
-    guard protectedDataAvailable, privacyWindow != nil, !sessionLockPending, !sessionNativeCleanupFault,
-          !hasPrivatePresentation, !storageGate.removalPending else { return facts }
-    let observation: IOSVaultStorageGate.Observation
-    do { observation = try storageGate.acquireObservation() }
-    catch IOSVaultFailure.busy { return facts }
-    catch { return facts | 3 }
-    defer { observation.close() }
-    switch inspectVaultInventory() {
-    case .empty: return facts | 1
-    case .locked: return facts | 2
-    default: return facts | 3
+    return facts
+  }
+  static func privacyInventory(_ state: IOSVaultInventory) -> IOSAppPrivacyCover.Inventory {
+    switch state {
+    case .empty: return .empty
+    case .locked: return .occupied
+    default: return .unavailable
     }
   }
+  func recordPrivacyInventory(_ inventory: IOSAppPrivacyCover.Inventory,
+                              selectionChanged: Bool = false,
+                              settle: Bool = false) {
+    precondition(Thread.isMainThread)
+    guard inventory != .deferred else { return }
+    privacyInventoryRefreshGeneration &+= 1
+    privacyInventoryRefreshInFlight = false
+    observedPrivacyInventory = inventory
+    if let pendingEngine = pendingPrivacyAttachEngine {
+      pendingPrivacyAttachEngine = nil
+      if credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == pendingEngine {
+        bindPrivacyWindow(SessionCall())
+        privacyCover.attach()
+      }
+    } else if settle {
+      privacyCover.observeOperationSettlement(inventory: inventory)
+      privacyCover.retryIfSafe()
+    } else if privacyCover.nativeContext != nil {
+      privacyCover.observeInventory(inventory, selectionChanged: selectionChanged)
+      privacyCover.retryIfSafe()
+    }
+    #if DEBUG
+    drainPrivacyAttachWaitersIfIdle()
+    #endif
+  }
+  func schedulePrivacyInventoryObservation(force: Bool = false) {
+    precondition(Thread.isMainThread)
+    guard force || observedPrivacyInventory == .deferred else { return }
+    guard protectedDataAvailable, privacyWindow != nil else { return }
+    guard !sessionNativeCleanupFault else {
+      recordPrivacyInventory(.unavailable)
+      return
+    }
+    let usesCustomObserver: Bool
+    #if DEBUG
+    usesCustomObserver = testInventory != nil || testInventoryObservation != nil
+    #else
+    usesCustomObserver = false
+    #endif
+    if !usesCustomObserver && !IOSWalletStorage.shared.ensureInstalled() {
+      // Main-thread ensureInstalled() only checks the in-memory installed flag
+      // without touching disk or Keychain. Fail closed as unavailable until the
+      // launch bootstrap worker completes storage installation and settles it.
+      bootstrapObservationLock.lock()
+      preInstallUnavailableObserved = true
+      bootstrapObservationLock.unlock()
+      recordPrivacyInventory(.unavailable)
+      return
+    }
+    if privacyInventoryRefreshInFlight && !force { return }
+    privacyInventoryRefreshGeneration &+= 1
+    let generation = privacyInventoryRefreshGeneration
+    privacyInventoryRefreshInFlight = true
+    let ownerTicket = rustAdmission.ticket()
+    rustQueue.async { [weak self] in
+      guard let self else { return }
+      let resolved: IOSAppPrivacyCover.Inventory?
+      do {
+        let observation = try self.storageGate.acquireObservation()
+        defer { observation.close() }
+        if observation.isCurrent && self.rustAdmission.isCurrent(ownerTicket) {
+          let candidate = Self.privacyInventory(self.inspectVaultInventory())
+          resolved = observation.isCurrent && self.rustAdmission.isCurrent(ownerTicket) ? candidate : nil
+        } else {
+          resolved = nil
+        }
+      } catch IOSVaultFailure.busy {
+        resolved = nil
+      } catch {
+        resolved = .unavailable
+      }
+      DispatchQueue.main.async { [weak self] in
+        self?.finishPrivacyInventoryRefresh(generation: generation, observed: resolved)
+      }
+    }
+  }
+  private func consumePreInstallUnavailableObserved() -> Bool {
+    bootstrapObservationLock.lock()
+    defer { bootstrapObservationLock.unlock() }
+    let value = preInstallUnavailableObserved
+    preInstallUnavailableObserved = false
+    return value
+  }
+  private func finishPrivacyInventoryRefresh(generation: UInt64,
+                                             observed: IOSAppPrivacyCover.Inventory?) {
+    precondition(Thread.isMainThread)
+    if privacyInventoryRefreshGeneration == generation {
+      privacyInventoryRefreshInFlight = false
+      if let observed, protectedDataAvailable {
+        recordPrivacyInventory(observed)
+      } else if (coreCleanupFault || sessionLockPending),
+                let pendingEngine = pendingPrivacyAttachEngine {
+        pendingPrivacyAttachEngine = nil
+        if credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == pendingEngine {
+          bindPrivacyWindow(SessionCall())
+          privacyCover.attach()
+        }
+      }
+    }
+    #if DEBUG
+    drainPrivacyAttachWaitersIfIdle()
+    #endif
+  }
+  #if DEBUG
+  private func drainPrivacyAttachWaitersIfIdle() {
+    guard !privacyInventoryRefreshInFlight, !testPrivacyInventoryWaiters.isEmpty else { return }
+    let waiters = testPrivacyInventoryWaiters
+    testPrivacyInventoryWaiters.removeAll()
+    waiters.forEach { $0() }
+  }
+  func testWhenPrivacyAttachSettled(_ completion: @escaping () -> Void) {
+    precondition(Thread.isMainThread)
+    guard privacyInventoryRefreshInFlight else {
+      DispatchQueue.main.async(execute: completion)
+      return
+    }
+    testPrivacyInventoryWaiters.append(completion)
+  }
+  #endif
   private var nonWordCoreCleanupFault: Bool {
     multiWalletCleanupFault || recoveryAdmission.hasFault ||
       passphraseAdmission.hasFault || vault.hasCleanupFault
@@ -741,12 +887,27 @@ final class NativeBridge {
         : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
       let answer = storage ? policyAnswer : (UInt32(VAULT_STATUS_UNAVAILABLE), 0)
       if storage {
+        var bootstrapInventory: IOSAppPrivacyCover.Inventory?
+        if let self, self.consumePreInstallUnavailableObserved(),
+           let observation = try? self.storageGate.acquireObservation() {
+          defer { observation.close() }
+          if observation.isCurrent {
+            let candidate = Self.privacyInventory(self.inspectVaultInventory())
+            if observation.isCurrent { bootstrapInventory = candidate }
+          }
+        }
         // Replace any unavailable inventory observed before the worker install.
         // Before privacyAttach binds a cover context, attach performs the first
         // observation itself; do not bind a window-less context here.
         DispatchQueue.main.async { [weak self] in
           guard let self, self.privacyCover.nativeContext != nil else { return }
-          self.privacyCover.observeOperationSettlement()
+          if let bootstrapInventory {
+            self.recordPrivacyInventory(bootstrapInventory, settle: true)
+          } else if self.observedPrivacyInventory == .deferred || self.observedPrivacyInventory == .unavailable {
+            self.schedulePrivacyInventoryObservation(force: true)
+          } else {
+            self.privacyCover.observeOperationSettlement()
+          }
         }
       }
       if answer.0 != VAULT_STATUS_OK { DispatchQueue.main.async { self?.lifecycle.lockImmediately() } }
@@ -777,6 +938,7 @@ final class NativeBridge {
           self.lifecycle.send(VAULT_LIFECYCLE_ACTIVE)
           self.privateWorkEffects.applyRetirements()
         }
+        self.schedulePrivacyInventoryObservation()
         self.resumeCustodyIfReady(SessionCall())
       }
   }
@@ -1085,6 +1247,7 @@ final class NativeBridge {
       lifecycle.send(VAULT_LIFECYCLE_DETACHED)
     }
     wordDisplayEngine = nil
+    pendingPrivacyAttachEngine = nil
     privacyCover.detach()
     if let previous = recoveryPresentationSource(), previous !== successor, let view = previous.viewIfLoaded {
       view.endEditing(true); view.isHidden = true
@@ -1110,10 +1273,23 @@ final class NativeBridge {
           }
           self.bindPrivacyWindow(SessionCall())
           let engine = self.credentialMessenger.map { ObjectIdentifier($0 as AnyObject) }
+          let deferAttachUntilObserved = self.privacyWindow != nil && self.protectedDataAvailable &&
+            self.hasUnobservedPrivacyInventory && !self.sessionNativeCleanupFault
+          if deferAttachUntilObserved {
+            self.pendingPrivacyAttachEngine = engine
+            self.schedulePrivacyInventoryObservation()
+          }
           reply(["version": 1, "attached": true])
           DispatchQueue.main.async { [weak self] in
             guard let self, self.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engine else { return }
             self.bindPrivacyWindow(SessionCall())
+            if self.pendingPrivacyAttachEngine == engine &&
+                self.privacyWindow != nil && self.protectedDataAvailable &&
+                self.hasUnobservedPrivacyInventory && !self.sessionNativeCleanupFault {
+              self.schedulePrivacyInventoryObservation()
+              return
+            }
+            self.pendingPrivacyAttachEngine = nil
             self.privacyCover.attach()
           }
         } else if method == "wordDisplay.setup.advance" || method == "quizDisplay.setup.choose" {
@@ -1144,6 +1320,7 @@ final class NativeBridge {
           }
         }
       }, didDetach: { [weak self] in
+        self?.pendingPrivacyAttachEngine = nil
         self?.passphraseAccountInput?.cancel()
         self?.interruptWordDisplay("interrupted")
         self?.privacyCover.detach()
@@ -1187,6 +1364,10 @@ final class NativeBridge {
       self.handle(PurposeCall(), call) { [weak self, weak channel] value in
         guard let self, let channel, self.channel === channel else {
           result(Self.flutterError(code: "vault_inactive", message: "The host engine changed.")); return
+        }
+        // Never replace a settlement, custody or cleanup result with this notice.
+        if vault_take_storage_full_notice() == 1 {
+          channel.invokeMethod("storageFull", arguments: ["version": 1])
         }
         guard self.publishSessionState() else {
           result(Self.flutterError(code: "vault_storage", message: "Session state is unavailable.")); return
@@ -1294,6 +1475,11 @@ final class NativeBridge {
       owner.contextError(failure, completion: completion)
     }
     func inspectVaultObservation() -> IOSVaultInventoryObservation { owner.inspectVaultObservation() }
+    func recordPrivacyInventory(_ inventory: IOSAppPrivacyCover.Inventory,
+                                selectionChanged: Bool = false,
+                                settle: Bool = false) {
+      owner.recordPrivacyInventory(inventory, selectionChanged: selectionChanged, settle: settle)
+    }
     func selectedWalletReadiness() -> SelectedWalletReadiness { owner.selectedWalletReadiness() }
     func lockMultiWalletForRecoveryEntry() throws { try owner.lockMultiWalletForRecoveryEntry() }
     func avatarContext() -> IOSAvatarContext? { owner.avatarContext() }

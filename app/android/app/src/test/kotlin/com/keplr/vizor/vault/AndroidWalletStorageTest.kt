@@ -25,6 +25,16 @@ import org.robolectric.util.ReflectionHelpers
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [35], shadows = [StorageStartupNativeBridge::class])
 class AndroidWalletStorageTest {
+    @Test fun onlyTypedWriteErrorsPublishASingleStorageNotice() {
+        StorageFullNotice.observeWriteFailure(java.io.IOException("ENOSPC"))
+        StorageFullNotice.observeWriteFailure(android.system.ErrnoException("sync", android.system.OsConstants.EIO))
+        assertFalse(StorageFullNotice.take())
+        val full = android.system.ErrnoException("sync", android.system.OsConstants.ENOSPC)
+        StorageFullNotice.observeWriteFailure(java.io.IOException(full))
+        assertTrue(StorageFullNotice.take())
+        assertFalse(StorageFullNotice.take())
+    }
+
     private val mainThread = Thread.currentThread()
     private val keyStoreProvider = object : Provider("VaultWalletStorageStartupFixture", 1.0, "Public empty keystore fixture") {
         init { put("KeyStore.AndroidKeyStore", FaultingMetadataKeyStoreSpi::class.java.name) }

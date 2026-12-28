@@ -613,9 +613,6 @@ abstract final class ScreenCopy {
   static const walletAccessUnavailable = 'Wallet access unavailable';
   static const requestExceedsLimits = 'Request exceeds supported limits';
   static const expiryTooEarly = 'Expiry height is too early';
-  static const multipleExternalRecipients = 'Send to one recipient at a time';
-  static const multipleExternalRecipientsDetail =
-      'This payment has more than one external output. Create a separate payment for each in Vizor Wallet.';
   static const expiryOutOfRange = 'Expiry height is out of range';
   static const requestVerificationFailed = "Couldn't verify this request";
   static const requestNotApproved = 'Request not approved';

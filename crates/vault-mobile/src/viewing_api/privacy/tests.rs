@@ -428,3 +428,95 @@ fn each_managed_lock_retires_privacy_selection_once_across_native_event_sequence
     }
     assert!(failures.is_empty(), "{}", failures.join("; "));
 }
+
+#[test]
+fn deferred_inventory_holds_cover_until_observation_and_republishes_confirmed_unavailable() {
+    let _serial = crate::global_c_abi_test_guard();
+    for (observed_bits, expected_state) in [
+        (INVENTORY_EMPTY, State::Empty),
+        (INVENTORY_OCCUPIED, State::Locked),
+        (INVENTORY_UNAVAILABLE, State::Unavailable),
+    ] {
+        *owner().lock().unwrap() = ViewingOwner::default();
+        let bound = call(
+            BIND,
+            0,
+            INVENTORY_DEFERRED | ATTACH | OS_SAFE | SURFACES_SAFE,
+            None,
+        );
+        assert_eq!(bound.status, VaultNativeStatus::Ok);
+        assert_eq!(bound.state, State::Unavailable as u32);
+        assert_ne!(bound.flags & HELD, 0);
+        assert_eq!(
+            bound.flags & RELEASABLE,
+            0,
+            "unobserved deferred inventory must never be releasable"
+        );
+
+        let blocked = call(READY, bound.owner, OS_SAFE | SURFACES_SAFE, Some(&bound));
+        assert_eq!(blocked.reply, Reply::Unsafe as u32);
+        assert_ne!(blocked.flags & HELD, 0);
+        assert_eq!(blocked.flags & RELEASABLE, 0);
+
+        let forged_remove = call(
+            REMOVED,
+            bound.owner,
+            DID_REMOVE | OS_SAFE | SURFACES_SAFE,
+            Some(&bound),
+        );
+        assert_eq!(forged_remove.reply, Reply::Unsafe as u32);
+        assert_ne!(forged_remove.flags & HELD, 0);
+
+        let observed = call(OBSERVE, bound.owner, observed_bits, None);
+        assert_eq!(observed.status, VaultNativeStatus::Ok);
+        assert_eq!(observed.state, expected_state as u32);
+        assert!(observed.cover_epoch > bound.cover_epoch);
+        assert_ne!(observed.flags & (HELD | PUBLISH | RELEASABLE), 0);
+        assert_eq!(
+            observed.flags & (HELD | PUBLISH | RELEASABLE),
+            HELD | PUBLISH | RELEASABLE
+        );
+
+        // Duplicate identical observation coalesces without bumping cover_epoch again.
+        let duplicate = call(OBSERVE, bound.owner, observed_bits, None);
+        assert_eq!(duplicate.cover_epoch, observed.cover_epoch);
+        assert_eq!(duplicate.flags & PUBLISH, 0);
+
+        let stale = call(READY, bound.owner, OS_SAFE | SURFACES_SAFE, Some(&bound));
+        assert_eq!(stale.reply, Reply::Stale as u32);
+        assert_ne!(stale.flags & HELD, 0);
+
+        let permit = call(READY, bound.owner, OS_SAFE | SURFACES_SAFE, Some(&observed));
+        assert_eq!(permit.reply, Reply::Remove as u32);
+        let released = call(
+            REMOVED,
+            bound.owner,
+            DID_REMOVE | OS_SAFE | SURFACES_SAFE,
+            Some(&observed),
+        );
+        assert_eq!(released.reply, Reply::Released as u32);
+        assert_eq!(released.flags & HELD, 0);
+    }
+
+    // Confirmed native fault remains immediately releasable as public guidance
+    // even before storage inventory has been observed.
+    *owner().lock().unwrap() = ViewingOwner::default();
+    let faulted = call(
+        BIND,
+        0,
+        INVENTORY_DEFERRED | NATIVE_FAULT | ATTACH | OS_SAFE | SURFACES_SAFE,
+        None,
+    );
+    assert_eq!(faulted.state, State::Unavailable as u32);
+    assert_ne!(faulted.flags & RELEASABLE, 0);
+    assert_eq!(
+        call(
+            READY,
+            faulted.owner,
+            NATIVE_FAULT | OS_SAFE | SURFACES_SAFE,
+            Some(&faulted)
+        )
+        .reply,
+        Reply::Remove as u32
+    );
+}

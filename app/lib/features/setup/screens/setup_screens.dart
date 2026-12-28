@@ -36,12 +36,14 @@ class SetupPreparationScreen extends StatelessWidget {
     required this.controller,
     required this.connections,
     this.checking = false,
+    this.preview = false,
     this.screenLockAdvice = const PlatformScreenLockAdviceClient(),
   });
 
   final AppController controller;
   final ConnectionStateController? connections;
   final bool checking;
+  final bool preview;
   final ScreenLockAdviceClient screenLockAdvice;
 
   @override
@@ -54,6 +56,7 @@ class SetupPreparationScreen extends StatelessWidget {
       controller: controller,
       connections: connections,
       checking: checking,
+      preview: preview,
       screenLockAdvice: screenLockAdvice,
     ),
   );
@@ -65,11 +68,13 @@ class _Preparation extends StatefulWidget {
     required this.controller,
     required this.connections,
     required this.checking,
+    required this.preview,
     required this.screenLockAdvice,
   });
   final AppController controller;
   final ConnectionStateController? connections;
   final bool checking;
+  final bool preview;
   final ScreenLockAdviceClient screenLockAdvice;
 
   @override
@@ -113,6 +118,10 @@ class _PreparationState extends State<_Preparation>
   @override
   void initState() {
     super.initState();
+    if (widget.preview) {
+      _resolved = 3;
+      return;
+    }
     WidgetsBinding.instance.addObserver(this);
     _foreground =
         WidgetsBinding.instance.lifecycleState == null ||
@@ -133,6 +142,7 @@ class _PreparationState extends State<_Preparation>
   @override
   void didUpdateWidget(_Preparation oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.preview) return;
     if (oldWidget.controller != controller) {
       oldWidget.controller.removeListener(_announceResult);
       controller.addListener(_announceResult);

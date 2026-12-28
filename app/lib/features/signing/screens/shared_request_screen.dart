@@ -249,10 +249,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final navigator = Navigator.of(context);
     // The vault identity sits below the navigator, so a pushed page needs it.
     final themes = InheritedTheme.capture(from: context, to: navigator.context);
-    final route = PageRouteBuilder<void>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      allowSnapshotting: false,
+    final route = VaultBackPageRoute(
       pageBuilder: (context, _, _) => themes.wrap(
         ListenableBuilder(
           listenable: owner,

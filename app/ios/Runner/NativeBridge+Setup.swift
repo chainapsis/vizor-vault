@@ -327,8 +327,10 @@ extension NativeBridge {
             owner.settle(outcome)
             if owner.snapshot["phase"] as? String == "completed" {
               self?.flowContext.securityLogObserver.recordCompletedSetup(mode: mode)
+              self?.flowContext.recordPrivacyInventory(.occupied, settle: true)
+            } else {
+              self?.flowContext.privacyCover.observeOperationSettlement()
             }
-            self?.flowContext.privacyCover.observeOperationSettlement()
           }) else {
             // prepareRecovery has relinquished its root; release the preflight
             // use before replying.
@@ -860,8 +862,12 @@ extension NativeBridge {
   private func deliverAdditionOutcome(_ outcome: UInt32, to result: FlutterResult?) {
     guard let result else { return }
     switch outcome {
-    case VAULT_ADDITION_OUTCOME_LOCKED: flowContext.privacyCover.observeOperationSettlement(); result(["version": 1, "status": "locked"])
-    case VAULT_ADDITION_OUTCOME_FULL: result(["version": 1, "status": "full"])
+    case VAULT_ADDITION_OUTCOME_LOCKED:
+      flowContext.recordPrivacyInventory(.occupied, settle: true)
+      result(["version": 1, "status": "locked"])
+    case VAULT_ADDITION_OUTCOME_FULL:
+      flowContext.recordPrivacyInventory(.occupied)
+      result(["version": 1, "status": "full"])
     case VAULT_ADDITION_OUTCOME_CANCELLED, VAULT_ADDITION_OUTCOME_STALE: result(Self.flutterError(code: "vault_cancelled", message: "Wallet lock was cancelled."))
     case VAULT_ADDITION_OUTCOME_BUSY: result(Self.flutterError(code: "vault_busy", message: "Wallet lock is unavailable now."))
     case VAULT_ADDITION_OUTCOME_INACTIVE: result(Self.flutterError(code: "vault_inactive", message: "Recovery was interrupted."))

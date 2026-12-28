@@ -13,6 +13,7 @@ final class RustCredentialDeleteTests: XCTestCase {
     private let lock = NSLock()
     private var record: Data?
     private var metadata: [String: Any]?
+    private(set) var mainThreadCopyCount = 0
     var onCopy: (() -> Void)?
 
     func add(_ query: CFDictionary) -> OSStatus {
@@ -34,7 +35,9 @@ final class RustCredentialDeleteTests: XCTestCase {
       let values = query as! [String: Any]
       guard let context = values[kSecUseAuthenticationContext as String] as? LAContext,
             context.interactionNotAllowed else { return (errSecInteractionNotAllowed, nil) }
+      let onMainThread = Thread.isMainThread
       lock.lock()
+      if onMainThread { mainThreadCopyCount += 1 }
       let returnsData = values[kSecReturnData as String] as? Bool == true
       guard let record, var metadata,
             values[kSecAttrService as String] as? String == metadata[kSecAttrService as String] as? String,
@@ -54,6 +57,10 @@ final class RustCredentialDeleteTests: XCTestCase {
       guard record != nil else { return errSecItemNotFound }
       record = nil; metadata = nil
       return errSecSuccess
+    }
+
+    func resetMainThreadCopyCount() {
+      lock.lock(); mainThreadCopyCount = 0; lock.unlock()
     }
   }
 
@@ -543,5 +550,34 @@ final class RustCredentialDeleteTests: XCTestCase {
     XCTAssertEqual((response as? [String: Any])?["status"] as? String, "removed")
     XCTAssertEqual(fixture.store.observation().state, .empty)
     XCTAssertFalse(fixture.coordinator.hasCleanupFault)
+  }
+
+  func testDeletingLastWalletUpdatesPrivacyCoverInventoryToEmptyOffMainThread() throws {
+    let fixture = try makeFixture()
+    defer { tearDownFixture(fixture) }
+    fixture.keychain.resetMainThreadCopyCount()
+    let id = String(repeating: "b", count: 64)
+
+    let done = expectation(description: "last wallet deleted")
+    var response: Any?
+    onMain {
+      fixture.messenger.automaticPrivacyReady = false
+      fixture.messenger.call("launchVaultRetirement", arguments: ["version": 1, "id": id]) {
+        response = $0
+        done.fulfill()
+      }
+    }
+    let challenge = try XCTUnwrap(waitForChallenge(in: fixture.messenger))
+    try submitPIN([1, 2, 3, 4, 5, 6], challenge: challenge, in: fixture.messenger)
+    wait(for: [done], timeout: 5)
+
+    XCTAssertEqual((response as? [String: Any])?["status"] as? String, "removed")
+    onMain {
+      fixture.bridge.willResignActive()
+      fixture.bridge.didBecomeActive()
+      XCTAssertEqual(fixture.messenger.privacyTuple?["state"] as? String, "empty")
+    }
+    XCTAssertEqual(fixture.keychain.mainThreadCopyCount, 0,
+      "Delete post-commit observation and cover transitions must never query Keychain on the main thread")
   }
 }

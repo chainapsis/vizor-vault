@@ -6,6 +6,7 @@ import 'dart:async';
 
 import '../core/wallet/wallet_display_lookup_client.dart';
 
+import '../core/design/motion/vault_motion.dart';
 import '../core/design/widgets/keyboard_toolbar.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../core/design/widgets/step_progress.dart';
@@ -117,6 +118,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   final _navigatorKey = GlobalKey<NavigatorState>();
   StreamSubscription<void>? _screenshotsBlocked;
   bool _screenshotSheetOpen = false;
+  late final StreamSubscription<void> _storageFull;
+  bool _storageNoticePending = false;
+  bool _storageNoticeScheduled = false;
+  bool _storageSheetOpen = false;
   late final _connectionState = ConnectionStateController(
     widget.connectionStateService ?? const PlatformConnectionStateClient(),
   );
@@ -207,6 +212,11 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
       },
     );
     _privacy.addListener(_privacyChanged);
+    _storageFull = PlatformPrivacyEventClient.instance.storageFull.listen((_) {
+      if (_storageSheetOpen) return;
+      _storageNoticePending = true;
+      _scheduleStorageNotice();
+    });
     _screenshotsBlocked =
         (widget.screenshotBlockedEvents ??
                 PlatformPrivacyEventClient.instance.screenshotsBlocked)
@@ -245,6 +255,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
 
   void _showScreenshotBlocked() {
     if (_screenshotSheetOpen ||
+        _storageSheetOpen ||
         _effectiveCover ||
         _credentials.hasOpaquePresentation) {
       return;
@@ -266,8 +277,55 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
             onClose: onClose,
           ),
         ),
-      ).whenComplete(() => _screenshotSheetOpen = false),
+      ).whenComplete(() {
+        _screenshotSheetOpen = false;
+        if (mounted) _scheduleStorageNotice();
+      }),
     );
+  }
+
+  // A write may fail while a credential or the privacy cover owns the
+  // screen. Wait for a public frame without changing the underlying flow.
+  void _scheduleStorageNotice() {
+    if (!_storageNoticePending || _storageNoticeScheduled) return;
+    _storageNoticeScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _storageNoticeScheduled = false;
+      if (!mounted ||
+          _effectiveCover ||
+          _credentials.hasOpaquePresentation ||
+          _screenshotSheetOpen ||
+          _holdingInitialFrame ||
+          _appController.stage == AppStage.loading ||
+          _appController.inventoryBusy ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        return;
+      }
+      final context = _navigatorKey.currentState?.overlay?.context;
+      if (context == null) return;
+      _storageNoticePending = false;
+      if (_appController.stage == AppStage.storageBlocked) {
+        _appController.presentStorageFull();
+        return;
+      }
+      _storageSheetOpen = true;
+      unawaited(
+        showVaultSheet<void>(
+          context,
+          builder: (context, onClose) => Semantics(
+            liveRegion: true,
+            child: VaultResult(
+              variant: VaultResultVariant.notice,
+              title: ShellCopy.storageFullTitle,
+              detail: ShellCopy.storageFullBody,
+              noticeIcon: VaultIcons.alert,
+              onClose: onClose,
+            ),
+          ),
+        ).whenComplete(() => _storageSheetOpen = false),
+      );
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _privacyChanged() {
@@ -341,6 +399,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   }
 
   void _presentationChanged() {
+    _scheduleStorageNotice();
     _updatePinPreload();
     if (_holdingInitialFrame &&
         _appController.appearance.ready &&
@@ -367,7 +426,10 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     }
     _connectionState.onLifecycle(state);
     _appController.onLifecycle(state);
-    if (state == AppLifecycleState.resumed) _schedulePresentationReadiness();
+    if (state == AppLifecycleState.resumed) {
+      _schedulePresentationReadiness();
+      _scheduleStorageNotice();
+    }
   }
 
   @override
@@ -386,6 +448,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     ++_presentationReadinessEpoch;
+    unawaited(_storageFull.cancel());
     unawaited(_screenshotsBlocked?.cancel());
     _appController.removeListener(_presentationChanged);
     _credentials.removeListener(_credentialChanged);
@@ -448,7 +511,15 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
                 _appController.accountDisplay,
                 _appController.setupFlow.publicFrame,
               ),
-              child: child!,
+              child: ListenableBuilder(
+                listenable: _privacy,
+                child: child!,
+                builder: (context, navigator) => VaultBackGate(
+                  blocked:
+                      _effectiveCover || _credentials.hasOpaquePresentation,
+                  child: navigator!,
+                ),
+              ),
             ),
           ),
         ),

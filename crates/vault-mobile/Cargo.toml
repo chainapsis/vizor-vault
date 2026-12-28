@@ -6,8 +6,8 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-[lib]
-crate-type = ["cdylib", "staticlib", "rlib"]
+# The apps and the host ABI checks link a cdylib or a staticlib, which their builds request with
+# `cargo rustc --crate-type`. Declared here, every test and simulator build would make both too.
 
 [features]
 # Explicitly restricted to testable iOS Simulator builds; never a device runtime.

@@ -20,6 +20,28 @@ use std::{
     path::Path,
 };
 
+// One process-wide notice, independent of operation results and durability.
+// Concurrent failures coalesce. No path, wallet identity or retry authority.
+static STORAGE_FULL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn observe_write_error(error: &io::Error) {
+    if error.kind() == ErrorKind::StorageFull || error.raw_os_error() == Some(libc::ENOSPC) {
+        STORAGE_FULL.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vault_take_storage_full_notice() -> u32 {
+    crate::ffi_guard(
+        || {
+            STORAGE_FULL
+                .swap(false, std::sync::atomic::Ordering::Relaxed)
+                .into()
+        },
+        || 0,
+    )
+}
+
 const MAX_PATH_BYTES: usize = 4096;
 
 fn invalid() -> io::Error {
@@ -83,6 +105,8 @@ impl Protection {
         };
         if status == 0 {
             Ok(())
+        } else if apply && status == 3 {
+            Err(ErrorKind::StorageFull.into())
         } else if status == 2 {
             // Callback code 2 is a confirmed protection mismatch; any other
             // nonzero answer means the check could not establish mismatch.
@@ -254,6 +278,10 @@ fn open_descriptor(path: &CStr) -> io::Result<File> {
 
 impl Directory {
     pub(crate) fn open_or_create(path: &[u8], protection: Option<Protection>) -> io::Result<Self> {
+        Self::install_directory(path, protection).inspect_err(observe_write_error)
+    }
+
+    fn install_directory(path: &[u8], protection: Option<Protection>) -> io::Result<Self> {
         if path.is_empty()
             || !path.starts_with(b"/")
             || path.len() > MAX_PATH_BYTES
@@ -466,6 +494,11 @@ impl Directory {
         name: &CStr,
         bytes: &[u8],
     ) -> Result<(), (io::Error, bool)> {
+        self.replace_file(name, bytes)
+            .inspect_err(|(error, _)| observe_write_error(error))
+    }
+
+    fn replace_file(&self, name: &CStr, bytes: &[u8]) -> Result<(), (io::Error, bool)> {
         self.require_directory().map_err(|error| (error, false))?;
         self.require_replaceable(name)
             .map_err(|error| (error, false))?;
@@ -560,7 +593,7 @@ impl Directory {
         // platforms use directory fsync, never Apple F_FULLFSYNC, for mkdir-like
         // metadata durability.
         if unsafe { libc::fsync(self.fd.as_raw_fd()) } != 0 {
-            return Err(io::Error::last_os_error());
+            return Err(io::Error::last_os_error()).inspect_err(observe_write_error);
         }
         Ok(())
     }

@@ -436,8 +436,8 @@ pub(crate) fn selected_wallet_summary(expected: &[u8]) -> Result<[u8; 2], MultiW
     Ok([wallet.selection().slot() + 1, wallet.occupied_count()])
 }
 
-/// Display-only projection of the currently selected viewing account. Neither
-/// the commitment nor its digest crosses the ABI. This grants no private work.
+/// Display-only projection of the currently selected viewing account. The full
+/// seed fingerprint never crosses the ABI. This grants no private work.
 pub(crate) fn selected_display_identity(
     expected: &[u8],
     generation: &[u8],
@@ -451,16 +451,13 @@ pub(crate) fn selected_display_identity(
         return Err(MultiWalletError::StaleSelection);
     }
     let identity = selected_identity(&owner).ok_or(MultiWalletError::StaleSelection)?;
-    let mut projection = Zeroizing::new(
-        display_identity(
-            identity
-                .signing_account()
-                .account_context()
-                .account_commitment()
-                .as_bytes(),
-        )
-        .to_vec(),
+    let fingerprint = Zeroizing::new(
+        identity
+            .signing_account()
+            .transparent_context()
+            .seed_fingerprint(),
     );
+    let mut projection = Zeroizing::new(display_identity(&fingerprint).to_vec());
     let origin = super::selected_origin(&owner).ok_or(MultiWalletError::StaleSelection)?;
     let wallet = owner
         .selection
@@ -468,7 +465,7 @@ pub(crate) fn selected_display_identity(
         .as_ref()
         .ok_or(MultiWalletError::StaleSelection)?;
     // The only additional ABI value is a bounded display string. The purpose
-    // key, fingerprint and origin remain native; no presentation write occurs.
+    // key, full fingerprint and origin remain native; no presentation write occurs.
     let name = if origin == super::SelectedOrigin::Base {
         wallet
             .account_display_name()
@@ -485,20 +482,18 @@ pub(crate) fn selected_display_identity(
     Ok(projection)
 }
 
-fn display_identity(commitment: &[u8; 32]) -> [u8; 10] {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::new()
-        .chain_update(b"vizor-vault/display-identity/v1\0")
-        .chain_update(commitment)
-        .finalize();
+/// The vault ID is the first four ZIP 32 seed fingerprint bytes, in order, and
+/// the fallback avatar follows the first of them. Both follow the seed, so an
+/// extra word can change them and the network cannot.
+fn display_identity(fingerprint: &[u8; 32]) -> [u8; 10] {
     let mut projection = [b' '; 10];
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    for (i, byte) in digest[..4].iter().enumerate() {
+    for (i, byte) in fingerprint[..4].iter().enumerate() {
         let offset = i * 2 + usize::from(i >= 2);
         projection[offset] = HEX[(byte >> 4) as usize];
         projection[offset + 1] = HEX[(byte & 15) as usize];
     }
-    projection[9] = digest[0] % 15 + 1;
+    projection[9] = fingerprint[0] % 15 + 1;
     projection
 }
 
