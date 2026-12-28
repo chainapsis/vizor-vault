@@ -264,6 +264,7 @@ html {
   content: none;
 }
 .guide .sample pre code {
+  color: inherit;
   background: none;
   border: none;
   box-shadow: none;
