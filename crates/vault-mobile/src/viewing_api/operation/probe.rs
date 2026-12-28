@@ -248,7 +248,7 @@ pub(super) unsafe fn credential_probe_impl(
                 flow.delay_until = now_ms.saturating_add(flow.delay_ms);
                 let purpose = flow.prompt_purpose;
                 flow.set_prompt(purpose, VAULT_CREDENTIAL_FEEDBACK_MISMATCH);
-                return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+                return attempt_result(&mut owner, ticket, now_ms);
             }
             steps::STEP_PENDING => {
                 flow.repeat_action(Phase::Probe, VAULT_CREDENTIAL_ACTION_PROBE, now_ms);

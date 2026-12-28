@@ -768,7 +768,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
                 .unwrap_or(VAULT_CREDENTIAL_PURPOSE_UNLOCK);
             let purpose = flow.prompt_purpose;
             flow.set_prompt(purpose, feedback);
-            result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+            attempt_result(&mut owner, ticket, now_ms)
         }
         steps::STEP_STALE => {
             let outcome = if flow.settlement_changed {

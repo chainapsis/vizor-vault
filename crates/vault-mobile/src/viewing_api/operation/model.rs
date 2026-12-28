@@ -515,15 +515,7 @@ impl CredentialFlow {
     pub(super) fn set_prompt(&mut self, purpose: u32, feedback: u32) {
         // A verified change continuation keeps its original deadline through
         // Set, Confirm and retries. An empty prompt holds no such authority.
-        if self.grant.is_none()
-            && matches!(
-                self.kind,
-                VAULT_CREDENTIAL_KIND_UNLOCK
-                    | VAULT_CREDENTIAL_KIND_DELETE
-                    | VAULT_CREDENTIAL_KIND_SETUP
-                    | VAULT_CREDENTIAL_KIND_CHANGE
-            )
-        {
+        if self.grant.is_none() && self.kind != VAULT_CREDENTIAL_KIND_SIGNING_APPROVAL {
             self.deadline_started = false;
         }
         self.prompt_purpose = purpose;

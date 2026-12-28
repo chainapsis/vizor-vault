@@ -3464,41 +3464,135 @@ fn late_ack_after_cancel_reports_completed_changed_and_cancel_after_ack_keeps_su
 }
 
 #[test]
-fn sleep_skip_300s_expires_without_renewal_at_prompt_and_mid_attempt() {
-    let _guard = crate::lock_process_owner_for_test();
-    let (root, _session, ticket) = selected_account_read_flow();
-    drive_to_prompt(ticket, &root, &[]);
-    let issued = token(ticket);
-    let started = Instant::now();
-    let expired = submit(ticket, &issued, DEADLINE);
-    assert_eq!(expired.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
-    assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
-    assert!(
-        started.elapsed() < crate::SESSION_TIMEOUT,
-        "the state machine must reject from now_ms, not Instant elapsed"
-    );
-    end_ticket(ticket);
-
-    // Mid-attempt expiry at the probe after the root read.
-    let session = selected_session();
-    let intent = account_read_intent();
-    let (second, result) = begin(
+fn protected_attempt_deadline_tracks_the_prompt_parent_and_slot() {
+    use crate::viewing_api::protected::{
+        VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL, VAULT_PROTECTED_OUTCOME_EXPIRED,
+        VAULT_PROTECTED_OUTCOME_NONE,
+    };
+    for kind in [
         VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
-        VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
-        0,
-        VAULT_CREDENTIAL_METHOD_PIN,
-        &intent,
-        &session,
-    );
-    assert_eq!(result.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
-    drive_to_prompt(second, &root, &[]);
-    drive_to_counter_write(second, &root, NOW);
-    let late = probe(second, PIN, &[], DEADLINE);
-    assert_eq!(late.reply, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
-    let snap = snapshot(second);
-    assert_eq!(snap.outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
-    assert_eq!(snap.action, 0);
-    end_ticket(second);
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH,
+    ] {
+        for event in [
+            LIFECYCLE_WAKE,
+            LIFECYCLE_BACKGROUND,
+            crate::viewing_api::lifecycle::LIFECYCLE_LOCK_NOW,
+            LIFECYCLE_USER_LOCK,
+        ] {
+            let _guard = crate::lock_process_owner_for_test();
+            let (root, _) = open_seeded_wallet(NetworkId::Mainnet);
+            let session = selected_session();
+            let ticket = credential_ticket();
+            let switch = kind == VAULT_CREDENTIAL_KIND_NETWORK_SWITCH;
+            let intent = if switch {
+                assert_eq!(
+                    crate::vault_protected_switch_begin(
+                        ticket,
+                        NetworkId::Testnet as u32,
+                        NOW,
+                        FOREGROUND
+                    )
+                    .reply,
+                    VAULT_PROTECTED_OUTCOME_NONE
+                );
+                let challenge =
+                    unsafe { crate::vault_network_authorization_begin([1u8; 32].as_ptr(), 32) };
+                assert_eq!(challenge.status, VaultNativeStatus::Ok);
+                challenge.token.bytes.to_vec()
+            } else {
+                assert_eq!(
+                    crate::vault_protected_reveal_begin(
+                        ticket,
+                        VAULT_PROTECTED_INTENT_QUANTUM_ACCOUNT_REVEAL,
+                        NOW,
+                        FOREGROUND
+                    )
+                    .reply,
+                    VAULT_PROTECTED_OUTCOME_NONE
+                );
+                account_read_intent().to_vec()
+            };
+            let parent = || {
+                if switch {
+                    let snap = crate::vault_protected_switch_snapshot(ticket);
+                    (snap.deadline_ms, snap.outcome)
+                } else {
+                    let snap = crate::vault_protected_reveal_snapshot(ticket);
+                    (snap.deadline_ms, snap.outcome)
+                }
+            };
+            let assert_active = |deadline| {
+                assert_eq!(parent(), (deadline, VAULT_PROTECTED_OUTCOME_NONE));
+                let slot = crate::vault_protected_snapshot(ticket);
+                assert_eq!(slot.outcome, VAULT_PROTECTED_OUTCOME_NONE);
+                assert_eq!(slot.deadline_ms, deadline);
+            };
+            let started = begin_with(
+                ticket,
+                kind,
+                VAULT_CREDENTIAL_PURPOSE_AUTHORIZE,
+                0,
+                VAULT_CREDENTIAL_METHOD_PIN,
+                &intent,
+                &session,
+                NOW,
+            );
+            assert_eq!(started.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+            assert_eq!(started.wake_ms, 0);
+            let now = DEADLINE + 1;
+            crate::vault_lifecycle_event(LIFECYCLE_WAKE, now, FOREGROUND, 0);
+            assert_active(0);
+            if event == LIFECYCLE_WAKE {
+                drive_to_counter_write(ticket, &root, now);
+                assert_active(now + 300_000);
+                crate::wallet_api::steps::set_next_reply(
+                    crate::wallet_api::steps::TestStep::Reserve,
+                    crate::wallet_api::steps::STEP_DELAYED,
+                    3_600_000,
+                    &[],
+                );
+                assert_eq!(probe(ticket, PIN, &[], now).wake_ms, 0);
+                assert_active(0);
+                let retry = now + 3_600_000;
+                crate::vault_lifecycle_event(LIFECYCLE_WAKE, retry, FOREGROUND, 0);
+                assert_active(0);
+                drive_to_counter_write(ticket, &root, retry);
+                let due = retry + 300_000;
+                assert_active(due);
+                crate::vault_lifecycle_event(LIFECYCLE_WAKE, due - 1, FOREGROUND, 0);
+                assert_active(due);
+                assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROBE);
+                crate::vault_lifecycle_event(LIFECYCLE_WAKE, due, FOREGROUND, 0);
+                assert_eq!(parent().1, VAULT_PROTECTED_OUTCOME_EXPIRED);
+                assert_eq!(
+                    crate::vault_protected_snapshot(ticket).outcome,
+                    VAULT_PROTECTED_OUTCOME_EXPIRED
+                );
+                assert_eq!(
+                    crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, due).reply,
+                    VAULT_CREDENTIAL_OUTCOME_EXPIRED
+                );
+            } else {
+                let issued = token(ticket);
+                crate::vault_lifecycle_event(event, now + 1, FOREGROUND, 0);
+                assert_ne!(parent().1, VAULT_PROTECTED_OUTCOME_NONE);
+                assert_ne!(
+                    crate::vault_protected_snapshot(ticket).outcome,
+                    VAULT_PROTECTED_OUTCOME_NONE
+                );
+                assert_eq!(
+                    submit(ticket, &issued, now + 1).reply,
+                    VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                );
+                assert_eq!(
+                    crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, now + 1)
+                        .reply,
+                    VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                );
+            }
+            end_ticket(ticket);
+        }
+    }
 }
 
 #[test]

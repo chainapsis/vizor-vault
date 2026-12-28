@@ -252,7 +252,7 @@ internal class PrivateWorkRegistration(
     private val detach: (PrivateWorkRegistration) -> Unit,
 ) {
     private var retire: ((PrivateWorkRetirement) -> Unit)? = retire
-    var protectedDeadline = false
+    var protectedDeadline: (() -> Long)? = null
     private var retirementApplied = false
     private var ended = false
     private var cleanupConfirmed = false

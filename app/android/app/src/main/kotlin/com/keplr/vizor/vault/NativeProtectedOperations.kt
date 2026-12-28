@@ -125,6 +125,12 @@ internal abstract class ProtectedRelay(
         return null
     }
 
+    // Use the exact Rust submission window, including time already spent on proof.
+    fun submittedDeadline(): Long {
+        val snap = checkedSnapshot() ?: return Long.MIN_VALUE
+        return snap.deadlineMs.takeIf { snap.outcome == ProtectedOutcome.NONE && it > 0 } ?: Long.MIN_VALUE
+    }
+
     fun nativeChanged() = dispatch(notification = true)
     protected fun dispatch(notification: Boolean = false) {
         val drained = relay.drain(

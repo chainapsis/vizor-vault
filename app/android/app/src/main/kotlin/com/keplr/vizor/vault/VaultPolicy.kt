@@ -101,8 +101,11 @@ internal class AndroidRustAdmission {
 
 /// Background always cancels. No success callback alone can grant key access.
 internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoTime() / 1_000_000 }) {
-    class Ticket internal constructor(val generation: Long, val deadline: Long)
-    /** Rust owns the window of a signing approval. */
+    class Ticket internal constructor(val generation: Long, deadline: Long) {
+        var deadline = deadline
+            internal set
+    }
+    /** Rust owns signing approval and protected credential windows. */
     companion object { const val NO_DEADLINE = Long.MAX_VALUE }
 
     private val lock = Any()
@@ -117,6 +120,14 @@ internal class AndroidVaultLifetime(private val now: () -> Long = { System.nanoT
         if (pending != null) throw VaultFailure(VaultFailureCode.BUSY)
         if (now() >= deadline) throw VaultFailure(VaultFailureCode.EXPIRED)
         Ticket(++generation, deadline).also { pending = it }
+    }
+
+    fun bindSubmission(ticket: Ticket, deadline: Long) = synchronized(lock) {
+        if (pending != ticket || ticket.deadline != NO_DEADLINE) throw VaultFailure(VaultFailureCode.CANCELLED)
+        val current = now()
+        if (deadline <= current || deadline - current > VaultLimits.PROTECTED_ACTION_MS)
+            throw VaultFailure(VaultFailureCode.EXPIRED)
+        ticket.deadline = deadline
     }
 
     fun isCurrent(ticket: Ticket): Boolean = synchronized(lock) { pending == ticket }

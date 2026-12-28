@@ -623,6 +623,39 @@ class VaultCoordinatorTest {
         assertFalse(f.coordinator.isBusy)
     }
 
+    @Test fun rustProtectedAuthorizationWaitsForSubmissionThenKeepsTheRustDeadline() {
+        for (network in listOf(false, true)) {
+            for (expired in listOf(false, true)) {
+                val f = fixture(); f.existingVault()
+                val work = PrivateWorkEffects { TestPrivateWork() }.begin(PrivateWorkCode.CREDENTIAL) {}!!
+                var deadline = 0L
+                work.protectedDeadline = { deadline }
+                f.owner.privateWork = work
+                f.passcodePresenter.automaticAccount = false
+                f.biometricPresenter.policy = WalletSigningPolicy.CREDENTIAL_THEN_BIOMETRICS
+                var result: Result<Unit>? = null
+                if (network) {
+                    f.coordinator.authorizeNetworkSwitch(ByteArray(32) { 9 }, f.scheduler.now() + 300_000) { result = it }
+                } else {
+                    f.coordinator.exportAccount("09".repeat(32)) { reply -> result = reply.map { Unit } }
+                }
+                f.scheduler.drain()
+                assertTrue(f.passcodePresenter.pending)
+                assertTrue(f.scheduler.timers.none { !it.cancelled })
+                f.scheduler.clock += 300_001
+                deadline = f.scheduler.now() + 300_000
+                f.passcodePresenter.submit(); f.scheduler.drain()
+                assertTrue(f.biometricPresenter.pending)
+                f.scheduler.clock = if (expired) deadline else deadline - 1
+                f.biometricPresenter.complete(AndroidVaultBiometrics.Outcome.SUCCESS)
+                f.scheduler.drain()
+                if (expired) assertEquals(VaultFailureCode.EXPIRED, (result!!.exceptionOrNull() as VaultFailure).code)
+                else assertTrue(result!!.isSuccess)
+                assertEquals(if (expired) 0 else 1, f.accountAuthorizationCommits + f.networkAuthorizationCommits)
+            }
+        }
+    }
+
     @Test fun accountDisclosureWaitsForCredentialThenTheCapturedBiometricPolicy() {
         val f = fixture(); f.existingVault()
         f.passcodePresenter.automaticAccount = false

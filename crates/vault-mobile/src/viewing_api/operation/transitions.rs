@@ -306,6 +306,38 @@ pub(super) unsafe fn credential_begin_impl(
     )
 }
 
+/// Publish an attempt boundary to the matching protected parent and slot
+/// before releasing Viewing. Zero means no credential has been submitted.
+pub(super) fn attempt_result(
+    owner: &mut ViewingOwner,
+    ticket: u64,
+    now_ms: u64,
+) -> VaultLifecycleResult {
+    let flow = owner
+        .flows
+        .operation
+        .current(ticket)
+        .expect("current credential attempt");
+    let result = result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+    let deadline = if flow.deadline_started {
+        flow.deadline_ms
+    } else {
+        0
+    };
+    match flow.kind {
+        VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL => {
+            crate::viewing_api::reveal_flow::authorization_deadline(owner, ticket, deadline)
+        }
+        VAULT_CREDENTIAL_KIND_NETWORK_SWITCH => {
+            crate::viewing_api::network::protected_switch::authorization_deadline(
+                owner, ticket, deadline,
+            )
+        }
+        _ => {}
+    }
+    result
+}
+
 /// Submits the one-use prompt token. No credential bytes cross this call.
 /// # Safety
 /// `token` must be null or readable for `token_len` bytes during this call.
@@ -387,7 +419,7 @@ pub(super) unsafe fn credential_submit_impl(
         // unwrapped root outlives the prompt or a Lock.
         flow.generation = flow.generation.wrapping_add(1);
         flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
-        result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
+        attempt_result(&mut owner, ticket, now_ms)
     }
 }
 

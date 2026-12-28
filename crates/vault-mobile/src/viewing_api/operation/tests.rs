@@ -658,6 +658,7 @@ mod exhaustive_release_orders {
         flow.revision = 1;
         flow.unacked = true;
         flow.generation = 1;
+        flow.deadline_started = true;
         flow.deadline_ms = now + FLOW_TIMEOUT_MS;
         flow.identity = Some([3u8; 17]);
         flow.commit_sent = matches!(
