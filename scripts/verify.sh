@@ -6,6 +6,10 @@ unset PYTHONOPTIMIZE
 task_root="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$task_root"
 task_target_dir="${CARGO_TARGET_DIR:-$task_root/target}"
+# Where sccache is in use, share compiled crates with other checkouts, as native-build-rustc.py
+# does for the app libraries. Tests that read their own folder through env! are not shared.
+SCCACHE_BASEDIRS="$(pwd -P)"
+export SCCACHE_BASEDIRS SCCACHE_BASEDIRS_VERBATIM_ENV_DEPS=CARGO_MANIFEST_DIR,CARGO_MANIFEST_PATH
 lane="${1:-host}"
 case "$lane" in host|android|android-e2e|ios|ios-tests|signing-ui|all) ;; *) echo "Usage: verify.sh host|android|android-e2e|ios|ios-tests|signing-ui|all" >&2; exit 1 ;; esac
 # A successful lane still requires a complete report for the selected scope.
@@ -135,7 +139,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.test-vault-store cargo test --locked -p vault-store --features test-authorization
   run_check host.clippy-vault-mobile cargo clippy --locked -p vault-mobile --all-targets -- -D warnings
   run_check host.clippy-vault-simulator cargo clippy --locked -p vault-simulator --all-targets -- -D warnings
-  run_check host.mobile-build cargo build --locked -p vault-mobile --target-dir "$task_target_dir"
+  run_check host.mobile-build cargo rustc --locked -p vault-mobile --lib --crate-type cdylib --target-dir "$task_target_dir"
   mkdir -p "$task_root/artifacts"
   abi_fixture_run="$(mktemp -d "$task_root/artifacts/mobile-round-abi.XXXXXX")"
   run_check host.abi-fixtures cargo run --locked -p vault-test-host --bin package_signing_round_app_e2e -- "$abi_fixture_run/fixtures"
