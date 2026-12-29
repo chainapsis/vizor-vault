@@ -285,7 +285,13 @@ impl Round {
             json!({"event":"reviewed","purpose":header.purpose,"binding":hex::encode(shown.review_binding),"review_json":raw}),
         )
     }
-    fn sign(&self, wallet: &mut Wallet, binding: &str, stage: &mut &'static str) -> Result<Player> {
+    fn sign(
+        &self,
+        wallet: &mut Wallet,
+        binding: &str,
+        pin: crate::wallet::ReadPin<'_>,
+        stage: &mut &'static str,
+    ) -> Result<Player> {
         *stage = "sim";
         let mut observed = [0; 32];
         hex::decode_to_slice(binding, &mut observed)
@@ -303,7 +309,7 @@ impl Round {
         };
         check(approval.status)?;
         *stage = "finish";
-        let handle = wallet.finish(approval.lease)?;
+        let handle = wallet.finish(approval.lease, pin)?;
         self.work.phase(VAULT_WORK_PHASE_SIGNING_DISPLAY)?;
         Player::response(handle)
     }
@@ -330,15 +336,20 @@ pub struct Device {
     state: State,
 }
 impl Device {
-    pub fn open(account: Account, pq: bool, network: Network) -> Result<Self> {
-        let mut wallet = Wallet::open(network.id())?;
+    pub fn open(
+        account: Account,
+        pq: bool,
+        network: Network,
+        pin: crate::wallet::ReadPin<'_>,
+    ) -> Result<Self> {
+        let mut wallet = Wallet::open(network.id(), pin)?;
         match account {
             Account::Base => {}
             Account::PassA => wallet.hidden("Café")?,
             Account::PassANfd => wallet.hidden("Cafe\u{301}")?,
             Account::PassB => wallet.hidden("Cafe")?,
         }
-        let commitment = Self::commitment(&mut wallet, network)?;
+        let commitment = Self::commitment(&mut wallet, network, pin)?;
         Ok(Self {
             wallet,
             pq,
@@ -347,8 +358,12 @@ impl Device {
             state: State::Idle,
         })
     }
-    fn commitment(wallet: &mut Wallet, network: Network) -> Result<String> {
-        let raw = wallet.account()?;
+    fn commitment(
+        wallet: &mut Wallet,
+        network: Network,
+        pin: crate::wallet::ReadPin<'_>,
+    ) -> Result<String> {
+        let raw = wallet.account(pin)?;
         let Message::AccountExport(export) =
             Message::decode_for_kind(vizor_vault_protocol::MessageKind::Account, raw.bytes())
                 .map_err(|_| VaultNativeStatus::Internal)?
@@ -360,6 +375,13 @@ impl Device {
         }
         Ok(hex::encode(export.account_commitment.as_bytes()))
     }
+    pub fn receive(&self) -> Result<Value> {
+        if !matches!(self.state, State::Idle) || !matches!(self.network, Network::Testnet) {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        crate::display::receive(self.wallet.receive()?.bytes())
+    }
+
     pub fn ready(&self) -> Value {
         json!({"event":"ready","network":self.network,"account_commitment":self.commitment})
     }
@@ -434,19 +456,24 @@ impl Device {
         self.state = State::Review(round);
         Ok(reply)
     }
-    pub fn step(&mut self, cmd: Command, stage: &mut &'static str) -> Result<Value> {
+    pub fn step(
+        &mut self,
+        cmd: Command,
+        pin: crate::wallet::ReadPin<'_>,
+        stage: &mut &'static str,
+    ) -> Result<Value> {
         use Command::*;
         use State::{Account, Idle, Response, Scan};
         match (&mut self.state, cmd) {
             (Idle, VerifyAddress { payload }) => verify_address(payload, self.network),
             (Idle, SwitchNetwork { network }) => {
-                self.wallet.switch_network(network.id())?;
-                self.commitment = Self::commitment(&mut self.wallet, network)?;
+                self.wallet.switch_network(network.id(), pin)?;
+                self.commitment = Self::commitment(&mut self.wallet, network, pin)?;
                 self.network = network;
                 Ok(self.ready())
             }
             (Idle, AccountQr { density }) => {
-                let player = Player::account(self.wallet.display(self.pq)?, density)?;
+                let player = Player::account(self.wallet.display(self.pq, pin)?, density)?;
                 let reply = player.ready();
                 self.state = Account(player);
                 Ok(reply)
@@ -465,7 +492,7 @@ impl Device {
                 let State::Review(round) = std::mem::replace(&mut self.state, Idle) else {
                     unreachable!()
                 };
-                let player = match round.sign(&mut self.wallet, &binding, stage) {
+                let player = match round.sign(&mut self.wallet, &binding, pin, stage) {
                     Ok(player) => player,
                     Err(status) => {
                         // Preserve the original refusal even if mobile already retired the lease.

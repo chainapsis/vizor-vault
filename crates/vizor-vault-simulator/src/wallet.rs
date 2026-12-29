@@ -6,6 +6,14 @@ use std::{
 use vizor_vault_mobile::*;
 use vizor_vault_protocol::NetworkId;
 
+/// Only for provisioning the public fixture and driving the legacy CLI.
+/// The desktop must supply user input for every subsequent authorization.
+pub fn fixture_pin(_: u8) -> Result<zeroize::Zeroizing<[u8; 6]>> {
+    Ok(zeroize::Zeroizing::new(*b"012345"))
+}
+
+pub type ReadPin<'a> = &'a mut dyn FnMut(u8) -> Result<zeroize::Zeroizing<[u8; 6]>>;
+
 const VAULT_STORAGE_AREA_VAULT: u32 = 1;
 
 pub type Result<T> = std::result::Result<T, VaultNativeStatus>;
@@ -223,15 +231,20 @@ impl Wallet {
             ],
         )
     }
-    fn authorize(&mut self, kind: u8, intent: &[u8]) -> Result<Reply> {
+    fn authorize(&mut self, kind: u8, intent: &[u8], pin: ReadPin<'_>) -> Result<Reply> {
         let session = call(15, [&[]; 8])?;
-        self.credential(kind, intent, session.extra())
+        self.credential(kind, intent, session.extra(), pin)
     }
-    fn protected_read(&mut self, purpose: u8, operation: &[u8; 32]) -> Result<Reply> {
+    fn protected_read(
+        &mut self,
+        purpose: u8,
+        operation: &[u8; 32],
+        pin: ReadPin<'_>,
+    ) -> Result<Reply> {
         let mut intent = zeroize::Zeroizing::new([0u8; 33]);
         intent[0] = purpose;
         intent[1..].copy_from_slice(operation);
-        let grant = self.authorize(7, &intent[..])?;
+        let grant = self.authorize(7, &intent[..], pin)?;
         call(
             5,
             [
@@ -246,8 +259,12 @@ impl Wallet {
             ],
         )
     }
-    pub fn finish(&mut self, lease: VaultNativeToken) -> Result<VaultRoundResponseHandle> {
-        let read = self.protected_read(3, &lease.bytes)?;
+    pub fn finish(
+        &mut self,
+        lease: VaultNativeToken,
+        pin: ReadPin<'_>,
+    ) -> Result<VaultRoundResponseHandle> {
+        let read = self.protected_read(3, &lease.bytes, pin)?;
         // SAFETY: The lease's fresh protected record stays readable for this call only.
         let signed = unsafe {
             vault_custody_round_finish(
@@ -260,17 +277,25 @@ impl Wallet {
         check(signed.status)?;
         Ok(signed.response)
     }
-    pub fn account(&mut self) -> Result<Buffer> {
+    pub fn account(&mut self, pin: ReadPin<'_>) -> Result<Buffer> {
         // SAFETY: This fixed synthetic operation id is readable for all 32 bytes.
         let export = unsafe { vault_custody_export_begin(1, [0x61; 32].as_ptr(), 32) };
         check(export.status)?;
-        self.authorize(8, &export.lease.bytes)?;
+        self.authorize(8, &export.lease.bytes, pin)?;
         // SAFETY: Transfer the freshly returned allocation once.
         unsafe { Buffer::finish(vault_custody_export_finish(export.lease)) }
     }
-    pub fn display(&mut self, pq: bool) -> Result<Buffer> {
+    pub fn receive(&self) -> Result<Buffer> {
+        // Kind 2 discloses the current Orchard and prepared PQ receive displays.
+        // SAFETY: The public display intent is readable for this call.
+        let export = unsafe { vault_custody_export_begin(2, [0x62; 32].as_ptr(), 32) };
+        check(export.status)?;
+        // SAFETY: Take ownership of the freshly returned packed display once.
+        unsafe { Buffer::finish(vault_custody_export_finish(export.lease)) }
+    }
+    pub fn display(&mut self, pq: bool, pin: ReadPin<'_>) -> Result<Buffer> {
         if pq {
-            let read = self.protected_read(6, &[42; 32])?;
+            let read = self.protected_read(6, &[42; 32], pin)?;
             // SAFETY: The purpose-6 read owns these bytes until the reveal returns.
             // Transfer the resulting allocation once to the buffer owner.
             return unsafe {
@@ -280,7 +305,7 @@ impl Wallet {
                 ))
             };
         }
-        let account = self.account()?;
+        let account = self.account(pin)?;
         // SAFETY: The immutable export allocation lives through rendering.
         let shown = unsafe {
             vault_custody_render_account(account.bytes().as_ptr(), account.bytes().len())
@@ -289,13 +314,14 @@ impl Wallet {
         unsafe { Buffer::take(shown.status, shown.display) }
     }
 
-    pub fn open(network: NetworkId) -> Result<Self> {
+    pub fn open(network: NetworkId, pin: ReadPin<'_>) -> Result<Self> {
         let storage = TempStorage::install()?;
         let setup = Work::start(VAULT_WORK_SETUP)?;
-        let mut words = [0u8; 48];
+        let mut words = zeroize::Zeroizing::new([0u8; 48]);
         words[47] = 102;
         // SAFETY: 24 big-endian dictionary indices remain immutable for restore.
         let draft = unsafe { vault_custody_restore(words.as_ptr(), words.len()) };
+        drop(words);
         check(draft.status)?;
         let root = call(0, [&[], &[], &[], &[], &[], &[], &[], &[0]])?;
         call(1, [root.extra(), &[], &[], &[], &[], &[], &[], &[]])?;
@@ -303,7 +329,7 @@ impl Wallet {
             root,
             _storage: storage,
         };
-        let addition = wallet.credential(6, &[], &[])?;
+        let addition = wallet.credential(6, &[], &[], &mut fixture_pin)?;
         let staged = call(
             14,
             [
@@ -324,35 +350,45 @@ impl Wallet {
         check(vault_viewing_status())?;
         setup.end()?;
         if vault_signer_network() != network as u32 {
-            wallet.switch_network(network)?;
+            wallet.switch_network(network, pin)?;
         }
         Ok(wallet)
     }
-    fn credential(&mut self, kind: u8, intent: &[u8], session: &[u8]) -> Result<Reply> {
+    fn credential(
+        &mut self,
+        kind: u8,
+        intent: &[u8],
+        session: &[u8],
+        pin: ReadPin<'_>,
+    ) -> Result<Reply> {
         let work = Work::start(VAULT_WORK_CREDENTIAL)?;
         work.phase(VAULT_WORK_PHASE_PRIVATE)?;
         let mut clock = [0; 24];
         clock[..16].fill(1);
         let root = self.root.extra();
         let reserved = call(2, [root, &[], &[], &[], intent, &clock, session, &[kind]])?;
+        // Start input only for a live native credential reservation. The
+        // desktop reads at this boundary, never from an automatic test grant.
+        let digits = pin(kind)?;
         let prepared = call(
             3,
             [
                 root,
                 &[],
                 &[],
-                b"012345",
+                &digits[..],
                 &[],
                 &clock,
                 reserved.token(),
                 &[],
             ],
         )?;
+        drop(digits);
         let ack = prepared.acknowledge()?;
         work.end()?;
         Ok(ack)
     }
-    pub fn switch_network(&mut self, target: NetworkId) -> Result<()> {
+    pub fn switch_network(&mut self, target: NetworkId, pin: ReadPin<'_>) -> Result<()> {
         let binding = call(13, [&[]; 8])?;
         let generation = binding.extra();
         if generation.len() != 32 {
@@ -365,7 +401,7 @@ impl Wallet {
             let challenge =
                 unsafe { vault_network_authorization_begin(generation.as_ptr(), generation.len()) };
             check(challenge.status)?;
-            self.authorize(9, &challenge.token.bytes)?;
+            self.authorize(9, &challenge.token.bytes, pin)?;
             Some(challenge.token)
         } else {
             None

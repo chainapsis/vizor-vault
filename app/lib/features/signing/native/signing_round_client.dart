@@ -125,6 +125,11 @@ final class SharedSpendScanSession {
 }
 
 final class SharedSpendResponse {
+  factory SharedSpendResponse.fromNativeReply(String id, Object? value) {
+    _requireId(id, 'invalid_shared_spend_response');
+    return _response(id, value);
+  }
+
   const SharedSpendResponse._({
     required this.id,
     required this.displayId,
@@ -152,6 +157,71 @@ final class SharedSpendResponse {
 }
 
 final class SharedSpendResponseFrame {
+  factory SharedSpendResponseFrame.fromNativeReply(
+    SharedSpendResponse response,
+    int index,
+    Object? value,
+  ) {
+    final id = response.id;
+    final count = response.countForSlot(index);
+    if (count == null) throw const NativeFailure('invalid_shared_spend_frame');
+    var adopted = false;
+    Uint8List? ownedModules;
+    try {
+      _throwMethodError(value, id);
+      final reply = _reply(value, const {
+        'version',
+        'id',
+        'displayId',
+        'index',
+        'count',
+        'size',
+        'modules',
+      }, 'invalid_shared_spend_frame');
+      if (reply['version'] is! int ||
+          reply['version'] != 1 ||
+          reply['id'] != id ||
+          reply['displayId'] != response.displayId ||
+          reply['index'] is! int ||
+          reply['index'] != index ||
+          reply['count'] is! int ||
+          reply['count'] != count) {
+        throw const NativeFailure('invalid_shared_spend_frame');
+      }
+      try {
+        final QrFrame frame;
+        final size = reply['size'];
+        final modules = reply['modules'];
+        if (size is! int ||
+            size < 21 ||
+            size > ResponseLimits.maximumSide ||
+            size % 4 != 1 ||
+            modules is! Uint8List ||
+            modules.length != (size * size + 7) >> 3) {
+          throw const NativeFailure('invalid_shared_spend_frame');
+        }
+        // The codec view is unowned. Only this bounded copy becomes the
+        // frame's mutable, erasable storage.
+        ownedModules = Uint8List.fromList(modules);
+        frame = QrFrame.fromNativeBytes(size, ownedModules);
+        adopted = true;
+        return SharedSpendResponseFrame._(
+          id: id,
+          displayId: response.displayId,
+          index: index,
+          count: count,
+          frame: frame,
+        );
+      } catch (_) {
+        throw const NativeFailure('invalid_shared_spend_frame');
+      }
+    } finally {
+      if (!adopted && ownedModules != null) {
+        ownedModules.fillRange(0, ownedModules.length, 0);
+      }
+    }
+  }
+
   const SharedSpendResponseFrame._({
     required this.id,
     required this.displayId,
@@ -459,7 +529,9 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           ..remove('outcome')
           ..remove('ownerId')
           ..['id'] = ownerId;
-        return SharedRoundReplay(_response(ownerId, response));
+        return SharedRoundReplay(
+          SharedSpendResponse.fromNativeReply(ownerId, response),
+        );
       default:
         throw const NativeFailure('shared_spend_cleanup');
     }
@@ -498,7 +570,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       final value = context.unwrap(credentialPurposeValue(receipt));
       _throwMethodError(value, id);
       try {
-        return _response(id, value);
+        return SharedSpendResponse.fromNativeReply(id, value);
       } catch (_) {
         throw const NativeFailure('invalid_shared_spend_response');
       }
@@ -524,61 +596,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
       'displayId': response.displayId,
       'index': index,
     });
-    var adopted = false;
-    Uint8List? ownedModules;
-    try {
-      _throwMethodError(value, id);
-      final reply = _reply(value, const {
-        'version',
-        'id',
-        'displayId',
-        'index',
-        'count',
-        'size',
-        'modules',
-      }, 'invalid_shared_spend_frame');
-      if (reply['version'] is! int ||
-          reply['version'] != 1 ||
-          reply['id'] != id ||
-          reply['displayId'] != response.displayId ||
-          reply['index'] is! int ||
-          reply['index'] != index ||
-          reply['count'] is! int ||
-          reply['count'] != count) {
-        throw const NativeFailure('invalid_shared_spend_frame');
-      }
-      try {
-        final QrFrame frame;
-        final size = reply['size'];
-        final modules = reply['modules'];
-        if (size is! int ||
-            size < 21 ||
-            size > ResponseLimits.maximumSide ||
-            size % 4 != 1 ||
-            modules is! Uint8List ||
-            modules.length != (size * size + 7) >> 3) {
-          throw const NativeFailure('invalid_shared_spend_frame');
-        }
-        // The codec view is unowned. Only this bounded copy becomes the
-        // frame's mutable, erasable storage.
-        ownedModules = Uint8List.fromList(modules);
-        frame = QrFrame.fromNativeBytes(size, ownedModules);
-        adopted = true;
-        return SharedSpendResponseFrame._(
-          id: id,
-          displayId: response.displayId,
-          index: index,
-          count: count,
-          frame: frame,
-        );
-      } catch (_) {
-        throw const NativeFailure('invalid_shared_spend_frame');
-      }
-    } finally {
-      if (!adopted && ownedModules != null) {
-        ownedModules.fillRange(0, ownedModules.length, 0);
-      }
-    }
+    return SharedSpendResponseFrame.fromNativeReply(response, index, value);
   }
 
   @override
@@ -631,7 +649,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
     });
     _throwMethodError(value, id);
     try {
-      return _response(id, value);
+      return SharedSpendResponse.fromNativeReply(id, value);
     } catch (_) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
