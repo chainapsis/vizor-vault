@@ -2,6 +2,27 @@
 
 Boundary contracts between Flutter UI, Android/iOS native hosts, and Rust crates (`vizor-vault-protocol`, `vizor-vault-core`, `vizor-vault-store`, `vizor-vault-mobile`). Implementation details live in source and tests.
 
+## Why this 3-layer architecture
+
+Vault uses the same session, admission, retry and auto-lock rules on Android and iOS. `vizor-vault-mobile` makes those decisions so a late OS callback cannot restart a cancelled operation or unlock a retired session.
+
+```text
+Flutter (Dart)             Entry, backup, transaction review and approval
+      |  requests and input       ^  prompts, handles and review data
+      v                           |
+Native (Swift/Kotlin)      Biometrics, key storage, camera and privacy cover
+      |  OS events and results    ^  actions, deadlines and decisions
+      v                           |
+Rust (vizor-vault-mobile)  Sessions, admission, retries and auto-lock
+      +-- vizor-vault-store     Encrypted custody and authorization
+      +-- vizor-vault-core      Account checks, review and signing
+      +-- vizor-vault-protocol  Message codecs and QR framing
+```
+
+- **Platform effects.** `RustOwnerRelay` on both platforms, Android's `NativeCredentialOperation` and `AndroidScanSession`, and iOS's `SigningRoundHandoff.swift` carry out Rust decisions and report results. Native code wipes its mutable credential buffers. Seeds and spending keys stay out of Dart, while Flutter briefly handles [PINs, passwords, BIP39 passphrases and recovery words](SECURITY.md#flutter-credential-entry).
+- **Reusable libraries.** Keeping persistence in `vizor-vault-store` lets Vizor Wallet and other Zcash wallets use the [protocol](../crates/vizor-vault-protocol) and [stateless core](../crates/vizor-vault-core) with their own custody and approval flows. Of the Vault crates, the [browser WASM demo](../examples/wasm/Cargo.toml) uses only protocol at runtime. It uses core and store in tests.
+- **One native contract.** Rust definitions in [`native_api.rs`](../crates/vizor-vault-mobile/src/native_api.rs) generate native wire constants and status tables for Kotlin, Swift and Dart. [`packet_schema.rs`](../crates/vizor-vault-mobile/src/native_api/packet_schema.rs) generates fixed JNI packet layouts for Rust and Kotlin and checks the C layouts. The [QR wire format](../crates/vizor-vault-protocol/PROTOCOL.md) is a separate contract.
+
 ## Responsibility boundaries
 
 - **Vizor Wallet (untrusted online host)**: syncs chain state, builds PCZTs, generates proofs, and broadcasts signed transactions.
@@ -44,15 +65,15 @@ On Android, switch reservation precedes the OS root borrow; on iOS, `VaultStore.
 
 ### One global privacy host
 
-A single native privacy host arbitrates the privacy cover, screenshot/capture detection, and Ready-protocol release across Flutter and native secret screens.
+Each platform has one native privacy host for the Flutter UI, including credential entry, passphrase entry and recovery screens. It manages the cover and coordinates release with Rust through the Ready protocol. Android sets `FLAG_SECURE`. iOS uses a secure field as a capture shield and reports capture events.
 
 ### Recovery-word display boundary
 
-Recovery-word display runs under an authorized native session with capture shielding; words are delivered individually on demand and revoked immediately on lock, background, or screenshot.
+During creation, Flutter receives an ordered [list of 24 words](../app/lib/core/native/word_display_contract.dart) under an authorized, capture-shielded native session. Vault revokes display immediately on lock, backgrounding or screenshot detection. Flutter drops the word references when the display ends.
 
 ### Backup quiz boundary
 
-Setup delivers individual backup words under a generation and revision bound to the live draft. Rust verifies quiz answers. No post-setup word export exists in the mobile ABI, JNI or platform channels.
+Setup binds the backup display and quiz choices to the generation and revision of the live draft. Rust verifies quiz answers. No post-setup word export exists in the mobile ABI, JNI or platform channels.
 
 ### Signing cleanup notice
 

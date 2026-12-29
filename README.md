@@ -13,7 +13,8 @@ broadcasts transactions, while Vizor Vault reviews and signs them.
 1. **Set up Vault.** Create a new vault on an offline phone or restore from a
    24-word recovery phrase.
 2. **Connect Vizor Wallet.** Scan the account QR from Vizor Vault in Vizor
-   Wallet. It shares viewing information only, never spending keys.
+   Wallet. The QR shares viewing information and the account name. You can
+   include a Quantum-Safe public key. Neither option shares spending keys.
 3. **Prepare.** Vizor Wallet builds a transaction and displays a signing
    request QR.
 4. **Review and sign.** Scan the request in Vizor Vault, verify the details on
@@ -34,8 +35,8 @@ broadcasts transactions, while Vizor Vault reviews and signs them.
 - **Passphrase, hidden, and decoy accounts.** Supports passphrase-protected
   accounts, so you can keep hidden accounts alongside a decoy account under the
   same recovery phrase.
-- **Post-quantum support.** Exports post-quantum account keys and signs ZIP 333
-  Bonsai transactions.
+- **Post-quantum support.** Optionally exports one post-quantum public key
+  and signs ZIP 333 Bonsai transactions.
 
 ## Downloads & platforms
 
