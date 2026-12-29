@@ -326,7 +326,7 @@ def initialize(root, directory, base, lane):
         expected[check_id] = {**row, "required": required,
                               "selectionReason": "requested_lane_or_changed_contract" if required else "outside_selected_scope"}
     unmapped = sorted(path for path in changed
-                      if path.startswith(("app/lib/", "app/ios/", "app/android/", "crates/", "third_party/"))
+                      if path.startswith(("app/lib/", "app/ios/", "app/android/", "crates/", "simulator/", "third_party/"))
                       and not any(fnmatch.fnmatchcase(path, pattern) for patterns in contracts.values() for pattern in patterns))
     manifest = {"schema": 1, "started": utc_now(), "root": str(root), "lane": lane,
                 "baseSha": base_sha, "source": source_identity(root),

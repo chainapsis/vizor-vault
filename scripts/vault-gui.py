@@ -14,7 +14,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "app"
-GUI = ROOT / "crates/vizor-vault-simulator/gui"
+GUI = ROOT / "simulator"
 OUTPUT = ROOT / "artifacts/vault-desktop"
 NAME = "Vizor Vault Simulator"
 BUNDLE_ID = "com.keplr.vizor.vault.simulator"

@@ -62,8 +62,9 @@ For host verification, use Python 3.11 or newer with the packages in
 bash scripts/verify.sh host
 ```
 
-For a standalone macOS 14+ test device, see the
-[Vault simulator](crates/vizor-vault-simulator/README.md#desktop-window).
+The [desktop host](simulator) runs the Vault mobile UI on macOS 14 or later.
+See the [simulator guide](crates/vizor-vault-simulator/README.md#desktop-window)
+for setup and pairing instructions.
 Run `python3 scripts/vault-gui.py` for an interactive window or
 `python3 scripts/vault-gui.py --test` for offscreen signing and QR verification.
 Both use a disposable public Testnet vault. In the interactive app, use the
@@ -89,6 +90,8 @@ For signed release builds, see [`scripts/mobile/`](scripts/mobile).
 - [`docs/`](docs): Project documentation
 - [`examples/`](examples): Browser QR protocol demo
 - [`scripts/`](scripts): Verification, build and release scripts
+- [`simulator/`](simulator): macOS host (Swift and Dart) and offscreen tests
+  for the [Rust simulator backend](crates/vizor-vault-simulator)
 
 See [`PROTOCOL.md`](crates/vizor-vault-protocol/PROTOCOL.md) for the wire
 format.

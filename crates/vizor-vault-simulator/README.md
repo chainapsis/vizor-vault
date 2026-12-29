@@ -99,11 +99,15 @@ exercise physical optics, the OS sharing prompt or the actual camera.
 
 The launcher builds a fresh macOS runner from the pinned app. The mobile
 `ProductShell`, controller, credential route, review and QR players all
-come from `app/`. Desktop adapters live in `gui/`. AVFoundation and
-ScreenCaptureKit deliver in-memory buffers to a native preview texture
-and Vision. Only bounded QR bytes cross the camera channel. Capture stops
-and drains before the hidden scan is acknowledged. Approval requires a
-rendered review, its exact Rust binding and a fresh credential.
+come from [`app/`](../../app). The Swift and Dart host lives in
+[`simulator/`](../../simulator), with offscreen tests in
+[`simulator/test/`](../../simulator/test). This crate contains the Rust
+backend and CLI.
+
+AVFoundation and ScreenCaptureKit deliver in-memory buffers to a native
+preview texture and Vision. Only bounded QR bytes cross the camera channel.
+Capture stops and drains before the hidden scan is acknowledged. Approval
+requires a rendered review, its exact Rust binding and a fresh credential.
 
 The sandboxed app has no network or user-selected-file entitlement. The
 private, per-window Rust child uses anonymous pipes. It holds the native
