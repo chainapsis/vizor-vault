@@ -5,18 +5,20 @@ import 'dart:typed_data';
 
 import 'package:vizor_vault/core/native/privacy_event_client.dart';
 import 'package:vizor_vault/core/qr/qr_frame.dart';
+import 'package:vizor_vault/core/native/session_state.dart';
+import 'package:vizor_vault/core/wallet/wallet_context.dart';
+import 'package:vizor_vault/core/wallet/wallet_display_identity.dart';
+import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
 import 'package:vizor_vault/core/qr/response_limits.dart';
 
 typedef Reply = Map<String, dynamic>;
 
 const maxFrameBytes = 1568;
 
-// Only fixed local messages cross the failure boundary.
 class DeviceFailure implements Exception {
-  const DeviceFailure([
-    this.message = 'The test vault closed. Unlock it again.',
-  ]);
-  final String message;
+  const DeviceFailure({this.pinRefused = false});
+  final bool pinRefused;
 }
 
 /// The private pipe is serialized. A truncated, oversized, stale or unexpected
@@ -27,25 +29,28 @@ class Device {
     unawaited(_watchExit());
   }
 
-  void Function()? onUnexpectedExit;
+  void Function({bool mismatch})? onReset;
 
   Future<void> _watchExit() async {
     await _process.exitCode;
     // Drain a terminal refusal first so the caller can show the correct
     // fixed message. An idle helper must never leave a usable review open.
     await _pending;
-    if (!_closed) {
-      unawaited(close());
-      onUnexpectedExit?.call();
-    }
+    invalidate();
+  }
+
+  void invalidate({bool mismatch = false}) {
+    if (_closed) return;
+    unawaited(close());
+    onReset?.call(mismatch: mismatch);
   }
 
   static Future<Device> prepare({String? executable}) async {
     final helper =
         executable ??
-        File(Platform.resolvedExecutable).parent.parent.uri
-            .resolve('Helpers/vault-sim')
-            .toFilePath();
+        File(
+          Platform.resolvedExecutable,
+        ).parent.parent.uri.resolve('Helpers/vault-sim').toFilePath();
     final process = await Process.start(
       helper,
       ['gui-device'],
@@ -69,16 +74,89 @@ class Device {
       throw const DeviceFailure();
     }
     commitment = reply['account_commitment'] as String;
+    final facts = reply['identity'] as Reply;
+    _profile(facts);
+    upgrade = facts['upgrade'] as String;
+    final context = WalletContextIdentity.parse({
+      'kind': 'base',
+      'generation': facts['generation'],
+    });
+    final revision = facts['revision'] as int;
+    if (revision < 1) throw const DeviceFailure();
+    state = SessionState(
+      revision: revision,
+      selection: SessionSelection.open,
+      hidden: SessionHidden.none,
+      context: context,
+      storageFault: false,
+      lockFailed: false,
+      addition: false,
+    );
   }
 
   final Process _process;
   final StreamIterator<List<int>> _reader;
-  late final String commitment;
+  late final String commitment, upgrade;
+  late String session, savedName;
+  late int savedAvatar;
+  late WalletDisplayIdentity identity;
+  late final SessionState state;
   int _offset = 0;
   List<int> _fragment = const [];
   bool _closed = false;
   bool get closed => _closed;
   Future<void> _pending = Future.value();
+
+  void _profile(Reply facts) {
+    final selection = WalletSelectionController.parse(facts['session']);
+    final display = WalletDisplayIdentity.fromNative({
+      'version': 2,
+      'name': facts['name'],
+      'avatar': facts['avatar'],
+      'shortId': facts['shortId'],
+    });
+    final avatar = facts['savedAvatar'] as int;
+    if (avatar < 0 || avatar > 15) throw const DeviceFailure();
+    savedName = facts['savedName'] as String;
+    savedAvatar = avatar;
+    session = selection;
+    identity = display;
+  }
+
+  Future<void> updateProfile(String selected, String name, int avatar) async {
+    if (selected != session || avatar < 0 || avatar > 15) {
+      throw const DeviceFailure();
+    }
+    final label = utf8.encode(name);
+    final fields = Uint8List(9 + label.length);
+    try {
+      for (var i = 0; i < 8; i++) {
+        fields[i] = int.parse(selected.substring(2 * i, 2 * i + 2), radix: 16);
+      }
+      fields[8] = avatar;
+      fields.setRange(9, fields.length, label);
+      final reply = await _call(14, 'ready', data: fields);
+      final facts = reply['identity'] as Reply;
+      if (reply['account_commitment'] != commitment ||
+          reply['network'] != 'testnet' ||
+          facts['shortId'] != identity.shortId ||
+          facts['generation'] != state.context.generation ||
+          facts['savedAvatar'] != avatar ||
+          facts['savedName'] != name ||
+          facts['session'] == selected) {
+        throw const DeviceFailure();
+      }
+      _profile(facts);
+    } catch (_) {
+      // A save may already have advanced the native selection. Never keep
+      // using a stale profile if its receipt is missing or inconsistent.
+      invalidate();
+      rethrow;
+    } finally {
+      fields.fillRange(0, fields.length, 0);
+      label.fillRange(0, label.length, 0);
+    }
+  }
 
   Future<Uint8List> _read(int length) async {
     final bytes = Uint8List(length);
@@ -103,7 +181,8 @@ class Device {
     }
   }
 
-  Future<Reply> _exchange(Uint8List packet) async {
+  Future<Reply> _exchange(Uint8List packet, String expected) async {
+    final receive = packet[0] == 10;
     try {
       _process.stdin.add(packet);
       await _process.stdin.flush();
@@ -116,6 +195,12 @@ class Device {
     }
     final body = await _read(length);
     try {
+      if (expected == 'display' && body[0] == 0) {
+        return {
+          'event': 'display',
+          'value': AccountDisplay.fromNative(body, receiveAddress: receive),
+        };
+      }
       return jsonDecode(utf8.decode(body)) as Reply;
     } finally {
       body.fillRange(0, body.length, 0);
@@ -127,7 +212,7 @@ class Device {
     String expected, {
     List<int> data = const [],
     Uint8List? credential,
-    String? alternative,
+    Set<String> alternatives = const {},
   }) {
     final digits = credential?.length ?? 0;
     if (_closed ||
@@ -147,26 +232,19 @@ class Device {
     final next = _pending.then((_) async {
       try {
         if (_closed) throw const DeviceFailure();
-        final result = await _exchange(packet)
-            .timeout(const Duration(seconds: 30));
+        final result = await _exchange(
+          packet,
+          expected,
+        ).timeout(const Duration(seconds: 30));
         if (result['event'] == expected ||
-            (alternative != null && result['event'] == alternative)) {
+            alternatives.contains(result['event'])) {
           return result;
         }
-        if (result['status'] == 'InvalidLease' && credential != null) {
-          throw const DeviceFailure('PIN refused. Use the public test PIN.');
-        }
-        if (op == 3) {
-          throw DeviceFailure(switch (result['status']) {
-            'NetworkMismatch' => 'This request is for another network.',
-            'BindingMismatch' => 'This request does not match the test vault.',
-            'ResourceLimit' => 'The request exceeds the Vault limits.',
-            _ => 'Vault refused this request. Check the Testnet frames.',
-          });
-        }
-        throw const DeviceFailure();
+        throw DeviceFailure(
+          pinRefused: result['status'] == 'InvalidLease' && credential != null,
+        );
       } catch (failure) {
-        unawaited(close());
+        invalidate(mismatch: failure is DeviceFailure && failure.pinRefused);
         if (failure is DeviceFailure) rethrow;
         throw const DeviceFailure();
       } finally {
@@ -193,16 +271,27 @@ class Device {
     if (_closed) return;
     try {
       await _call(8, 'cancelled');
+      onReset?.call();
     } finally {
       await close();
     }
   }
 
-  Future<void> beginAccount() => _call(2, 'credential');
-  Future<Reply> account(Uint8List pin) =>
-      _call(11, 'account_ready', credential: pin);
-  Future<Reply> feed(Uint8List bytes) =>
-      _call(3, 'progress', alternative: 'reviewed', data: bytes);
+  Future<void> beginAccount({required bool includeKeys}) =>
+      _call(2, 'credential', data: [includeKeys ? 1 : 0]);
+  Future<AccountDisplay> account(Uint8List pin) async =>
+      (await _call(11, 'display', credential: pin))['value'] as AccountDisplay;
+  Future<AccountDisplay> receive() async =>
+      (await _call(10, 'display'))['value'] as AccountDisplay;
+  Future<Reply> feed(Uint8List bytes) => _call(
+    3,
+    'progress',
+    alternatives: const {'scan_ready', 'unsupported'},
+    data: bytes,
+  );
+  Future<Reply> hidden() => _call(12, 'reviewed');
+  Future<void> discardScan() => _call(13, 'cancelled');
+
   Future<void> beginSigning(String binding) {
     if (!isPrivateOperationId(binding)) throw const DeviceFailure();
     final bytes = Uint8List(32);
@@ -235,8 +324,6 @@ class Device {
     }
     return (side: side, modules: bytes);
   }
-
-  Future<Reply> receive() => _call(10, 'address_ready');
 
   Future<void> reject() => _call(6, 'rejected');
   Future<void> done() => _call(7, 'ready');

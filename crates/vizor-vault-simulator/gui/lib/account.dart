@@ -1,187 +1,221 @@
-import 'dart:convert';
+import 'dart:async';
 
-import 'package:flutter/foundation.dart';
-import 'package:material_ui/material_ui.dart';
-import 'package:vizor_vault/core/design/theme/theme.dart';
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
-import 'package:vizor_vault/core/design/widgets/vault_button.dart';
-import 'package:vizor_vault/core/qr/qr_frame.dart';
-import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
-import 'package:vizor_vault/features/wallet/widgets/testnet_badge.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/session_state.dart';
+import 'package:vizor_vault/core/wallet/signer_network_client.dart';
+import 'package:vizor_vault/core/wallet/wallet_display_identity.dart';
+import 'package:vizor_vault/core/wallet/wallet_display_lookup_client.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
+import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'device.dart';
+import 'pin.dart';
 
-/// The native account display has three complete density cycles, with no
-/// parity. Erase every acquired matrix, even on a partial or failed read.
-class AccountFrames {
-  final List<List<QrFrame>> levels = [];
-  bool closed = false;
-
-  static Future<AccountFrames> read(Device device, Reply receipt) async {
-    if (receipt['frame_count'] != 2 ||
-        receipt['repair'] != 0 ||
-        !listEquals((receipt['coarser'] as List).cast<int>(), const [4, 8])) {
-      throw const DeviceFailure();
-    }
-    final result = AccountFrames();
-    try {
-      var absolute = 0;
-      for (var density = 0; density < 3; density++) {
-        final level = <QrFrame>[];
-        result.levels.add(level);
-        for (var i = 0; i < (2 << density); i++) {
-          final frame = await device.matrix(density, i, absolute++);
-          level.add(QrFrame.fromNativeBytes(frame.side, frame.modules));
-        }
-      }
-      return result;
-    } catch (_) {
-      result.close();
-      rethrow;
-    }
-  }
-
-  void close() {
-    closed = true;
-    for (final level in levels) {
-      for (final frame in level) {
-        frame.close();
-      }
-    }
-  }
-}
-
-class AccountPage extends StatefulWidget {
-  const AccountPage({super.key, required this.display});
-  final AccountFrames display;
+/// One temporary base wallet. The inventory profile selects the mobile PIN
+/// flow. Hardware-backed storage, biometrics and recovery are not emulated.
+final class DesktopVault extends PlatformVaultClient
+    implements WalletDisplayLookupClient {
+  DesktopVault(this.device, this.credentials, this.lock);
+  final Device device;
+  final DesktopCredentials credentials;
+  final void Function() lock;
+  final _states = StreamController<SessionState>.broadcast(sync: true);
+  bool _opened = false;
 
   @override
-  State<AccountPage> createState() => _AccountPageState();
-}
-
-class _AccountPageState extends State<AccountPage> {
-  int _density = 0;
+  Stream<SessionState> get sessionStates => _states.stream;
 
   @override
-  Widget build(BuildContext context) {
-    final display = widget.display;
-    final level = display.levels[_density];
-    return StepScaffold(
-      showBack: false,
-      navigationTitle: 'Vault QR code',
-      centered: true,
-      animateContent: false,
-      content: [
-        const TestnetBadge(),
-        const SizedBox(height: 22),
-        QrFramePlayer(
-          key: ValueKey(_density),
-          frames: level,
-          isClosed: () => display.closed,
-          label: 'Account QR',
-          maxSide: 327,
-          quietZoneInPlate: true,
-          platePadding: 16,
-          showControls: true,
-          accountPlayback: true,
-          scanHelpOpen: _density > 0,
-          onCoarserDensity: _density + 1 < display.levels.length
-              ? () => setState(() => _density++)
-              : null,
-        ),
-        const SizedBox(height: 20),
-        Text(
-          'Scan with Vizor Wallet to connect the public test vault.',
-          textAlign: TextAlign.center,
-          style: context.type.body.copyWith(color: context.colors.inkSecondary),
-        ),
-      ],
-      actions: [
-        VaultButton(label: 'Done', onPressed: () => Navigator.pop(context)),
-      ],
+  Future<VaultInventory> inventory() async {
+    if (device.closed) throw const NativeFailure('inactive');
+    return VaultInventory.fromNative({
+      'version': 1,
+      'state': 'locked',
+      'profile': 'ios-keychain-device-passcode',
+      'recoveryEligible': true,
+    });
+  }
+
+  @override
+  Future<VaultEntryResult> inspect() async {
+    if (_opened || device.closed || kSignerNetwork != 'testnet') {
+      throw const NativeFailure('inactive');
+    }
+    await credentials.request(CredentialFlow.unlock, (pin) async {
+      await device.unlock(pin);
+      return device.state;
+    });
+    await publishSelection();
+    if (device.closed || _states.isClosed) {
+      throw const NativeFailure('inactive');
+    }
+    _opened = true;
+    _states.add(device.state);
+    return VaultEntryOpened(await inventory());
+  }
+
+  Future<void> publishSelection() async {
+    await PlatformCapabilityClient.channel.invokeMethod<void>(
+      'desktopSelection',
+      {'session': device.session, 'upgrade': device.upgrade},
     );
   }
-}
-
-class AddressPage extends StatefulWidget {
-  const AddressPage({super.key, required this.data});
-  final Reply data;
 
   @override
-  State<AddressPage> createState() => _AddressPageState();
-}
-
-class _AddressPageState extends State<AddressPage> {
-  bool _quantum = false;
-  final _frames = <QrFrame>[];
+  String? get latestSelection =>
+      _opened && !device.closed ? device.session : null;
 
   @override
-  void initState() {
-    super.initState();
-    try {
-      for (final prefix in ['', 'pq_']) {
-        _frames.add(
-          QrFrame.fromNativeBytes(
-            widget.data['${prefix}side'],
-            base64Decode(widget.data['${prefix}modules'] as String),
-          ),
-        );
-      }
-    } catch (_) {
-      for (final frame in _frames) {
-        frame.close();
-      }
-      rethrow;
+  Future<String> captureSelection() async =>
+      latestSelection ?? (throw const NativeFailure('inactive'));
+
+  @override
+  Future<WalletDisplayIdentity> readIdentity(
+    String session, {
+    required String viewingGeneration,
+  }) async {
+    if (session != latestSelection ||
+        viewingGeneration != device.state.context.generation) {
+      throw const NativeFailure('inactive');
     }
+    return device.identity;
   }
 
   @override
-  void dispose() {
-    for (final frame in _frames) {
-      frame.close();
-    }
-    super.dispose();
+  Future<void> lockWallet({bool publicFramePainted = false}) async {
+    await device.close();
+    lock();
   }
 
   @override
-  Widget build(BuildContext context) {
-    final active = _frames[_quantum ? 1 : 0];
-    return StepScaffold(
-      navigationTitle: 'My address',
-      onBack: () => Navigator.pop(context),
-      centered: true,
-      animateContent: false,
-      content: [
-        const TestnetBadge(),
-        const SizedBox(height: 16),
-        SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: false, label: Text('Shielded')),
-            ButtonSegment(value: true, label: Text('Post-quantum')),
-          ],
-          showSelectedIcon: false,
-          selected: {_quantum},
-          onSelectionChanged: (value) =>
-              setState(() => _quantum = value.single),
-        ),
-        const SizedBox(height: 18),
-        QrFramePlayer(
-          key: ValueKey(_quantum),
-          frames: [active],
-          isClosed: () => active.isClosed,
-          label: _quantum ? 'Post-quantum address' : 'Shielded address',
-          maxSide: 290,
-        ),
-        const SizedBox(height: 20),
-        Text(
-          widget.data[_quantum ? 'pq_address' : 'address'] as String,
-          style: context.type.word.copyWith(fontFamily: 'Geist Mono'),
-          textAlign: TextAlign.center,
-        ),
-      ],
-      actions: [
-        VaultButton(label: 'Done', onPressed: () => Navigator.pop(context)),
-      ],
+  Future<VaultUnlockSettings> readUnlockSettings() async =>
+      const VaultUnlockSettings(
+        usesPassword: false,
+        biometricName: 'Biometrics',
+        biometricEnabled: false,
+        biometricAvailable: false,
+      );
+
+  @override
+  Future<VaultSigningSettings> readSigningSettings() async =>
+      const VaultSigningSettings(
+        usesPassword: false,
+        biometricName: 'Biometrics',
+        biometricEnabled: false,
+        biometricAvailable: false,
+        policy: VaultSigningPolicy.credential,
+      );
+
+  void dispose() => unawaited(_states.close());
+}
+
+/// Like mobile, keep the saved base profile separate from the display
+/// identity derived from the wallet fingerprint. A write advances the native
+/// selection, so even a second editor in this process must rebind.
+final class DesktopProfile
+    implements AccountProfileClient, SelectedAccountNameClient {
+  const DesktopProfile(this.vault, [this.selected]);
+  final DesktopVault vault;
+  final String? selected;
+
+  @override
+  bool get canBindSelection => vault.latestSelection != null;
+  @override
+  DesktopProfile bindSelection() =>
+      DesktopProfile(vault, _checkedDevice.session);
+  Device get _checkedDevice {
+    final current = vault.latestSelection;
+    if (current == null || (selected != null && selected != current)) {
+      throw const NativeFailure('inactive');
+    }
+    return vault.device;
+  }
+
+  @override
+  Future<AccountDisplayName?> load() async {
+    final name = _checkedDevice.savedName;
+    return name.isEmpty ? null : AccountDisplayName.fromStoredName(name);
+  }
+
+  Future<void> _write(String name, int avatar) async {
+    final device = _checkedDevice;
+    await device.updateProfile(device.session, name, avatar);
+    await vault.publishSelection();
+  }
+
+  @override
+  Future<void> saveProfile(
+    AccountDisplayName name, {
+    required String avatarId,
+  }) async {
+    final avatar = AccountAvatar.fromId(avatarId);
+    if (avatar == null) {
+      throw const NativeFailure('invalid_account_display_name');
+    }
+    await _write(name.customLabel ?? '', avatar.index + 1);
+  }
+
+  @override
+  Future<void> save(AccountDisplayName name) =>
+      _write(name.customLabel ?? '', _checkedDevice.savedAvatar);
+
+  @override
+  Future<void> clear() => _write('', _checkedDevice.savedAvatar);
+}
+
+final class DesktopAvatar
+    implements AccountAvatarClient, SelectedAccountAvatarClient {
+  const DesktopAvatar(this.profile);
+  final DesktopProfile profile;
+
+  @override
+  bool get canBindSelection => profile.canBindSelection;
+
+  @override
+  DesktopAvatar bindSelection() => DesktopAvatar(profile.bindSelection());
+
+  @override
+  Future<AccountAvatar?> load() async {
+    final index = profile._checkedDevice.savedAvatar;
+    return index == 0 ? null : AccountAvatar.values[index - 1];
+  }
+
+  @override
+  Future<void> save(AccountAvatar avatar) =>
+      profile._write(profile._checkedDevice.savedName, avatar.index + 1);
+}
+
+final class DesktopAccounts
+    implements ReceiveAddressAccountClient, QuantumStorageAccountClient {
+  DesktopAccounts(this.device, this.credentials);
+  final Device device;
+  final DesktopCredentials credentials;
+  @override
+  Stream<String> get privacyRevocations => const Stream.empty();
+
+  @override
+  Future<AccountDisplay> revealReceiveAddress(String id) => device.receive();
+
+  @override
+  Future<AccountDisplay> reveal(String id) => _account(id, false);
+
+  @override
+  Future<AccountDisplay> revealPostQuantumAccount(String id) =>
+      _account(id, true);
+
+  Future<AccountDisplay> _account(String id, bool keys) async {
+    await device.beginAccount(includeKeys: keys);
+    return credentials.request(
+      CredentialFlow.account,
+      device.account,
+      id: id,
+      discard: (display) => display.close(),
     );
   }
+
+  @override
+  Future<void> cancel(String id) => credentials.routes.revoke(id);
 }

@@ -26,17 +26,19 @@ fn step(
         (1, []) if device.is_none() => {
             *stage = "open";
             let vault = Device::open(Account::Base, false, Network::Testnet, credential)?;
-            let ready = vault.ready();
+            let ready = vault.desktop_ready()?;
             *device = Some(vault);
             return Ok(ready);
         }
-        (2, []) => {
-            *stage = "account";
-            Command::AccountQr { density: 0 }
-        }
         (3, [_, ..]) => {
+            if !vizor_vault_protocol::is_protocol_frame(&data) {
+                return Ok(json!({"event":"unsupported"}));
+            }
             *stage = "transport";
-            Command::Feed { frame: data }
+            return device
+                .as_mut()
+                .ok_or(Status::InvalidHandle)?
+                .camera_frame(data);
         }
         (4, _) if data.len() == 32 => {
             *stage = "approve";
@@ -55,9 +57,19 @@ fn step(
         (7, []) => Command::Done {},
         (8, []) => Command::Cancel {},
         (9, []) => Command::Redisplay {},
-        (10, []) => {
-            *stage = "address";
-            return device.as_ref().ok_or(Status::InvalidHandle)?.receive();
+        (12, []) => {
+            return device
+                .as_mut()
+                .ok_or(Status::InvalidHandle)?
+                .camera_hidden(stage);
+        }
+        (13, []) => Command::Cancel {},
+        (14, edit) => {
+            *stage = "profile";
+            return device
+                .as_ref()
+                .ok_or(Status::InvalidHandle)?
+                .desktop_profile(edit);
         }
         _ => return Err(Status::InvalidInput),
     };
@@ -74,7 +86,7 @@ fn send(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<u8> {
-    let mut device = None;
+    let mut device: Option<Device> = None;
     loop {
         let mut header = [0; 3];
         input.read_exact(&mut header)?;
@@ -91,7 +103,7 @@ fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<u8> {
         let mut digits = None::<Zeroizing<[u8; 6]>>;
         let mut cancelled = false;
         let mut prompt = |kind| {
-            if !matches!((op, kind), (1, 8 | 9) | (2, 8) | (4, 7)) {
+            if !matches!((op, kind), (1, 8 | 9) | (2, 7 | 8) | (4, 7)) {
                 return Err(Status::InvalidLease);
             }
             if let Some(pin) = &digits {
@@ -121,7 +133,30 @@ fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<u8> {
             }
             Ok(pin)
         };
-        let result = step(&mut device, op, data, &mut prompt, &mut stage);
+        let result = if matches!((op, data.as_slice()), (2, [0 | 1]) | (10, [])) {
+            let account = data.first().map(|value| *value == 1);
+            stage = if account.is_some() {
+                "account"
+            } else {
+                "address"
+            };
+            match device
+                .as_mut()
+                .ok_or(Status::InvalidHandle)
+                .and_then(|d| d.desktop_display(account, &mut prompt))
+            {
+                Ok(display)
+                    if !display.bytes().is_empty() && display.bytes().len() <= 96 * 1024 =>
+                {
+                    send(&mut output, display.bytes())?;
+                    continue;
+                }
+                Ok(_) => Err(Status::Internal),
+                Err(status) => Err(status),
+            }
+        } else {
+            step(&mut device, op, data, &mut prompt, &mut stage)
+        };
         drop(digits);
         if cancelled {
             send(&mut output, br#"{"event":"cancelled"}"#)?;
@@ -138,13 +173,14 @@ fn serve(mut input: impl Read, mut output: impl Write) -> io::Result<u8> {
             }
         };
         let bytes = Zeroizing::new(serde_json::to_vec(&reply)?);
-        for key in [
-            "modules",
-            "pq_modules",
-            "address",
-            "pq_address",
-            "review_json",
-        ] {
+        if let Some(Value::Object(identity)) = reply.get_mut("identity") {
+            for value in identity.values_mut() {
+                if let Value::String(text) = value {
+                    text.zeroize();
+                }
+            }
+        }
+        for key in ["modules", "review_json"] {
             if let Some(Value::String(value)) = reply.get_mut(key) {
                 value.zeroize();
             }

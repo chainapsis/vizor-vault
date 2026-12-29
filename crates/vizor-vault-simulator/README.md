@@ -2,106 +2,115 @@
 
 ## Desktop window
 
-Run a standalone macOS app with the Vault home, keypad, transaction review,
-approval slider and animated response QR. It uses a fresh, **public Testnet
-fixture**. Never enter a real PIN, recovery phrase or private wallet data.
-Anyone can reproduce this account. Never fund it.
+Run the Vault mobile UI in a portrait macOS window. It opens a disposable,
+**public Testnet vault** with PIN **012345**. Anyone can reproduce this
+account. Never fund it or enter a real PIN, recovery phrase or wallet data.
 
-Build from the repository root on a Mac with Xcode, Python 3.11+, the pinned
-Rust toolchain and FVM with the Flutter SDK in [app/.fvmrc](../../app/.fvmrc).
-The desktop host runs directly on macOS. No phone, emulator, simulator
-runtime, camera permission or desktop automation permission is required.
+Use macOS 14 or later, Xcode, Python 3.11+, FVM with the Flutter version in
+[app/.fvmrc](../../app/.fvmrc) and the pinned Rust toolchain. Run from the
+repository root. The first build may download dependencies.
 
 ```sh
 # Build and open a new device in the background. Click it to interact.
 python3 scripts/vault-gui.py
 
-# Build only, or reopen the self-contained local build later.
+# Build without opening a window. Launch the local app separately when ready.
 python3 scripts/vault-gui.py --build-only
 open -g -n 'artifacts/vault-desktop/Vizor Vault Simulator.app'
+```
 
-# No window, foreground switch, screen recording or system mouse input.
+The local build is ad hoc signed for the host architecture. No mobile runtime
+or desktop automation permission is needed. The content starts at 390 × 844
+points and fits smaller displays. Each launch or lock makes a fresh device.
+
+### Pair with Vizor Wallet and sign
+
+1. Unlock with **012345**. On Home choose **My address** to see the shielded
+   or post-quantum receive address. The gear opens Vault Settings.
+2. In Vizor Wallet on **Testnet**, choose **Import account → Connect Vizor
+   Vault**. In Vault choose **Connect Vizor Wallet**, select the account
+   option, tap **Show QR** and enter the test PIN. Scan the rotating frames
+   from Wallet. **Scan not working?** provides manual playback. Tap **Done**.
+3. Display a signing request for this account in Wallet. In Vault tap
+   **Scan request** and slide the key up. On the Mac, choose the Wallet
+   window in the system picker. Keep the QR playing until review appears.
+4. Check the parsed details, network, recipients, amount and fee. Close the
+   review to reject it. To approve, use **Slide to sign** and enter the test
+   PIN again. A refused PIN or cancelled credential retires the device.
+5. Have the originating Wallet scan the response on the Vault display. Keep
+   it visible until the current round is accepted. Tap **Done**. If Wallet
+   requests another round, repeat the scan and review. To lock explicitly,
+   choose **Settings → Lock Vizor Vault**.
+
+### Camera inputs
+
+Use **Camera** in the macOS menu bar before or during a scan. There are no
+file pickers, example requests or developer controls in the mobile screens.
+
+| Direction | How to scan |
+| --- | --- |
+| Wallet window → Vault | **Camera → Screen** is the default. The [system sharing picker](https://developer.apple.com/documentation/screencapturekit/sccontentsharingpicker) grants a single window. Choose the Wallet window displaying the QR. The simulator excludes itself and captures neither audio nor the cursor. |
+| Phone → Vault | Choose **Camera → Webcam**. Allow camera access and hold the phone's animated QR in view. The simulator prefers the built-in camera and can use the default video device. |
+| Vault → phone | Scan the account or response QR directly from the simulator window using Wallet on the phone. |
+| Vault → Wallet on the same Mac | Wallet's desktop scanner uses a camera. Select a compatible virtual camera in Wallet that shows only the simulator window, or use an external camera pointed at that window. Vault's **Screen** setting controls its own input. It does not install a system camera or change Wallet. |
+
+If macOS denies access, use **Open Settings** or **System Settings →
+Privacy & Security**. Check **Camera** for webcam access or **Screen &
+System Audio Recording** for restricted capture. Grant access only to the
+local simulator and restart it if macOS asks. Cancel the picker to return
+home. If a window has several QR codes, isolate the intended request.
+
+The simulator keeps an optical exchange visible when switching between
+Wallet and Vault. Hiding or minimizing the device ends the session.
+Unsubmitted PIN digits do not survive losing focus. The fixture supports
+one temporary base wallet. Its profile edits last only for that session.
+Hardware-backed custody, biometrics, real recovery, and changing the
+device's credential or network are outside this host.
+
+### Offscreen checks
+
+```sh
+# No desktop window, screen or webcam capture, mouse control or focus change.
 python3 scripts/vault-gui.py --test
+
+# Also verify the native Metal renderer and retain public fixture images.
 python3 scripts/vault-gui.py --test --screenshots
+
+# Run both checks and build the interactive app without opening it.
+python3 scripts/vault-gui.py --test --screenshots --build-only
 ```
 
-The app is ad hoc signed for local use on the build host's architecture.
-The first build downloads dependencies if needed. The running GUI has no
-network entitlement. Each launch creates a separate temporary device.
+`--test` decodes synthetic video frames with the same Vision byte-mode
+reader as both live inputs. The Flutter test binding drives mobile controls
+against the release Rust child. It exercises cancellation, denial, stale
+frames, refusal, loss of focus, hiding and restoration. It reads QR pixels
+back from the display, reassembles the account, and verifies six first-round
+responses against their original requests, including all 142 primary frames
+of a 16-signature post-quantum payment.
 
-### Connect, review and sign
-
-1. Enter **012345** on the keypad. This public fixture uses the simulator's
-   base account. **My address** shows its shielded and post-quantum addresses.
-2. Choose **Connect Vizor Wallet** and enter the test PIN again. In Vizor
-   Wallet on Testnet, scan the two rotating account frames. Use **Scan not
-   working?** for slower manual playback or a coarser QR. Choose **Done**.
-3. Start **Scan request** with the key gesture on Home or press **⌘O**.
-   Pick **Send payment** for a self-contained demo. Other examples cover
-   Sapling, voting and a 16-input post-quantum payment. To scan your own
-   public fixture, choose **Open request file**. Add more frames if asked.
-4. Inspect the parsed request and its details. Close the review to reject it
-   and return home. To approve, drag **Slide to sign** and enter the test
-   PIN again. An incorrect PIN or cancelled credential ends the session.
-5. Scan the response from the window in the originating Wallet, then choose
-   **Done**. The bundled samples are for local verification. Only a matching
-   request from the paired Wallet can complete that Wallet's pending round.
-   Lock with **⌘L** on Home or **Lock test vault** in settings.
-
-### Request files and E2E
-
-Choose **one JSON file** up to 4 MiB, or up to **32 PNGs** with one binary
-QR per image (up to 4096 × 4096, 16 MiB each and 64 MiB total per selection).
-Use separate screenshots for successive frames of an animated request. No
-live desktop capture, clipboard watcher or socket is involved.
-
-JSON contains `{"frames":[[...],[...]]}` or the bare array of frames. Each
-inner array holds 1–1,568 integer bytes (0–255) of a Vault Protobuf QR.
-At most 512 observations are accepted per file. Only the frame bytes enter
-the native scan. Additional JSON fields cannot supply review or approval.
-Use **Open more frames** for the same request or **Cancel scan** to discard it.
-
-To produce a matching set of synthetic request files, use a fresh output path.
-
-```sh
-cargo run --locked -p vizor-vault-test-host --bin package_signing_round_app_e2e -- artifacts/public-rounds
-# In the picker, open artifacts/public-rounds/base-ordinary-ironwood/rounds/000-request-frames.json
-```
-
-`--test` exercises the real release Rust helper and the same Flutter pages
-with virtual input. It decodes pixels from the offscreen QR, reassembles the
-account and verifies the responses to all six examples against the original
-requests, including all 142 primary frames and 16 signatures of the
-post-quantum payment. Other checks cover cancellation, rejection, incorrect
-PIN, multi-file input and PNG decoding. Hiding the window locks the vault.
-The tests check the first frame on return for any stale addresses, review
-or response QR. Losing focus clears unsubmitted PIN digits without requiring
-the window to stay in front. The renderer lacks the Home 3D
-padlock's Impeller backend. Use the app for the Metal rendering check.
-`--screenshots` with `--test` saves only public fixture screens in a new
-`artifacts/vault-desktop/screens-*` directory. All other test captures are
-temporary. Treat even synthetic QR captures as local test data.
-
-To independently read one saved payment response screen, use a synthetic
-screenshot from the **Send payment** sample and a fresh output directory.
-
-```sh
-out=$(mktemp -d artifacts/response.XXXXXX)
-swift scripts/decode-qr-screenshot.swift response.png "$out/decoded.json"
-jq -c '.frames' "$out/decoded.json" > "$out/frames.json"
-cargo run --locked -p vizor-vault-test-host --bin verify_signing_round_app_response -- base-ordinary-ironwood 0 "$out/frames.json"
-```
+`--screenshots` adds a separate, background-only macOS test build. It drives
+only Flutter-local events, exercises the camera menu, 3D home, key gesture
+and native texture path, and decodes and verifies a freshly rendered
+response. Public fixture images go in a new
+`artifacts/vault-desktop/screens-*` directory. Keep them local. These checks do not
+exercise physical optics, the OS sharing prompt or the actual camera.
 
 ### Isolation
 
-The launcher stages a temporary macOS runner from the pinned Flutter app
-and packages a sandboxed Rust child. The private pipes carry bounded QR
-frames, review state and display matrices. PINs travel as mutable binary
-input after a native credential prompt. The native review lease stays in
-Rust. The build rejects the `test-authorization` feature. The desktop UI,
-file picker, sample requests and automation stay outside the mobile app.
-This fixture cannot establish device custody, camera reliability or physical
-screen protection. The v2 CLI below remains a separate automation interface.
+The launcher builds a fresh macOS runner from the pinned app. The mobile
+`ProductShell`, controller, credential route, review and QR players all
+come from `app/`. Desktop adapters live in `gui/`. AVFoundation and
+ScreenCaptureKit deliver in-memory buffers to a native preview texture
+and Vision. Only bounded QR bytes cross the camera channel. Capture stops
+and drains before the hidden scan is acknowledged. Approval requires a
+rendered review, its exact Rust binding and a fresh credential.
+
+The sandboxed app has no network or user-selected-file entitlement. The
+private, per-window Rust child uses anonymous pipes. It holds the native
+session, review lease and response matrices. PINs travel as mutable binary
+input after a native prompt. The build rejects `test-authorization`. Test
+generators and synthetic capture are linked only into isolated tests.
+The CLI below remains independent.
 
 ## CLI v2
 

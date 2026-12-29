@@ -62,11 +62,12 @@ For host verification, use Python 3.11 or newer with the packages in
 bash scripts/verify.sh host
 ```
 
-For a standalone macOS test device, see the
+For a standalone macOS 14+ test device, see the
 [Vault simulator](crates/vizor-vault-simulator/README.md#desktop-window).
 Run `python3 scripts/vault-gui.py` for an interactive window or
 `python3 scripts/vault-gui.py --test` for offscreen signing and QR verification.
-Both use a disposable public Testnet vault.
+Both use a disposable public Testnet vault. In the interactive app, use the
+macOS Camera menu to scan a Wallet window or a phone shown to the webcam.
 
 Build an Android debug APK (this automatically compiles the Rust libraries):
 

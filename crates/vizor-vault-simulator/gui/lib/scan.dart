@@ -1,234 +1,393 @@
-import 'dart:convert';
+import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:vizor_vault/core/design/theme/theme.dart';
-import 'package:vizor_vault/core/design/theme/vault_icons.dart';
-import 'package:vizor_vault/core/design/widgets/grouped.dart';
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
-import 'package:vizor_vault/core/design/widgets/vault_button.dart';
-import 'package:vizor_vault/core/qr/response_limits.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/privacy_event_client.dart';
+import 'package:vizor_vault/features/scanning/native/camera_permission_client.dart';
 import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
+import 'package:vizor_vault/features/scanning/widgets/qr_camera.dart';
 
 import 'device.dart';
 
-typedef Scanned = ({Reply review, int expected});
+typedef _Preview = ({int texture, double width, double height, bool screen});
 
-const _cases = [
-  ('base-ordinary-ironwood', 'Send payment', VaultIcons.arrowForward),
-  (
-    'base-owned-sapling-ironwood',
-    'Move to my Sapling address',
-    VaultIcons.wallet,
-  ),
-  (
-    'base-external-sapling-ironwood',
-    'Send to a Sapling address',
-    VaultIcons.arrowForward,
-  ),
-  ('voting-single', 'Delegate voting power', VaultIcons.sign),
-  ('voting-multi', 'Delegate multiple votes', VaultIcons.layers),
-  ('pq16', 'Post-quantum payment', VaultIcons.shield),
-];
-
-/// Treat the file only as a list of camera observations. Never deserialize
-/// supplied review text, authorization, bindings, commands or outgoing frames.
-List<Uint8List> parseFrames(Uint8List bytes) {
-  final frames = <Uint8List>[];
-  try {
-    if (bytes.isEmpty || bytes.length > 4 * 1024 * 1024) {
-      throw const FormatException();
-    }
-    final value = jsonDecode(utf8.decode(bytes));
-    final input = value is Map ? value['frames'] : value;
-    if (input is! List ||
-        input.isEmpty ||
-        input.length > ResponseLimits.requestUniqueFragments) {
-      throw const FormatException();
-    }
-    for (final frame in input) {
-      if (frame is! List ||
-          frame.isEmpty ||
-          frame.length > maxFrameBytes ||
-          !frame.every((v) => v is int && v >= 0 && v <= 255)) {
-        throw const FormatException();
-      }
-      frames.add(Uint8List.fromList(frame.cast<int>()));
-    }
-    return frames;
-  } catch (_) {
-    eraseFrames(frames);
-    throw const FormatException();
-  } finally {
-    bytes.fillRange(0, bytes.length, 0);
+/// Ownership stays with the native scan, including the transition from the
+/// unified camera to its selected signing consumer. A widget rebuild must
+/// never prompt for a second window or open a second camera.
+final class DesktopScan implements UnifiedScanClient, CameraPermissionClient {
+  DesktopScan(this.device, this.onConceal, this.onCancel) {
+    _channel.setMethodCallHandler(_message);
   }
-}
 
-void eraseFrames(List<Uint8List> frames) {
-  for (final bytes in frames) {
-    bytes.fillRange(0, bytes.length, 0);
-  }
-}
-
-class ScanPage extends StatefulWidget {
-  const ScanPage({super.key, required this.device});
+  static const _channel = MethodChannel('vault.simulator/camera');
   final Device device;
-  @override
-  State<ScanPage> createState() => _ScanPageState();
-}
-
-class _ScanPageState extends State<ScanPage> {
-  static const _requests = MethodChannel('vault.simulator/request');
-  bool _loading = false;
+  final VoidCallback onConceal;
+  final Future<void> Function() onCancel;
+  final _events = StreamController<UnifiedScanEvent>.broadcast(sync: true);
+  final _hints = StreamController<SelectedScanStateHint>.broadcast(sync: true);
+  final _preview = ValueNotifier<_Preview?>(null);
+  UnifiedScanSession? _session;
+  UnifiedRequestSelection? selection;
+  UnifiedRequestSelection? _retired;
+  CameraResult? _onFailure;
+  int _epoch = 0;
+  bool _closed = false;
   bool _started = false;
-  bool _cancelled = false;
-  String? _notice;
-  UnifiedScanProgress? _progress;
-
-  Future<void> _load([String? demo]) async {
-    if (_loading || _cancelled) return;
-    setState(() {
-      _loading = true;
-      _notice = null;
-    });
-    List<Uint8List> frames = [];
-    try {
-      final bytes = demo == null
-          ? await _requests.invokeMethod<Uint8List>('pick')
-          : Uint8List.fromList(
-              (await rootBundle.load('assets/requests/$demo.json')).buffer
-                  .asUint8List(),
-            );
-      if (bytes == null) return;
-      frames = parseFrames(bytes);
-      for (final frame in frames) {
-        if (!mounted || _cancelled) return;
-        _started = true;
-        final reply = await widget.device.feed(frame);
-        if (!mounted || _cancelled) return;
-        if (reply['event'] == 'reviewed') {
-          Navigator.pop<Scanned>(context, (
-            review: reply,
-            expected: _progress?.expectedFragments ?? 1,
-          ));
-          return;
-        }
-        final progress = UnifiedScanProgress.fromNative({
-          'uniqueFragments': reply['unique'],
-          'expectedFragments': reply['expected'],
-        });
-        setState(() => _progress = progress);
-        // Pace the public demo like a short camera sweep. Never synthesize
-        // progress or completion from the number of entries in a file.
-        if (demo != null) {
-          await Future<void>.delayed(const Duration(milliseconds: 85));
-        }
-      }
-      _notice = 'More frames needed. Open the next file for this request.';
-    } on DeviceFailure catch (error) {
-      _notice = error.message;
-    } catch (_) {
-      _notice = 'Choose one request JSON file or PNGs with one QR code each.';
-    } finally {
-      eraseFrames(frames);
-      if (mounted && !_cancelled) setState(() => _loading = false);
-    }
-  }
-
-  Future<void> _back() async {
-    if (_cancelled) return;
-    setState(() => _cancelled = true);
-    try {
-      if (_started) await widget.device.cancel();
-    } on DeviceFailure {
-      // A terminal native refusal also closes the device. The home route
-      // observes the closure and returns to a fresh unlock prompt.
-      await widget.device.close();
-    } finally {
-      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-        Navigator.pop(context);
-      }
-    }
-  }
+  bool _receiving = false;
+  bool _consumed = false;
+  bool _complete = false;
+  bool presented = false;
+  int _revision = 0;
+  Map<String, Object?>? _progress;
+  Future<void>? _draining;
 
   @override
-  Widget build(BuildContext context) {
-    final progress = _progress;
-    final ended = widget.device.closed;
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (popped, _) {
-        if (!popped) _back();
-      },
-      child: StepScaffold(
-        onBack: _back,
-        title: 'Scan request',
-        subtitle:
-            'Choose QR screenshots, a JSON file or a public Testnet example.',
-        content: [
-          if (progress != null && !ended) ...[
-            Text(
-              'Received ${progress.uniqueFragments} of ${progress.expectedFragments} fragments',
-              textAlign: TextAlign.center,
-              style: context.type.headline,
-            ),
-            const SizedBox(height: 16),
-            LinearProgressIndicator(
-              value: progress.uniqueFragments / progress.expectedFragments,
-            ),
-            const SizedBox(height: 20),
-          ],
-          if (_notice != null) ...[
-            Text(
-              _notice!,
-              style: context.type.body.copyWith(
-                color: ended
-                    ? context.colors.danger
-                    : context.colors.inkSecondary,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 16),
-          ],
-          if (progress == null && !ended) ...[
-            const SectionLabel('Sample requests'),
-            GroupCard(
-              children: [
-                for (final (name, title, icon) in _cases)
-                  Material(
-                    type: MaterialType.transparency,
-                    child: ListTile(
-                      title: Text(title, style: context.type.callout),
-                      leading: Icon(icon, color: context.colors.ink),
-                      trailing: Icon(
-                        VaultIcons.chevronRight,
-                        size: 17,
-                        color: context.colors.inkTertiary,
-                      ),
-                      onTap: _loading ? null : () => _load(name),
-                    ),
+  Stream<UnifiedScanEvent> get events => _events.stream;
+  @override
+  Stream<SelectedScanStateHint> get selectedStateHints => _hints.stream;
+  @override
+  Stream<String> get privacyRevocations => const Stream.empty();
+
+  void _check(bool ok) {
+    if (_closed || device.closed || !ok) throw const NativeFailure('inactive');
+  }
+
+  // The OS prompts only after the viewfinder is mounted. The window picker
+  // grants a single window, never blanket screen recording.
+  @override
+  Future<bool> requestPermission() =>
+      _channel.invokeMethod<bool>('permission').then((v) => v == true);
+
+  @override
+  Future<UnifiedScanSession> start(
+    String id, {
+    required UnifiedScanPurpose purpose,
+  }) async {
+    _check(purpose == UnifiedScanPurpose.any && _session == null && !_started);
+    _retired = null;
+    _progress = null;
+    _consumed = false;
+    _complete = false;
+    presented = false;
+    _revision = 0;
+    _draining = null;
+    return _session = UnifiedScanSession.fromReply({
+      'version': 1,
+      'id': id,
+      'handle': newPrivateOperationId(),
+      'generation': ++_epoch,
+      'phase': 'scanning',
+    }, id);
+  }
+
+  Widget camera(String handle, CameraResult onResult) {
+    final owner = _session;
+    if (owner == null ||
+        (owner.handle != handle && selection?.selectedHandle != handle)) {
+      return const SizedBox.shrink();
+    }
+    _onFailure = onResult;
+    if (!_started && !_complete && _draining == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (identical(owner, _session) &&
+            !_started &&
+            !_closed &&
+            _draining == null) {
+          unawaited(_start(owner));
+        }
+      });
+    }
+    return ValueListenableBuilder<_Preview?>(
+      valueListenable: _preview,
+      builder: (_, frame, _) => ColoredBox(
+        color: Colors.black,
+        child: frame == null
+            ? const SizedBox.expand()
+            : ClipRect(
+                child: FittedBox(
+                  fit: frame.screen ? BoxFit.contain : BoxFit.cover,
+                  child: SizedBox(
+                    width: frame.width,
+                    height: frame.height,
+                    child: Texture(textureId: frame.texture),
                   ),
-              ],
-            ),
-          ],
-        ],
-        actions: [
-          if (!ended)
-            VaultButton(
-              label: progress == null
-                  ? 'Open request file'
-                  : 'Open more frames',
-              icon: const Icon(VaultIcons.scan),
-              busy: _loading,
-              onPressed: _loading ? null : _load,
-            ),
-          if (_started || _loading || ended)
-            VaultButton.secondary(
-              label: ended ? 'Close' : 'Cancel scan',
-              onPressed: _cancelled ? null : _back,
-            ),
-        ],
+                ),
+              ),
       ),
     );
+  }
+
+  Future<void> _start(UnifiedScanSession owner) async {
+    _started = true;
+    try {
+      final ok = await _channel.invokeMethod<bool>('start', owner.id);
+      if (ok != true && identical(owner, _session)) {
+        _started = false;
+        _fail();
+      }
+    } catch (_) {
+      if (identical(owner, _session)) _fail();
+    }
+  }
+
+  void _fail() {
+    if (!_closed) {
+      _onFailure?.call({'ok': false, 'error': 'camera_start_failed'});
+    }
+  }
+
+  Future<void> _message(MethodCall call) async {
+    final args = call.arguments;
+    final bytes = args is Map ? args['bytes'] : null;
+    try {
+      if (_closed) return;
+      if (call.method == 'conceal') return onConceal();
+      final current = _session;
+      if (!_started ||
+          _complete ||
+          _draining != null ||
+          current == null ||
+          (args is Map ? args['id'] : args) != current.id) {
+        return;
+      }
+      switch (call.method) {
+        case 'preview':
+          if (args is! Map ||
+              args['texture'] is! int ||
+              args['texture'] == 0 ||
+              args['width'] is! int ||
+              args['height'] is! int ||
+              args['screen'] is! bool ||
+              args['width'] < 1 ||
+              args['height'] < 1 ||
+              args['width'] > 8192 ||
+              args['height'] > 8192) {
+            return _fail();
+          }
+          _preview.value = (
+            texture: args['texture'],
+            width: (args['width'] as int).toDouble(),
+            height: (args['height'] as int).toDouble(),
+            screen: args['screen'],
+          );
+        case 'clear':
+          _preview.value = null;
+        case 'cancelled':
+          await onCancel();
+        case 'failed':
+          _fail();
+        case 'frame':
+          if (bytes is! Uint8List ||
+              bytes.isEmpty ||
+              bytes.length > maxFrameBytes) {
+            return _fail();
+          }
+          if (_receiving) return;
+          _receiving = true;
+          try {
+            await _accept(current, bytes);
+          } finally {
+            _receiving = false;
+          }
+      }
+    } catch (_) {
+      if (!_closed && !device.closed) _fail();
+    } finally {
+      if (bytes is Uint8List) bytes.fillRange(0, bytes.length, 0);
+    }
+  }
+
+  Map<String, Object> _identity(UnifiedScanSession current) => {
+    'version': 1,
+    'id': current.id,
+    'handle': current.handle,
+    'generation': current.generation,
+  };
+
+  Future<void> _accept(UnifiedScanSession current, Uint8List frame) async {
+    final reply = await device.feed(frame);
+    if (_closed || !identical(current, _session) || _draining != null) return;
+    final selected = selection;
+    if (reply['event'] == 'unsupported') {
+      if (selected == null) {
+        _events.add(
+          UnifiedScanEvent.fromNative({
+            ..._identity(current),
+            'phase': 'unsupported',
+            'result': {'code': 'unsupported_qr', 'detectedNetwork': null},
+          }),
+        );
+      }
+      return;
+    }
+    if (reply['event'] == 'scan_ready') {
+      // A concurrent snapshot must never see scanReady with an earlier
+      // revision, or while either capture source can still deliver pixels.
+      await _stop();
+      if (_closed || !identical(current, _session)) return;
+      _complete = true;
+    }
+    final progress = {
+      'uniqueFragments': reply['unique'],
+      'expectedFragments': reply['expected'],
+    };
+    UnifiedScanProgress.fromNative(progress);
+    final first = _progress == null;
+    _progress = progress;
+    _revision++;
+    if (first) {
+      _events.add(
+        UnifiedScanEvent.fromNative({
+          ..._identity(current),
+          'phase': 'candidate',
+          'result': const {},
+        }),
+      );
+    } else if (selected != null) {
+      _hints.add(
+        SelectedScanStateHint.fromPlatform({
+          'version': 1,
+          'id': current.id,
+          'handle': selected.selectedHandle,
+          'revision': _revision,
+        })!,
+      );
+    }
+  }
+
+  Future<void> _stop() => _draining ??= _stopCapture();
+
+  Future<void> _stopCapture() async {
+    _preview.value = null;
+    if (!_started) return;
+    _started = false;
+    final id = _session!.id;
+    try {
+      final stopped = await _channel
+          .invokeMethod<bool>('stop', id)
+          .timeout(const Duration(seconds: 5));
+      if (stopped != true) throw const NativeFailure('inactive');
+    } catch (_) {
+      if (!_closed) onConceal();
+      rethrow;
+    }
+  }
+
+  @override
+  Future<UnifiedRequestSelection> adopt(UnifiedScanSession session) async {
+    _check(
+      identical(_session, session) && selection == null && _progress != null,
+    );
+    return selection =
+        UnifiedScanSelection.fromReply({
+              ..._identity(session),
+              'selection': 'request',
+              'session': {
+                'version': 1,
+                'id': session.id,
+                'handle': newPrivateOperationId(),
+                'phase': 'scanning',
+                'replacementCandidate': false,
+                'signingRound': true,
+              },
+              'requestState': _complete ? 'scanReady' : 'scanning',
+              'progress': _progress,
+            }, session)
+            as UnifiedRequestSelection;
+  }
+
+  @override
+  Future<void> acknowledgeSelection(
+    UnifiedScanSession session,
+    UnifiedScanSelection selected,
+  ) async {
+    _check(identical(_session, session) && identical(selected, selection));
+  }
+
+  @override
+  Future<SelectedScanState> readSelectedState(
+    UnifiedRequestSelection selected,
+  ) async {
+    _check(identical(selection, selected));
+    return SelectedScanState.fromReply({
+      'version': 1,
+      'id': selected.session.id,
+      'handle': selected.selectedHandle,
+      'status': 'snapshot',
+      'revision': _revision,
+      'consumed': _consumed,
+      'phase': _complete ? 'scanReady' : 'scanning',
+      'progress': _progress,
+    }, selected);
+  }
+
+  @override
+  Future<SelectedScanConsumeStatus> consumeSelectedState(
+    UnifiedRequestSelection selected,
+    int revision,
+  ) async {
+    _check(identical(selection, selected) && _complete);
+    if (revision != _revision) return SelectedScanConsumeStatus.changed;
+    _consumed = true;
+    return SelectedScanConsumeStatus.consumed;
+  }
+
+  Future<Reply> review(String id, String handle) async {
+    _check(
+      _complete &&
+          _consumed &&
+          !_started &&
+          selection?.session.id == id &&
+          selection?.selectedHandle == handle,
+    );
+    await _stop();
+    return device.hidden();
+  }
+
+  @override
+  Future<void> acknowledgePresentation(UnifiedScanSelection selected) async {
+    // On cancellation the mobile controller acknowledges a hidden frame
+    // after cleanup instead of painting a review. Only the exact retired
+    // selection may settle that receipt. It must never arm approval.
+    if (identical(selected, _retired)) {
+      _retired = null;
+      return;
+    }
+    _check(identical(selected, selection) && _complete && _consumed);
+    presented = true;
+  }
+
+  @override
+  Future<void> cancel(UnifiedScanSession session) async {
+    if (identical(session, _session)) await release(session.id, discard: true);
+  }
+
+  @override
+  Future<void> acknowledgeCancelledHidden(UnifiedScanSession session) async {
+    _check(!identical(_session, session));
+  }
+
+  Future<void> release(String id, {bool discard = false}) async {
+    if (_session?.id != id) return;
+    final pending = _stop();
+    final retired = presented ? null : selection;
+    _session = null;
+    selection = null;
+    _onFailure = null;
+    presented = false;
+    await pending;
+    if (discard && !device.closed) await device.discardScan();
+    if (_session == null && !_closed) _retired = retired;
+  }
+
+  void dispose() {
+    _closed = true;
+    _channel.setMethodCallHandler(null);
+    if (_started) unawaited(_stop().catchError((Object _) {}));
+    _session = null;
+    _preview.dispose();
+    unawaited(_events.close());
+    unawaited(_hints.close());
   }
 }

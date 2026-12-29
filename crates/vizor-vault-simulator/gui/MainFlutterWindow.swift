@@ -1,20 +1,23 @@
 import Cocoa
 import FlutterMacOS
 
-/// Local device window. The only input from the filesystem is a request
-/// explicitly picked by the user. The sandbox grants no network access.
-final class MainFlutterWindow: NSWindow {
-    private var requests: FlutterMethodChannel?
+/// A portrait device. AppKit owns only camera selection and public desktop
+/// preferences. There is no file, socket, URL or command-line QR ingress.
+class MainFlutterWindow: NSWindow {
+    var allowsPresentation: Bool { isVisible && !isMiniaturized && !NSApp.isHidden }
+
+    private var camera: CameraBridge?
+    private var channels: [FlutterMethodChannel] = []
     private var display: (id: String, token: NSObjectProtocol)?
+    private var selection: String?
+    private var upgrade: String?
+    private var theme = "system"
+    private var shuffle = true
+    private var keyboard = true
 
     private func endPresentation() {
-        if let display = display { ProcessInfo.processInfo.endActivity(display.token) }
+        if let display { ProcessInfo.processInfo.endActivity(display.token) }
         display = nil
-    }
-
-    override func resignKey() {
-        endPresentation()
-        super.resignKey()
     }
 
     override func awakeFromNib() {
@@ -24,51 +27,123 @@ final class MainFlutterWindow: NSWindow {
         RegisterGeneratedPlugins(registry: controller)
         title = "Vizor Vault Simulator"
         isRestorable = false
-        contentMinSize = NSSize(width: 360, height: 600)
-        contentMaxSize = NSSize(width: 520, height: 1200)
-        let available = (screen ?? NSScreen.main)?.visibleFrame.height ?? 860
-        setContentSize(NSSize(width: 412, height: min(816, available - 52)))
+        let size = NSSize(width: 390, height: 844)
+        let available = (screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        let scale = min(1, (available - 48) / size.height)
+        contentMinSize = NSSize(width: 260, height: 563)
+        contentAspectRatio = size
+        setContentSize(NSSize(width: size.width * scale, height: size.height * scale))
         center()
 
-        let channel = FlutterMethodChannel(
-            name: "vault.simulator/request",
-            binaryMessenger: controller.engine.binaryMessenger
+        camera = CameraBridge(window: self, registrar: controller.engine.registrar(forPlugin: "VaultCamera"))
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(conceal), name: NSWindow.willCloseNotification, object: self)
+        center.addObserver(self, selector: #selector(conceal), name: NSWindow.willMiniaturizeNotification, object: self)
+        center.addObserver(self, selector: #selector(conceal), name: NSApplication.didHideNotification, object: NSApp)
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(conceal), name: NSWorkspace.willSleepNotification, object: nil
         )
-        requests = channel
-        channel.setMethodCallHandler { [weak self] call, reply in
-            guard let window = self else { return reply(FlutterMethodNotImplemented) }
-            if let id = call.arguments as? String, call.method == "begin" || call.method == "end" {
-                if call.method == "begin" && window.isKeyWindow {
-                    window.endPresentation()
-                    let token = ProcessInfo.processInfo.beginActivity(
-                        options: [.idleDisplaySleepDisabled],
-                        reason: "Show the Vault response QR"
-                    )
-                    window.display = (id, token)
-                } else if window.display?.id == id {
-                    window.endPresentation()
-                }
-                return reply(nil)
+
+        func bind(_ name: String, _ handler: @escaping FlutterMethodCallHandler) {
+            let channel = FlutterMethodChannel(name: "com.keplr.vizor.vault/" + name,
+                                               binaryMessenger: controller.engine.binaryMessenger)
+            channel.setMethodCallHandler(handler)
+            channels.append(channel)
+        }
+        bind("native") { [weak self] call, reply in
+            guard let self else { return reply(FlutterMethodNotImplemented) }
+            self.native(call, reply)
+        }
+        bind("app_appearance") { [weak self] call, reply in
+            guard let self else { return reply(FlutterMethodNotImplemented) }
+            self.appearance(call, reply)
+        }
+        bind("home_presentation") { [weak self] call, reply in
+            switch call.method {
+            case "prepare": reply(["version": 1, "gyroscope": false])
+            case "backgroundHome":
+                self?.miniaturize(nil)
+                reply(["version": 1])
+            case "sound", "stop": reply(["version": 1])
+            default: reply(FlutterMethodNotImplemented)
             }
-            guard call.method == "pick" else { return reply(FlutterMethodNotImplemented) }
-            let panel = NSOpenPanel()
-            panel.allowedContentTypes = [.json, .png]
-            panel.allowsMultipleSelection = true
-            panel.prompt = "Scan"
-            panel.message = "Choose one Testnet request JSON file or up to 32 QR screenshots"
-            panel.beginSheetModal(for: window) { result in
-                guard result == .OK else { return reply(nil) }
-                let urls = panel.urls
-                DispatchQueue.global(qos: .userInitiated).async {
-                    let bytes = try? RequestFiles.read(urls)
-                    DispatchQueue.main.async {
-                        guard let bytes = bytes else {
-                            return reply(FlutterError(code: "invalid_request", message: nil, details: nil))
-                        }
-                        reply(FlutterStandardTypedData(bytes: bytes))
-                    }
-                }
+        }
+    }
+
+    @objc private func conceal() {
+        camera?.conceal()
+        endPresentation()
+        selection = nil
+    }
+
+    private func native(_ call: FlutterMethodCall, _ reply: FlutterResult) {
+        let args = call.arguments as? [String: Any]
+        switch call.method {
+        case "openApplicationSettings":
+            camera?.openSettings()
+            reply(nil)
+        case "networkState":
+            // Process configuration only. Unlock independently requires the
+            // Rust wallet to have activated and confirmed Testnet.
+            reply(["version": 1, "network": 2, "epoch": 2])
+        case "desktopSelection":
+            selection = args?["session"] as? String
+            upgrade = args?["upgrade"] as? String
+            reply(nil)
+        case "walletSelectionSession":
+            guard let selection else { return reply(FlutterMethodNotImplemented) }
+            reply(["version": 1, "session": selection])
+        case "selectedWalletSummary":
+            guard let selection, args?["session"] as? String == selection else {
+                return reply(FlutterMethodNotImplemented)
             }
+            // This host provisions only one ephemeral base wallet.
+            reply(["version": 2, "number": 1, "count": 1])
+        case "appVersion":
+            let info = Bundle.main.infoDictionary
+            guard let upgrade, let version = info?["CFBundleShortVersionString"] as? String,
+                  let build = info?["CFBundleVersion"] as? String else { return reply(nil) }
+            reply(["version": 1, "name": version, "build": build, "supportedNetworkUpgrade": upgrade])
+        case "autoLockRead":
+            reply(["version": 1, "delaySeconds": 0])
+        case "oneTimeAddressVerificationRead":
+            reply(["version": 1, "enabled": false])
+        case "beginQrPresentation", "endQrPresentation":
+            guard let id = args?["id"] as? String else { return reply(FlutterMethodNotImplemented) }
+            var status = "absent"
+            if call.method == "beginQrPresentation", allowsPresentation {
+                endPresentation()
+                display = (id, ProcessInfo.processInfo.beginActivity(
+                    options: [.idleDisplaySleepDisabled], reason: "Show Vault QR"
+                ))
+                status = "active"
+            } else if display?.id == id {
+                endPresentation()
+                status = "ended"
+            }
+            reply(["version": 1, "id": id, "status": status])
+        default: reply(FlutterMethodNotImplemented)
+        }
+    }
+
+    private func appearance(_ call: FlutterMethodCall, _ reply: FlutterResult) {
+        let args = call.arguments as? [String: Any]
+        switch call.method {
+        case "bootstrapPublicState":
+            reply(["version": 1, "theme": theme, "pinShuffle": shuffle,
+                   "setupComplete": true, "vaultKeyboard": keyboard])
+        case "appAppearanceRead", "appAppearanceWrite":
+            if let next = args?["theme"] as? String, ["system", "light", "dark"].contains(next) {
+                theme = next
+            }
+            reply(["version": 1, "theme": theme])
+        case "pinShuffleRead", "pinShuffleWrite":
+            if let value = args?["enabled"] as? Bool { shuffle = value }
+            reply(["version": 1, "enabled": shuffle])
+        case "vaultKeyboardRead", "vaultKeyboardWrite":
+            if let value = args?["enabled"] as? Bool { keyboard = value }
+            reply(["version": 1, "enabled": keyboard])
+        default: reply(FlutterMethodNotImplemented)
         }
     }
 }

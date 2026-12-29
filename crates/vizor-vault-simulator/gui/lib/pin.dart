@@ -1,202 +1,167 @@
+import 'dart:async';
+import 'dart:math';
 import 'dart:typed_data';
 
-import 'package:material_ui/material_ui.dart';
-import 'package:vizor_vault/core/design/theme/theme.dart';
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
-import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
-import 'package:vizor_vault/features/wallet/widgets/credential_heading_layout.dart';
-import 'package:vizor_vault/features/wallet/widgets/credential_pin_layout.dart';
-import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+import 'package:vizor_vault/core/native/credential_operation_client.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
+import 'package:vizor_vault/core/native/privacy_event_client.dart';
+import 'package:vizor_vault/core/native/secret_payload.dart';
+import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 
 import 'device.dart';
 
-/// A cancelled prompt sends nothing. In particular, opening the review or
-/// dismissing this route is insufficient to authorize a signing operation.
-Future<T?> confirm<T extends Object>(
-  BuildContext context,
-  String title,
-  Future<T> Function(Uint8List pin) submit, {
-  bool signing = false,
-  String? amount,
-}) async {
-  Object? failure;
-  final result = await Navigator.of(context).push<T>(
-    MaterialPageRoute(
-      fullscreenDialog: true,
-      builder: (route) => PinPage(
-        title: title,
-        signing: signing,
-        amount: amount,
-        onSubmit: (pin) async {
-          T? result;
-          try {
-            result = await submit(pin);
-          } catch (error) {
-            failure = error;
+/// A Flutter challenge correlates one already-reserved Rust operation. Only
+/// the Rust reply to a fresh PIN can complete it. The local token is never a
+/// custody grant, a substitute credential, or an input to the signing API.
+final class DesktopCredentials implements CredentialOperationClient {
+  DesktopCredentials(this.device, {required this.mismatch});
+  final Device device;
+  final bool mismatch;
+  late final CredentialRouteController routes;
+  String? _operation;
+  CredentialToken? _token;
+  Future<void> Function(Uint8List)? _send;
+
+  Future<T> request<T extends Object>(
+    CredentialFlow flow,
+    Future<T> Function(Uint8List) send, {
+    String? id,
+    void Function(T)? discard,
+  }) async {
+    final operation = id ?? newPrivateOperationId();
+    T? receipt;
+    try {
+      final result = await routes.run(operation, flow, () async {
+        if (_operation != null || device.closed) {
+          throw const NativeFailure('inactive');
+        }
+        final random = Random.secure();
+        final bytes = Uint8List.fromList(
+          List.generate(32, (_) => random.nextInt(256)),
+        );
+        final token = CredentialToken.parse(bytes);
+        bytes.fillRange(0, bytes.length, 0);
+        if (token == null) throw const NativeFailure('inactive');
+        _operation = operation;
+        _token = token;
+        _send = (pin) async {
+          final value = await send(pin);
+          if (_operation != operation || device.closed) {
+            discard?.call(value);
+            throw const NativeFailure('inactive');
           }
-          if (route.mounted && ModalRoute.of(route)?.isCurrent == true) {
-            Navigator.pop(route, result);
-          }
-        },
-      ),
-    ),
-  );
-  if (failure != null) throw failure!;
-  return result;
-}
-
-class PinPage extends StatefulWidget {
-  const PinPage({
-    super.key,
-    this.title,
-    this.notice,
-    this.signing = false,
-    this.amount,
-    required this.onSubmit,
-  });
-  final bool signing;
-  final String? amount;
-  final String? title;
-  final String? notice;
-  final Future<void> Function(Uint8List pin) onSubmit;
-  @override
-  State<PinPage> createState() => _PinPageState();
-}
-
-class _PinPageState extends State<PinPage> with WidgetsBindingObserver {
-  final _pin = Uint8List(6);
-  int _length = 0;
-  bool _busy = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addObserver(this);
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && _length > 0 && !_busy) {
-      setState(_clear);
+          receipt = value;
+        };
+        final unlock = flow == CredentialFlow.unlock;
+        return NeedCredential(
+          operation,
+          unlock ? CredentialPurpose.unlock : CredentialPurpose.authorize,
+          CredentialMethod.pin,
+          0,
+          token,
+          unlock && mismatch
+              ? CredentialFeedback.mismatch
+              : CredentialFeedback.none,
+        );
+      });
+      if (result.outcome != CredentialOutcome.completed ||
+          device.closed ||
+          _operation != operation ||
+          receipt == null) {
+        throw const NativeFailure('cancelled');
+      }
+      final value = receipt!;
+      receipt = null;
+      return value;
+    } catch (_) {
+      // The helper was already waiting on a native credential reservation
+      // before this route was presented. Failure to show it must retire it.
+      device.invalidate();
+      rethrow;
+    } finally {
+      if (_operation == operation) _clear();
+      if (receipt != null) discard?.call(receipt!);
     }
   }
 
   void _clear() {
-    _pin.fillRange(0, _pin.length, 0);
-    _length = 0;
+    _token?.dispose();
+    _token = null;
+    _operation = null;
+    _send = null;
   }
 
-  Future<void> _digit(int digit) async {
-    if (_busy || digit < 0 || digit > 9) return;
-    setState(() {
-      _error = null;
-      _pin[_length++] = 48 + digit;
-      _busy = _length == _pin.length;
-    });
-    if (!_busy) return;
+  @override
+  Future<CredentialStep> submit(
+    String operation,
+    CredentialToken token,
+    SecretPayload payload, {
+    required bool commit,
+  }) async {
+    final send = _send;
+    Uint8List? digits;
     try {
-      await widget.onSubmit(_pin);
-    } catch (failure) {
-      _error = failure is DeviceFailure
-          ? failure.message
-          : 'Could not start the test vault.';
+      if (commit ||
+          payload.method != CredentialMethod.pin ||
+          !identical(token, _token) ||
+          _operation != operation ||
+          send == null) {
+        return CredentialFailed(
+          operation,
+          CredentialFailureCode.staleOperation,
+        );
+      }
+      _token = null;
+      _send = null;
+      token.dispose();
+      final data = payload.encodeOnce(
+        (primary, _) => ByteData.sublistView(Uint8List.fromList(primary)),
+      );
+      digits = Uint8List.sublistView(data);
+      await send(digits);
+      if (_operation != operation || device.closed) {
+        return CredentialFailed(operation, CredentialFailureCode.inactive);
+      }
+      return CredentialDone(
+        operation,
+        CredentialResult(
+          CredentialOutcome.completed,
+          device.session,
+          false,
+          null,
+        ),
+      );
+    } on DeviceFailure {
+      return CredentialFailed(operation, CredentialFailureCode.denied);
     } finally {
-      _clear();
-      if (mounted) setState(() => _busy = false);
+      payload.dispose();
+      if (digits != null) digits.fillRange(0, digits.length, 0);
     }
   }
 
   @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _clear();
-    super.dispose();
+  Future<CredentialStep> revoke(String operation) async {
+    if (_operation == operation) {
+      _clear();
+      if (!device.closed) await device.cancel();
+    }
+    return CredentialDone(
+      operation,
+      const CredentialResult(CredentialOutcome.cancelled, null, false, null),
+    );
   }
 
   @override
-  Widget build(BuildContext context) {
-    final unlock = widget.title == null;
-    final notice = _error ?? (unlock && _length == 0 ? widget.notice : null);
-    return PopScope(
-      canPop: !_busy && !unlock,
-      child: StepScaffold(
-        showBack: !unlock && !_busy,
-        handlesSystemBack: false,
-        onBack: () => Navigator.pop(context),
-        body: CredentialPinLayout(
-          unlock: unlock,
-          heading: (context, width) => Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const VaultLogoMetal(size: VaultLogoMetal.promptSize),
-              const SizedBox(height: 24),
-              if (widget.signing)
-                CredentialSigningHeading(
-                  instruction: 'Enter your test vault PIN',
-                  headline: widget.title!,
-                  amountDisplay: widget.amount,
-                  availableWidth: width,
-                )
-              else ...[
-                CredentialTitle(
-                  widget.title ?? 'Vizor Vault',
-                  availableWidth: width,
-                ),
-                const SizedBox(height: 10),
-                Text(
-                  unlock
-                      ? 'Unlock the public Testnet vault'
-                      : 'Enter your test vault PIN',
-                  textAlign: TextAlign.center,
-                  style: context.type.body.copyWith(
-                    color: context.colors.inkSecondary,
-                  ),
-                ),
-              ],
-            ],
-          ),
-          dots: VaultPinDots(length: _length, error: notice != null),
-          status: _busy
-              ? const SizedBox.square(
-                  dimension: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(
-                  notice ?? '',
-                  textAlign: TextAlign.center,
-                  style: context.type.footnote.copyWith(
-                    color: context.colors.danger,
-                  ),
-                ),
-          statusExtent: (_, _) => 48,
-          keypad: VaultPinKeypad(
-            autofocus: true,
-            enabled: !_busy,
-            canDelete: _length > 0,
-            onDigit: _digit,
-            onDelete: () {
-              if (_length > 0 && !_busy) setState(() => _pin[--_length] = 0);
-            },
-          ),
-          switches: [
-            SizedBox(
-              height: 44,
-              child: Center(
-                child: Text(
-                  unlock
-                      ? 'Simulator PIN  ·  012345'
-                      : 'Public test vault  ·  Testnet',
-                  style: context.type.footnote.copyWith(
-                    color: context.colors.inkSecondary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-          switchExtent: (_, _) => 44,
-        ),
-      ),
-    );
-  }
+  Future<CredentialStep> changeBack(String operation) => revoke(operation);
+
+  @override
+  Stream<OperationRevoked> get revocations => const Stream.empty();
+  @override
+  Stream<PrivacyCover> get privacyCovers => const Stream.empty();
+  @override
+  Future<void> attach() async => throw const NativeFailure('inactive');
+  @override
+  Future<PrivacyReadyResult> ready(PrivacyCover cover) async =>
+      const PrivacyUnsafe();
 }

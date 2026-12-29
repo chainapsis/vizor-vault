@@ -54,52 +54,6 @@ impl<'a> Matrix<'a> {
     }
 }
 
-/// Keep the two native receive matrices paired with their own address.
-pub fn receive(bytes: &[u8]) -> Result<Value> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Alternate<'a> {
-        address: &'a str,
-        frame_size: usize,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase", deny_unknown_fields)]
-    struct Receive<'a> {
-        ok: bool,
-        kind: &'a str,
-        network: &'a str,
-        address: &'a str,
-        frame_size: usize,
-        quantum_safe: Alternate<'a>,
-    }
-    let (prefix, data) = bytes.split_first_chunk::<4>().ok_or(Status::Internal)?;
-    let len = u32::from_be_bytes(*prefix) as usize;
-    if !(1..=1024).contains(&len) {
-        return Err(Status::Internal);
-    }
-    let (metadata, mut tail) = data.split_at_checked(len).ok_or(Status::Internal)?;
-    let reply: Receive = serde_json::from_slice(metadata).map_err(|_| Status::Internal)?;
-    if !reply.ok
-        || reply.kind != "receiveAddress"
-        || reply.network != "testnet"
-        || !reply.address.starts_with("utest1")
-        || reply.address.len() > 128
-        || !(8..=128).contains(&reply.quantum_safe.address.len())
-    {
-        return Err(Status::BindingMismatch);
-    }
-    let orchard = Matrix::read(reply.frame_size, &mut tail)?;
-    let alternate = Matrix::read(reply.quantum_safe.frame_size, &mut tail)?;
-    if !tail.is_empty() {
-        return Err(Status::Internal);
-    }
-    Ok(json!({
-        "event":"address_ready",
-        "address":reply.address, "side":orchard.size, "modules":STANDARD.encode(orchard.modules),
-        "pq_address":reply.quantum_safe.address, "pq_side":alternate.size, "pq_modules":STANDARD.encode(alternate.modules)
-    }))
-}
-
 impl Account {
     fn parse(bytes: &[u8]) -> Result<(Schedule, Vec<Matrix<'_>>)> {
         if bytes.len() > 96 * 1024 {

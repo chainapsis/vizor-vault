@@ -164,7 +164,7 @@ fn call(command: u32, fields: [&[u8]; 8]) -> Result<Reply> {
                 .map_err(|_| INVALID)?,
         ))
     };
-    let expected = if matches!(command, 3 | 14) { 7 } else { 0 };
+    let expected = if matches!(command, 3 | 12 | 14) { 7 } else { 0 };
     if number(0)? != expected {
         return Err(VaultNativeStatus::InvalidLease);
     }
@@ -285,6 +285,89 @@ impl Wallet {
         // SAFETY: Transfer the freshly returned allocation once.
         unsafe { Buffer::finish(vault_custody_export_finish(export.lease)) }
     }
+    // Match the mobile identity lookup. Bind the short id, name and avatar
+    // to both the selected wallet session and the current viewing generation.
+    pub fn display_identity(&self) -> Result<serde_json::Value> {
+        let snapshot = vault_session_snapshot(0);
+        check(snapshot.status)?;
+        if snapshot.selection != 2
+            || snapshot.kind != 1
+            || snapshot.hidden != 0
+            || snapshot.fault != 0
+            || snapshot.flags & 3 != 0
+            || snapshot.generation == 0
+        {
+            return Err(VaultNativeStatus::ViewingUnavailable);
+        }
+        let profile = call(11, [&[]; 8])?;
+        let profile: &[u8; 149] = profile.extra().try_into().map_err(|_| INVALID)?;
+        let size = usize::from(u16::from_be_bytes([profile[0], profile[1]]));
+        if size > 128 || profile[130] > 15 {
+            return Err(INVALID);
+        }
+        let saved_name = std::str::from_utf8(&profile[2..2 + size]).map_err(|_| INVALID)?;
+        let id = &profile[141..];
+        let identity = call(
+            27,
+            [
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                &[],
+                id,
+                &snapshot.generation.to_le_bytes(),
+            ],
+        )?;
+        let (header, name) = identity.extra().split_first_chunk::<10>().ok_or(INVALID)?;
+        let short_id = std::str::from_utf8(&header[..9]).map_err(|_| INVALID)?;
+        let name = std::str::from_utf8(name).map_err(|_| INVALID)?;
+        // SAFETY: Take the owned UTF-8 display metadata once.
+        let upgrade = unsafe {
+            Buffer::take(
+                VaultNativeStatus::Ok,
+                vault_supported_network_upgrade_name(),
+            )
+        }?;
+        let upgrade = std::str::from_utf8(upgrade.bytes()).map_err(|_| INVALID)?;
+        Ok(serde_json::json!({
+            "upgrade":upgrade,
+            "session":hex::encode(id), "revision":snapshot.revision,
+            "generation":snapshot.generation.to_string(),
+            "shortId":short_id, "avatar":header[9], "name":name,
+            "savedName":saved_name, "savedAvatar":profile[130],
+        }))
+    }
+
+    // The mobile document remains authoritative for both the Settings profile
+    // and the label that appears in account exports. The supplied selection is
+    // checked by the mobile wallet action before any write is prepared.
+    pub fn update_profile(&self, edit: &[u8]) -> Result<()> {
+        let (session, fields) = edit.split_first_chunk::<8>().ok_or(INVALID)?;
+        let (avatar, name) = fields.split_first().ok_or(INVALID)?;
+        if *avatar > 15 {
+            return Err(INVALID);
+        }
+        let mut clock = [0; 24];
+        clock[..16].fill(1);
+        call(
+            12,
+            [
+                self.root.extra(),
+                &[],
+                &[],
+                &[],
+                name,
+                &clock,
+                session,
+                &[*avatar],
+            ],
+        )?
+        .acknowledge()?;
+        Ok(())
+    }
+
     pub fn receive(&self) -> Result<Buffer> {
         // Kind 2 discloses the current Orchard and prepared PQ receive displays.
         // SAFETY: The public display intent is readable for this call.

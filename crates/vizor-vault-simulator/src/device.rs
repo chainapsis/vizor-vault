@@ -325,6 +325,7 @@ enum State {
     Idle,
     Account(Player),
     Scan(Work, VaultNativeToken),
+    Scanned(Work, VaultNativeToken),
     Review(Round),
     Response(Round, Player),
 }
@@ -375,21 +376,40 @@ impl Device {
         }
         Ok(hex::encode(export.account_commitment.as_bytes()))
     }
-    pub fn receive(&self) -> Result<Value> {
+    pub fn desktop_ready(&self) -> Result<Value> {
+        let mut reply = self.ready();
+        reply["identity"] = self.wallet.display_identity()?;
+        Ok(reply)
+    }
+
+    pub fn desktop_profile(&self, edit: &[u8]) -> Result<Value> {
         if !matches!(self.state, State::Idle) || !matches!(self.network, Network::Testnet) {
             return Err(VaultNativeStatus::InvalidHandle);
         }
-        crate::display::receive(self.wallet.receive()?.bytes())
+        self.wallet.update_profile(edit)?;
+        self.desktop_ready()
+    }
+
+    // Pass the original mobile display to AccountDisplay.fromNative, including
+    // the native network, PQ policy, density schedule and packed matrices.
+    pub fn desktop_display(
+        &mut self,
+        account: Option<bool>,
+        pin: crate::wallet::ReadPin<'_>,
+    ) -> Result<Buffer> {
+        if !matches!(self.state, State::Idle) || !matches!(self.network, Network::Testnet) {
+            return Err(VaultNativeStatus::InvalidHandle);
+        }
+        match account {
+            Some(pq) => self.wallet.display(pq, pin),
+            None => self.wallet.receive(),
+        }
     }
 
     pub fn ready(&self) -> Value {
         json!({"event":"ready","network":self.network,"account_commitment":self.commitment})
     }
-    fn feed(
-        &mut self,
-        frame: zeroize::Zeroizing<Vec<u8>>,
-        stage: &mut &'static str,
-    ) -> Result<Value> {
+    pub fn camera_frame(&mut self, frame: zeroize::Zeroizing<Vec<u8>>) -> Result<Value> {
         camera_fragment(&frame)?;
         let (work, r) = match std::mem::replace(&mut self.state, State::Idle) {
             State::Idle => {
@@ -439,10 +459,20 @@ impl Device {
                 json!({"event":"progress","unique":status.unique_fragments,"expected":status.expected_fragments}),
             );
         }
+        self.state = State::Scanned(work, r.scan);
+        Ok(
+            json!({"event":"scan_ready","unique":status.unique_fragments,"expected":status.expected_fragments}),
+        )
+    }
+
+    pub fn camera_hidden(&mut self, stage: &mut &'static str) -> Result<Value> {
         *stage = "review";
+        let State::Scanned(work, scan) = std::mem::replace(&mut self.state, State::Idle) else {
+            return Err(VaultNativeStatus::InvalidHandle);
+        };
         let facts = VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND;
         stop_camera(facts)?;
-        let ack = vault_round_acknowledge_hidden(r.scan);
+        let ack = vault_round_acknowledge_hidden(scan);
         check(ack.status)?;
         // Replay and reviewed replacement are valid mobile outcomes outside this shell.
         supported(ack.outcome == 1, stage)?;
@@ -486,7 +516,15 @@ impl Device {
                     density,
                 },
             ) => p.next(slot, density, render),
-            (Idle | Scan(..), Feed { frame }) => self.feed(frame, stage),
+            (Idle | Scan(..), Feed { frame }) => {
+                let reply = self.camera_frame(frame)?;
+                // The CLI has no live capture or preview to drain.
+                if matches!(self.state, State::Scanned(..)) {
+                    self.camera_hidden(stage)
+                } else {
+                    Ok(reply)
+                }
+            }
             (State::Review(round), Review {}) => round.show(stage),
             (State::Review(_), Approve { binding }) => {
                 let State::Review(round) = std::mem::replace(&mut self.state, Idle) else {
@@ -527,7 +565,7 @@ impl Device {
     fn retire(&mut self) -> Result<()> {
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Review(round) | State::Response(round, _) => round.retire(),
-            State::Scan(work, scan) => {
+            State::Scan(work, scan) | State::Scanned(work, scan) => {
                 check(vault_round_cancel_intake(scan))?;
                 stop_camera(VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND)?;
                 work.end()

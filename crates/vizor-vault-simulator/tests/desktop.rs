@@ -51,6 +51,12 @@ impl Window {
         );
         let mut bytes = Zeroizing::new(vec![0; size]);
         output.read_exact(&mut bytes).unwrap();
+        if event == "display" {
+            assert!((5..=96 * 1024).contains(&size));
+            let len = u32::from_be_bytes(bytes[..4].try_into().unwrap()) as usize;
+            assert!((1..=1024).contains(&len));
+            return serde_json::from_slice(&bytes[4..4 + len]).unwrap();
+        }
         let reply: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(reply["event"], event, "unexpected event for opcode {op}");
         reply
@@ -61,7 +67,9 @@ impl Window {
         for _ in 1..encoder.fragment_count() {
             self.send(3, &encoder.next_frame().unwrap(), "progress");
         }
-        let reply = self.send(3, &encoder.next_frame().unwrap(), "reviewed");
+        let complete = self.send(3, &encoder.next_frame().unwrap(), "scan_ready");
+        assert!(complete.get("binding").is_none() && complete.get("review_json").is_none());
+        let reply = self.send(12, &[], "reviewed");
         let raw: Value = serde_json::from_str(reply["review_json"].as_str().unwrap()).unwrap();
         assert!(raw["review_binding"] == reply["binding"] && raw["purpose"] == "payment");
         hex::decode(reply["binding"].as_str().unwrap()).unwrap()
@@ -88,11 +96,17 @@ fn payment() -> QrFrameEncoder {
 #[test]
 fn desktop_requires_separate_live_pin_prompts_and_renders_the_mobile_grid() {
     let mut window = Window::unlock();
-    window.send(10, &[], "address_ready");
-    window.send(2, &[], "credential");
-    window.send(11, TEST_PIN, "account_ready");
-    window.send(5, &[0, 0, 0], "frame");
-    window.send(7, &[], "ready");
+    assert_eq!(window.send(10, &[], "display")["kind"], "receiveAddress");
+    for mode in [0, 1] {
+        window.send(2, &[mode], "credential");
+        let display = window.send(11, TEST_PIN, "display");
+        assert_eq!(display["kind"], "account");
+        assert_eq!(display["network"], "testnet");
+        assert_eq!(
+            display["quantumStorage"].as_bool().unwrap_or(false),
+            mode == 1
+        );
+    }
     window.review();
     window.send(6, &[], "rejected");
     let binding = window.review();
@@ -121,7 +135,7 @@ fn desktop_refuses_wrong_digits_and_a_changed_review_before_display() {
                 window.send(1, &[], "credential");
             }
             "account" => {
-                window.send(2, &[], "credential");
+                window.send(2, &[0], "credential");
             }
             _ => {
                 let binding = window.review();
@@ -167,4 +181,41 @@ fn desktop_closes_on_cancellation_and_unexpected_input() {
         .write_all(&[3, 0xff, 0xff])
         .unwrap();
     window.expect_exit(20);
+}
+
+#[test]
+fn desktop_profile_is_bound_to_the_current_mobile_wallet() {
+    let mut window = Window::start();
+    window.send(1, &[], "credential");
+    let ready = window.send(11, TEST_PIN, "ready");
+    let mut edit = hex::decode(ready["identity"]["session"].as_str().unwrap()).unwrap();
+    edit.extend_from_slice(b"\x03Travel");
+    let reply = window.send(14, &edit, "ready");
+    assert_eq!(reply["identity"]["name"], "Travel");
+    assert_eq!(reply["identity"]["savedName"], "Travel");
+    assert_eq!(reply["identity"]["savedAvatar"], 3);
+    assert_eq!(
+        reply["identity"]["generation"],
+        ready["identity"]["generation"]
+    );
+    assert_ne!(reply["identity"]["session"], ready["identity"]["session"]);
+    // The old native selection cannot be reused for another save.
+    window.send(14, &edit, "refused");
+}
+
+#[test]
+fn desktop_cancels_partial_and_complete_captures_before_the_review() {
+    let mut window = Window::unlock();
+    window.send(3, &[0, 0xff, 0x20], "unsupported");
+    let mut frames = payment();
+    window.send(3, &frames.next_frame().unwrap(), "progress");
+    window.send(13, &[], "cancelled");
+    let mut frames = payment();
+    for _ in 1..frames.fragment_count() {
+        window.send(3, &frames.next_frame().unwrap(), "progress");
+    }
+    window.send(3, &frames.next_frame().unwrap(), "scan_ready");
+    window.send(13, &[], "cancelled");
+    window.review();
+    window.send(6, &[], "rejected");
 }
