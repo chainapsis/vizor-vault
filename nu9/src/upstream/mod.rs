@@ -1,10 +1,13 @@
+mod account_export;
 mod authorize;
 mod keys;
+mod payment;
 mod rebuild;
 mod sighash;
 mod wire;
 
-pub use authorize::Proof;
+pub use account_export::SwitchedView;
+pub use authorize::{PaymentSignature, Proof};
 pub use keys::Account;
 pub use wire::MAX_REQUEST_BYTES;
 

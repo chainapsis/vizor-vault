@@ -11,6 +11,9 @@ publish = false
 orchard = { package = "zakura-orchard", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false, features = ["key-switch-device", "zip32-addresses"] }
 zcash_primitives = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false, features = ["backend-halo2"] }
 zcash_protocol = { package = "zakura-protocol", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
+zcash_address = { package = "zakura-address", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
+bip32 = "0.6"
+sha2 = { version = "0.11", features = ["zeroize"] }
 blake2b_simd = "1"
 bonsai = { package = "zpq-blake2-144", version = "=0.1.0-alpha.1", default-features = false, features = ["sign"] }
 zeroize = "1"
@@ -18,6 +21,8 @@ zip32 = "0.2"
 rand_core = { version = "0.6", features = ["getrandom"] }
 
 [dev-dependencies]
+zcash_transparent = { package = "zakura-transparent", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false, features = ["transparent-inputs"] }
+secp256k1 = "0.33"
 rand = "0.10"
 transaction_wire = { package = "zakura-transaction-wire", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69" }
 zcash_primitives = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false, features = ["pq-shielded-verification"] }
