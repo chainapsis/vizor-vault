@@ -1,95 +1,33 @@
-{
-  "arrow_outward": [
-    "flutter"
-  ],
-  "back": [
-    "flutter"
-  ],
-  "blocked": [
-    "flutter"
-  ],
-  "check": [
-    "flutter"
-  ],
-  "chevron_down": [
-    "flutter"
-  ],
-  "chevron_forward": [
-    "flutter"
-  ],
-  "chevron_right": [
-    "flutter"
-  ],
-  "clock": [
-    "flutter"
-  ],
-  "close": [
-    "flutter"
-  ],
-  "document": [
-    "flutter"
-  ],
-  "flashlight": [
-    "flutter"
-  ],
-  "flask": [
-    "flutter"
-  ],
-  "globe": [
-    "flutter"
-  ],
-  "info": [
-    "flutter"
-  ],
-  "lock": [
-    "flutter"
-  ],
-  "pause": [
-    "flutter"
-  ],
-  "people": [
-    "flutter"
-  ],
-  "play": [
-    "flutter"
-  ],
-  "pool_post_quantum": [
-    "flutter"
-  ],
-  "pool_shield": [
-    "flutter"
-  ],
-  "pool_transparent": [
-    "flutter"
-  ],
-  "qr": [
-    "flutter"
-  ],
-  "qr_scan": [
-    "flutter"
-  ],
-  "retry": [
-    "flutter"
-  ],
-  "shield": [
-    "flutter"
-  ],
-  "shield_alert": [
-    "flutter"
-  ],
-  "skip_next": [
-    "flutter"
-  ],
-  "stop_circle": [
-    "flutter"
-  ],
-  "timer_off": [
-    "flutter"
-  ],
-  "wallet": [
-    "flutter"
-  ],
-  "warning": [
-    "flutter"
-  ]
-}
+[
+  "arrow_outward",
+  "back",
+  "blocked",
+  "check",
+  "chevron_down",
+  "chevron_forward",
+  "chevron_right",
+  "clock",
+  "close",
+  "document",
+  "flashlight",
+  "flask",
+  "globe",
+  "info",
+  "lock",
+  "pause",
+  "people",
+  "play",
+  "pool_post_quantum",
+  "pool_shield",
+  "pool_transparent",
+  "qr",
+  "qr_scan",
+  "retry",
+  "shield",
+  "shield_alert",
+  "skip_next",
+  "stop_circle",
+  "timer_off",
+  "wallet",
+  "warning"
+]
