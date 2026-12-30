@@ -20,6 +20,34 @@ Finder sheetSurface() => find.descendant(
 );
 
 void main() {
+  testWidgets('horizontal iOS edge drag leaves a sheet open for system back', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+        home: const Scaffold(body: Text('Home')),
+      ),
+    );
+    final result = showVaultDetailsSheet<void>(
+      tester.element(find.text('Home')),
+      title: 'Details',
+      child: const Text('Sheet body'),
+    );
+    await tester.pumpAndSettle();
+    final start = tester.getTopLeft(sheetSurface()) + const Offset(2, 24);
+    await tester.dragFrom(start, const Offset(160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('Sheet body'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Sheet body'), findsNothing);
+    await result;
+  });
+
   for (final method in ['close', 'action', 'scrim', 'back', 'drag', 'fling']) {
     testWidgets('sheet retains its contents through $method dismissal', (
       tester,

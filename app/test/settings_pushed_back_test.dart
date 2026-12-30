@@ -34,6 +34,44 @@ Future<void> _edgeBack(WidgetTester tester) async {
   await _frames(tester);
 }
 
+Future<void> _verifyReturn(WidgetTester tester, Finder parentText) async {
+  final gesture = await tester.startGesture(const Offset(1, 380));
+  await gesture.moveBy(const Offset(140, 0));
+  await tester.pump();
+  final child = tester.element(find.byType(StepScaffold).last);
+  final route = ModalRoute.of(child)!;
+  var last = 140.0;
+  var popped = false;
+  await gesture.up();
+  for (var frame = 0; frame < 32; frame++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    if (child.mounted && route.isCurrent) {
+      final x = tester
+          .getTopLeft(find.byElementPredicate((e) => identical(e, child)))
+          .dx;
+      expect(x, greaterThanOrEqualTo(last - .01));
+      last = x;
+    } else {
+      popped = true;
+    }
+    final fades = <double>[];
+    tester.element(parentText).visitAncestorElements((element) {
+      if (element.widget case FadeTransition(opacity: final animation)) {
+        fades.add(animation.value);
+      }
+      return true;
+    });
+    expect(fades, isNotEmpty);
+    expect(
+      fades,
+      everyElement(closeTo(1, .001)),
+      reason: 'return frame $frame',
+    );
+  }
+  expect(last, greaterThan(350));
+  expect(popped, isTrue);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
@@ -43,6 +81,7 @@ void main() {
     ('unlock', VaultSemanticIds.settingsUnlockMethod),
     ('offline', VaultSemanticIds.settingsProtection),
     ('signing', VaultSemanticIds.settingsSigning),
+    ('signing nested', VaultSemanticIds.settingsSigning),
     ('log empty', VaultSemanticIds.settingsSecurityLog),
     ('log list', VaultSemanticIds.settingsSecurityLog),
     ('log loading', VaultSemanticIds.settingsSecurityLog),
@@ -95,10 +134,10 @@ void main() {
             null,
           );
         });
-        rig.vault.signingSettings = const VaultSigningSettings(
+        rig.vault.signingSettings = VaultSigningSettings(
           usesPassword: false,
           biometricName: 'Face ID',
-          biometricEnabled: true,
+          biometricEnabled: page.$1 != 'signing nested',
           biometricAvailable: true,
           policy: VaultSigningPolicy.credential,
         );
@@ -123,6 +162,19 @@ void main() {
         expect(scaffold, findsOneWidget);
         final navigator = Navigator.of(tester.element(scaffold));
         expect(navigator.canPop(), isTrue);
+        if (page.$1 == 'signing nested') {
+          final unlock = vaultControl(
+            VaultSemanticIds.settingsSigningUnlockMethod,
+          );
+          await tester.ensureVisible(unlock);
+          await tester.pumpAndSettle();
+          await tester.tap(unlock);
+          await tester.pumpAndSettle();
+          await _verifyReturn(
+            tester,
+            find.text('Vizor Vault asks for this every time it signs.'),
+          );
+        }
         if (page.$1 == 'log list') {
           await tester.dragFrom(const Offset(185, 450), const Offset(0, -160));
           await _frames(tester);
@@ -164,7 +216,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsOfflineUpdate));
     await _frames(tester);
     expect(find.byType(OfflineUpdateScreen), findsOneWidget);
-    await _edgeBack(tester);
+    await _verifyReturn(tester, find.text('Update before trying again.'));
     expect(find.byType(OfflineUpdateScreen), findsNothing);
     expect(find.byType(RequestRefusalPage), findsOneWidget);
     expect(closes, 0);

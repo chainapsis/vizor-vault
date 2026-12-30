@@ -70,9 +70,12 @@ void main() {
             await t.pump(const Duration(milliseconds: 110));
             final fade = find.ancestor(
               of: mark,
-              matching: find.byType(Opacity),
+              matching: find.byType(FadeTransition),
             );
-            expect(t.widget<Opacity>(fade).opacity, closeTo(.5, .02));
+            expect(
+              t.widget<FadeTransition>(fade.first).opacity.value,
+              closeTo(.5, .02),
+            );
             await t.pump(const Duration(milliseconds: 110));
           }
           expect(mark, findsNothing);

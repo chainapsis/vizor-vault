@@ -1,6 +1,8 @@
 import 'support/credential_terminal_fixture.dart';
 import 'support/quiz_display_actor.dart';
 
+import 'package:vizor_vault/core/native/quiz_display_contract.dart';
+
 import 'package:vizor_vault/features/recovery/screens/word_display_screen.dart';
 import 'package:vizor_vault/features/recovery/screens/quiz_display_screen.dart';
 
@@ -186,9 +188,18 @@ void main() {
       expect(tester.element(surface), same(introduction));
       tester.view.reset();
       await tester.pumpAndSettle();
+      final release = words.heldRelease = Completer<QuizDisplayReply>();
+      final advance = words.heldAdvance = Completer<QuizDisplayReply>();
       await tester.tap(vaultControl('vault.wordDisplay.continue'));
       await tester.pump();
       expect(words.delivered!.disposed, isTrue);
+      expect(find.text('******'), findsNothing);
+      release.complete(const SetupWordsRetired(false));
+      await tester.pumpAndSettle();
+      expect(find.text('******'), findsNothing);
+      expect(words.advances, 1);
+      words.heldAdvance = null;
+      advance.complete(publicQuizChoices(rig.app.setupFlow.publicFrame!));
       await tester.pumpAndSettle();
       expect(find.byType(QuizDisplayScreen), findsOneWidget);
       expect(rig.app.setupFlow.publicFrame!.phase, SetupFlowPhase.quizReady);

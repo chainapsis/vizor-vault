@@ -330,10 +330,6 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     if (mounted) setState(() {});
   }
 
-  void _inputChanged() {
-    if (mounted) setState(() {});
-  }
-
   void _routeChanged() {
     _syncInputs();
     if (mounted) setState(() {});
@@ -369,10 +365,7 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     } else if (_inputs == null || _inputs!.revision != controller.revision) {
       _dropInputs();
       _selectionEpochAtAdmission = _privacy?.current?.selectionEpoch;
-      final inputs = _PassphraseAccountInputs(
-        controller.revision,
-        _inputChanged,
-      );
+      final inputs = _PassphraseAccountInputs(controller.revision);
       inputs.firstFocus.addListener(_focusChanged);
       inputs.confirmationFocus.addListener(_focusChanged);
       _focusedConfirmation = false;
@@ -412,6 +405,12 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   }
 
   void _dropInputs() {
+    if (_inputs != null) {
+      _keyboard?.hide(
+        _keyboardOwner,
+        move: !_reduced && !_covered && _routeCurrent,
+      );
+    }
     _keyboard?.position.removeListener(_vaultKeyboardMoved);
     _leavingVaultKeyboard = false;
     _builtIn = null;
@@ -459,7 +458,10 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
   @override
   void dispose() {
     _keyboard?.position.removeListener(_vaultKeyboardMoved);
-    _keyboard?.hide(_keyboardOwner, move: false);
+    _keyboard?.hide(
+      _keyboardOwner,
+      move: !_reduced && !_covered && _routeCurrent,
+    );
     WidgetsBinding.instance.removeObserver(this);
     widget.controller.removeListener(_routeChanged);
     _privacy?.removeListener(_privacyChanged);
@@ -568,18 +570,10 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
             obscuredLength: _submittedConfirmationLength,
           ),
       ],
-      submit:
-          editing && !_covered && !_leavingVaultKeyboard && inputs!.canSubmit
-          ? _submit
-          : null,
-      warning: editing && inputs!.first.hasSpaceWarning,
-      tooLong:
-          editing &&
-          (!inputs!.first.passphraseAccountWithinLimit ||
-              !inputs.confirmation.passphraseAccountWithinLimit),
+      inputs: editing ? inputs : null,
+      submit: editing && !_covered && !_leavingVaultKeyboard ? _submit : null,
     );
     if (_keyboard != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _syncKeyboard());
       return VaultKeyboardLayout(
         signing: false,
         useCompanion: useVaultKeyboard,
@@ -603,47 +597,38 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
     BuildContext context,
     PassphraseAccountRouteController controller,
     List<Widget> fields, {
+    _PassphraseAccountInputs? inputs,
     VoidCallback? submit,
     bool warning = false,
     bool tooLong = false,
   }) {
     final checking = controller.phase == PassphraseAccountPhase.checking;
-    final message = tooLong
-        ? 'This passphrase is too long. Enter a shorter one.'
-        : switch (controller.feedback) {
-            PassphraseAccountFeedback.none => null,
-            PassphraseAccountFeedback.mismatch =>
-              'The entries do not match. Enter the passphrase again.',
-            PassphraseAccountFeedback.invalid =>
-              'This passphrase cannot be used. Enter it again.',
-            PassphraseAccountFeedback.limit =>
-              'This passphrase is too long. Enter a shorter one.',
-          };
-    return Semantics(
-      identifier: 'vault.screen.passphrase_account',
-      container: true,
-      explicitChildNodes: true,
-      child: StepScaffold(
-        handlesSystemBack: false,
-        navigationTitle: ShellCopy.closePassphraseWallet,
-        onBack: () => unawaited(controller.cancel()),
-        backFenced: checking,
-        content: [
-          Text(
-            'Not saved on this phone. Spaces and letter case matter—a typo opens a different empty account.',
-            style: context.type.body.copyWith(
-              color: context.colors.inkSecondary,
-            ),
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 28),
-          ...fields,
-          const SizedBox(height: VaultSpace.lg),
-          const BadgeNote(
-            icon: VaultIcons.timer,
-            text: 'Leaving the app or opening system controls locks this account and returns you to your main account. Auto-lock applies, capped at 15 seconds.',
-          ),
-          if (warning) ...[
+    Widget listen(Widget Function() build) => inputs == null
+        ? build()
+        : ListenableBuilder(
+            listenable: inputs.changes,
+            builder: (_, _) => build(),
+          );
+    Widget status() {
+      final limit = inputs == null
+          ? tooLong
+          : !inputs.first.passphraseAccountWithinLimit ||
+                !inputs.confirmation.passphraseAccountWithinLimit;
+      final message = limit
+          ? 'This passphrase is too long. Enter a shorter one.'
+          : switch (controller.feedback) {
+              PassphraseAccountFeedback.none => null,
+              PassphraseAccountFeedback.mismatch =>
+                'The entries do not match. Enter the passphrase again.',
+              PassphraseAccountFeedback.invalid =>
+                'This passphrase cannot be used. Enter it again.',
+              PassphraseAccountFeedback.limit =>
+                'This passphrase is too long. Enter a shorter one.',
+            };
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (inputs?.first.hasSpaceWarning ?? warning) ...[
             const SizedBox(height: 12),
             Text(
               'The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.',
@@ -670,11 +655,44 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
                   ),
           ),
         ],
+      );
+    }
+
+    return Semantics(
+      identifier: 'vault.screen.passphrase_account',
+      container: true,
+      explicitChildNodes: true,
+      child: StepScaffold(
+        handlesSystemBack: false,
+        navigationTitle: ShellCopy.closePassphraseWallet,
+        onBack: () => unawaited(controller.cancel()),
+        backFenced: checking,
+        content: [
+          Text(
+            'Not saved on this phone. Spaces and letter case matter—a typo opens a different empty account.',
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: 28),
+          ...fields,
+          const SizedBox(height: VaultSpace.lg),
+          const BadgeNote(
+            icon: VaultIcons.timer,
+            text: 'Leaving the app or opening system controls locks this account and returns you to your main account. Auto-lock applies, capped at 15 seconds.',
+          ),
+          listen(status),
+        ],
         actions: [
-          VaultButton(
-            identifier: 'vault.passphraseAccount.submit',
-            label: checking ? 'Unlocking…' : 'Unlock',
-            onPressed: submit,
+          listen(
+            () => VaultButton(
+              identifier: 'vault.passphraseAccount.submit',
+              label: checking && !controller.cancelling
+                  ? 'Unlocking…'
+                  : 'Unlock',
+              onPressed: (inputs?.canSubmit ?? true) ? submit : null,
+            ),
           ),
         ],
       ),
@@ -684,12 +702,9 @@ class _PassphraseAccountScreenState extends State<PassphraseAccountScreen>
 
 /// The admitted field slots, replaced on every retry while the page stays put.
 class _PassphraseAccountInputs {
-  _PassphraseAccountInputs(this.revision, this.changed) {
-    first.addListener(changed);
-    confirmation.addListener(changed);
-  }
+  _PassphraseAccountInputs(this.revision);
   final int revision;
-  final VoidCallback changed;
+  late final changes = Listenable.merge([first, confirmation]);
   final first = VaultPasswordController.passphraseAccount();
   final confirmation = VaultPasswordController.passphraseAccount();
   final firstFocus = FocusNode(), confirmationFocus = FocusNode();
@@ -717,8 +732,6 @@ class _PassphraseAccountInputs {
 
   void dispose() {
     unregister?.call();
-    first.removeListener(changed);
-    confirmation.removeListener(changed);
     retire();
     first.dispose();
     confirmation.dispose();
