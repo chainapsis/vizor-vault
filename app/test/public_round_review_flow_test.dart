@@ -321,12 +321,6 @@ class _Rig {
                     presentationService: presentation,
                     onExit: app.closeRequestReview,
                     onResponseDone: app.completeRequestResponse,
-                    onOpenVaultSettings: () async {
-                      await app.closeRequestReview();
-                      if (app.stage == AppStage.shell) {
-                        app.selectSection(AppSection.settings);
-                      }
-                    },
                   )
                 : ProductShell(controller: app),
           ),

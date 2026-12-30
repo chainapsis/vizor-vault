@@ -133,7 +133,8 @@ String controllerMessageText(
     'This setting could not be checked. Try again.',
   ControllerMessageCode.experimentalSettingSaveFailed =>
     'This setting could not be changed. Check it again.',
-  ControllerMessageCode.oneTimeAddressVerificationDisabled => 'Turn on One-time address signing in Settings › Experimental to use this request.',
+  ControllerMessageCode.oneTimeAddressVerificationDisabled =>
+    ScreenCopy.oneTimeOffRefusalDetail,
   ControllerMessageCode.connectionCleared => 'You can continue.',
   ControllerMessageCode.connectionClearedWithLocation =>
     'Ready to scan.\nConsider turning off Location Services.',

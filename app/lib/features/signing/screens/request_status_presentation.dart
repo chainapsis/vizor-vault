@@ -135,7 +135,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message ==
       SharedRequestController.oneTimeAddressVerificationDisabledMessage) {
-    return (icon: VaultGlyph.flask, title: ScreenCopy.experimentalFeatureIsOff);
+    return (icon: VaultGlyph.flask, title: ScreenCopy.oneTimeOffRefusal);
   }
   if (message == SharedRequestController.cleanupMessage) {
     return (icon: VaultGlyph.retry, title: ScreenCopy.restartVault);

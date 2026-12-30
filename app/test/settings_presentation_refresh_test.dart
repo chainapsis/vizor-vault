@@ -19,7 +19,6 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
-import 'support/settings_pixels.dart';
 import 'support/custody_fakes.dart';
 import 'support/credential_terminal_fixture.dart';
 import 'support/passphrase_fakes.dart';
@@ -72,7 +71,7 @@ void main() {
     for (final wait in [64, 384]) {
       for (final committed in [false, true]) {
         testWidgets(
-          'Policy switch dims only the committed control ${platform.name} ${wait}ms commit=$committed',
+          'Hidden policy changes block Settings without revealing the switch ${platform.name} ${wait}ms commit=$committed',
           (tester) async {
             binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
             tester.view.physicalSize = const Size(400, 1000);
@@ -142,9 +141,11 @@ void main() {
             await tester.pumpAndSettle();
             await precacheVisibleImages(tester);
             await tester.pumpAndSettle();
-            final tile = vaultControl(
+            final hidden = vaultControl(
               VaultSemanticIds.settingsOneTimeAddressVerification,
             );
+            expect(hidden, findsNothing);
+            final tile = vaultControl(VaultSemanticIds.settingsTestnet);
             final other = vaultControl(VaultSemanticIds.settingsProtection);
             await tester.ensureVisible(tile);
             await tester.pumpAndSettle();
@@ -155,7 +156,6 @@ void main() {
             final before = properties(tile);
             final geometry = tester.getRect(tile);
             final otherGeometry = tester.getRect(other);
-            final idle = await settingsPixels(tester, boundary);
             Future<void> capture(String phase) async {
               if (wait != 64 || committed) return;
               await captureDesignSurface(
@@ -168,7 +168,7 @@ void main() {
                   textScale: 1,
                   brightness: Brightness.light,
                 ),
-                primaryControls: const ['Back', 'One-time address signing'],
+                primaryControls: const ['Back', 'Testnet'],
                 evidence: const {
                   'surface': 'Host Flutter pixels; held synthetic native preference response',
                 },
@@ -178,7 +178,7 @@ void main() {
             await capture('idle');
             expect(before.enabled, isTrue);
             expect(properties(other).enabled, isTrue);
-            await tester.tap(tile);
+            final change = app.setOneTimeAddressVerification(false);
             await tester.pump();
             expect(app.busy, isTrue);
             final pending = properties(tile);
@@ -197,7 +197,7 @@ void main() {
               matching: find.byType(Switch),
             );
             expect(tester.widget<Switch>(rendered).value, before.toggled);
-            expect(tester.widget<Switch>(rendered).onChanged, isNotNull);
+            expect(hidden, findsNothing);
             for (var elapsed = 16; elapsed <= wait; elapsed += 16) {
               await tester.pump(const Duration(milliseconds: 16));
               expect(properties(tile).enabled, isFalse);
@@ -208,15 +208,6 @@ void main() {
               expect(back.hitTestable(), findsOneWidget);
               expect(properties(back).enabled, isFalse);
               expect(properties(back).onTap, isNull);
-              if (elapsed == 16 || elapsed == 288) {
-                await expectPendingSwitch(
-                  tester,
-                  boundary,
-                  tile,
-                  idle,
-                  committed: before.toggled!,
-                );
-              }
               expect(find.byType(CircularProgressIndicator), findsNothing);
               if (elapsed == 16) {
                 await tester.tap(tile, warnIfMissed: false);
@@ -232,11 +223,13 @@ void main() {
                   : _HeldPreference.current,
             );
             await tester.pumpAndSettle();
+            await change;
+            expect(hidden, findsNothing);
             final cancelled = properties(tile);
             expect(cancelled.enabled, isTrue);
             expect(properties(other).enabled, isTrue);
             expect(cancelled.selected, before.selected);
-            expect(cancelled.toggled, committed ? false : before.toggled);
+            expect(cancelled.toggled, before.toggled);
             expect(app.busy, isFalse);
             expect(tester.getRect(tile), geometry);
             expect(tester.getRect(other), otherGeometry);

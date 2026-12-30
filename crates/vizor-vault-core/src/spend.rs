@@ -105,6 +105,10 @@ pub struct SpendPolicy {
 }
 
 impl SpendPolicy {
+    /// Signing is paused until NU9 stabilizes. Keep validation and review
+    /// available, but never let request fields or preferences opt into signing.
+    pub const ONE_TIME_ADDRESS_SIGNING_AVAILABLE: bool = false;
+
     /// Exact NU6.3 bounds; this helper does not choose the current chain era.
     pub fn provisional(network: NetworkId) -> Self {
         Self::provisional_exact(network, crate::SupportedConsensusBranch::Nu6_3)

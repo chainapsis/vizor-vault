@@ -10,28 +10,11 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/widgets/settings_toggle.dart';
-import 'package:vizor_vault/features/settings/native/experimental_setting_client.dart';
 import 'package:vizor_vault/features/setup/model/setup_lock_options.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/vault_semantic_finders.dart';
-
-final class _Preference implements ExperimentalSettingClient {
-  bool enabled = false;
-  final writes = <bool>[];
-  Completer<ExperimentalPreference>? pendingRead;
-  @override
-  Future<ExperimentalPreference> read() async => pendingRead != null
-      ? await pendingRead!.future
-      : ExperimentalPreference(enabled: enabled);
-  @override
-  Future<ExperimentalPreference> set({required bool enabled}) async {
-    writes.add(enabled);
-    this.enabled = enabled;
-    return read();
-  }
-}
 
 Future<void> _frames(WidgetTester tester) async {
   await tester.pump();
@@ -63,10 +46,7 @@ void main() {
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     for (final setting in [
-      (
-        VaultSemanticIds.settingsOneTimeAddressVerification,
-        'One-time address signing',
-      ),
+      (VaultSemanticIds.settingsVaultKeyboard, 'Vault keyboard'),
     ]) {
       testWidgets(
         '${platform.name} ${setting.$2} row and control use one light impact',
@@ -75,24 +55,30 @@ void main() {
           tester.view.physicalSize = const Size(375, 812);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
-          final rig = RetirementRig();
-          var experimental = false;
-          final experimentalWrites = <bool>[];
-          const native = MethodChannel('com.keplr.vizor.vault/native');
+          var keyboard = false;
+          final keyboardWrites = <bool>[];
+          const native = MethodChannel('com.keplr.vizor.vault/app_appearance');
           messenger.setMockMethodCallHandler(native, (call) async {
             switch (call.method) {
-              case 'walletSelectionSession':
-                return {'version': 1, 'session': '0100000000000000'};
-              case 'oneTimeAddressVerificationRead':
-                return {'version': 1, 'enabled': experimental};
-              case 'oneTimeAddressVerificationSet':
-                experimental = (call.arguments as Map)['enabled'] as bool;
-                experimentalWrites.add(experimental);
-                return {'version': 1, 'enabled': experimental};
+              case 'bootstrapPublicState':
+                return {
+                  'version': 1,
+                  'theme': 'system',
+                  'pinShuffle': false,
+                  'setupComplete': false,
+                  'vaultKeyboard': keyboard,
+                };
+              case 'vaultKeyboardRead':
+                return {'version': 1, 'enabled': keyboard};
+              case 'vaultKeyboardWrite':
+                keyboard = (call.arguments as Map)['enabled'] as bool;
+                keyboardWrites.add(keyboard);
+                return {'version': 1, 'enabled': keyboard};
               default:
                 throw MissingPluginException(call.method);
             }
           });
+          final rig = RetirementRig();
           addTearDown(() async {
             await tester.pumpWidget(const SizedBox.shrink());
             await rig.dispose();
@@ -140,7 +126,7 @@ void main() {
             expect(impacts, ['HapticFeedbackType.lightImpact']);
           }
           const toggled = [true, false, true, false, true, false];
-          expect(experimentalWrites, toggled);
+          expect(keyboardWrites, toggled);
           expect(tester.takeException(), isNull);
         },
       );
@@ -153,18 +139,27 @@ void main() {
         tester.view.physicalSize = const Size(375, 812);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final preference = _Preference()
-          ..pendingRead = Completer<ExperimentalPreference>();
-        final rig = RetirementRig(
-          oneTimeAddressVerificationService: preference,
-        );
+        const channel = MethodChannel('com.keplr.vizor.vault/app_appearance');
+        final read = Completer<Map<String, Object>>();
+        var writes = 0;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          if (call.method == 'bootstrapPublicState') return read.future;
+          if (call.method == 'vaultKeyboardWrite') writes++;
+          throw MissingPluginException(call.method);
+        });
+        final rig = RetirementRig();
         addTearDown(() async {
           await tester.pumpWidget(const SizedBox.shrink());
-          preference.pendingRead!.complete(
-            const ExperimentalPreference(enabled: false),
-          );
+          read.complete({
+            'version': 1,
+            'theme': 'system',
+            'pinShuffle': false,
+            'setupComplete': false,
+            'vaultKeyboard': false,
+          });
           await tester.pump();
           await rig.dispose();
+          messenger.setMockMethodCallHandler(channel, null);
         });
         await rig.app.refreshInventory();
         rig.app.selectSection(AppSection.settings);
@@ -175,21 +170,21 @@ void main() {
           ),
         );
         await _frames(tester);
-        final row = vaultControl(
-          VaultSemanticIds.settingsOneTimeAddressVerification,
-        );
+        final row = vaultControl(VaultSemanticIds.settingsVaultKeyboard);
         await Scrollable.ensureVisible(tester.element(row), alignment: .5);
         await _frames(tester);
-        final control = find.descendant(of: row, matching: find.byType(Switch));
-        expect(tester.widget<Switch>(control).onChanged, isNull);
-        impacts.clear();
-        await tester.tap(find.text('One-time address signing'));
-        await tester.tap(
-          find.descendant(of: row, matching: find.byType(VaultSettingsToggle)),
+        final control = find.descendant(
+          of: row,
+          matching: find.byType(VaultSettingsToggle),
         );
+        expect(tester.widget<VaultSettingsToggle>(control).onChanged, isNull);
+        expect(tester.widget<Semantics>(row).properties.enabled, isFalse);
+        impacts.clear();
+        await tester.tap(find.text('Vault keyboard'));
+        await tester.tapAt(tester.getCenter(control));
         await _frames(tester);
         expect(impacts, isEmpty);
-        expect(preference.writes, isEmpty);
+        expect(writes, 0);
         expect(tester.takeException(), isNull);
       },
     );

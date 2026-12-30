@@ -58,6 +58,7 @@ use vizor_vault_core::{
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum SigningRoundApprovalError {
+    OneTimeAddressVerificationDisabled,
     BindingMismatch,
     EntropyUnavailable,
 }
@@ -166,12 +167,42 @@ impl PreparedSigningRound {
         Ok(encoded)
     }
 
+    pub fn requires_one_time_address_verification(&self) -> bool {
+        self.member_reviews().any(|(_, review)| {
+            review.payment().is_some_and(|payment| {
+                payment.inputs.iter().any(|input| {
+                    input.address_source != vizor_vault_core::spend::AddressSource::Standard
+                })
+            })
+        })
+    }
+
     pub fn approve(
         self,
         observed: SigningRoundReviewBinding,
     ) -> Result<NativeSigningRoundOperation, SigningRoundApprovalError> {
+        self.approve_inner(observed, SpendPolicy::ONE_TIME_ADDRESS_SIGNING_AVAILABLE)
+    }
+
+    /// Exercise the retained signing implementation with synthetic host fixtures only.
+    #[cfg(any(test, feature = "test-authorization"))]
+    pub fn approve_one_time_fixture(
+        self,
+        observed: SigningRoundReviewBinding,
+    ) -> Result<NativeSigningRoundOperation, SigningRoundApprovalError> {
+        self.approve_inner(observed, true)
+    }
+
+    fn approve_inner(
+        self,
+        observed: SigningRoundReviewBinding,
+        allow_one_time: bool,
+    ) -> Result<NativeSigningRoundOperation, SigningRoundApprovalError> {
         if observed != self.state.review().binding() {
             return Err(SigningRoundApprovalError::BindingMismatch);
+        }
+        if !allow_one_time && self.requires_one_time_address_verification() {
+            return Err(SigningRoundApprovalError::OneTimeAddressVerificationDisabled);
         }
         let mut lease = NativeLease([0; 32]);
         for _ in 0..3 {
