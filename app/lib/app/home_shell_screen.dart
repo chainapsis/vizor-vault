@@ -316,8 +316,6 @@ class _HomeScreenState extends State<HomeScreen> {
       switch (nextAction) {
         case RefusalAction.scanAgain:
           unawaited(controller.openUnifiedScan(purpose: scanPurpose));
-        case RefusalAction.settings:
-          unawaited(controller.openSettings());
         case RefusalAction.update || null:
           break;
       }

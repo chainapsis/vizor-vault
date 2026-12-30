@@ -21,7 +21,7 @@ import '../../../core/design/widgets/task_components.dart'
 import '../../settings/screens/offline_update_screen.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
-enum RefusalAction { settings, update, scanAgain }
+enum RefusalAction { update, scanAgain }
 
 typedef RequestRefusalPresentation = ({
   String title,
@@ -95,7 +95,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ScreenCopy.oneTimeOffRefusal,
     ResultTone.warn,
     detail: ScreenCopy.oneTimeOffRefusalDetail,
-    action: RefusalAction.settings,
     homeActions: true,
   ),
   ControllerMessageCode.requestMalformed => _refusal(
@@ -219,12 +218,10 @@ class RequestRefusalPage extends StatelessWidget {
         if (action != null && correction != null)
           VaultResultAction(
             label: switch (action) {
-              RefusalAction.settings => ScreenCopy.refusalOpenSettings,
               RefusalAction.update => ScreenCopy.howToUpdate,
               RefusalAction.scanAgain => ScreenCopy.scanAgain,
             },
             identifier: switch (action) {
-              RefusalAction.settings => VaultSemanticIds.settingsEntry,
               RefusalAction.update => VaultSemanticIds.settingsOfflineUpdate,
               RefusalAction.scanAgain => VaultSemanticIds.actionRetry,
             },

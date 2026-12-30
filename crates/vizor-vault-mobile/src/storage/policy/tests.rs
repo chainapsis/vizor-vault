@@ -98,6 +98,43 @@ fn auto_lock(op: u32, value: u32) -> (VaultNativeStatus, u32) {
 }
 
 #[test]
+fn mobile_policy_ignores_persisted_one_time_opt_in_and_refuses_reactivation() {
+    let _guard = crate::global_c_abi_test_guard();
+    let f = Fixture::new();
+    f.write(ONE_TIME_FILE, &[1, 1]);
+    for (op, value, expected) in [
+        (VAULT_POLICY_OP_BOOTSTRAP, 0, VaultNativeStatus::Ok),
+        (VAULT_POLICY_OP_READ, 0, VaultNativeStatus::Ok),
+        (
+            VAULT_POLICY_OP_SET,
+            1,
+            VaultNativeStatus::OneTimeAddressVerificationDisabled,
+        ),
+        (VAULT_POLICY_OP_SET, 2, VaultNativeStatus::InvalidInput),
+        (VAULT_POLICY_OP_READ_CACHED, 0, VaultNativeStatus::Ok),
+    ] {
+        let result = crate::vault_policy_setting_logged(
+            VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+            op,
+            value,
+            FOREGROUND,
+            0,
+        );
+        assert_eq!(
+            (result.status, result.value, result.flags),
+            (expected, 0, 0)
+        );
+        assert_eq!(
+            POLICY.capture(true),
+            Err(VaultNativeStatus::OneTimeAddressVerificationDisabled)
+        );
+        assert!(POLICY.capture(false).is_ok());
+    }
+    assert_eq!(f.read(ONE_TIME_FILE), Some(vec![1, 1]));
+    assert!(!f.exists(ONE_TIME_PENDING));
+}
+
+#[test]
 fn one_time_defaults_off_persists_unified_records_and_survives_cold_start() {
     let _guard = crate::global_c_abi_test_guard();
     let f = Fixture::new();

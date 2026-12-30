@@ -5,6 +5,7 @@ Future<T?> showVaultDetailsSheet<T>(
   BuildContext context, {
   required String title,
   required Widget child,
+  bool retireOnExit = false,
   Listenable? dismissalListenable,
   bool Function()? canDismiss,
   String closeLabel = ScreenCopy.close,
@@ -13,6 +14,7 @@ Future<T?> showVaultDetailsSheet<T>(
   T? closeResult,
 }) => showVaultSheet<T>(
   context,
+  retireOnExit: retireOnExit,
   dismissalListenable: dismissalListenable,
   canDismiss: canDismiss,
   closeResult: closeResult,

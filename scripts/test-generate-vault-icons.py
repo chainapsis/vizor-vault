@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check SVG normalization and the icon inventory guard."""
+"""Check SVG normalization and the Flutter icon inventory guard."""
 
 import importlib.util
 import json
@@ -52,46 +52,21 @@ class InventoryGuardTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for path in (icons.SOURCES, Path("app/lib"), icons.IOS_RUNNER, icons.ANDROID_MAIN):
+        for path in (icons.SOURCES, Path("app/lib")):
             shutil.copytree(icons.ROOT / path, self.root / path)
 
     def check_inventory(self):
-        icons.check_outputs(self.root, *icons.read_inventory(self.root))
+        icons.check_outputs(self.root, icons.read_inventory(self.root))
 
     def test_current_inventory_passes(self):
         self.check_inventory()
 
     def test_rejects_content_edits_with_unchanged_filenames(self):
-        if not icons.ios_callers(self.root):
-            (self.root / icons.IOS_RUNNER / "IconFixture.swift").write_text(
-                'enum IOSVaultIcon: String {\n case close\n var image: UIImage { fatalError() }\n}\n'
-                'let image = IOSVaultIcon.close.image\n'
-            )
-        if not icons.android_callers(self.root):
-            (self.root / icons.ANDROID_MAIN / "IconFixture.kt").write_text(
-                "val icon = R.drawable.vault_icon_close\n"
-            )
-        manifest = self.root / icons.SOURCES / "icons.json"
-        targets = json.loads(manifest.read_text())
-        if "native" not in targets["close"]:
-            targets["close"].append("native")
-        manifest.write_text(json.dumps(targets))
-        icons.generate(self.root, *icons.read_inventory(self.root), output=self.root)
-        ios_outputs = list((self.root / icons.IOS_ASSETS).glob("VaultIcon_*.imageset"))
-        android_outputs = list((self.root / icons.ANDROID_DRAWABLES).glob("vault_icon_*.xml"))
-        self.assertTrue(ios_outputs, "The mutation test must check an iOS template")
-        self.assertTrue(android_outputs, "The mutation test must check an Android drawable")
-        paths = [self.root / icons.DART]
-        for ios in ios_outputs:
-            paths.extend([ios / "icon.svg", ios / "Contents.json"])
-        paths.extend(android_outputs)
-        for path in paths:
-            path.write_bytes(path.read_bytes() + b"\n")
+        path = self.root / icons.DART
+        path.write_bytes(path.read_bytes() + b"\n")
         with self.assertRaisesRegex(ValueError, "Generated icon files differ") as error:
             self.check_inventory()
-        for path in paths:
-            self.assertIn(str(path.relative_to(self.root)), str(error.exception))
-            self.assertTrue(path.read_bytes().endswith(b"\n\n"))
+        self.assertIn(str(icons.DART), str(error.exception))
 
     def test_rejects_changed_svg_without_regenerating_outputs(self):
         source = self.root / icons.SOURCES / "flashlight.svg"
@@ -107,7 +82,7 @@ class InventoryGuardTest(unittest.TestCase):
         shutil.copyfile(source, source.with_name("unused.svg"))
         targets = source.with_name("icons.json")
         declaration = json.loads(targets.read_text())
-        declaration["unused"] = ["flutter"]
+        declaration.append("unused")
         targets.write_text(json.dumps(declaration))
         with self.assertRaisesRegex(ValueError, r"Flutter glyph callers.*missing .*unused"):
             self.check_inventory()
@@ -118,48 +93,6 @@ class InventoryGuardTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, r"Flutter glyph callers.*unexpected .*undeclared"):
             self.check_inventory()
-
-    def test_rejects_a_stale_native_output(self):
-        (self.root / icons.ANDROID_DRAWABLES / "vault_icon_unused.xml").touch()
-        with self.assertRaisesRegex(ValueError, r"Generated Android drawables.*unexpected .*unused"):
-            self.check_inventory()
-
-
-class IOSCallerGuardTest(unittest.TestCase):
-    def setUp(self):
-        temporary = tempfile.TemporaryDirectory()
-        self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
-        self.runner = self.root / icons.IOS_RUNNER
-        self.runner.mkdir(parents=True)
-
-    def test_no_enum_or_callers_requires_no_templates(self):
-        self.assertEqual(icons.ios_callers(self.root), set())
-        icons.check_output_inventory(self.root, set(), set())
-        stale = self.root / icons.IOS_ASSETS / "VaultIcon_close.imageset"
-        stale.mkdir(parents=True)
-        with self.assertRaisesRegex(ValueError, "Generated iOS icon sets.*unexpected"):
-            icons.check_output_inventory(self.root, set(), set())
-
-    def test_missing_or_malformed_enum_rejects_references(self):
-        for source in [
-            "let image = IOSVaultIcon.close.image",
-            "let icon: IOSVaultIcon",
-            "enum IOSVaultIcon { case close }",
-        ]:
-            with self.subTest(source=source):
-                (self.runner / "Icon.swift").write_text(source)
-                with self.assertRaisesRegex(ValueError, "Cannot resolve the iOS icon enum"):
-                    icons.ios_callers(self.root)
-
-    def test_enum_still_requires_exact_callers(self):
-        source = 'enum IOSVaultIcon: String {\n case close\n var image: UIImage { fatalError() }\n}\n'
-        path = self.runner / "Icon.swift"
-        path.write_text(source)
-        with self.assertRaisesRegex(ValueError, "iOS icon callers.*missing .*close"):
-            icons.ios_callers(self.root)
-        path.write_text(source + "let image = IOSVaultIcon.close.image\n")
-        self.assertEqual(icons.ios_callers(self.root), {"close"})
 
 
 if __name__ == "__main__":

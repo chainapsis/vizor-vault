@@ -161,7 +161,7 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
         admission.resolve(&unknown),
         Err(VaultNativeStatus::UnsupportedVersion)
     ));
-    for raw in [0x42e1_3091, 0x42e1_3093, 0x7719_0ad8] {
+    for raw in [0x42e1_3091, 0x42e1_3093, 0x7719_0ad8, 0x3d9f_4c21] {
         let neighbour = final_one_child_round(child(
             selection.account_commitment,
             0x77,
@@ -322,7 +322,11 @@ fn nu7_pczt_relabelled_as_nu8_is_admitted_as_nu8_and_then_refused_by_its_own_sig
     ));
     let admission = crate::branch_admission::RoundAdmission::Supported(crate::selected_network());
     let policy = admission.resolve(&request).unwrap();
-    assert_eq!(policy.consensus_branch, SupportedConsensusBranch::Nu8);
+    assert_eq!(
+        policy.consensus_branch.rules(),
+        SupportedConsensusBranch::Nu8
+    );
+    assert_eq!(policy.consensus_branch.raw(), 0x42e1_3092);
     let scan = product_begin();
     intake_tests::feed(&scan, &request);
     let hidden = camera_stopped(&scan).unwrap().hidden;

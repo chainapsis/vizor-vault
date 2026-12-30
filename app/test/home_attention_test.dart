@@ -563,6 +563,13 @@ void main() {
           }
           expect(find.text(ScreenCopy.nothingWasSigned), findsOneWidget);
           expect(requests.approvals, isEmpty);
+          if (code == 'one_time_address_verification_disabled') {
+            expect(
+              find.text(ScreenCopy.oneTimeOffRefusalDetail),
+              findsOneWidget,
+            );
+            expect(find.text('Open settings'), findsNothing);
+          }
           Future<void> capture(String suffix) => captureDesignSurface(
             tester,
             boundaryKey: boundary,
@@ -572,8 +579,6 @@ void main() {
               exitLabel,
               if (code == 'invalid_input' || code == 'network_mismatch')
                 ScreenCopy.scanAgain,
-              if (code == 'one_time_address_verification_disabled')
-                ScreenCopy.refusalOpenSettings,
               if (code == 'unsupported_version') ScreenCopy.howToUpdate,
             ],
             evidence: {

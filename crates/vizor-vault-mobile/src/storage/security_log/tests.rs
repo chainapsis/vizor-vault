@@ -1225,31 +1225,26 @@ fn policy_setting_logged_records_only_changed_writes_and_never_fails_on_bad_day(
     assert_eq!(bad_day.value, 0);
     assert_eq!(bad_day.flags, 0);
 
-    // One-time address verification 0 -> 1 records Settings; 1 -> 1 is a no-op.
-    let ot_on = vault_policy_setting_logged(
-        VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
-        VAULT_POLICY_OP_SET,
-        1,
-        VAULT_FACT_FOREGROUND,
-        DAY,
-    );
-    assert_eq!(ot_on.status, VaultNativeStatus::Ok);
-    assert_eq!(ot_on.value, 1);
-    assert_eq!(ot_on.flags, VAULT_SECURITY_FLAG_LOG_FLUSH);
-
-    let ot_noop = vault_policy_setting_logged(
-        VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
-        VAULT_POLICY_OP_SET,
-        1,
-        VAULT_FACT_FOREGROUND,
-        DAY,
-    );
-    assert_eq!(ot_noop.status, VaultNativeStatus::Ok);
-    assert_eq!(ot_noop.flags, 0);
-
+    // Hidden settings cannot re-enable signing or record a Settings change.
+    for value in [1, 0] {
+        assert_eq!(
+            vault_policy_setting_logged(
+                VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION,
+                VAULT_POLICY_OP_SET,
+                value,
+                VAULT_FACT_FOREGROUND,
+                DAY,
+            ),
+            VaultPolicyResult {
+                status: VaultNativeStatus::OneTimeAddressVerificationDisabled,
+                value: 0,
+                flags: 0,
+            }
+        );
+    }
     assert_eq!(
         read_rows(&session, DAY, VAULT_FACT_FOREGROUND).unwrap(),
-        vec![(ActivityKind::Settings as u8, DAY, 2)]
+        vec![(ActivityKind::Settings as u8, DAY, 1)]
     );
 
     // With no wallet open, policy still persists with flags == 0.

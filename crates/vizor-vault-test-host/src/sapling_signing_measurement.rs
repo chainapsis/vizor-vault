@@ -637,10 +637,9 @@ fn measure_with_views(
     capture: Option<&Path>,
     views: Option<&[sapling::keys::FullViewingKey; 2]>,
 ) -> Result<Value> {
-    let branch = vizor_vault_core::SupportedConsensusBranch::try_from(
-        *original.global().consensus_branch_id(),
-    )
-    .map_err(debug_error)?;
+    let branch =
+        vizor_vault_core::TransactionBranch::try_from(*original.global().consensus_branch_id())
+            .map_err(debug_error)?;
     let policy = SpendPolicy::provisional_exact(network, branch);
     let original_bytes = original
         .clone()
@@ -663,7 +662,7 @@ fn measure_with_views(
     let identity = material.process_viewing_identity().map_err(debug_error)?;
     let account = SigningAccountContext::from_account_export(&export)?;
     let base = json!({"limitProfile":"mobile-unified","limits":limit_metadata(),"network":format!("{network:?}"),"destination":format!("{destination:?}"),
-        "spends":spends,"transactionVersion":original.global().tx_version(),"consensusBranchId":original.global().consensus_branch_id(),"saplingOutputs":original.sapling().outputs().len(),
+        "spends":spends,"transactionVersion":original.global().tx_version(),"consensusBranchId":branch.raw(),"saplingOutputs":original.sapling().outputs().len(),
         "orchardActions":original.orchard().actions().len(),"ironwoodActions":original.ironwood().actions().len(),
         "originalBytes":original_bytes.len(),"signerBytes":signer.len()});
     let child = match SigningRequest::new(
@@ -893,7 +892,7 @@ fn load_public_fixture(destination: &str, name: &str) -> Result<Vec<u8>> {
 fn public_fixture_policy(original: &[u8]) -> Result<SpendPolicy> {
     let pczt = Pczt::parse(original).map_err(debug_error)?;
     let branch =
-        vizor_vault_core::SupportedConsensusBranch::try_from(*pczt.global().consensus_branch_id())
+        vizor_vault_core::TransactionBranch::try_from(*pczt.global().consensus_branch_id())
             .map_err(debug_error)?;
     Ok(SpendPolicy::provisional_exact(NetworkId::Testnet, branch))
 }

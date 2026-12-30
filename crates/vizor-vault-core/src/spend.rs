@@ -95,7 +95,7 @@ pub const TRANSPARENT_CHANGE_INDEX_WARNING_THRESHOLD: u32 =
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpendPolicy {
     pub network: NetworkId,
-    pub consensus_branch: crate::SupportedConsensusBranch,
+    pub consensus_branch: crate::TransactionBranch,
     pub max_signer_pczt_bytes: usize,
     pub max_actions_per_pool: usize,
     pub max_total_actions: usize,
@@ -105,6 +105,10 @@ pub struct SpendPolicy {
 }
 
 impl SpendPolicy {
+    /// Signing is paused until NU9 stabilizes. Keep validation and review
+    /// available, but never let request fields or preferences opt into signing.
+    pub const ONE_TIME_ADDRESS_SIGNING_AVAILABLE: bool = false;
+
     /// Exact NU6.3 bounds; this helper does not choose the current chain era.
     pub fn provisional(network: NetworkId) -> Self {
         Self::provisional_exact(network, crate::SupportedConsensusBranch::Nu6_3)
@@ -112,11 +116,11 @@ impl SpendPolicy {
 
     pub fn provisional_exact(
         network: NetworkId,
-        consensus_branch: crate::SupportedConsensusBranch,
+        consensus_branch: impl Into<crate::TransactionBranch>,
     ) -> Self {
         Self {
             network,
-            consensus_branch,
+            consensus_branch: consensus_branch.into(),
             max_signer_pczt_bytes: PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
             max_actions_per_pool: PROVISIONAL_MAX_ACTIONS_PER_POOL,
             max_total_actions: PROVISIONAL_MAX_TOTAL_ACTIONS,
@@ -949,7 +953,7 @@ fn validate_spend_request_with_transparent(
     let ironwood_memos = capture_memos(pczt.ironwood());
     pczt.resolve_fields()
         .map_err(|e| SpendError::InvalidCommitment(format!("field resolution: {e}")))?;
-    let (pczt, mut digests) = effects::SpendDigests::start(pczt)?;
+    let (pczt, mut digests) = effects::SpendDigests::start(pczt, policy.consensus_branch)?;
     let sapling = sapling_spend::analyze(policy, pczt, account, digests.sighash())?;
     if sapling.input_zat != 0 {
         sapling_spend::require_payment_destinations(&sapling.pczt, account)?;
@@ -1063,7 +1067,7 @@ fn validate_spend_request_with_transparent(
     let total_actions = shape.total_actions().ok_or(SpendError::ResourceActions)?;
 
     validate_sapling_sources(
-        policy.consensus_branch,
+        policy.consensus_branch.rules(),
         !pczt.sapling().outputs().is_empty(),
         &required,
         &inputs,
@@ -1091,7 +1095,7 @@ fn validate_spend_request_with_transparent(
     let fee_zat = total_input
         .checked_sub(total_output)
         .ok_or(SpendError::InvalidBalance)?;
-    let conventional_fee_zat = conventional_fee(policy.consensus_branch, total_actions)?;
+    let conventional_fee_zat = conventional_fee(policy.consensus_branch.rules(), total_actions)?;
     let fee_overpay_zat = fee_zat.saturating_sub(conventional_fee_zat);
 
     let external_payment_zat = outputs
@@ -1123,7 +1127,7 @@ fn validate_spend_request_with_transparent(
         network: policy.network.into(),
         account_commitment: *request.account_commitment().as_bytes(),
         transaction_version: *global.tx_version(),
-        consensus_branch_id: *global.consensus_branch_id(),
+        consensus_branch_id: policy.consensus_branch.raw(),
         expiry_height: *global.expiry_height(),
         scope,
         effect_hash,
@@ -1305,7 +1309,7 @@ fn validate_global_fields(
     if !version_ok {
         return Err(SpendError::UnsupportedTransactionVersion);
     }
-    if *global.consensus_branch_id() != u32::from(policy.consensus_branch) {
+    if *global.consensus_branch_id() != policy.consensus_branch.raw() {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
     let wire = decode_global(global).map_err(|e| SpendError::Parse(e.to_string()))?;
@@ -1314,6 +1318,7 @@ fn validate_global_fields(
     }
     policy
         .consensus_branch
+        .rules()
         .validate_expiry(policy.network, *global.expiry_height())
         .map_err(|error| match error {
             crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,

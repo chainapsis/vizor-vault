@@ -9,7 +9,7 @@ use companion_wallet::{
     transport::FrameCycle,
 };
 use vizor_vault_core::{
-    MAX_PCZT_BYTES, SupportedConsensusBranch,
+    MAX_PCZT_BYTES, TransactionBranch,
     address_check::{AddressVerdict, verify_address},
     signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError, prepare_request},
     spend::{MissingData, SpendError, SpendPolicy},
@@ -218,7 +218,7 @@ fn the_original_fixture_lacks_the_signer_memo() {
     let request = signing::build_request(&account, [2; 32], vec![transaction]).unwrap();
     let policy = SpendPolicy::provisional_exact(
         NetworkId::Testnet,
-        SupportedConsensusBranch::from_pczt(&round("original.pczt"), MAX_PCZT_BYTES).unwrap(),
+        TransactionBranch::from_pczt(&round("original.pczt"), MAX_PCZT_BYTES).unwrap(),
     );
     let limits = SigningRoundLimits::for_signing_request().unwrap();
     assert_eq!(

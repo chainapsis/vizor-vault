@@ -19,6 +19,7 @@
     ],
     "rust": [
       "crates/*",
+      "simulator/*",
       "third_party/*",
       "Cargo.toml",
       "Cargo.lock",
@@ -37,7 +38,7 @@
       "app/lib/*",
       "app/test/*",
       "app/pubspec*",
-      "DESIGN.md"
+      "docs/DESIGN.md"
     ]
   },
   "checks": [
@@ -54,7 +55,7 @@
     {"id": "host.test-check-wallet-parity", "lane": "host", "cwd": ".", "argv": ["python3", "-I", "-B", "scripts/check-wallet-parity.py", "--self-test"], "contracts": ["tooling", "docs", "wire"], "format": "unittest", "prerequisites": ["host.check-prose-invariants"]},
     {"id": "host.check-wallet-parity", "lane": "host", "cwd": ".", "argv": ["python3", "-I", "-B", "scripts/check-wallet-parity.py"], "contracts": ["tooling", "docs", "wire"], "format": "exit", "prerequisites": ["host.test-check-wallet-parity"]},
     {"id": "host.name-boundary", "lane": "host", "cwd": ".", "argv": ["python3", "-I", "-B", "scripts/test-account-qr-name-boundary.py", "-v"], "contracts": ["name"], "format": "unittest-methods", "prerequisites": ["host.registry-selftest"], "anchorSuffixes": ["NameBoundary/test_persona_derivation_has_no_persistence_or_extra_entropy_read", "NameBoundary/test_keys_and_hmac_are_private_and_only_a_string_can_leave_store", "NameBoundary/test_derived_paint_stays_in_the_live_context_projection", "NameBoundary/test_native_origin_selects_stored_base_before_any_prf_call", "ScanGuard/test_a_scan_with_no_targets_fails"]},
-    {"id": "host.wire-protocol", "lane": "host", "cwd": ".", "argv": ["cargo", "test", "--locked", "-p", "vizor-vault-protocol"], "contracts": ["wire"], "format": "rust", "anchorSuffixes": ["::shared_fixture_matches_current_codec", "::single_part_piece_data_boundaries", "::every_public_reassembler_rejects_oversize_single_part_data", "::combined_pczt_and_child_count_boundaries", "::binary_octets_are_not_text_normalized", "every_byte_budget_follows_the_transport_envelope", "the_request_framing_is_exact_for_every_head_and_member_count", "the_pczt_budget_is_the_most_any_request_carries", "the_protocol_states_each_direction_of_the_round_limits", "ordinary_signing_stays_within_product_limits", "pq_uses_the_same_transport_and_its_own_response_budget"], "prerequisites": ["host.name-boundary"]},
+    {"id": "host.wire-protocol", "lane": "host", "cwd": ".", "argv": ["cargo", "test", "--locked", "-p", "vizor-vault-protocol"], "contracts": ["wire"], "format": "rust", "anchorSuffixes": ["::shared_fixture_matches_current_codec", "::single_part_piece_data_boundaries", "::every_public_reassembler_rejects_oversize_single_part_data", "::combined_pczt_and_child_count_boundaries", "::binary_octets_are_not_text_normalized", "every_byte_budget_follows_the_transport_envelope", "the_request_framing_is_exact_for_every_head_and_member_count", "the_pczt_budget_is_the_most_any_request_carries", "ordinary_signing_stays_within_product_limits", "pq_uses_the_same_transport_and_its_own_response_budget"], "prerequisites": ["host.name-boundary"]},
     {"id": "host.test-verify-java-prerequisite", "lane": "host", "cwd": ".", "argv": ["python3", "scripts/test-verify-java-prerequisite.py", "-v"], "contracts": ["tooling"], "format": "unittest-methods", "prerequisites": ["host.wire-protocol"], "anchorSuffixes": ["JavaPrerequisiteTests/test_e2e_rejects_an_old_jdk_before_build_work", "JavaPrerequisiteTests/test_outer_required_check_environment_is_not_inherited"]},
     {"id": "host.test-native-vault-catalog", "lane": "host", "cwd": ".", "argv": ["python3", "scripts/test-native-vault-catalog.py"], "contracts": ["tooling"], "format": "unittest", "prerequisites": ["host.test-verify-java-prerequisite"]},
     {"id": "host.generate-vault-icons", "lane": "host", "cwd": ".", "argv": ["python3", "-I", "-B", "scripts/generate-vault-icons.py", "--check"], "contracts": ["tooling"], "format": "exit", "prerequisites": ["host.test-native-vault-catalog"]},

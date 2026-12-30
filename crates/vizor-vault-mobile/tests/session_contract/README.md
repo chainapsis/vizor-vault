@@ -1,3 +1,3 @@
 # Session Lifecycle Contract
 
-Exercises `cases.json` through `../session_contract.rs` against production Rust session, auto-lock, privacy-cover, and private-work registry owners (`cargo test -p vizor-vault-mobile --test session_contract`). Ignored cases require a held-authorization public ABI seam and are covered by crate-private tests in `src/viewing_api/session/tests.rs`. See [docs/SECURITY.md](../../../../docs/SECURITY.md).
+Exercises `cases.json` through [the integration adapter](../session_contract.rs) against production Rust session, auto-lock, privacy-cover, and private-work registry owners (`cargo test -p vizor-vault-mobile --test session_contract`). Three cases are ignored because the public ABI cannot hold an authorization claim during the drain. [Crate-private tests](../../src/viewing_api/session/tests.rs) exercise that boundary. See [docs/SECURITY.md](../../../../docs/SECURITY.md).

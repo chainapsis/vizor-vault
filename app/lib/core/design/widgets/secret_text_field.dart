@@ -218,7 +218,7 @@ class VaultPasswordController extends ChangeNotifier {
   }
 
   void _replace(TextEditingValue value) {
-    if (_disposed || _sealed) return;
+    if (_disposed || _sealed || value == _value) return;
     _value = value;
     notifyListeners();
   }
@@ -289,6 +289,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   final _caretKey = GlobalKey();
   final _scroll = ScrollController(keepScrollOffset: false);
   final _caretOpacity = ValueNotifier<double>(0);
+  // Only retain layout for mask glyphs, never revealed text or recovery words.
+  TextPainter? _maskPainter;
+  (int, int)? _paintedMask;
   Timer? _caretTimer;
   bool _iosCaret = false;
   bool _tickersEnabled = true;
@@ -447,8 +450,15 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       _focusNode.unfocus();
     }
     _cancelFloatingCursor();
-    _sendEditingState(widget.controller._value);
+    final value = widget.controller._value;
+    _sendEditingState(value);
     _restartCaretBlink();
+    // Composition updates still notify the owner (e.g. submit eligibility).
+    // The mask only depends on length and the caret's logical position.
+    if (!_retired &&
+        _paintedMask == (value.text.length, value.selection.extentOffset)) {
+      return;
+    }
     setState(() {});
   }
 
@@ -501,13 +511,21 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     );
   }
 
-  TextPainter _layoutText() {
-    final painted = _paintedText();
-    return TextPainter(
-      text: TextSpan(text: painted.text, style: painted.style),
-      textDirection: TextDirection.ltr,
-      textScaler: MediaQuery.textScalerOf(context),
-    )..layout();
+  TextPainter _layoutText([({String text, TextStyle style})? display]) {
+    final painted = display ?? _paintedText();
+    final masked = !_revealed && !widget.controller._recoveryWord;
+    final painter =
+        (masked ? _maskPainter : null) ??
+        TextPainter(textDirection: TextDirection.ltr);
+    if (masked) _maskPainter = painter;
+    return painter
+      ..text = TextSpan(text: painted.text, style: painted.style)
+      ..textScaler = MediaQuery.textScalerOf(context)
+      ..layout();
+  }
+
+  void _releaseLayout(TextPainter painter) {
+    if (!identical(painter, _maskPainter)) painter.dispose();
   }
 
   int _snapCaret(int offset) {
@@ -527,12 +545,15 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   void _moveCaret(int offset) {
     final value = widget.controller._value;
-    widget.controller._replace(
-      value.copyWith(
-        selection: TextSelection.collapsed(offset: _snapCaret(offset)),
-        composing: TextRange.empty,
-      ),
+    final moved = value.copyWith(
+      selection: TextSelection.collapsed(offset: _snapCaret(offset)),
+      composing: TextRange.empty,
     );
+    if (moved == value) {
+      _restartCaretBlink();
+      return;
+    }
+    widget.controller._replace(moved);
   }
 
   void _placeCaret(Offset globalPosition) {
@@ -541,14 +562,16 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final viewport = _viewportKey.currentContext?.findRenderObject();
     if (viewport is! RenderBox) return;
     final painter = _layoutText();
+    final int offset;
     try {
       final x =
           viewport.globalToLocal(globalPosition).dx +
           (_scroll.hasClients ? _scroll.offset : 0);
-      _moveCaret(_caretAtX(painter, x));
+      offset = _caretAtX(painter, x);
     } finally {
-      painter.dispose();
+      _releaseLayout(painter);
     }
+    _moveCaret(offset);
   }
 
   void _cancelFloatingCursor() {
@@ -574,11 +597,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   TextInputConfiguration get _configuration => TextInputConfiguration(
     viewId: View.of(context).viewId,
-    // Android's engine ORs PASSWORD into this variation. Starting from
-    // VISIBLE_PASSWORD would leave that visible variation set (0x90).
+    // UIKit maps visiblePassword to an ASCII keyboard. Keep Unicode
+    // passphrases secure without restricting the keyboard language. Android
+    // adds PASSWORD to obscured text, so start from the plain variation.
     inputType:
-        defaultTargetPlatform == TargetPlatform.android &&
-            !widget.controller._recoveryWord
+        widget.controller._passphraseAccount ||
+            (defaultTargetPlatform == TargetPlatform.android &&
+                !widget.controller._recoveryWord)
         ? TextInputType.text
         : TextInputType.visiblePassword,
     obscureText:
@@ -687,6 +712,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   void _closeInput() {
     _stopCaretBlink();
+    _maskPainter?.dispose();
+    _maskPainter = null;
+    _paintedMask = null;
     final connection = _connection;
     final lastValue = _lastPlatformValue;
     _connection = null;
@@ -748,60 +776,63 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
   void _applyEditingValue(TextEditingValue value, {bool fromPlatform = false}) {
     if (!_enabled || !(_connection?.attached ?? false)) return;
     if (fromPlatform) _lastPlatformValue = value;
-    if (widget.controller._recoveryWord) {
-      final trailingSpace = value.text.endsWith(' ');
-      final text = trailingSpace
-          ? value.text.substring(0, value.text.length - 1)
-          : value.text;
+    final controller = widget.controller;
+    final previous = controller._value;
+    final recovery = controller._recoveryWord;
+    final trailingSpace = recovery && value.text.endsWith(' ');
+    final text = trailingSpace
+        ? value.text.substring(0, value.text.length - 1)
+        : value.text;
+    if (recovery) {
       if (text.length > 8 ||
           text.codeUnits.any((v) => v < 0x61 || v > 0x7a) ||
           (trailingSpace && (text.isEmpty || !value.composing.isCollapsed))) {
         _rejectEdit();
         return;
       }
-      final previous = widget.controller._value;
-      if (value == previous && value.text.isEmpty) {
+      if (value == previous && text.isEmpty) {
         widget.onEmptyBackspace?.call();
         return;
       }
-      widget.controller._replace(
-        value.copyWith(
-          text: text,
-          selection: TextSelection.collapsed(
-            offset: value.selection.extentOffset.clamp(0, text.length),
-          ),
-          composing: trailingSpace ? TextRange.empty : value.composing,
-        ),
-      );
-      if (text != previous.text) widget.onChanged?.call();
-      if (trailingSpace) widget.onSubmitted?.call();
-      return;
-    }
-    // Bound entry before retaining it. Native validates the complete credential,
-    // including minimum length and character classes, without normalization.
-    if (widget.controller._passphraseAccount
-        ? !_validPassphraseAccount(value.text)
-        : value.text.length > 64 ||
-              value.text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
+    } else if (controller._passphraseAccount
+        ? !_validPassphraseAccount(text)
+        : text.length > 64 ||
+              text.codeUnits.any((byte) => byte < 0x21 || byte > 0x7e)) {
       _rejectEdit();
       return;
     }
-    final changed = value.text != widget.controller._value.text;
-    widget.controller._replace(
-      value.copyWith(
-        selection: TextSelection(
-          baseOffset: value.selection.baseOffset.clamp(0, value.text.length),
-          extentOffset: value.selection.extentOffset.clamp(
-            0,
-            value.text.length,
-          ),
-        ),
-        composing: widget.controller._passphraseAccount
-            ? value.composing
-            : TextRange.empty,
-      ),
-    );
-    if (changed) widget.onChanged?.call();
+
+    // The IME owns valid edits. Reconstructing the selection drops affinity
+    // and directionality and can interrupt an in-progress Hangul syllable.
+    final selection = value.selection;
+    final extent = selection.extentOffset.clamp(0, text.length);
+    final base = recovery ? extent : selection.baseOffset.clamp(0, text.length);
+    final composing =
+        (controller._passphraseAccount || recovery) &&
+            !trailingSpace &&
+            value.isComposingRangeValid
+        ? value.composing
+        : TextRange.empty;
+    final corrected =
+        trailingSpace ||
+        base != selection.baseOffset ||
+        extent != selection.extentOffset ||
+        composing != value.composing;
+    final accepted = corrected
+        ? value.copyWith(
+            text: text,
+            selection: selection.copyWith(
+              baseOffset: base,
+              extentOffset: extent,
+            ),
+            composing: composing,
+          )
+        : value;
+    controller._replace(accepted);
+    // A correction back to the existing value emits no controller notification.
+    if (corrected && accepted == previous) _sendEditingState(accepted);
+    if (text != previous.text) widget.onChanged?.call();
+    if (trailingSpace) widget.onSubmitted?.call();
   }
 
   void _deleteCharacter(DeleteCharacterIntent intent) {
@@ -881,6 +912,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
       return;
     }
     final painter = _layoutText();
+    final previous = _floatingPreview;
     try {
       if (point.state == FloatingCursorDragState.Start) {
         final offset = _snapCaret(
@@ -915,9 +947,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         }
         _floatingPreview = _caretAtX(painter, bounded);
       }
-      setState(() {});
+      if (_floatingPreview != previous) setState(() {});
     } finally {
-      painter.dispose();
+      _releaseLayout(painter);
     }
   }
 
@@ -992,12 +1024,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final recovery = widget.controller._recoveryWord;
     final painted = _paintedText();
     final display = painted.text, style = painted.style;
-    final painter = _layoutText();
+    _paintedMask = !_revealed && !recovery ? (length, caret) : null;
+    final painter = _layoutText(painted);
     final caretX = painter
         .getOffsetForCaret(TextPosition(offset: caret), Rect.zero)
         .dx;
     final textSize = painter.size;
-    painter.dispose();
+    _releaseLayout(painter);
     WidgetsBinding.instance.addPostFrameCallback((_) => _updateGeometry());
     final purpose = widget.semanticLabel ?? widget.label;
     return GestureDetector(

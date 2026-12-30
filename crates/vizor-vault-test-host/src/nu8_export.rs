@@ -47,10 +47,9 @@ pub fn sign_prove_extract(
     original: &Pczt,
     sapling_params: Option<&Path>,
 ) -> Result<Nu8Signed> {
-    let branch = vizor_vault_core::SupportedConsensusBranch::try_from(
-        *original.global().consensus_branch_id(),
-    )
-    .map_err(|e| anyhow!("branch admission: {e:?}"))?;
+    let branch =
+        vizor_vault_core::TransactionBranch::try_from(*original.global().consensus_branch_id())
+            .map_err(|e| anyhow!("branch admission: {e:?}"))?;
     let policy = SpendPolicy::provisional_exact(network, branch);
     let mut words = [0; 24];
     words[23] = 102;

@@ -87,56 +87,6 @@ def verify_compiled_account_asset(apk, expected):
             raise RuntimeError("E2E APK does not contain the exact generated compiled account oracle")
 
 
-def verify_request_captures(raw):
-    match = re.search(r"^INSTRUMENTATION_RESULT: flutterReviewCaptures=([^\r\n]+)$", raw, re.MULTILINE)
-    if match is None or len(match.group(1).encode()) > 256 * 1024:
-        raise RuntimeError("Missing or oversized native review capture")
-    captures = json.loads(match.group(1))
-    return verify_native_review_captures(captures)
-
-
-def verify_native_review_captures(captures):
-    if not isinstance(captures, list) or len(captures) != 2:
-        raise RuntimeError("Expected two complete Flutter request operations")
-    expected_review = json.loads((ROOT / "fixtures/native-vault/review.json").read_text())
-    manifest = json.loads((ROOT / "fixtures/native-vault/manifest.json").read_text())
-    binding_keys = {"requestDigest": "request_digest", "reviewHash": "review_hash", "effectHash": "effect_hash"}
-    handles = set()
-    for capture in captures:
-        if not isinstance(capture, dict) or set(capture) != {"handle", "responses", "final"}:
-            raise RuntimeError("Unexpected native review capture shape")
-        handle = capture["handle"]
-        if not isinstance(handle, str) or re.fullmatch(r"[0-9a-f]{64}", handle) is None or handle in handles:
-            raise RuntimeError("Invalid or reused Flutter scan handle")
-        handles.add(handle)
-        responses = capture["responses"]
-        if not isinstance(responses, list) or not 2 <= len(responses) <= 128:
-            raise RuntimeError("Invalid native frame response count")
-        last_unique = 0
-        expected_parts = None
-        for index, response in enumerate(responses):
-            if not isinstance(response, dict) or response.get("ok") is not True or response.get("handle") != handle:
-                raise RuntimeError("Native frame response is not bound to its scan")
-            if index + 1 == len(responses):
-                if set(response) != {"ok", "handle", "review", "reviewHash", "requestDigest", "effectHash"}:
-                    raise RuntimeError("Unexpected final native review fields")
-                if response != capture["final"] or json.dumps(response.get("review"), sort_keys=True) != json.dumps(expected_review, sort_keys=True):
-                    raise RuntimeError("Native review differs from the exact original fixture")
-                for wire, key in binding_keys.items():
-                    if response.get(wire) != manifest[key]:
-                        raise RuntimeError("Native review binding differs from the original request")
-            else:
-                if set(response) != {"ok", "handle", "status", "uniqueFragments", "expectedFragments"} or response["status"] not in {"incomplete", "duplicate"}:
-                    raise RuntimeError("Unexpected frame completion order or fields")
-                unique, expected = response["uniqueFragments"], response["expectedFragments"]
-                if type(unique) is not int or not 1 <= unique <= 256 or type(expected) is not int or not 1 <= expected <= 128:
-                    raise RuntimeError("Invalid native frame progression bounds")
-                if unique < last_unique or (expected_parts is not None and expected != expected_parts):
-                    raise RuntimeError("Native frame progression regressed or changed source count")
-                last_unique, expected_parts = unique, expected
-    return captures
-
-
 def verify_address_qr_input(decoded):
     original = json.loads((ROOT / "fixtures/native-vault/receive-addresses.json").read_text())
     if not isinstance(decoded, dict) or set(decoded) != {"schema", "syntheticOnly", "decoder", "cases"} or \
@@ -200,38 +150,6 @@ def verify_account_disclosure_events(raw):
     # One cancelled preparation and two fresh successful verifications open
     # the OS root envelope five times; ACCOUNT never performs a C5 secret read.
     return {"authenticationEvents": events, "rootEnvelopeLoads": 5, "selectedPayloadReads": 0}
-
-
-def verify_response_chrome(raw, profile="ordinary_send_v1"):
-    namespaces = {
-        "ordinary_send_v1": "Ordinary",
-        "multiple_recipient_v1": "MultipleRecipient",
-        "independent_transaction_batch_v1": "IndependentBatch",
-    }
-    if profile not in namespaces:
-        raise RuntimeError("Unsupported response chrome evidence profile")
-    prefix = f"flutter{namespaces[profile]}Response"
-
-    def boolean(field):
-        values = re.findall(rf"^INSTRUMENTATION_RESULT: {prefix}{field}=([^\r\n]*)$", raw, re.MULTILINE)
-        if len(values) != 1 or values[0] not in ("true", "false"):
-            raise RuntimeError("Missing, ambiguous or malformed response chrome observation")
-        return values[0] == "true"
-
-    required = boolean("StatusContrastRequired")
-    passed = boolean("StatusContrastPassed")
-    if not required or not passed:
-        raise RuntimeError("Response capture did not pass the required status contrast gate")
-    return {
-        "schema": "vault.android-response-chrome.v1",
-        "profile": profile,
-        "syntheticOnly": True,
-        "statusContrastRequired": required,
-        "statusContrastPassed": passed,
-        "expectedLightStatusBars": boolean("ExpectedLightStatusBars"),
-        "lightStatusBars": {phase: boolean(f"{phase[0].upper()}{phase[1:]}LightStatusBars")
-                            for phase in ("beforeCapture", "duringCapture", "afterCapture")},
-    }
 
 
 def verify_native_retirement_cases(value):

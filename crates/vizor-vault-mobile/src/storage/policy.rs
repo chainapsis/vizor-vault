@@ -304,12 +304,7 @@ pub(super) fn storage_installed() {
     let _ = owner.load_auto_lock();
 }
 
-pub(crate) fn policy_setting(
-    setting: u32,
-    op: u32,
-    value: u32,
-    facts: u32,
-) -> (VaultNativeStatus, u32) {
+fn policy_setting(setting: u32, op: u32, value: u32, facts: u32) -> (VaultNativeStatus, u32) {
     match setting {
         VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION => {
             if !matches!(
@@ -361,6 +356,31 @@ pub(crate) fn policy_setting(
 }
 
 pub(crate) fn policy_setting_logged(
+    setting: u32,
+    op: u32,
+    value: u32,
+    facts: u32,
+    local_day: u32,
+) -> (VaultNativeStatus, u32, u32) {
+    // Pause one-time signing until NU9 stabilizes. Both mobile bridges enter
+    // here. Leave the process policy at its initial OFF epoch and never load
+    // or overwrite a previously enabled record, even on a stale SET.
+    if setting == VAULT_POLICY_SETTING_ONE_TIME_ADDRESS_VERIFICATION {
+        let status = match op {
+            VAULT_POLICY_OP_BOOTSTRAP | VAULT_POLICY_OP_READ | VAULT_POLICY_OP_READ_CACHED => {
+                VaultNativeStatus::Ok
+            }
+            VAULT_POLICY_OP_SET if value <= 1 => {
+                VaultNativeStatus::OneTimeAddressVerificationDisabled
+            }
+            _ => VaultNativeStatus::InvalidInput,
+        };
+        return (status, 0, 0);
+    }
+    stored_policy_setting_logged(setting, op, value, facts, local_day)
+}
+
+fn stored_policy_setting_logged(
     setting: u32,
     op: u32,
     value: u32,

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/features/wallet/screens/wallet_entry_public_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -56,9 +55,7 @@ Future<GlobalKey> _mount(
 }
 
 void main() {
-  final binding = TestWidgetsFlutterBinding.ensureInitialized();
-  final messenger = binding.defaultBinaryMessenger;
-  const native = MethodChannel('com.keplr.vizor.vault/native');
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
 
   void checkingCover(WidgetTester tester) {
@@ -545,70 +542,6 @@ void main() {
           await tester.tap(back);
           await tester.pumpAndSettle();
           expect(find.text('Settings'), findsOneWidget);
-          expect(mutations, 1);
-          expect(tester.takeException(), isNull);
-        },
-      );
-
-      testWidgets(
-        '${platform.name} experimental toggle dims its committed value until native response $enabledAfterRead',
-        (tester) async {
-          final rig = RetirementRig();
-          final reply = Completer<Map<String, Object>>();
-          var mutations = 0;
-          messenger.setMockMethodCallHandler(native, (call) async {
-            switch (call.method) {
-              case 'walletSelectionSession':
-                return {'version': 1, 'session': '0100000000000000'};
-              case 'oneTimeAddressVerificationRead':
-                return {'version': 1, 'enabled': false};
-              case 'oneTimeAddressVerificationSet':
-                mutations++;
-                return reply.future;
-              default:
-                throw MissingPluginException(call.method);
-            }
-          });
-          addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-          final boundary = await _mount(tester, rig, platform);
-          final toggle = vaultControl(
-            VaultSemanticIds.settingsOneTimeAddressVerification,
-          );
-          await tester.ensureVisible(toggle);
-          await tester.pumpAndSettle();
-          final geometry = tester.getRect(toggle);
-          final idle = await settingsPixels(tester, boundary);
-          final back = vaultControl(VaultSemanticIds.actionBack);
-          await tester.tap(toggle);
-          await tester.pump();
-          for (var elapsed = 16; elapsed <= 384; elapsed += 16) {
-            await tester.pump(const Duration(milliseconds: 16));
-            expect(_properties(tester, toggle).enabled, isFalse);
-            expect(_properties(tester, toggle).toggled, isFalse);
-            expect(_properties(tester, back).enabled, isFalse);
-            expect(tester.getRect(toggle), geometry);
-            if (elapsed == 16 || elapsed == 288) {
-              await expectPendingSwitch(
-                tester,
-                boundary,
-                toggle,
-                idle,
-                committed: false,
-              );
-            }
-            expect(find.byType(CircularProgressIndicator), findsNothing);
-          }
-          await tester.tap(toggle, warnIfMissed: false);
-          await tester.tap(back);
-          expect(mutations, 1);
-          expect(rig.app.section, AppSection.settings);
-          reply.complete({'version': 1, 'enabled': enabledAfterRead});
-          await tester.pumpAndSettle();
-          expect(_properties(tester, toggle).enabled, isTrue);
-          expect(_properties(tester, toggle).toggled, enabledAfterRead);
-          expect(_properties(tester, back).enabled, isTrue);
-          expect(find.byType(CircularProgressIndicator), findsNothing);
-          expect(tester.getRect(toggle), geometry);
           expect(mutations, 1);
           expect(tester.takeException(), isNull);
         },

@@ -56,7 +56,7 @@ use zcash_primitives::transaction::{
     v7::PqTxOut,
 };
 use zcash_protocol::consensus::{
-    BlockHeight, Network, NetworkConstants, NetworkUpgrade, Parameters,
+    BlockHeight, BranchId, Network, NetworkConstants, NetworkUpgrade, Parameters,
 };
 use zeroize::{Zeroize as _, Zeroizing};
 #[cfg(test)]
@@ -286,6 +286,16 @@ fn verify_signature_result(message: &SigningMessage, signature: &[u8]) -> Result
     } else {
         Err(PqError::Signing)
     }
+}
+
+/// V7 requires NU8 rules. Build effects with the exact ID carried by the PCZT.
+pub(crate) fn v7_signing_id(pczt: &Pczt) -> Result<BranchId, PqError> {
+    let branch = crate::TransactionBranch::try_from(pczt.global().consensus_branch_id())
+        .map_err(|_| PqError::Unsupported)?;
+    if branch.rules() != crate::SupportedConsensusBranch::Nu8 {
+        return Err(PqError::Unsupported);
+    }
+    branch.signing_id().map_err(|_| PqError::Unsupported)
 }
 
 fn nu8_target(params: Network) -> Result<BlockHeight, PqError> {

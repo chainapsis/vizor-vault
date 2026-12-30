@@ -1276,13 +1276,12 @@ uint32_t vault_storage_install(uint32_t area, const uint8_t *path, size_t len,
  * area: setting 1 is one-time address verification (0/1), setting 2 is the
  * Auto-lock delay (0/30/60 seconds). op 1 bootstraps, 2 reads, 3 sets, 4 reads
  * only the in-memory cached value without file I/O (unavailable when not
- * loaded or failed). facts carries native admission facts; one-time SET
- * checks START admission before publishing OFF and Auto-lock SET requires
- * FOREGROUND. One-time SET publishes OFF before the pending marker and value,
- * then ON, then removes the marker; a busy refusal leaves policy, files and
- * tickets unchanged, and a failed change republishes OFF and latches
- * unavailable. Auto-lock SET writes atomically and reads back before the
- * Auto-lock owner uses it; an unreadable preference is an immediate lock
+ * loaded or failed). One-time verification is paused: bootstrap and reads
+ * always return OFF without consulting storage, and SET returns
+ * VAULT_STATUS_ONE_TIME_ADDRESS_VERIFICATION_DISABLED without writing.
+ * Auto-lock SET requires FOREGROUND in facts. It writes atomically and
+ * verifies the stored delay before applying it. An unreadable preference
+ * is an immediate lock
  * (0 seconds). On a changed SET in an eligible open base or passphrase-account vault
  * it also queues ActivityKind::Settings with local_day and sets
  * VAULT_SECURITY_FLAG_LOG_FLUSH in flags. Invalid local_day skips logging

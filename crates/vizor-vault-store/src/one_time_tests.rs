@@ -509,7 +509,14 @@ fn native_one_time_round_signs_selected_base_and_hidden_accounts() {
                 .collect::<Vec<_>>()
         );
         let binding = prepared.review().binding();
-        let operation = prepared.approve(binding).unwrap();
+        let production = identity
+            .prepare_signing_request(policy, round.clone(), limits)
+            .unwrap();
+        assert!(matches!(
+            production.approve(binding),
+            Err(crate::native_operation::SigningRoundApprovalError::OneTimeAddressVerificationDisabled)
+        ));
+        let operation = prepared.approve_one_time_fixture(binding).unwrap();
         let lease = *operation.lease_bytes();
         let completed = if hidden {
             material.finish_signing_round_with_passphrase_authorized(
@@ -553,7 +560,7 @@ fn native_one_time_round_rejects_changed_identity_and_invalid_later_member() {
         .prepare_signing_request(policy, selected_round(vec![request.clone()]), limits)
         .unwrap();
     let binding = prepared.review().binding();
-    let operation = prepared.approve(binding).unwrap();
+    let operation = prepared.approve_one_time_fixture(binding).unwrap();
     let lease = *operation.lease_bytes();
     let passphrase = crate::passphrase::NativePassphrase::from_utf8(zeroize::Zeroizing::new(
         b"OTIVK public fixture".to_vec(),

@@ -7,7 +7,7 @@ use pczt::{
     roles::signer::{Signer, SpendAuthSignature},
 };
 use vizor_vault_core::{
-    MAX_PCZT_BYTES, SupportedConsensusBranch,
+    MAX_PCZT_BYTES, TransactionBranch,
     signing_round_verification::{
         PreparedCustodyFreeRound, SigningRoundLimits, SigningRoundPrepareError,
         VerifiedCustodyFreeRound, prepare_request,
@@ -70,7 +70,7 @@ pub fn prepare(
     request: SigningRoundRequest,
 ) -> Result<PreparedCustodyFreeRound, Error> {
     let first = request.children()[0].request();
-    let branch = SupportedConsensusBranch::from_pczt(first.pczt(), MAX_PCZT_BYTES)
+    let branch = TransactionBranch::from_pczt(first.pczt(), MAX_PCZT_BYTES)
         .map_err(|error| Error::Request(unreadable(error)))?;
     let policy = SpendPolicy::provisional_exact(request.network(), branch);
     let limits = SigningRoundLimits::for_signing_request()

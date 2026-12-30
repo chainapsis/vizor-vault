@@ -48,7 +48,7 @@ fn mainnet_voting_admission_uses_the_original_tx1_header_after_upgrades() {
         assert_eq!(policy.network, NetworkId::Mainnet);
         assert_eq!(
             policy.consensus_branch,
-            SupportedConsensusBranch::Nu6_3,
+            vizor_vault_core::SupportedConsensusBranch::Nu6_3.into(),
             "snapshot {height}"
         );
     }

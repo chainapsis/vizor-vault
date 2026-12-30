@@ -26,7 +26,7 @@ mod consensus_branch;
 pub mod consensus_parameters;
 mod inline_key_slot;
 mod one_time_spend;
-pub use consensus_branch::SupportedConsensusBranch;
+pub use consensus_branch::{SupportedConsensusBranch, TransactionBranch};
 pub mod governance;
 pub mod signing_account;
 pub mod spend;

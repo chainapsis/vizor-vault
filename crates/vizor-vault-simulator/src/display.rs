@@ -16,6 +16,9 @@ pub enum Render {
     Bytes,
     Png,
     Both,
+    // Only the desktop renderer consumes packed modules. Keep v2 closed.
+    #[serde(skip)]
+    Modules,
 }
 
 #[derive(Deserialize)]
@@ -95,6 +98,9 @@ impl rqrr::BitGrid for &Matrix<'_> {
 impl Matrix<'_> {
     fn frame(&self, slot: usize, render: Render) -> Result<Value> {
         let mut frame = json!({"event":"frame","slot":slot,"side":self.size});
+        if matches!(render, Render::Modules) {
+            frame["modules"] = Value::String(STANDARD.encode(self.modules));
+        }
         if matches!(render, Render::Bytes | Render::Both) {
             let mut raw =
                 Zeroizing::new(Vec::with_capacity(vizor_vault_protocol::MAX_QR_FRAME_BYTES));

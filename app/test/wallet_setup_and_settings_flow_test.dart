@@ -57,7 +57,6 @@ void main() {
             'session': '0500000000000000',
           },
           'selectedWalletSummary' => {'version': 2, 'number': 1, 'count': 1},
-          'oneTimeAddressVerificationRead' => {'version': 1, 'enabled': false},
           'readScreenLockAdvice' => {'version': 1, 'state': 'set'},
           'appVersion' => {
             'version': 1,
@@ -208,7 +207,7 @@ void main() {
       await tap(VaultSemanticIds.actionBack);
       await tap(VaultSemanticIds.settingsEntry);
       expect(find.text('ABCD EF01'), findsOneWidget);
-      expect(controller.oneTimeAddressVerification.available, isTrue);
+      expect(controller.oneTimeAddressVerification.available, isFalse);
       expect(find.text('Vault'), findsOneWidget);
       expect(find.text('Security'), findsOneWidget);
       expect(find.text('Account'), findsNothing);

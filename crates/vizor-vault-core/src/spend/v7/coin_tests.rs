@@ -876,7 +876,7 @@ fn false_spent_value_signs_only_the_claimed_digest_and_fails_wallet_verification
     fields.value_deltas.transparent = ZatBalance::from(pczt.fee().unwrap());
     fields.value_deltas.fee = -fields.value_deltas.transparent;
     let effects = TransactionData::<Effects>::from_parts_v7_with_pq(
-        BranchId::Nu8,
+        zcash_protocol::consensus::BranchId::Nu8,
         0,
         pczt.expiry_height(),
         pczt.transparent().extract_effects().unwrap(),
