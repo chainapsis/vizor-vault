@@ -35,6 +35,7 @@ class DependencyFamilyTests(unittest.TestCase):
                 ("zakura-pir-protocol", "0.2.0-rc.7", wallet_source),
                 ("zakura-pq-keys", "0.2.0-rc.11", wallet_source),
                 ("zakura-filters", "0.0.1-rc2", wallet_source),
+                ("zakura-transaction-wire", "0.1.0", wallet_source),
                 ("zakura-pczt", "0.2.0-rc.9", wallet_source),
             )
         ]}

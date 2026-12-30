@@ -29,6 +29,31 @@ CORE_REMOVED_FEATURES = {"native-vault", "test-authorization"}
 CORE_ALLOWED_DEV_DEPENDENCIES = {"serde_json", "vizor-vault-test-host", "zakura-keys"}
 
 
+# The Key Switch device prover pulls these two otherwise forbidden packages
+# through orchard-legacy. Never admit the normal Halo2 transaction prover.
+DEVICE_FEATURES = {
+    "zakura-halo2-proofs": {"unstable-hinoki"},
+    "zakura-halo2-gadgets": {"unstable-hinoki"},
+    "zakura-hinoki": {"device-prover"},
+    "zakura-orchard-legacy": {"device-prover", "std"},
+    "zakura-orchard": {"backend-halo2", "hardware-wallet", "key-switch-device",
+                       "std", "wallet", "zip32-addresses"},
+}
+
+
+def device_only_packages(tree):
+    """A partial graph or any extra feature keeps both Halo2 bans active."""
+    seen = set()
+    for line in tree.splitlines():
+        package, features = line.split("|", 1)
+        name = package.split()[0]
+        if name in DEVICE_FEATURES:
+            if set(features.removesuffix(" (*)").split(",")) != DEVICE_FEATURES[name]:
+                return set()
+            seen.add(name)
+    return seen & FORBIDDEN_PACKAGES if seen == DEVICE_FEATURES.keys() else set()
+
+
 def validate_core_manifest(manifest):
     violations = []
     for name in sorted(set(manifest.get("dependencies", {})) & CORE_FORBIDDEN_DIRECT):
@@ -64,13 +89,14 @@ def main():
     }
     violations = validate_core_manifest(manifest)
     packages = set()
+    banned = FORBIDDEN_PACKAGES - device_only_packages(output)
     for line in output.splitlines():
         package, features = line.split("|", 1)
         name = package.split()[0]
         enabled = set(features.removesuffix(" (*)").split(",")) - {""}
         packages.add(name)
         forbidden = sorted(enabled & (FORBIDDEN_FEATURES | {"native-vault", "test-authorization"}))
-        if name in FORBIDDEN_PACKAGES or name == "vizor-vault-store" or forbidden:
+        if name in banned or name == "vizor-vault-store" or forbidden:
             violations.append({"package": name, "features": forbidden})
     destination = ROOT / "artifacts" / "signer-boundary.json"
     destination.parent.mkdir(exist_ok=True)
