@@ -7,6 +7,8 @@ import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
+import '../../../core/design/widgets/step_progress.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/credential_operation_contract.dart';
 import '../../../core/native/word_display_contract.dart';
@@ -230,7 +232,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
 
   Future<void> _continue() async {
     if (_continuing) return;
-    _continuing = true;
+    setState(() => _continuing = true);
     try {
       final suspended = await widget.flow.startQuiz(widget.frame, () async {
         final client = widget.client;
@@ -241,7 +243,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
       });
       if (suspended) _resumePending = true;
     } finally {
-      _continuing = false;
+      if (mounted) setState(() => _continuing = false);
       if (widget.flow.ownsWordDisplay(widget.frame) &&
           (_resumePending || _words.suspended)) {
         _resumePending = true;
@@ -261,7 +263,23 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
   }
 
   @override
-  Widget build(BuildContext context) => WordDisplayScreen(
+  Widget build(BuildContext context) {
+    if (_continuing && _words.words == null) {
+      // Only the shared progress bar survives the native handoff.
+      return VaultTaskFrame(
+        backgroundColor: context.colors.canvas,
+        minimum: VaultTaskMinimum.withContent(context, 54),
+        child: StepScaffold(
+          progress: SetupStage.backup.at(.08),
+          handlesSystemBack: false,
+          showBack: false,
+        ),
+      );
+    }
+    return _wordPage();
+  }
+
+  Widget _wordPage() => WordDisplayScreen(
     surfaceKey: widget.surfaceKey,
     controller: _words,
     onClose: widget.flow.canGoBack

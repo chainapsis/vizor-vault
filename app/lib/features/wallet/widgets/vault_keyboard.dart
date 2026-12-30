@@ -433,11 +433,14 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
   // Suggestions and submit state change independently of the letter rows.
   // Callbacks read the current widget, never a previous keyboard client.
   Widget? _letters;
+  (String, double, double)? _rowLayout;
+  List<Widget> _fullRows = const [];
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     _letters = null;
+    _rowLayout = null;
   }
 
   Widget _buildLetters(BuildContext context, BoxConstraints box) {
@@ -588,7 +591,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     final delete = key(
       'delete',
       'Delete',
-      widget.onDelete,
+      () => widget.onDelete(),
       icon: VaultIcons.keyboardDelete,
       fixed: enlarged,
     );
@@ -621,6 +624,11 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
       );
     }
 
+    final layout = (chars, box.maxWidth, scale);
+    if (_rowLayout != layout) {
+      _rowLayout = layout;
+      _fullRows = List.generate(rows, (r) => RepaintBoundary(child: row(r)));
+    }
     final tabs = SizedBox(
       height: h + 4,
       child: Row(
@@ -669,7 +677,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
       child: inset(
         Column(
           children: [
-            for (var r = 0; r < rows - (keepLast ? 1 : 0); r++) row(r),
+            for (var r = 0; r < rows - (keepLast ? 1 : 0); r++) _fullRows[r],
             if (!keepTabs) tabs,
           ],
         ),
@@ -694,7 +702,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                   )
                 : list,
           ),
-          if (keepLast) inset(row(rows - 1)),
+          if (keepLast) inset(_fullRows.last),
           if (keepTabs) inset(tabs),
         ],
       ),

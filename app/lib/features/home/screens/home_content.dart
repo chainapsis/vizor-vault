@@ -84,6 +84,7 @@ class HomeContent extends StatefulWidget {
     required this.onConnect,
     required this.onAddress,
     this.animateEntrance = true,
+    this.preview = false,
     this.onHomeBack,
     this.firstRun = false,
     this.onArrivalComplete,
@@ -95,6 +96,7 @@ class HomeContent extends StatefulWidget {
     this.scanBusy = false,
   });
 
+  final bool preview;
   final String name;
   final Widget avatar;
   final VoidCallback? onHomeBack;
@@ -341,6 +343,10 @@ class _HomeContentState extends State<HomeContent>
     if (_intro) {
       _entrance.duration = HomeIntroMotion.total;
     }
+    if (widget.preview) {
+      _entrance.value = 1;
+      return;
+    }
     _load();
     if (_intro) {
       // The first home waits for its lock: it is what arrives first.
@@ -458,6 +464,7 @@ class _HomeContentState extends State<HomeContent>
 
   void _syncVisibility() {
     final visible =
+        !widget.preview &&
         mounted &&
         HomeVisibility.activeOf(context) &&
         (ModalRoute.isCurrentOf(context) ?? true) &&
@@ -981,7 +988,8 @@ class _HomeContentState extends State<HomeContent>
                     child: Stack(
                       children: [
                         // Behind everything: the characters across the top.
-                        Positioned.fill(child: _revealed(_asciiTop())),
+                        if (!widget.preview)
+                          Positioned.fill(child: _revealed(_asciiTop())),
                         // Behind the key, so the scene draws over it.
                         if (_ready) _keyLane(),
                         // Fades in once loaded and warmed up, rather than

@@ -44,6 +44,7 @@ import '../features/wallet/screens/account_avatar_picker.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/passphrase_account_screen.dart';
+import '../features/wallet/widgets/vault_keyboard_presence.dart';
 import '../features/wallet/state/passphrase_account_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
 import '../features/address_check/state/address_controller.dart'
@@ -189,7 +190,26 @@ class _LaunchHandoff extends StatefulWidget {
   State<_LaunchHandoff> createState() => _LaunchHandoffState();
 }
 
-class _LaunchHandoffState extends State<_LaunchHandoff> {
+class _LaunchHandoffState extends State<_LaunchHandoff>
+    with SingleTickerProviderStateMixin {
+  late final _fade = AnimationController(
+    vsync: this,
+    duration: VaultMotion.page,
+  )..addListener(_finishFade);
+  void _finishFade() {
+    if (_fade.value == 1 && !_finished) setState(() => _finished = true);
+  }
+
+  late final _opacity = ReverseAnimation(
+    _fade.drive(CurveTween(curve: Curves.easeInOut)),
+  );
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
   late bool _pending;
   bool _finished = false;
 
@@ -208,6 +228,7 @@ class _LaunchHandoffState extends State<_LaunchHandoff> {
     if (_pending && !widget.waiting) {
       _pending = false;
       _destination = widget.destination;
+      _fade.forward();
     } else if (widget.waiting || widget.destination != _destination) {
       _destination = null;
     }
@@ -221,17 +242,11 @@ class _LaunchHandoffState extends State<_LaunchHandoff> {
       fit: StackFit.expand,
       children: [
         widget.builder(entering),
-        if (entering && !_finished)
+        if (entering && !_finished && !reduced)
           IgnorePointer(
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: reduced ? 0.0 : 1.0, end: 0.0),
-              duration: VaultMotion.page,
-              curve: Curves.easeInOut,
-              onEnd: () => setState(() => _finished = true),
+            child: FadeTransition(
+              opacity: _opacity,
               child: Builder(builder: WalletEntryPublicScreen.waitingArtwork),
-              builder: (context, opacity, child) => reduced || opacity == 0
-                  ? const SizedBox.shrink()
-                  : Opacity(opacity: opacity, child: child),
             ),
           ),
       ],
@@ -269,6 +284,7 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
           allowSnapshotting: false,
           transitionDuration: Duration.zero,
           reverseTransitionDuration: Duration.zero,
+          transitionsBuilder: VaultBackPageRoute.transition,
           pageBuilder: (_, _, _) => widget.child,
         ),
       ),
@@ -843,8 +859,13 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       canPop:
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
-      onSystemBack: () => unawaited(_systemBack()),
-      onBack: () => unawaited(_goBack()),
+      onSlideStart: () {
+        final keyboard = VaultKeyboardScope.maybeOf(context);
+        if (keyboard?.closing == true) keyboard!.settle();
+      },
+      holdLanding: controller.passphraseAccounts.cancelling,
+      onSystemBack: _systemBack,
+      onBack: _goBack,
       child: VaultPageTransition(
         key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
         identity: _pageIdentity,
@@ -853,7 +874,8 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             controller.stage != AppStage.checklist &&
             controller.stage != AppStage.protection &&
             !controller.showingAdditionIntroduction &&
-            !(controller.section == AppSection.settings &&
+            !(!controller.passphraseAccounts.presented &&
+                controller.section == AppSection.settings &&
                 (controller.stage == AppStage.shell ||
                     controller.returningToShell ||
                     controller.stage == AppStage.offlineUpdate)),

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
+import 'package:vizor_vault/core/native/app_version_client.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
@@ -46,6 +49,255 @@ Future<Future<void> Function(bool)> _drag(
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
+  testWidgets('a declined asynchronous back restores the same page', (
+    tester,
+  ) async {
+    final gate = Completer<void>();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+        home: VaultIosEdgeBack(
+          enabled: true,
+          identity: 'editor',
+          dismissImmediately: true,
+          backdrop: (_) => const Text('Preview'),
+          onSystemBack: () {},
+          onBack: () => gate.future,
+          child: const Scaffold(body: Text('Editor')),
+        ),
+      ),
+    );
+    final commit = await _drag(tester, TargetPlatform.iOS);
+    await commit(true);
+    await tester.pump();
+    expect(tester.getTopLeft(find.text('Editor')).dx, greaterThan(156));
+    expect(find.text('Preview'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('Editor')).dx, 0);
+    expect(find.text('Preview'), findsNothing);
+  });
+
+  testWidgets('faster releases travel further on the first settling frame', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    Future<double> sample(double velocity) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+          home: VaultIosEdgeBack(
+            key: ValueKey(velocity),
+            enabled: true,
+            identity: 'public',
+            backdrop: (_) => const Text('Previous'),
+            onSystemBack: () {},
+            onBack: () {},
+            child: const Scaffold(body: Text('Page')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.flingFrom(
+        const Offset(2, 360),
+        const Offset(140, 0),
+        velocity,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final x = tester.getTopLeft(find.text('Page')).dx;
+      await tester.pumpAndSettle();
+      return x;
+    }
+
+    final slow = await sample(900);
+    final fast = await sample(3000);
+    expect(slow, greaterThan(140));
+    expect(fast, greaterThan(slow + 10));
+  });
+
+  testWidgets('a settings preview makes no version channel request', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    await rig.app.refreshInventory();
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var reads = 0;
+    messenger.setMockMethodCallHandler(AppVersionClient.channel, (call) async {
+      if (call.method == 'appVersion') reads++;
+      throw MissingPluginException(call.method);
+    });
+    addTearDown(() async {
+      messenger.setMockMethodCallHandler(AppVersionClient.channel, null);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await rig.dispose();
+    });
+    for (final preview in [true, false]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+          home: SettingsScreen(
+            key: ValueKey(preview),
+            controller: rig.app,
+            preview: preview,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(reads, preview ? 0 : 1);
+    }
+  });
+
+  testWidgets('keyboard descent does not rebuild the public preview', (
+    tester,
+  ) async {
+    addTearDown(tester.view.reset);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 316);
+    final insets = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+        home: VaultIosEdgeBack(
+          enabled: true,
+          identity: 'editor',
+          backdrop: (context) {
+            insets.add(MediaQuery.viewInsetsOf(context).bottom);
+            return const Text('Preview');
+          },
+          onSystemBack: () {},
+          onBack: () {},
+          child: const Scaffold(body: Text('Page')),
+        ),
+      ),
+    );
+    final end = await _drag(tester, TargetPlatform.iOS);
+    for (final bottom in [200.0, 100.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(insets, [0.0]);
+    await end(false);
+    await tester.pumpAndSettle();
+  });
+
+  for (final surface in ['preview', 'section', 'route', 'nested']) {
+    for (final reduced in [false, true]) {
+      testWidgets('$surface back parallax and veil, reduced=$reduced', (
+        tester,
+      ) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(400, 844);
+        addTearDown(tester.view.reset);
+        final nav = GlobalKey<NavigatorState>();
+        final route = surface == 'route' || surface == 'nested';
+        final section = surface == 'section';
+        final done = ValueNotifier(false);
+        addTearDown(done.dispose);
+        const front = ValueKey('moving-front');
+        const back = ValueKey('moving-back');
+        const background = ColoredBox(key: back, color: Colors.white);
+        const foreground = ColoredBox(key: front, color: Colors.blue);
+        final page = ValueListenableBuilder(
+          valueListenable: done,
+          builder: (_, landed, _) => VaultIosEdgeBack(
+            enabled: !landed,
+            identity: landed,
+            sectionBack: section && !landed,
+            backdrop: section || landed ? null : (_) => background,
+            onSystemBack: () {},
+            onBack: () => done.value = true,
+            child: section
+                ? VaultSectionStack(
+                    index: landed ? 0 : 1,
+                    children: const [background, foreground],
+                  )
+                : landed
+                ? background
+                : foreground,
+          ),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            navigatorKey: nav,
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+              child: child!,
+            ),
+            onGenerateRoute: (_) => PageRouteBuilder<void>(
+              transitionsBuilder: VaultBackPageRoute.transition,
+              transitionDuration: Duration.zero,
+              allowSnapshotting: false,
+              pageBuilder: (_, _, _) => !route
+                  ? page
+                  : surface == 'nested'
+                  ? const SizedBox.expand()
+                  : background,
+            ),
+          ),
+        );
+        if (surface == 'nested') {
+          nav.currentState!.push(
+            VaultBackPageRoute(pageBuilder: (_, _, _) => background),
+          );
+          await tester.pumpAndSettle();
+        }
+        if (route) {
+          nav.currentState!.push(
+            VaultBackPageRoute(
+              pageBuilder: (context, _, _) => VaultIosEdgeBack(
+                enabled: true,
+                onSystemBack: () => Navigator.pop(context),
+                onBack: () => Navigator.pop(context),
+                child: foreground,
+              ),
+            ),
+          );
+        }
+        await tester.pumpAndSettle();
+        final veil = find.byKey(const ValueKey('vault-back-veil'));
+        expect(veil, findsNothing);
+        final drag = await tester.startGesture(const Offset(2, 360));
+        for (final delta in [100.0, 200.0, 400.0]) {
+          await drag.moveTo(Offset(2 + delta, 360));
+          await tester.pump();
+          expect(
+            tester.getTopLeft(find.byKey(front)).dx,
+            closeTo(reduced ? 0 : delta, .1),
+          );
+          if (reduced) {
+            expect(veil, findsNothing);
+            expect(find.byKey(back), findsNothing);
+            continue;
+          }
+          final depth = 1 - delta / 400;
+          expect(
+            tester.getTopLeft(find.byKey(back)).dx,
+            closeTo(-120 * depth, .1),
+          );
+          if (depth == 0) {
+            expect(veil, findsNothing);
+          } else {
+            expect(
+              tester.widget<ColoredBox>(veil).color.a,
+              closeTo(.10 * depth, .001),
+            );
+          }
+        }
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(veil, findsNothing);
+        expect(tester.getTopLeft(find.byKey(back)).dx, 0);
+        expect(find.byKey(front), findsNothing);
+      });
+    }
+  }
+
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     final viewport = (
       name: '390-light',
@@ -62,6 +314,7 @@ void main() {
         final fenced = ValueNotifier(false);
         addTearDown(fenced.dispose);
         var exits = 0;
+        double? animationAtPop;
         await tester.pumpWidget(
           MaterialApp(
             theme: buildAppTheme(Brightness.light, platform: platform),
@@ -77,6 +330,7 @@ void main() {
                 title: 'Details',
                 backFenced: blocked,
                 onBack: () {
+                  animationAtPop = ModalRoute.of(context)!.animation!.value;
                   exits++;
                   Navigator.of(context).pop();
                 },
@@ -120,6 +374,7 @@ void main() {
         expect(shift(), greaterThan(156));
         await tester.pumpAndSettle();
         expect(exits, 1);
+        expect(animationAtPop, lessThan(.001));
         expect(nav.currentState!.canPop(), isFalse);
       },
     );

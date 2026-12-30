@@ -21,7 +21,6 @@ import '../../../core/native/word_display_contract.dart';
 import '../../setup/native/recovery_client.dart';
 import '../../setup/state/setup_flow_controller.dart';
 import '../state/quiz_display_controller.dart';
-import 'word_display_screen.dart';
 
 String quizTries(int remaining) =>
     remaining == 1 ? '1 wrong pick left' : '$remaining wrong picks left';
@@ -600,15 +599,10 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
 
   @override
   Widget build(BuildContext context) {
-    final preparing = WordDisplayScreen.concealed(
-      onClose: () => unawaited(widget.flow.cancel()),
-      onContinue: () {},
-    );
     return _quiz == null
-        ? preparing
+        ? ColoredBox(color: context.colors.canvas)
         : QuizDisplayScreen(
             controller: _quiz!,
-            preparing: preparing,
             onBack: widget.onBack,
             allowBack: widget.flow.canGoBack,
           );

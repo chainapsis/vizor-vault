@@ -816,7 +816,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               label: 'About',
               children: [
                 FutureBuilder<AppVersionMetadata?>(
-                  future: _version,
+                  future: widget.preview ? null : _version,
                   initialData: controller.settingsPresentation?.version,
                   builder: (context, data) {
                     final version =

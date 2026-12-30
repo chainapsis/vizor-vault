@@ -846,7 +846,20 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     );
   }
 
+  (Record, double)? _statusMeasurement;
+
   double _passwordStatusHeight(BuildContext context, double width) {
+    final key = (
+      width,
+      frame.method,
+      frame.feedback,
+      _delayCopy,
+      context.type.footnote,
+      Directionality.of(context),
+      MediaQuery.textScalerOf(context),
+    );
+    final cached = _statusMeasurement;
+    if (cached != null && cached.$1 == key) return cached.$2;
     var height = 42.0;
     for (final feedback in CredentialFeedback.values) {
       final text = _feedbackFor(feedback);
@@ -859,6 +872,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       height = math.max(height, painter.height);
       painter.dispose();
     }
+    _statusMeasurement = (key, height);
     return height;
   }
 
@@ -1900,6 +1914,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       child: PopScope<void>(
         canPop: false,
         child: StepScaffold(
+          allowEdgeBack: false,
           progress: frame.isSetup
               ? SetupStage.lock.at(
                   pin

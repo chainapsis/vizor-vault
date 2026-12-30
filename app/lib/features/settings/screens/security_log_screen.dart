@@ -123,6 +123,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
         child: StepScaffold(
           onBack: () => Navigator.of(context).pop(),
           navigationTitle: 'Security log',
+          animateContent: false,
           content: [
             const Note('Local events only. No amounts or addresses stored.'),
             const SizedBox(height: 28),

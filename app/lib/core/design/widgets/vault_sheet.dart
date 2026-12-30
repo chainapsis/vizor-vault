@@ -233,6 +233,7 @@ class VaultSheetExitRetirementState<T>
       await controller.animateBack(
         0,
         duration: VaultSheetTokens.exit * controller.value,
+        curve: Curves.easeInOut,
       );
     }
     if (!mounted || _route?.isActive != true) return;

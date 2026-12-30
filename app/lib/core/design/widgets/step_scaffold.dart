@@ -18,6 +18,7 @@ import 'edge_fade.dart';
 import '../motion/reveal.dart';
 import 'step_progress.dart';
 import 'vault_icon.dart';
+import 'vault_sheet.dart' show VaultSheetScope;
 import 'vault_toast.dart';
 import 'keyboard_inset_motion.dart';
 import 'keyboard_dismiss_dock.dart';
@@ -57,6 +58,7 @@ class StepScaffold extends StatelessWidget {
     this.onBack,
     this.backFenced = false,
     this.handlesSystemBack = true,
+    this.allowEdgeBack = true,
     this.navigationControl,
     this.navigationAtEnd = false,
     this.trailing,
@@ -118,6 +120,7 @@ class StepScaffold extends StatelessWidget {
 
   /// The product shell already owns Back for its state-machine pages.
   final bool handlesSystemBack;
+  final bool allowEdgeBack;
 
   /// Presentation only; the caller retains the same action and semantics.
   final Widget? navigationControl;
@@ -159,6 +162,7 @@ class StepScaffold extends StatelessWidget {
     Widget heading(Widget child) =>
         Align(alignment: Alignment.center, child: child);
 
+    final pushedBody = VaultPageTransition.pushedBodyOf(context);
     var revealIndex = 0;
     final header = <Widget>[
       if (hero != null) ...[
@@ -169,6 +173,7 @@ class StepScaffold extends StatelessWidget {
         Reveal(
           index: revealIndex++,
           enabled: animateHeading,
+          replayOnReturn: pushedBody == null,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -187,6 +192,7 @@ class StepScaffold extends StatelessWidget {
         Reveal(
           index: revealIndex++,
           enabled: animateHeading,
+          replayOnReturn: pushedBody == null,
           child: heading(
             Semantics(
               header: true,
@@ -208,6 +214,7 @@ class StepScaffold extends StatelessWidget {
         Reveal(
           index: revealIndex++,
           enabled: animateHeading,
+          replayOnReturn: pushedBody == null,
           child: heading(
             Padding(
               padding: const EdgeInsets.only(top: 10),
@@ -227,7 +234,6 @@ class StepScaffold extends StatelessWidget {
     final barHeight = _TopBar.heightFor(context, barTitle);
     final under = topInset + barHeight;
     final contentRevealStart = revealIndex;
-    final pushedBody = VaultPageTransition.pushedBodyOf(context);
     final page = Actions(
       actions: <Type, Action<Intent>>{
         EditableTextTapOutsideIntent:
@@ -279,7 +285,7 @@ class StepScaffold extends StatelessWidget {
                                   removeTop: true,
                                   child:
                                       body ??
-                                      EdgeFade(
+                                      EdgeFade.whenScrollable(
                                         topExtent: 12,
                                         bottom: actions.isNotEmpty,
                                         child: SingleChildScrollView(
@@ -301,12 +307,14 @@ class StepScaffold extends StatelessWidget {
                                               for (final (index, child)
                                                   in content.indexed)
                                                 Reveal(
+                                                  replayOnReturn:
+                                                      pushedBody == null,
                                                   index: pushedBody == null
                                                       ? contentRevealStart +
                                                             index
                                                       : 0,
                                                   enabled:
-                                                      pushedBody ??
+                                                      (pushedBody ?? true) &&
                                                       animateContent,
                                                   duration: pushedBody == null
                                                       ? VaultMotion.entrance
@@ -361,11 +369,16 @@ class StepScaffold extends StatelessWidget {
         ),
       ),
     );
-    if (!handlesSystemBack || back == null) return page;
+    if (!handlesSystemBack ||
+        back == null ||
+        VaultSheetScope.contains(context)) {
+      return page;
+    }
     // Back is taken over here, so it does exactly what the screen says and
     // never just drops the screen with its task half done.
     return VaultIosEdgeBack(
       enabled: !backFenced,
+      allowEdgeBack: allowEdgeBack,
       onBack: back,
       onSystemBack: () {
         if (!backFenced) back();

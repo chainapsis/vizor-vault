@@ -424,6 +424,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   child: TickerMode(
                     enabled: !currentUi,
                     child: HomeContent(
+                      preview: widget.preview,
                       firstRun: widget.firstRun,
                       onArrivalComplete: widget.onDismissIntroduction,
                       isTestnet: kSignerNetwork == 'testnet',
@@ -445,6 +446,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             if (currentUi)
               HomeStatusContent(
+                preview: widget.preview,
                 name: name,
                 avatar: avatar,
                 onSettings: onSettings,

@@ -30,6 +30,14 @@ class _AddressPages extends StatefulWidget {
   State<_AddressPages> createState() => _AddressPagesState();
 }
 
+class _AddressDrag extends HorizontalDragGestureRecognizer {
+  bool Function(Offset)? reserved;
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      reserved?.call(event.position) != true && super.isPointerAllowed(event);
+}
+
 class _AddressPagesState extends State<_AddressPages> {
   static const _recede = .06;
   static const _flingVelocity = 365.0;
@@ -76,16 +84,31 @@ class _AddressPagesState extends State<_AddressPages> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       _travel = box.maxWidth + 24;
-      return GestureDetector(
+      final ios = Theme.of(context).platform == TargetPlatform.iOS;
+      final rtl = Directionality.of(context) == TextDirection.rtl;
+      final width = MediaQuery.sizeOf(context).width;
+      return RawGestureDetector(
         behavior: HitTestBehavior.translucent,
         excludeFromSemantics: true,
-        // Keep taps out of the drag recognizer while the sliding plates
-        // ignore input. A zero-distance drag could reselect the old page.
-        onTap: () {},
-        onHorizontalDragStart: _start,
-        onHorizontalDragUpdate: _update,
-        onHorizontalDragEnd: _end,
-        onHorizontalDragCancel: _cancel,
+        gestures: {
+          TapGestureRecognizer:
+              GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                TapGestureRecognizer.new,
+                (tap) => tap.onTap = () {},
+              ),
+          _AddressDrag: GestureRecognizerFactoryWithHandlers<_AddressDrag>(
+            _AddressDrag.new,
+            (drag) => drag
+              ..gestureSettings = MediaQuery.gestureSettingsOf(context)
+              ..onStart = _start
+              ..onUpdate = _update
+              ..onEnd = _end
+              ..onCancel = _cancel
+              ..reserved = (point) =>
+                  ios &&
+                  (rtl ? width - point.dx : point.dx) <= vaultBackEdgeWidth,
+          ),
+        },
         child: _ReceiveAddressLayout(
           availableHeight: widget.availableHeight,
           maxSide: widget.maxSide,
@@ -94,7 +117,12 @@ class _AddressPagesState extends State<_AddressPages> {
             animation: widget.page,
             builder: (context, _) {
               final page = widget.page.value;
-              Widget place(Widget child, double offset, bool chosen) {
+              Widget place(
+                Widget child,
+                double offset,
+                bool chosen,
+                Animation<double> opacity,
+              ) {
                 final distance = offset.abs().clamp(0.0, 1.0);
                 return Offstage(
                   offstage: distance == 1,
@@ -106,10 +134,7 @@ class _AddressPagesState extends State<_AddressPages> {
                         offset: Offset(offset * _travel, 0),
                         child: Transform.scale(
                           scale: 1 - _recede * distance,
-                          child: Opacity(
-                            opacity: 1 - .5 * distance,
-                            child: child,
-                          ),
+                          child: FadeTransition(opacity: opacity, child: child),
                         ),
                       ),
                     ),
@@ -125,11 +150,13 @@ class _AddressPagesState extends State<_AddressPages> {
                     widget.shielded,
                     -page,
                     !widget.postQuantum && page == 0,
+                    widget.page.drive(Tween(begin: 1.0, end: .5)),
                   ),
                   place(
                     widget.postQuantumPlate,
                     1 - page,
                     widget.postQuantum && page == 1,
+                    widget.page.drive(Tween(begin: .5, end: 1.0)),
                   ),
                 ],
               );

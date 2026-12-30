@@ -37,13 +37,9 @@ Future<T?> showVaultSheet<T>(
 
           return PopScope(
             canPop: dismissible,
-            child: VaultIosEdgeBack(
-              enabled: dismissible,
-              onBack: close,
-              child: VaultFloatingSheet(
-                maxHeight: sheetMaxHeight,
-                child: builder(context, dismissible ? close : null),
-              ),
+            child: VaultFloatingSheet(
+              maxHeight: sheetMaxHeight,
+              child: builder(context, dismissible ? close : null),
             ),
           );
         }
