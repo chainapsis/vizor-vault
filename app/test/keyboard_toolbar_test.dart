@@ -83,8 +83,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         calls.where((call) => call.method == 'prepareSecretInput'),
-        hasLength(1),
+        isEmpty,
       );
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(tester.testTextInput.setClientArgs!['obscureText'], isFalse);
+      expect(tester.testTextInput.setClientArgs!['enableSuggestions'], isFalse);
       expect(tester.testTextInput.setClientArgs!['autofill'], isNull);
       expect(
         tester
@@ -310,8 +313,7 @@ void main() {
         if (call.method == 'prepareSecretInput') await ready.future;
         return null;
       });
-      final input = VaultPasswordController.passphraseAccount(),
-          focus = FocusNode();
+      final input = VaultPasswordController.recoveryWord(), focus = FocusNode();
       addTearDown(input.dispose);
       addTearDown(focus.dispose);
       var enabled = true;
@@ -322,7 +324,7 @@ void main() {
           builder: (context, setState) {
             rebuild = setState;
             return VaultSecretTextField(
-              label: 'Extra word',
+              label: 'Word 1',
               controller: input,
               focusNode: focus,
               enabled: enabled,
@@ -378,8 +380,8 @@ void main() {
         }
         return null;
       });
-      final primary = VaultPasswordController.passphraseAccount(),
-          confirmation = VaultPasswordController.passphraseAccount();
+      final primary = VaultPasswordController.recoveryWord(),
+          confirmation = VaultPasswordController.recoveryWord();
       final first = FocusNode(), second = FocusNode();
       for (final value in [primary, confirmation, first, second]) {
         addTearDown(value.dispose);
@@ -389,7 +391,7 @@ void main() {
         Column(
           children: [
             VaultSecretTextField(
-              label: 'Extra word',
+              label: 'Word 1',
               controller: primary,
               focusNode: first,
               enabled: true,
@@ -397,7 +399,7 @@ void main() {
               showKeyboardDismissAction: false,
             ),
             VaultSecretTextField(
-              label: 'Confirm extra word',
+              label: 'Word 2',
               controller: confirmation,
               focusNode: second,
               enabled: true,
@@ -452,8 +454,7 @@ void main() {
       }
       return null;
     });
-    final input = VaultPasswordController.passphraseAccount(),
-        focus = FocusNode();
+    final input = VaultPasswordController.recoveryWord(), focus = FocusNode();
     addTearDown(input.dispose);
     addTearDown(focus.dispose);
     var action = TextInputAction.next;
@@ -464,7 +465,7 @@ void main() {
         builder: (context, setState) {
           rebuild = setState;
           return VaultSecretTextField(
-            label: 'Extra word',
+            label: 'Word 1',
             controller: input,
             focusNode: focus,
             enabled: true,
@@ -513,12 +514,12 @@ void main() {
       }
       return null;
     });
-    final input = VaultPasswordController.passphraseAccount();
+    final input = VaultPasswordController.recoveryWord();
     addTearDown(input.dispose);
     await _mount(
       tester,
       VaultSecretTextField(
-        label: 'Extra word',
+        label: 'Word 1',
         controller: input,
         enabled: true,
         showPasswordSuggestions: false,

@@ -50,7 +50,7 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         FakeAccessibilityFeatures(disableAnimations: reduced);
     final focus = FocusNode();
-    final input = VaultPasswordController.passphraseAccount();
+    final input = VaultPasswordController();
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       input.dispose();
@@ -72,7 +72,7 @@ void main() {
               TextField(focusNode: focus)
             else
               VaultSecretTextField(
-                label: 'Extra word',
+                label: 'Password',
                 controller: input,
                 focusNode: focus,
                 enabled: true,
@@ -252,7 +252,7 @@ void main() {
         ordinary: ordinary,
         suppressSuggestions: !ordinary,
       );
-      tester.testTextInput.enterText('Public fixture');
+      tester.testTextInput.enterText('PublicFixture');
       await announceKeyboardFrame(tester, startInset: 0, endInset: 300);
       await inset(tester, 300);
       await tester.pumpAndSettle();

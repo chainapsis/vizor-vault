@@ -91,6 +91,19 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    testWidgets('$platform app password keeps secure input', (tester) async {
+      await mount(tester, platform, 'password');
+      final config = tester.testTextInput.setClientArgs!;
+      expect(config['obscureText'], isTrue);
+      expect(
+        config['inputType'],
+        (platform == TargetPlatform.iOS
+                ? TextInputType.visiblePassword
+                : TextInputType.text)
+            .toJson(),
+      );
+    });
+
     for (final (label, steps, expected) in const [
       ('Korean', hangulSequence, '한글'),
       ('Japanese', japaneseSequence, '日本'),
@@ -104,7 +117,9 @@ void main() {
           await composeImeSequence(tester, () => _value(tester), steps);
           final config = tester.testTextInput.setClientArgs!;
           expect(config['inputType'], TextInputType.text.toJson());
-          expect(config['obscureText'], isTrue);
+          expect(config['obscureText'], platform == TargetPlatform.android);
+          expect(find.text('•' * controller.length), findsOneWidget);
+          expect(find.text(expected), findsNothing);
           expect(config['autocorrect'], isFalse);
           expect(config['enableSuggestions'], isFalse);
           expect(config['enableInlinePrediction'], isFalse);

@@ -128,8 +128,20 @@ void main() {
         VaultSemanticIds.settingsNameInput,
       );
       await tester.showKeyboard(input);
-      final controller = tester.widget<TextField>(input).controller!;
-      await composeImeSequence(tester, () => controller.value, hangulSequence);
+      final field = tester.widget<TextField>(input);
+      expect(field.textCapitalization, TextCapitalization.none);
+      final save = find.descendant(
+        of: find.byType(WalletNamePage),
+        matching: find.byType(VaultButton),
+      );
+      tester.testTextInput.enterText('   ');
+      await tester.pump();
+      expect(tester.widget<VaultButton>(save).onPressed, isNull);
+      await composeImeSequence(tester, () {
+        expect(tester.widget<TextField>(input), same(field));
+        expect(tester.widget<VaultButton>(save).onPressed, isNotNull);
+        return field.controller!.value;
+      }, hangulSequence);
       await tester.tap(vaultControl(VaultSemanticIds.settingsNameSave));
       await product.pumpProductFrames(tester);
       expect(names.saves, 1);
