@@ -147,7 +147,8 @@ fn candidate_size_with_maximum_name_and_optional_pq_keys() {
         assert!(identity_input(&plain) == identity_input(&pq));
         let plain = plain.with_display_name(Some("a".repeat(64))).unwrap();
         let sizes = [size_probe(plain), size_probe(pq)];
-        assert_eq!(sizes, [505, 619]);
+        // Field 25 adds 144 bytes in either mode, independent of the UFVK projection.
+        assert_eq!(sizes, [505 + 144, 619 + 144]);
     }
 }
 

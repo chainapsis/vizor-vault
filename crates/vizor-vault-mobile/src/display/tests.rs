@@ -748,7 +748,20 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
             },
             "public Orchard+Sapling+transparent account vector changed",
         );
-        assert_eq!(bytes, crate::current_account::encoded(source));
+        // Preserve the complete pre-extension capture, then pin the full disclosure.
+        assert_eq!(
+            &bytes[..bytes.len() - 144],
+            crate::current_account::encoded(source)
+        );
+        assert_eq!(
+            hex::encode(Sha256::digest(&bytes)),
+            match network {
+                NetworkId::Mainnet =>
+                    "12dc2d595c6b605fc4f68bb2bd30eb8624cb473708e5f52c6b8690865b0310ac",
+                NetworkId::Testnet =>
+                    "f4fac8d2d82fae9612e0a8d9dbaf3f812f5acbf95c6016b24b795bd4bcc47d0a",
+            }
+        );
         let levels = account_density_frames(&message, bytes.len()).unwrap();
         for ((frames, expected_count), expected_side_order) in
             levels.iter().zip(ACCOUNT_DENSITY_FRAME_COUNTS).zip(0..)

@@ -382,6 +382,7 @@ fn compute(
     address: &str,
     current: impl FnMut(vizor_vault_core::address_check::CheckProgress) -> bool,
 ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
+    // The selected account already verified field 25 and prepared its switched FVK.
     verify_address_with_prepared_pq(
         identity.signing_account().account_context(),
         address,

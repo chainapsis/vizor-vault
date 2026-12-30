@@ -33,6 +33,12 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
         Message::AccountExport(source.pairing.clone())
             .encode()
             .unwrap(),
+        include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-shielded-pq.pb")
+            .as_slice()
+    );
+    assert_eq!(
+        &include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-shielded-pq.pb")
+            [..587],
         include_bytes!("../../../../fixtures/hash-domains-v1/native-vault/account-export.pb")
             .as_slice()
     );

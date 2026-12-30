@@ -17,11 +17,11 @@ fn checksums(network: NetworkId) -> (&'static str, &'static str) {
     match network {
         NetworkId::Mainnet => (
             "9eb33995b9f4a83507148feaf00a7d54b9e70201068fe01707b5ada06bcf48e6",
-            "313970874ae7d1bd55e3e5ba41421f8ba8a737b169fad4c8db9fa9ca5dc7ee88",
+            "6378aa08c73c1192f117022ca3a4d04251d43473f5bdb26381eecea875df5b1f",
         ),
         NetworkId::Testnet => (
             "06ca8745f9803810e46dc82e2cce4009b94852c3da8626e5cba50af6fb43ac52",
-            "809756dffca8bf30ec61ce43332508b960f264f2862d6dc746b3bfca5df4e3a2",
+            "9174347582363881b3a6857605dd6c1006651974a25f96c7d2c5a5255f174c43",
         ),
     }
 }
