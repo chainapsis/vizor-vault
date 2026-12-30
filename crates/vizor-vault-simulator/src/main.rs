@@ -8,6 +8,7 @@
 //! In next, slot is the zero-based index within the selected density cycle.
 //! The reply identifies the absolute product slot. PNG data is base64.
 //! Restart the process to change accounts or reset after a terminal reply.
+mod desktop;
 mod device;
 mod display;
 mod http;
@@ -81,12 +82,12 @@ impl Session {
                         network,
                     },
                 ) => {
-                    let device = Device::open(account, pq_keys, network)?;
+                    let device = Device::open(account, pq_keys, network, &mut wallet::fixture_pin)?;
                     let ready = device.ready();
                     self.device = Some(device);
                     Ok(ready)
                 }
-                (Some(device), cmd) => device.step(cmd, &mut stage),
+                (Some(device), cmd) => device.step(cmd, &mut wallet::fixture_pin, &mut stage),
                 _ => Err(VaultNativeStatus::InvalidHandle),
             }
         })();
@@ -149,6 +150,7 @@ fn run() -> io::Result<u8> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     match args.as_slice() {
         [mode] if mode == "stdio" => stdio(),
+        [mode] if mode == "gui-device" => desktop::run(),
         [mode, listen, addr, port, path]
             if mode == "serve" && listen == "--listen" && port == "--port-file" =>
         {

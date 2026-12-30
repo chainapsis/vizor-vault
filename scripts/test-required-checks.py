@@ -603,6 +603,19 @@ class ReviewRegressions(unittest.TestCase):
                 self.assertEqual(comparison["status"], "PASSED" if name == "example" else "FAILED")
                 self.assertEqual(report["complete"], name == "example")
 
+    def test_desktop_host_changes_select_simulator_backend_checks(self):
+        # Use a non-host lane so the changed path alone must select these checks.
+        for path in ("simulator/MainFlutterWindow.swift", "simulator/lib/main.dart",
+                     "simulator/test/desktop_test.dart"):
+            with self.subTest(path=path):
+                name = Path(path).stem
+                root = self.repo(name, self._real_registry, {path: "before"})
+                (root / path).write_text("after")
+                manifest = checks.initialize(root, self.directory / ("run-" + name), "HEAD", "ios")
+                self.assertEqual(manifest["unmappedPaths"], [])
+                self.assertTrue(manifest["expected"]["host.test-vault-simulator"]["required"])
+                self.assertTrue(manifest["expected"]["host.clippy-vault-simulator"]["required"])
+
     def test_rename_selects_original_and_new_contracts(self):
         registry = {"schema": 1, "contracts": {"wire": ["fixtures/*"], "tooling": ["scripts/*"]}, "checks": [
             {"id": "host.one", "lane": "host", "argv": ["true"], "contracts": ["tooling"]},

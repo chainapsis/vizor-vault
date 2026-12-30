@@ -19,6 +19,7 @@
     ],
     "rust": [
       "crates/*",
+      "simulator/*",
       "third_party/*",
       "Cargo.toml",
       "Cargo.lock",
