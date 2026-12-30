@@ -49,20 +49,56 @@ impl Account {
             synthesis_and_proving_time: start.elapsed(),
         })
     }
+}
 
-    // Exercise the separate shielded payment primitive on a synthetic reviewed
-    // digest only. Never issue a payment signature in a Key Switch response.
-    #[cfg(test)]
-    pub(super) fn sign_bonsai_probe(
+pub struct PaymentSignature {
+    pub bytes: [u8; bonsai::SIGNATURE_BYTES],
+    pub signing_time: Duration,
+}
+
+impl Account {
+    /// The range and digest are exclusively those in the consumed approval.
+    ///
+    /// ```compile_fail
+    /// use vault_nu9_adapter::{Account, Approved};
+    /// fn wrong(a: &Account, token: Approved) { a.sign_pq_shielded(token).unwrap(); }
+    /// ```
+    /// ```compile_fail
+    /// use vault_nu9_adapter::{Account, ApprovedPqShieldedPayment};
+    /// fn wrong(a: &Account, token: ApprovedPqShieldedPayment) { a.authorize(token).unwrap(); }
+    /// ```
+    /// ```compile_fail
+    /// use vault_nu9_adapter::{Account, ApprovedPqShieldedPayment};
+    /// fn twice(a: &Account, token: ApprovedPqShieldedPayment) {
+    ///     a.sign_pq_shielded(token).unwrap();
+    ///     a.sign_pq_shielded(token).unwrap();
+    /// }
+    /// ```
+    pub fn sign_pq_shielded(
         &self,
-        approved: &Approved,
-    ) -> Result<[u8; bonsai::SIGNATURE_BYTES], Error> {
+        approved: crate::ApprovedPqShieldedPayment,
+    ) -> Result<PaymentSignature, Error> {
         use orchard::hardware_wallet::{BONSAI_V2, payment_message};
-        self.checked_first(approved)?;
-        let summary = approved.statement().0;
-        let message = payment_message(&summary.sighash, &(0..(summary.joinsplits * 10) as u16));
-        super::keys::signer(&self.spending_key()?)
+        let (summary, public) = approved.statement();
+        if self.network != summary.network
+            || self.index != summary.account
+            || self.public_key() != public
+        {
+            return Err(Error::ReviewChanged);
+        }
+        let message = payment_message(&summary.sighash, &(0..summary.total_inputs));
+        let key = super::keys::signer(&self.spending_key()?);
+        let start = Instant::now();
+        let bytes = key
             .sign(&message, BONSAI_V2.context)
-            .map_err(|_| Error::SigningFailed)
+            .map_err(|_| Error::SigningFailed)?;
+        let signing_time = start.elapsed();
+        if !bonsai::verify(public, &message, BONSAI_V2.context, &bytes) {
+            return Err(Error::SigningFailed);
+        }
+        Ok(PaymentSignature {
+            bytes,
+            signing_time,
+        })
     }
 }

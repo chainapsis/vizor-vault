@@ -1,6 +1,6 @@
-# NU9 Key Switch feasibility spike
+# NU9 account export, Key Switch and shielded payment spike
 
-A synthetic Regtest request produced a device proof that Common verified against the full host transaction. The measured replies fit both Vault size limits. Proof size varied across runs, so these observations cannot establish a worst-case transport bound. Keep Mainnet disabled and use synthetic keys only.
+The host tests bind the switched receiving keys and verify a full-range Bonsai Lite payment signature. A synthetic Regtest Key Switch request produced a device proof that Common verified against the full host transaction. The measured replies fit both Vault size limits. Proof size varied across runs, so these observations cannot establish a worst-case transport bound. Keep Mainnet disabled and use synthetic keys only.
 
 ## Isolation and pins
 
@@ -15,6 +15,7 @@ cargo test
 cargo test --release
 cargo clippy --all-targets -- -D warnings
 cargo test --release device_proof_round_trip -- --nocapture
+cargo test --release payment_signature_round_trip -- --nocapture
 (cd .. && python3 scripts/check-zakura-dependencies.py)
 ```
 
@@ -37,14 +38,40 @@ The timers exclude key decoding, transaction reconstruction and verification. RS
 
 In 20 additional isolated runs, proof size ranged from 54,806 to 56,278 B (median 55,494 B). Proving took 48.664–58.958292 ms (median about 50.384 ms). The largest sampled HWKS reply leaves 1,282 B under the ordinary ceiling. No mobile, QR or full Vault envelope measurement was made.
 
-## Review and authorization boundary
+### Shielded payment
+
+On the same host and toolchain, one isolated release run of `payment_signature_round_trip` used a 7,315 B Regtest HWKS request with a 5×5 and a 2×2 JoinSplit. The **8,954 B** Bonsai Lite signature for inputs `0..7` took **7.256292 ms** (7,256,292 ns) of wall time in `SigningKey::sign`. This excludes review, key derivation and verification. A kind-6 reply would add the 6 B header, 36 B public key and 4 B length for 9,000 B before Vault framing. This single measurement gives no mobile timing bound.
+
+## Account export and address check
+
+Use the original account's trusted commitment, ZIP 32 seed fingerprint and compressed transparent external child 0/0 public key. The caller derives the commitment from the canonical UFVK and supplies the corresponding legacy 96 B Orchard FVK. The spike leaves that existing account format untouched. The synthetic test supplies a fixed commitment and derives the verifier independently using Common's transparent account API.
+
+The additional **68 B** are the 36 B Bonsai Lite public key and 32 B trapdoor secret. A separate 64 B compact low-S secp256k1 ECDSA signature covers SHA-256 of this fixed-width concatenation, with one terminal NUL in the domain.
+
+```text
+b"vizor-vault/account-shielded-pq-keys/v1\0" || account_commitment[32] ||
+seed_fingerprint[32] || scheme[1] || profile[1] || bonsai_lite_pk[36] || trapdoor_secret[32]
+```
+
+Version 1 fixes scheme 1 and regular profile 0. The signer checks the seed fingerprint and derives `m/44'/1'/account'/0/0` for both test networks. BIP 32 export accepts 32 or 64 byte seeds. The companion verifies the binding before calling Common's `bonsai_viewing_key` with the legacy FVK and public key. Compare both raw 43 B receivers at the requested index with the device using `address_check`. The trapdoor secret is private viewing material and the extension wipes its fields on drop. The wallet's unsigned HWKS key reply orders its fields as legacy FVK, trapdoor secret, public key.
+
+## Payment review and authorization
+
+[ZIWP](https://github.com/zakura-core/wallet-libraries/blob/22eb4e6d74d4ce739c1935fae7413b0a8d467b69/librustzcash/pczt/src/v3/ironwood_payment.rs) describes mixed funding before note selection. Only [HWKS v14 kind 5](https://github.com/zakura-core/wallet-libraries/blob/22eb4e6d74d4ce739c1935fae7413b0a8d467b69/librustzcash/zcash_client_backend/src/pq_shielded/keystone.rs#L199-L308) carries the open notes and payment effects used here. The adapter accepts shielded-only NU9 v7 transactions within 16 KiB, with a future expiry below 500,000,000, one Ironwood bundle, a 32 B anchor and payment tag 1.
+
+- Reconstruct every 5×5 JoinSplit and optional final 2×2, up to three in total. Check all inputs under the switched FVK, including padding, and match unique nullifiers and each value balance. Check the Ironwood delta, fee and aggregate conservation. Cap the fee at Common's experimental payment quote.
+- Match each first output to the same canonical Unified Address on the selected network. Refuse metadata and addresses over 512 B. Show the total paid and the first output's printable ASCII memo, allowing line feeds. Require empty memos elsewhere. Check internal ownership for all positive change. Rebuild both ciphertexts of every output with the external OVK for recipients and padding and the internal OVK for change.
+- HWKS supplies only ordered payload hashes. The same random-payload and hybrid limitations as Key Switch apply. Changing a hash invalidates the displayed review and changes the SigHash. The full-payload host tests compare against Common for all six supported shapes.
+- `PaymentReview::approve` requires the displayed summary and exactly `0..total_inputs`. The range is implicit in HWKS. The signer consumes a distinct account-bound token and signs Common's `payment_message` under `Zcash Ironwood spend`. It verifies the signature before returning it. Compile-fail tests cover both token substitutions and double use.
+
+## Key Switch review and authorization boundary
 
 - Supply a trusted network, account index and local tip. HWKS omits the network. Testnet and Regtest use ZIP 32 coin type 1. The experimental 16 KiB cap applies before decoding. Require NU9 v7, a future expiry below 500,000,000, one or two 10×2 JoinSplits and at most three non-authorization proofs including old Orchard spends.
 - Rebuild all inputs under the legacy FVK, including zero-value padding. Use Common's Orchard recovery nullifiers for old padding. Check uniqueness across both pools. Rebuild both ciphertexts of every output. Positive outputs must belong to the switched internal scope. Empty-memo throwaway padding uses the external OVK. All memos must be empty.
 - Check individual balances, both pool deltas and the fee. Display the fee and reject anything above the upstream `FeeInputs::KeySwitch` quote. This uses the experimental Regtest relay estimate on both test networks.
 - The device recomputes the commitment from its keys and first Ironwood nullifier. Compare the displayed summary with the review at approval. It includes the SigHash and a fingerprint of the complete request, including anchors outside SigHash. A single-use approval and matching account are required to prove. Caller confirmation is a host API operation, with no UI in this spike.
 - HWKS v14 supplies only ordered payload hashes. A changed hash changes SigHash and invalidates prior confirmation. The device cannot authenticate a hash in isolation, prove payload randomness or detect reuse. Hybrid delivery has no mode byte. A ciphertext outside the random-payload reconstruction fails closed with `HybridNotSupported`, including ordinary corruption. Tests cover Common's raw ML-KEM hybrid example.
-- Upstream Key Switch replies contain only the proof. A separate test exercises Bonsai Lite shielded signing and verification on a synthetic reviewed digest. The adapter exposes no payment signing API.
+- Upstream Key Switch replies contain only the proof. Payment approvals are separate.
 
 ## Production blockers
 
