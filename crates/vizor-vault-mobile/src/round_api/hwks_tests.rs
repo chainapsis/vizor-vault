@@ -91,7 +91,20 @@ fn hwks_nonstandard_fees_reach_review_with_a_directional_warning() {
 
 #[test]
 fn hwks_round_review_authorization_and_display() {
-    for body in [SELF, PAY, PAYMENT] {
+    for (body, fixture) in [
+        (
+            SELF,
+            include_bytes!("../../../../fixtures/app/nu9/self_upgrade.json").as_slice(),
+        ),
+        (
+            PAY,
+            include_bytes!("../../../../fixtures/app/nu9/pay_and_upgrade.json").as_slice(),
+        ),
+        (
+            PAYMENT,
+            include_bytes!("../../../../fixtures/app/nu9/pq_shielded.json").as_slice(),
+        ),
+    ] {
         let _guard = crate::lock_process_owner_for_test();
         let selection = select(NetworkId::Testnet);
         let request = request(selection.account_commitment, body);
@@ -126,6 +139,10 @@ fn hwks_round_review_authorization_and_display() {
             crate::vault_mobile_free(result.review_json);
         }
         let json: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+        assert!(
+            snapshot.review_json() == fixture,
+            "NU9 review fixture drift"
+        );
         let content = &json["content"];
         assert_eq!(content.get("fee_warning"), Some(&serde_json::Value::Null));
         assert_eq!(content["fee_zat"], snapshot.fee_zat());

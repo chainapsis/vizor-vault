@@ -25,6 +25,24 @@ class SigningRoundReviewProjectionTest {
 
     private fun valid(value: Map<String, Any?>) = signingRoundReviewFacts(value) != null
 
+    @Test fun projectsNativeNu9Reviews() {
+        val root = checkNotNull(System.getProperty("vault.nu9Reviews"))
+        for (name in listOf("self_upgrade", "pay_and_upgrade", "pq_shielded")) {
+            val raw = java.io.File(root, "$name.json").readText()
+            val review = IndependentNativeReviews.fields(org.json.JSONObject(raw))
+            val facts = checkNotNull(signingRoundReviewFacts(review))
+            val switching = name != "pq_shielded"
+            assertEquals("testnet", review["network"])
+            assertEquals(if (switching) "key_switch" else name, review["purpose"])
+            assertEquals(switching, facts.keySwitch)
+            assertEquals(1, facts.memberCount)
+            assertEquals(review["operation_id"], facts.operationId)
+            assertEquals(review["request_digest"], facts.requestDigest)
+            assertEquals(if (switching) 131072 else 9098, facts.canonicalBytes)
+            assertEquals(if (switching) 149 else 11, facts.fragmentCount)
+        }
+    }
+
     @Test fun onlyKeySwitchAllowsShorterPrimaryOnlyResponses() {
         val root = mapOf("operation_id" to "op", "request_digest" to "digest", "member_count" to 1,
             "projected_response_geometry" to mapOf("canonical_bytes" to 131072, "fragment_count" to 149),
