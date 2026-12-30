@@ -1519,13 +1519,13 @@ private enum IOSSigningRoundE2E {
     }
     if usesHiddenContext {
       precondition(digest(pairing(caseName: "nfkd-hidden-owned-transparent-two-round"))
-        == "985809b6f053bbae561d43a57d57b456fe764bdcd31de1e14a19c2b3c37ee2c9")
+        == "91baff186d4c67d05688da68900c9969dac1e73bef63b5b0ba81dfb050adc967")
       precondition(lifecycleCase == .hiddenContext)
     } else {
       let ordinary = pairing(caseName: "base-ordinary-ironwood")
       let linked = pairing(caseName: "base-owned-transparent-two-round")
       precondition(ordinary == linked)
-      precondition(digest(ordinary) == "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da")
+      precondition(digest(ordinary) == "f4fac8d2d82fae9612e0a8d9dbaf3f812f5acbf95c6016b24b795bd4bcc47d0a")
       if lifecycleCase != nil { precondition(profile == .ordinary) }
     }
     CFNotificationCenterAddObserver(

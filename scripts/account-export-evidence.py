@@ -10,7 +10,8 @@ ABI = runpy.run_path(str(Path(__file__).with_name("check-mobile-abi.py")))
 
 def account_parts(data):
     fields, offsets = ABI["decode_account_export"](data)
-    identity = data[:offsets[3][1]]
+    # Strip only field 21. Keep the complete shielded disclosure in the fixture digest.
+    identity = data[:offsets[3][1]] + data[offsets[4][1]:] if 21 in fields else data
     return identity, fields.get(21)
 
 

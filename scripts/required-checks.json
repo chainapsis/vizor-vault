@@ -124,6 +124,7 @@
       "e2e:com.keplr.vizor.vault.AccountExportEvidenceTest/canonicalLengthsOrderAndCompleteConsumptionAreRequired",
       "e2e:com.keplr.vizor.vault.AccountExportEvidenceTest/nameIdentityAndExactKeySetAreRequired",
       "e2e:com.keplr.vizor.vault.AccountExportEvidenceTest/namedRuntimeAndStaticIdentityAreSeparate",
+      "e2e:com.keplr.vizor.vault.AccountExportEvidenceTest/unnamedFixtureBindsTheCompleteShieldedDisclosureAfterTheName",
       "e2e:com.keplr.vizor.vault.CanonicalPairedSigningContractTest/frame-cycle hash binds order and framing",
       "e2e:com.keplr.vizor.vault.CanonicalPairedSigningContractTest/primary cycle requires one exact ordered multipart pass",
       "e2e:com.keplr.vizor.vault.CanonicalPairedSigningContractTest/request source matches the explicit closed profile",

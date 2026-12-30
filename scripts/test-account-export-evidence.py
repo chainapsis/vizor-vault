@@ -22,6 +22,22 @@ class AccountEvidenceTests(unittest.TestCase):
         self.assertEqual(set(fields), {2, 3, 4, 5, 6, 21})
         self.assertNotEqual(hashlib.sha256(self.actual).digest(), hashlib.sha256(self.identity).digest())
 
+    def test_pairing_digest_includes_shielded_keys_after_the_name(self):
+        fixture = (ROOT / "fixtures/sapling-viewing-account/testnet-shielded-pq.pb").read_bytes()
+        self.assertTrue(fixture.startswith(self.identity))
+        actual = self.actual + fixture[len(self.identity):]
+        digest = hashlib.sha256(actual).hexdigest()
+        record = dict(exportSha256=digest, identitySha256=hashlib.sha256(fixture).hexdigest(),
+                      name=self.name, exportBase64=base64.b64encode(actual).decode())
+        EVIDENCE["verify_pairing_evidence"](record, [fixture], digest)
+        mutated = actual[:-1] + bytes([actual[-1] ^ 1])
+        for export, expected in ((mutated, fixture), (self.actual, fixture), (actual, self.identity)):
+            with self.assertRaises(ValueError):
+                EVIDENCE["verify_named_export"](export, expected, self.name)
+        record["identitySha256"] = hashlib.sha256(self.identity).hexdigest()
+        with self.assertRaises(ValueError):
+            EVIDENCE["verify_pairing_evidence"](record, [fixture], digest)
+
     def test_wrong_identity_name_duplicate_unknown_and_noncanonical_keys_refuse(self):
         foreign = bytearray(self.actual)
         foreign[foreign.index(bytes([34, 32])) + 2] ^= 1
