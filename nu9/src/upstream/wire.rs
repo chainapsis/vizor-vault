@@ -37,7 +37,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn prefixed(&mut self) -> Result<&'a [u8], Error> {
+    pub(super) fn prefixed(&mut self) -> Result<&'a [u8], Error> {
         let n = u32::from_le_bytes(self.array()?) as usize;
         self.take(n)
     }
@@ -50,7 +50,10 @@ impl<'a> Reader<'a> {
         Ok((to, NoteValue::from_raw(value)))
     }
 
-    fn inputs<const N: usize>(&mut self, version: NoteVersion) -> Result<[Note; N], Error> {
+    pub(super) fn inputs<const N: usize>(
+        &mut self,
+        version: NoteVersion,
+    ) -> Result<[Note; N], Error> {
         let mut notes = Vec::with_capacity(N);
         for _ in 0..N {
             let (to, value) = self.recipient()?;
@@ -65,12 +68,20 @@ impl<'a> Reader<'a> {
         notes.try_into().map_err(|_| Error::InvalidShape)
     }
 
-    fn output(&mut self) -> Result<OpenOutput, Error> {
+    fn switch_output(&mut self) -> Result<OpenOutput, Error> {
+        let output = self.output()?;
+        if !self.prefixed()?.is_empty() {
+            return Err(Error::InvalidWire);
+        }
+        Ok(output)
+    }
+
+    pub(super) fn output(&mut self) -> Result<OpenOutput, Error> {
         let (to, value) = self.recipient()?;
         let seed = self.array()?;
         let bytes = self.prefixed()?;
         let memo = MemoBytes::from_bytes(bytes).map_err(|_| Error::InvalidWire)?;
-        if memo.as_slice() != bytes || !self.prefixed()?.is_empty() {
+        if memo.as_slice() != bytes {
             return Err(Error::InvalidWire);
         }
         Ok(OpenOutput {
@@ -97,18 +108,22 @@ pub(super) struct Request {
     pub spends: Vec<[Note; KEY_SWITCH_ORCHARD_INPUTS]>,
 }
 
-pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
+pub(super) fn envelope<'a>(
+    bytes: &'a [u8],
+    prefix: &[u8],
+) -> Result<(Envelope, Reader<'a>), Error> {
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(Error::TooLarge);
     }
-    let mut r = Reader(
-        bytes
-            .strip_prefix(b"HWKS\x0e\x03")
-            .ok_or(Error::InvalidWire)?,
-    );
+    let mut r = Reader(bytes.strip_prefix(prefix).ok_or(Error::InvalidWire)?);
     let mut encoded = r.prefixed()?;
     let tx = Envelope::read(&mut encoded).map_err(|_| Error::InvalidWire)?;
     Reader(encoded).end()?;
+    Ok((tx, r))
+}
+
+pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
+    let (tx, mut r) = envelope(bytes, b"HWKS\x0e\x03")?;
     let header = tx.header();
     let n = usize::from(r.byte()?);
     let old = tx.effect_bundle(BundleType::ORCHARD);
@@ -157,7 +172,7 @@ pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
         }
         splits.push(Split {
             inputs: r.inputs(NoteVersion::V3)?,
-            outputs: [r.output()?, r.output()?],
+            outputs: [r.switch_output()?, r.switch_output()?],
         });
     }
     if usize::from(r.byte()?) != m {

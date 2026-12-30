@@ -1,12 +1,11 @@
+mod account_export;
 mod host;
 mod hybrid;
+mod payment;
 use super::*;
 use crate::Network;
 use host::{Options, build};
-use orchard::{
-    circuit::{KeySwitchAuthKey, KeySwitchAuthProof},
-    hardware_wallet::{BONSAI_V2, payment_message},
-};
+use orchard::circuit::{KeySwitchAuthKey, KeySwitchAuthProof};
 
 fn account() -> Account {
     Account::derive(Network::Regtest, 0, &[7; 32]).unwrap()
@@ -38,24 +37,6 @@ fn device_proof_round_trip() {
     let mut wrong = host.digest;
     wrong[0] ^= 1;
     assert!(!verifier.verify(&host.commitment, &wrong, &proof));
-}
-
-#[test]
-fn bonsai_lite_shielded_signature() {
-    let a = account();
-    let host = build(&a, Options::default());
-    let review = a.review(&host.bytes(), 999).unwrap();
-    let shown = review.summary().clone();
-    let signature = a
-        .sign_bonsai_probe(&review.approve(&shown).unwrap())
-        .unwrap();
-    let msg = payment_message(&host.digest, &(0..10));
-    assert!(bonsai::verify(
-        a.public_key(),
-        &msg,
-        BONSAI_V2.context,
-        &signature
-    ));
 }
 
 #[test]

@@ -33,7 +33,7 @@ fn finish(state: &State) -> [u8; 32] {
 pub(super) fn digest(
     tx: &Envelope,
     splits: &[JoinSplit],
-    commitment: &[u8; 64],
+    commitment: Option<&[u8; 64]>,
     hashes: &[OpaquePayloadHash],
 ) -> Result<[u8; 32], Error> {
     let mut compact = hash(b"ZTxIdIrnJSplCHsh");
@@ -43,7 +43,7 @@ pub(super) fn digest(
         for nf in &js.nullifiers {
             compact.update(&nf.to_bytes());
         }
-        rest.update(&[10, 2])
+        rest.update(&[js.nullifiers.len() as u8, js.outputs.len() as u8])
             .update(&js.value_balance.to_i64_le_bytes());
         for output in &js.outputs {
             let (note, tail) = output.enc_ciphertext().split_at(52);
@@ -57,14 +57,18 @@ pub(super) fn digest(
         }
     }
     let payloads =
-        hash_opaque_payload_hashes(hashes, splits.len() * 2).ok_or(Error::InvalidShape)?;
+        hash_opaque_payload_hashes(hashes, splits.iter().map(|js| js.outputs.len()).sum())
+            .ok_or(Error::InvalidShape)?;
     let mut iron = hash(b"ZTxIdIrnJSpl_Hsh");
     iron.update(&finish(&compact))
         .update(&finish(&memos))
-        .update(&finish(&rest))
-        .update(&[TAG])
-        .update(commitment)
-        .update(payloads.as_bytes());
+        .update(&finish(&rest));
+    if let Some(commitment) = commitment {
+        iron.update(&[TAG]).update(commitment);
+    } else {
+        iron.update(&[super::payment::TAG]);
+    }
+    iron.update(payloads.as_bytes());
     let txid = tx.txid_with_bundle_digests(|b| match b.bundle {
         IRON => Ok(finish(&iron)),
         // All Orchard spends were matched byte-for-byte. Omit the one-byte count.
