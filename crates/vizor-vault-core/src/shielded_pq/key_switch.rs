@@ -148,14 +148,11 @@ pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
     {
         return Err(Error::BalanceMismatch);
     }
-    if f.fee > f.rule_min_fee {
-        return Err(Error::FeeExceedsMinimum);
+    if f.fee == 0 {
+        return Err(Error::ZeroFee);
     }
     if totals.moved == 0 {
         return Err(Error::MissingChange);
-    }
-    if !totals.external.is_empty() && f.fee < f.rule_min_fee {
-        return Err(Error::FeeBelowMinimum);
     }
     Ok(KeySwitchReview {
         first: f.splits.first().ok_or(Error::InvalidShape)?.0.nullifiers[0],

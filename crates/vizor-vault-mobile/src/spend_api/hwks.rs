@@ -20,6 +20,7 @@ struct Content<'a> {
     joinsplits: usize,
     input_zat: u64,
     fee_zat: u64,
+    fee_warning: Option<&'static str>,
     total_leaving_zat: u64,
     response_size_is_upper_bound: bool,
     #[serde(flatten)]
@@ -44,6 +45,16 @@ enum Details<'a> {
     },
 }
 
+// The offline fee rule is a local reference. A positive, balanced fee may
+// differ in either direction as network policy evolves.
+fn fee_warning(fee: u64, standard: u64) -> Option<&'static str> {
+    match fee.cmp(&standard) {
+        std::cmp::Ordering::Less => Some("below_standard"),
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Greater => Some("above_standard"),
+    }
+}
+
 pub(crate) fn encode_hwks_review(
     prepared: &PreparedHwksRound,
     canonical_bytes: usize,
@@ -62,6 +73,7 @@ pub(crate) fn encode_hwks_review(
                     joinsplits: s.joinsplits,
                     input_zat: s.input_value,
                     fee_zat: s.fee,
+                    fee_warning: fee_warning(s.fee, s.rule_min_fee),
                     total_leaving_zat: s.total_leaving_zat,
                     response_size_is_upper_bound: true,
                     details: Details::KeySwitch {
@@ -95,6 +107,7 @@ pub(crate) fn encode_hwks_review(
                     joinsplits: s.joinsplits,
                     input_zat: s.input_value,
                     fee_zat: s.fee,
+                    fee_warning: fee_warning(s.fee, s.rule_min_fee),
                     total_leaving_zat: s.total_leaving_zat,
                     response_size_is_upper_bound: false,
                     details: Details::PqShielded {

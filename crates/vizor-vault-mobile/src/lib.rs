@@ -73,6 +73,7 @@ mod vault_android;
 mod vault_api;
 mod viewing_api;
 mod wallet_api;
+mod zeroizing_allocator;
 pub use address_api::{
     VaultAddressClassificationResult, VaultAddressVerificationResult,
     vault_address_classify_candidate,

@@ -128,11 +128,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.warn,
     detail: ScreenCopy.hybridNotSupportedDetail,
   ),
-  ControllerMessageCode.feeExceedsMinimum => _refusal(
-    ScreenCopy.feeExceedsMinimumTitle,
-    ResultTone.warn,
-    detail: ScreenCopy.feeExceedsMinimumDetail,
-  ),
   ControllerMessageCode.unreviewableMemo => _refusal(
     ScreenCopy.unreviewableMemoRefusal,
     ResultTone.warn,

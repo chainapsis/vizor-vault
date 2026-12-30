@@ -81,7 +81,7 @@ fn actual_accepted_account_request_and_response_round_trip_to_fresh_canonical_ou
         ),
     ] {
         let canonical = decode_primary_cycle(kind, &frames).unwrap();
-        assert_eq!(canonical, fixture(expected_name));
+        assert_eq!(canonical.as_slice(), fixture(expected_name));
         let output = directory.path().join(output_name);
         decode_to_path(kind, &frames, &output).unwrap();
         assert_eq!(fs::read(output).unwrap(), fixture(expected_name));
@@ -94,7 +94,9 @@ fn actual_accepted_account_request_and_response_round_trip_to_fresh_canonical_ou
         let frames = account_frames(case);
         let expected = case_fixture(case, "account-export.pb");
         assert_eq!(
-            decode_primary_cycle(Kind::Account, &frames).unwrap(),
+            decode_primary_cycle(Kind::Account, &frames)
+                .unwrap()
+                .as_slice(),
             expected
         );
         let output = directory.path().join(format!("{case}-account.pb"));

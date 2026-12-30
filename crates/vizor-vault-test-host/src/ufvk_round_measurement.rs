@@ -157,10 +157,10 @@ pub(crate) fn public_testnet_source_part_round() -> Result<PublicSourcePartRound
     // corpus advertisement as the current app's full immutable identity.
     let pairing = reference_account;
     let message = Message::AccountExport(pairing.clone());
-    let bytes = message.encode()?;
+    let bytes = message.encode_zeroizing()?;
     let decoded = Message::decode_for_kind(vizor_vault_protocol::MessageKind::Account, &bytes)?;
     ensure!(
-        decoded == message && decoded.encode()? == bytes,
+        decoded == message && decoded.encode_zeroizing()? == bytes,
         "public source-part pairing is not canonical"
     );
     // Keep the established 39/94 source-part carrier and its 3/2-signature
@@ -304,7 +304,7 @@ pub fn read_private_account_export(
         metadata.len() <= MAX_ACCOUNT_INPUT_BYTES as u64,
         "account input is too large"
     );
-    let mut bytes = Vec::with_capacity(metadata.len() as usize);
+    let mut bytes = zeroize::Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
     File::open(path)?
         .take(MAX_ACCOUNT_INPUT_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
@@ -321,10 +321,10 @@ pub fn read_private_account_export(
         pairing.network == expected_network,
         "account input network mismatch"
     );
-    let canonical = Message::AccountExport(pairing.clone()).encode()?;
+    let canonical = Message::AccountExport(pairing.clone()).encode_zeroizing()?;
     ensure!(
         Message::decode_for_kind(vizor_vault_protocol::MessageKind::Account, &canonical)?
-            .encode()?
+            .encode_zeroizing()?
             == canonical,
         "account export is not canonical"
     );
@@ -337,7 +337,7 @@ fn decode_account_input(bytes: &[u8], expected_network: NetworkId) -> Result<Mes
     if let Ok(message) = Message::decode_for_kind(vizor_vault_protocol::MessageKind::Account, bytes)
     {
         ensure!(
-            message.encode()? == bytes,
+            message.encode_zeroizing()?.as_slice() == bytes,
             "account PROTOBUF is not canonical"
         );
         return Ok(message);
@@ -875,7 +875,7 @@ pub fn write_measurement(measurement: &GeneratedMeasurement, destination: &Path)
     let result = (|| {
         write_private(
             destination.join("account-export.pb"),
-            &Message::AccountExport(measurement.pairing.clone()).encode()?,
+            &Message::AccountExport(measurement.pairing.clone()).encode_zeroizing()?,
         )?;
         write_shape(destination, &measurement.target)?;
         write_shape(destination, &measurement.comparative)?;
@@ -1190,7 +1190,10 @@ fn read_pairing(root: &Path) -> Result<AccountExport> {
         bail!("measurement pairing file has wrong message kind")
     };
     ensure!(
-        Message::AccountExport(pairing.clone()).encode()? == bytes,
+        Message::AccountExport(pairing.clone())
+            .encode_zeroizing()?
+            .as_slice()
+            == bytes,
         "measurement pairing is not canonical"
     );
     Ok(pairing)

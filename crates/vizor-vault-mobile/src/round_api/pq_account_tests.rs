@@ -162,9 +162,9 @@ fn decoded(bytes: &[u8]) -> AccountExport {
 
 /// The canonical account QR bytes that `shown` displays: the shielded export with
 /// `keys` as key 23. The whole display must be exactly theirs.
-fn shown_bytes(shown: &[u8], shielded: &[u8], keys: AccountPqKeys) -> Vec<u8> {
+fn shown_bytes(shown: &[u8], shielded: &[u8], keys: AccountPqKeys) -> Zeroizing<Vec<u8>> {
     let bytes = Message::AccountExport(decoded(shielded).with_pq_keys(Some(keys)))
-        .encode()
+        .encode_zeroizing()
         .unwrap();
     let expected = crate::display::account_bytes_display(&bytes).unwrap();
     assert!(shown == expected);
@@ -214,8 +214,9 @@ fn both_account_modes_share_the_signed_shielded_extension() {
     assert!(account.same_account_and_fingerprint(&decoded(&shielded)));
     assert_eq!(
         Message::AccountExport(account.clone().with_pq_keys(None))
-            .encode()
-            .unwrap(),
+            .encode_zeroizing()
+            .unwrap()
+            .as_slice(),
         shielded
     );
     // Field 23 carries the scheme and one key, field 24 the binding signature.
@@ -248,9 +249,9 @@ fn the_account_qr_without_keys_keeps_its_verification_only_route() {
             .with_display_name(Some("Public fixture".to_owned()))
             .unwrap(),
     )
-    .encode()
+    .encode_zeroizing()
     .unwrap();
-    assert_eq!(shielded, expected);
+    assert_eq!(shielded, expected.as_slice());
     assert!(decoded(&shielded).pq_keys.is_none());
     let (display, _) =
         crate::display::split_display(&crate::display::account_bytes_display(&shielded).unwrap());

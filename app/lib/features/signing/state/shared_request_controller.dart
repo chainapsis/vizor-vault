@@ -1811,12 +1811,6 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure()
         when _matchesRequestRefusal(
           failure,
-          VaultNativeStatus.feeExceedsMinimum,
-        ) =>
-      const ControllerMessage(ControllerMessageCode.feeExceedsMinimum),
-    NativeFailure()
-        when _matchesRequestRefusal(
-          failure,
           VaultNativeStatus.unsupportedVersion,
         ) =>
       const ControllerMessage(ControllerMessageCode.unsupportedRequestVersion),

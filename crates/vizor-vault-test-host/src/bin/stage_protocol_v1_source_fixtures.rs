@@ -285,7 +285,7 @@ fn currentize_governance_raw(source_root: &Path, destination: &Path) -> Result<(
     Ok(())
 }
 
-fn bip39_account(network: NetworkId) -> Result<(AccountExport, Vec<u8>)> {
+fn bip39_account(network: NetworkId) -> Result<(AccountExport, zeroize::Zeroizing<Vec<u8>>)> {
     let mut words = [0_u16; 24];
     words[23] = 102;
     let draft = VaultDraft::restore_for_network(&words, network)
@@ -297,7 +297,7 @@ fn bip39_account(network: NetworkId) -> Result<(AccountExport, Vec<u8>)> {
     let account = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive public BIP39 account"))?;
-    let bytes = Message::AccountExport(account.clone()).encode()?;
+    let bytes = Message::AccountExport(account.clone()).encode_zeroizing()?;
     Ok((account, bytes))
 }
 

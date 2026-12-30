@@ -40,7 +40,6 @@ enum ControllerMessageCode {
   saplingUnsupported,
   mainnetBlockedPendingAudit,
   hybridNotSupported,
-  feeExceedsMinimum,
   unreviewableMemo,
   externalSaplingRecipient,
   orchardInflow,

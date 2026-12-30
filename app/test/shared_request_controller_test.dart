@@ -1619,10 +1619,6 @@ void main() {
         'hybrid_not_supported',
         const ControllerMessage(ControllerMessageCode.hybridNotSupported),
       ),
-      (
-        'fee_exceeds_minimum',
-        const ControllerMessage(ControllerMessageCode.feeExceedsMinimum),
-      ),
       ('unreviewable_memo', SharedRequestController.unreviewableMemoMessage),
       ('invalid_input', SharedRequestController.invalidInputMessage),
       ('binding_mismatch', SharedRequestController.bindingMismatchMessage),

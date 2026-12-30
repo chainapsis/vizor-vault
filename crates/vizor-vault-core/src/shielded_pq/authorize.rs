@@ -6,7 +6,7 @@ use orchard::{
     note::Nullifier,
 };
 use rand_core::{OsRng, RngCore};
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
 /// Device authorization only. The companion verifies against the complete transaction.
 pub struct Proof {
@@ -60,6 +60,7 @@ impl Account {
             .map_err(|_| Error::ProofFailed)?;
         let device = Device {
             fill_random: |seed| OsRng.try_fill_bytes(seed).is_ok(),
+            // Keep the prover uncached until a device-measured memory budget is available.
             image_cache_buffers: |_| Vec::new(),
         };
         let bytes = witness
@@ -69,13 +70,19 @@ impl Account {
     }
 }
 
+/// Borrow the verified signature without moving the array out of its wiping owner.
+///
+/// ```compile_fail,E0616
+/// use vizor_vault_core::shielded_pq::PaymentSignature;
+/// fn copy_out(s: PaymentSignature) { let _copy = s.bytes; }
+/// ```
 pub struct PaymentSignature {
-    pub bytes: [u8; bonsai_lite::SIGNATURE_BYTES],
+    bytes: Zeroizing<[u8; bonsai_lite::SIGNATURE_BYTES]>,
 }
 
-impl Drop for PaymentSignature {
-    fn drop(&mut self) {
-        self.bytes.zeroize();
+impl PaymentSignature {
+    pub fn as_bytes(&self) -> &[u8; bonsai_lite::SIGNATURE_BYTES] {
+        &self.bytes
     }
 }
 
@@ -113,10 +120,11 @@ impl Account {
         let key = signer(&mut orchard::hardware_wallet::DeviceSecrets::derive(
             &self.spending_key()?,
         ));
-        let bytes = key
-            .sign(&message, BONSAI_V2.context)
-            .map_err(|_| Error::SigningFailed)?;
-        if !bonsai_lite::verify(public, &message, BONSAI_V2.context, &bytes) {
+        let bytes = Zeroizing::new(
+            key.sign(&message, BONSAI_V2.context)
+                .map_err(|_| Error::SigningFailed)?,
+        );
+        if !bonsai_lite::verify(public, &message, BONSAI_V2.context, bytes.as_slice()) {
             return Err(Error::SigningFailed);
         }
         Ok(PaymentSignature { bytes })

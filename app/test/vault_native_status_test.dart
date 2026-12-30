@@ -19,7 +19,6 @@ void main() {
       VaultNativeStatus.fromWire(37),
       VaultNativeStatus.hybridNotSupported,
     );
-    expect(VaultNativeStatus.fromWire(38), VaultNativeStatus.feeExceedsMinimum);
     expect(VaultNativeStatus.ok.refusalName, isNull);
   });
 
@@ -35,6 +34,7 @@ void main() {
     17,
     18,
     32,
+    38,
     39,
     0x100000000,
   ]) {

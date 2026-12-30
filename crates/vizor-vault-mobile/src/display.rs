@@ -227,7 +227,7 @@ fn account_bytes_display_for_network(
 #[cfg(test)]
 fn account_qr_frames(message: &Message) -> Result<Vec<QrFrame>, StableError> {
     let canonical_bytes = message
-        .encode()
+        .encode_zeroizing()
         .map_err(|_| StableError::InvalidAccount)?
         .len();
     let [frames, _, _] = account_density_frames(message, canonical_bytes)?;

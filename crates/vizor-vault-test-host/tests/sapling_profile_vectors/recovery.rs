@@ -233,7 +233,7 @@ fn full_viewing_containers_are_never_recovery_inputs() {
                     .is_err()
             );
         }
-        let old = Message::AccountExport(source).encode().unwrap();
+        let old = Message::AccountExport(source).encode_zeroizing().unwrap();
         assert!(authority.resume(authority.confirmed().ok(), &old).is_err());
     }
 }

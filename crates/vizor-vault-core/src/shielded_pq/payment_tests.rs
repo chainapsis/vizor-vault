@@ -28,6 +28,7 @@ use zip32::Scope;
 
 #[derive(Default)]
 struct Options {
+    fee: Option<i64>,
     hybrid: bool,
     foreign_change: bool,
     hidden_memo: bool,
@@ -50,16 +51,20 @@ impl Host {
         let bundle = BundleId::IRONWOOD_JOINSPLIT;
         let envelope = Envelope::new(
             self.header,
-            vec![
-                ValuePoolDelta {
-                    bundle,
-                    value: self.fee.try_into().unwrap(),
-                },
-                ValuePoolDelta {
-                    bundle: BundleId::FEE,
-                    value: (-self.fee).try_into().unwrap(),
-                },
-            ],
+            if self.fee == 0 {
+                vec![]
+            } else {
+                vec![
+                    ValuePoolDelta {
+                        bundle,
+                        value: self.fee.try_into().unwrap(),
+                    },
+                    ValuePoolDelta {
+                        bundle: BundleId::FEE,
+                        value: (-self.fee).try_into().unwrap(),
+                    },
+                ]
+            },
             vec![BundleData {
                 bundle,
                 data: self.iron.clone(),
@@ -140,7 +145,7 @@ impl Host {
         } else {
             a.switched.address_at(0u32, Scope::Internal)
         };
-        let fee = if N == 2 { 64_000 } else { 80_000 };
+        let fee = opt.fee.unwrap_or(if N == 2 { 64_000 } else { 80_000 });
         self.fee += fee;
         let change_value = if j == 0 { 100_000 } else { 0 };
         let outputs = std::array::from_fn::<_, N, _>(|i| {
@@ -209,6 +214,50 @@ impl Host {
 }
 
 #[test]
+fn payment_requires_a_positive_fee_but_allows_rule_deviations() {
+    let a = account();
+    for fee in [0, 63_999, 64_000, 64_001] {
+        let host = Host::build(
+            &a,
+            0,
+            true,
+            Options {
+                fee: Some(fee),
+                ..Default::default()
+            },
+        );
+        let result = a.review_pq_shielded(&host.bytes(), 999);
+        if fee == 0 {
+            assert_eq!(result.unwrap_err(), Error::ZeroFee);
+        } else {
+            let review = result.unwrap();
+            let shown = review.summary().clone();
+            assert_eq!(shown.fee, fee as u64);
+            assert_eq!(shown.rule_min_fee, 64_000);
+            assert_eq!(shown.total_leaving_zat, shown.amount + shown.fee);
+            review.approve(&shown, 0..shown.total_inputs).unwrap();
+        }
+    }
+}
+
+#[test]
+fn payment_does_not_release_a_signature_that_fails_self_verification() {
+    let a = account();
+    let host = Host::build(&a, 0, true, Options::default());
+    let review = a.review_pq_shielded(&host.bytes(), 999).unwrap();
+    let shown = review.summary().clone();
+    let approved = review.approve(&shown, 0..shown.total_inputs).unwrap();
+    // Match the approved public identity but sign with different test material
+    // so that only the final signature verification can reject this result.
+    let mut inconsistent = Account::derive(Network::Regtest, 0, &[3; 32]).unwrap();
+    inconsistent.public.clone_from(&a.public);
+    assert!(matches!(
+        inconsistent.sign_pq_shielded(approved),
+        Err(Error::SigningFailed)
+    ));
+}
+
+#[test]
 fn payment_signature_round_trip() {
     let a = account();
     let host = Host::build(&a, 1, true, Options::default());
@@ -239,14 +288,14 @@ fn payment_signature_round_trip() {
     let signed = a
         .sign_pq_shielded(review.approve(&summary, 0..7).unwrap())
         .unwrap();
-    assert_eq!(signed.bytes.len(), 8954);
+    assert_eq!(signed.as_bytes().len(), 8954);
 
     let verify = |digest, range| {
         bonsai_lite::verify(
             a.public_key(),
             &payment_message(&digest, &range),
             BONSAI_V2.context,
-            &signed.bytes,
+            signed.as_bytes(),
         )
     };
     assert!(verify(host.digest, 0..7));
@@ -499,7 +548,7 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
                 let signature = a
                     .sign_pq_shielded(r.approve(&shown, 0..shown.total_inputs).unwrap())
                     .unwrap();
-                SigningRoundResponseItem::pq_shielded(signature.bytes.to_vec()).unwrap()
+                SigningRoundResponseItem::pq_shielded(signature.as_bytes().to_vec()).unwrap()
             }
         };
         let response = SigningRoundResponse::new(&request, binding, vec![item]).unwrap();

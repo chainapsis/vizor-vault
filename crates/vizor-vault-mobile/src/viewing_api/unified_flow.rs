@@ -178,25 +178,7 @@ pub unsafe extern "C" fn vault_flow_code_named(bytes: *const u8, len: usize) -> 
 fn unified_refusal_status(status: u32) -> bool {
     matches!(
         status,
-        1 | 3
-            | 8
-            | 11
-            | 13
-            | 19
-            | 20
-            | 21
-            | 22
-            | 23
-            | 26
-            | 27
-            | 28
-            | 29
-            | 30
-            | 31
-            | 35
-            | 36
-            | 37
-            | 38
+        1 | 3 | 8 | 11 | 13 | 19 | 20 | 21 | 22 | 23 | 26 | 27 | 28 | 29 | 30 | 31 | 35 | 36 | 37
     )
 }
 
@@ -221,7 +203,6 @@ fn unified_refusal_status_for_name(name: &str) -> u32 {
         VaultNativeStatus::UnreviewableMemo,
         VaultNativeStatus::MainnetBlockedPendingAudit,
         VaultNativeStatus::HybridNotSupported,
-        VaultNativeStatus::FeeExceedsMinimum,
     ] {
         if status.refusal_name() == Some(name) {
             return status as u32;

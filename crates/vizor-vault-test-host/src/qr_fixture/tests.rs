@@ -337,7 +337,7 @@ fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
         );
         assert_eq!(
             fs::read(destination.join("account-export.pb")).unwrap(),
-            case.account_export_bytes().unwrap()
+            case.account_export_bytes().unwrap().as_slice()
         );
         verify_native_immediate_account_frames(&destination.join("account-qr/frames.json"), case)
             .unwrap();
@@ -694,7 +694,7 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
     };
 
     let foreign = foreign_synthetic_vault_account_context().unwrap();
-    assert_ne!(foreign, expected);
+    assert_ne!(foreign.as_slice(), expected);
     let Message::AccountExport(foreign_account) =
         Message::decode_for_kind(MessageKind::Account, &foreign).unwrap()
     else {
@@ -737,7 +737,9 @@ fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
     assert_eq!(&bytes[..bytes.len() - 144], ACCOUNT);
     assert_eq!(
         bytes,
-        Message::AccountExport(compiled.clone()).encode().unwrap()
+        Message::AccountExport(compiled.clone())
+            .encode_zeroizing()
+            .unwrap()
     );
     let Message::AccountExport(pairing) = Message::decode_for_kind(
         MessageKind::Account,
@@ -753,6 +755,9 @@ fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
     write_vault_compiled_account_fixture(directory.path()).unwrap();
     assert_eq!(
         fs::read(directory.path().join("compiled-account-export.pb")).unwrap(),
-        Message::AccountExport(compiled).encode().unwrap()
+        Message::AccountExport(compiled)
+            .encode_zeroizing()
+            .unwrap()
+            .as_slice()
     );
 }

@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 34] = [
+pub(super) const ALL: [VaultNativeStatus; 33] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -42,7 +42,6 @@ pub(super) const ALL: [VaultNativeStatus; 34] = [
     UnreviewableMemo,
     MainnetBlockedPendingAudit,
     HybridNotSupported,
-    FeeExceedsMinimum,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -115,7 +114,6 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | UnreviewableMemo
         | MainnetBlockedPendingAudit
         | HybridNotSupported
-        | FeeExceedsMinimum
         | ExpiryOutOfRange
         | PqTransparentNotOwned => unreachable!("refusal_name names every request refusal"),
     }
@@ -188,7 +186,6 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | UnreviewableMemo
         | MainnetBlockedPendingAudit
         | HybridNotSupported
-        | FeeExceedsMinimum
         | ExpiryOutOfRange => Admission::Prefixed,
         OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
             Admission::PrefixedAndBare

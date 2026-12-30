@@ -705,6 +705,7 @@ Map<String, dynamic> _shieldedRound(
       'expiry_height': 3420100,
       'joinsplits': multiple ? 2 : 1,
       'input_zat': self ? 1245000000 : 500000,
+      'fee_warning': self ? 'below_standard' : null,
       'fee_zat': self
           ? 20000
           : pq
@@ -1380,7 +1381,6 @@ void main() {
       ScreenCopy.mainnetBlockedPendingAuditTitle,
     ),
     ('hybrid_not_supported', ScreenCopy.hybridNotSupportedTitle),
-    ('fee_exceeds_minimum', ScreenCopy.feeExceedsMinimumTitle),
     ('unreviewable_memo', ScreenCopy.unreviewableMemoRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
   ]) {
@@ -1438,12 +1438,6 @@ void main() {
   }
 
   for (final (code, title, body, retry) in [
-    (
-      'fee_exceeds_minimum',
-      ScreenCopy.feeExceedsMinimumTitle,
-      ScreenCopy.feeExceedsMinimumDetail,
-      false,
-    ),
     (
       'hybrid_not_supported',
       ScreenCopy.hybridNotSupportedTitle,
@@ -2248,6 +2242,15 @@ void main() {
           ...envelope,
           'content': {...content, ...overrides},
         }, expectedBinding: _handle);
+    expect(() => parse({'fee_warning': 'unknown'}), throwsFormatException);
+    expect(
+      () => parse({
+        'fee_zat': 0,
+        'total_leaving_zat': 90000,
+        'moved_to_new_keys_zat': 410000,
+      }),
+      throwsFormatException,
+    );
     expect(() => parse({'self_upgrade_only': true}), throwsFormatException);
     expect(() => parse({'total_leaving_zat': 120000}), throwsFormatException);
     expect(
@@ -2259,6 +2262,52 @@ void main() {
       throwsUnsupportedError,
     );
   });
+
+  for (final mode in ['self', 'pay', 'pq']) {
+    for (final offset in [-1, 0, 1]) {
+      testWidgets('NU9 $mode fee offset $offset stays reviewable', (
+        tester,
+      ) async {
+        final value = rig(
+          expectedNetwork: SpendNetwork.testnet,
+          roundTransform: (round) {
+            final envelope = _shieldedRound(round, mode, SpendNetwork.testnet);
+            final content = envelope['content'] as Map<String, dynamic>;
+            final standard = mode == 'pq' ? 64000 : 120000;
+            final fee = standard + offset;
+            final delta = fee - (content['fee_zat'] as int);
+            final returned = mode == 'pq'
+                ? 'change_zat'
+                : 'moved_to_new_keys_zat';
+            content['fee_zat'] = fee;
+            content['total_leaving_zat'] =
+                (content['total_leaving_zat'] as int) + delta;
+            content[returned] = (content[returned] as int) - delta;
+            content['fee_warning'] = switch (offset) {
+              -1 => 'below_standard',
+              1 => 'above_standard',
+              _ => null,
+            };
+            return envelope;
+          },
+        );
+        await _reachReview(tester, value, walletName: 'Main Vault');
+        expect(find.byType(SlideToApprove), findsOneWidget);
+        expect(
+          find.byType(NetworkFeeWarning),
+          offset == 0 ? findsNothing : findsOneWidget,
+        );
+        expect(
+          find.text(ScreenCopy.feeBelowStandardWarning),
+          offset < 0 ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text(ScreenCopy.feeAboveStandardWarning),
+          offset > 0 ? findsOneWidget : findsNothing,
+        );
+      });
+    }
+  }
 
   test('NU9 only Key Switch can omit a fitting coarse cycle or shorten its projection', () {
     final round = signingRoundReviewFixture(_handle, _review);

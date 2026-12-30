@@ -88,11 +88,6 @@ enum VaultNativeStatus {
     37,
     VaultNativeStatusCategory.refusal,
     'hybrid_not_supported',
-  ),
-  feeExceedsMinimum(
-    38,
-    VaultNativeStatusCategory.refusal,
-    'fee_exceeds_minimum',
   );
 
   const VaultNativeStatus(this.wireValue, this.category, this.refusalName);
@@ -136,7 +131,6 @@ const vaultUnifiedScanRefusalNames = <String>{
   'unreviewable_memo',
   'mainnet_blocked_pending_audit',
   'hybrid_not_supported',
-  'fee_exceeds_minimum',
 };
 
 /// Refusal codes the credential admission boundary decodes, as channels spell them.
@@ -162,5 +156,4 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_unreviewable_memo',
   'vault_mainnet_blocked_pending_audit',
   'vault_hybrid_not_supported',
-  'vault_fee_exceeds_minimum',
 };

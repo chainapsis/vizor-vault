@@ -102,11 +102,10 @@ pub struct Options {
     pub external: bool,
     pub payment: bool,
     pub missing_change: bool,
-    pub underpay: bool,
+    pub fee: Option<i64>,
     pub wrong_address: bool,
     pub oversized_address: bool,
     pub memo: Option<usize>,
-    pub overpay: bool,
     pub hybrid: bool,
 }
 
@@ -116,12 +115,9 @@ pub fn build(a: &Account, options: Options) -> Host {
         expiry_height: 1000,
     };
     let count = 1 + u8::from(options.extra_split);
-    let fee = if options.payment {
-        120_000 + 72_000 * i64::from(options.extra_split) + 68_000 * i64::from(options.old)
-    } else {
-        120_000
-    } + i64::from(options.overpay)
-        - i64::from(options.underpay);
+    let fee = options.fee.unwrap_or(
+        120_000 + 72_000 * i64::from(options.extra_split) + 68_000 * i64::from(options.old),
+    );
     let released = if options.old { 500_000 } else { 0 };
     let internal = a.switched.address_at(0u32, Scope::Internal);
     let other = FullViewingKey::from(&SpendingKey::from_bytes([19; 32]).unwrap())

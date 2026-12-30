@@ -40,7 +40,7 @@ class UnifiedScanContractTest {
             .exceptionOrNull() as VaultFailure
         assertEquals(VaultFailureCode.ROUND_CONTINUATION_UNAVAILABLE, failure.code)
         assertTrue(packet.all { it == 0.toByte() })
-        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 34, 39)) {
+        for (status in listOf(-1, 12, 17, 18, 24, 25, 32, 33, 34, 38, 39)) {
             val unknown = ByteBuffer.allocate(52).putInt(status).array()
             assertEquals(VaultFailureCode.STORAGE, (runCatching {
                 UnifiedRoundAdoption.consume(unknown)
@@ -64,7 +64,6 @@ class UnifiedScanContractTest {
             31 to VaultFailureCode.EXPIRY_OUT_OF_RANGE,
             36 to VaultFailureCode.MAINNET_BLOCKED_PENDING_AUDIT,
             37 to VaultFailureCode.HYBRID_NOT_SUPPORTED,
-            38 to VaultFailureCode.FEE_EXCEEDS_MINIMUM,
         )) {
             assertEquals(expected, unifiedFailure(status))
             val packet = ByteBuffer.allocate(52).putInt(status).array()
