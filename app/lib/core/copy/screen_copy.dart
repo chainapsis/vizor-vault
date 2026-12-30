@@ -625,7 +625,7 @@ abstract final class ScreenCopy {
   static const lockVault = 'Lock Vizor Vault';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Check for a Vizor Vault update';
-  static const oneTimeOffRefusal = 'This request uses a one-time address';
+  static const oneTimeOffRefusal = 'Can’t sign this request';
   static const oneTimeOffRefusalDetail =
       'One-time address signing is currently unavailable.';
   static String wrongNetworkRefusal({

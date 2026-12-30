@@ -259,15 +259,8 @@ fn review_request(
         verified_intermediates,
         geometry,
     });
-    let experimental = crate::one_time_policy::POLICY.capture(
-        prepared.member_reviews_with_hashes().any(|(_, review, _)| {
-            review.payment().is_some_and(|payment| {
-                payment.inputs.iter().any(|input| {
-                    input.address_source != vizor_vault_core::spend::AddressSource::Standard
-                })
-            })
-        }),
-    )?;
+    let experimental = crate::one_time_policy::POLICY
+        .capture(prepared.requires_one_time_address_verification())?;
     let binding = RoundOwnerBinding {
         experimental,
         request: request_identity,

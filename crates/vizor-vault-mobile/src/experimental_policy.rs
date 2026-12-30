@@ -10,6 +10,7 @@ use crate::native_api::VaultNativeStatus;
 pub(crate) struct ExperimentalPolicy {
     epoch: AtomicU64,
     disabled: VaultNativeStatus,
+    available: bool,
 }
 
 /// A policy is a process static, so its address is its identity.
@@ -41,10 +42,11 @@ impl Claim {
 
 impl ExperimentalPolicy {
     /// Starts OFF. `disabled` is the refusal for a claim without a current ON.
-    pub(crate) const fn new(disabled: VaultNativeStatus) -> Self {
+    pub(crate) const fn new(disabled: VaultNativeStatus, available: bool) -> Self {
         Self {
             epoch: AtomicU64::new(2),
             disabled,
+            available,
         }
     }
 
@@ -62,7 +64,8 @@ impl ExperimentalPolicy {
         let _network = crate::network_api::entry();
         let enabled = match enabled {
             0 => false,
-            1 => true,
+            1 if self.available => true,
+            1 => return self.disabled,
             _ => return VaultNativeStatus::InvalidInput,
         };
         std::panic::catch_unwind(|| {
