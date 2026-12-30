@@ -563,8 +563,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
             }
             return RecoveryEnteredWordsSheet(
               draft: _draft,
-              onClose: () => Navigator.of(sheetContext).pop(),
-              onEdit: (position) => Navigator.of(sheetContext).pop(position),
+              onClose: () => Navigator.of(sheetContext).maybePop(),
+              onEdit: (position) =>
+                  Navigator.of(sheetContext).maybePop(position),
             );
           },
         );

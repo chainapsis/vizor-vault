@@ -17,7 +17,8 @@ part 'vault_row_press.dart';
 part 'vault_sheet_contents.dart';
 
 /// One route policy for floating sheets and the edge-attached private sheet.
-/// Private content cannot be dragged or remain painted during dismissal.
+/// Resolve only when the overlay leaves. A pop result can change the wallet,
+/// replace the page, or bring a keyboard back above the outgoing sheet.
 Future<T?> showVaultSheetRoute<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -26,8 +27,15 @@ Future<T?> showVaultSheetRoute<T>(
   bool retireOnExit = false,
 }) {
   final sensitive = privateSurface != null || retireOnExit;
-  return showModalBottomSheet<T>(
-    context: context,
+  final navigator = Navigator.of(context);
+  final labels = MaterialLocalizations.of(context);
+  final route = ModalBottomSheetRoute<T>(
+    capturedThemes: InheritedTheme.capture(
+      from: context,
+      to: navigator.context,
+    ),
+    barrierLabel: labels.scrimLabel,
+    barrierOnTapHint: labels.scrimOnTapHint(labels.bottomSheetLabel),
     isScrollControlled: true,
     useSafeArea: privateSurface == null,
     enableDrag: !sensitive && enableDrag,
@@ -41,18 +49,24 @@ Future<T?> showVaultSheetRoute<T>(
           )
         : null,
     elevation: 0,
-    barrierColor: VaultSheetTokens.scrim,
+    modalBarrierColor: VaultSheetTokens.scrim,
     sheetAnimationStyle: VaultMotion.reduced(context)
         ? AnimationStyle.noAnimation
         : AnimationStyle(
             duration: VaultSheetTokens.enter,
+            reverseCurve: Curves.easeInOut,
             reverseDuration: sensitive ? Duration.zero : VaultSheetTokens.exit,
           ),
     constraints: const BoxConstraints(maxWidth: VaultSizing.contentWidth),
     builder: sensitive
-        ? (context) => VaultSheetExitRetirement(child: builder(context))
+        ? (context) => VaultSheetExitRetirement<T>(
+            animateBeforePop: privateSurface != null,
+            child: builder(context),
+          )
         : builder,
   );
+  unawaited(navigator.push(route));
+  return route.completed;
 }
 
 /// Details retain their content and warnings without nesting another card.
@@ -162,18 +176,47 @@ class VaultFloatingSheet extends StatelessWidget {
 
 /// Remove private content on pop even if the route remains mounted.
 /// Only dimensions are retained, never a widget snapshot or raster.
-class VaultSheetExitRetirement extends StatefulWidget {
-  const VaultSheetExitRetirement({super.key, required this.child});
+class VaultSheetExitRetirement<T> extends StatefulWidget {
+  const VaultSheetExitRetirement({
+    super.key,
+    required this.animateBeforePop,
+    required this.child,
+  });
+  final bool animateBeforePop;
   final Widget child;
   @override
-  State<VaultSheetExitRetirement> createState() =>
-      VaultSheetExitRetirementState();
+  State<VaultSheetExitRetirement<T>> createState() =>
+      VaultSheetExitRetirementState<T>();
 }
 
-class VaultSheetExitRetirementState extends State<VaultSheetExitRetirement> {
+class VaultSheetExitRetirementState<T>
+    extends State<VaultSheetExitRetirement<T>> {
   ModalRoute<dynamic>? _route;
   Size _size = Size.zero;
   bool _retired = false;
+  bool _closing = false;
+
+  // Travel while this route still owns the private content. Forced pop and
+  // owner revocation must bypass the animation and retire it immediately.
+  Future<void> _close(T? result) async {
+    if (_closing || _route?.isCurrent != true) return;
+    setState(() => _closing = true);
+    final controller = context
+        .findAncestorWidgetOfExactType<BottomSheet>()!
+        .animationController!;
+    if (!VaultMotion.reduced(context)) {
+      await controller.animateBack(
+        0,
+        duration: VaultSheetTokens.exit * controller.value,
+      );
+    }
+    if (!mounted || _route?.isActive != true) return;
+    if (_route!.isCurrent) {
+      Navigator.of(context).pop(result);
+    } else {
+      Navigator.of(context).removeRoute(_route!);
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -195,5 +238,23 @@ class VaultSheetExitRetirementState extends State<VaultSheetExitRetirement> {
   @override
   Widget build(BuildContext context) => _retired
       ? SizedBox(width: _size.width, height: _size.height)
-      : widget.child;
+      : !widget.animateBeforePop
+      ? widget.child
+      : PopScope<T>(
+          canPop: false,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop) unawaited(_close(result));
+          },
+          child: NotificationListener<DraggableScrollableNotification>(
+            onNotification: (notification) {
+              if (notification.shouldCloseOnMinExtent &&
+                  notification.extent == notification.minExtent) {
+                unawaited(_close(null));
+                return true;
+              }
+              return false;
+            },
+            child: IgnorePointer(ignoring: _closing, child: widget.child),
+          ),
+        );
 }

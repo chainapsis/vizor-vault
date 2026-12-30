@@ -48,7 +48,7 @@ abstract final class VaultSheetTokens {
   static const inputRadius = 12.0;
   static const scrim = Color(0x80141818);
   static const enter = VaultMotion.disclosure;
-  static const exit = VaultMotion.shortFade;
+  static const exit = VaultMotion.disclosure;
   static const title = TextStyle(
     fontSize: 22,
     height: 28 / 22,

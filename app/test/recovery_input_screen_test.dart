@@ -1,3 +1,5 @@
+import 'support/sheet_exit.dart';
+
 import 'dart:async';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -491,8 +493,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(recoveryDictionary[0]), findsOneWidget);
       expect(field.controller.length, 2);
-      await tester.binding.handlePopRoute();
-      await tester.pump();
+      await expectSheetExit(
+        tester,
+        find.descendant(
+          of: find.byType(RecoveryEnteredWordsSheet),
+          matching: find.text(recoveryDictionary[0]),
+        ),
+        () async {
+          await tester.binding.handlePopRoute();
+        },
+        surface: find.byType(RecoveryEnteredWordsSheet),
+      );
       expect(
         find.byType(RecoveryEnteredWordsSheet, skipOffstage: false),
         findsNothing,
@@ -542,8 +553,17 @@ void main() {
       await tester.pumpAndSettle();
       final first = find.bySemanticsLabel('Recovery word 1');
       expect(tester.getSemantics(first).getSemanticsData().value, isEmpty);
-      await tester.tap(first);
-      await tester.pump();
+      await expectSheetExit(
+        tester,
+        find.descendant(
+          of: find.byType(RecoveryEnteredWordsSheet),
+          matching: find.text(recoveryDictionary[0]),
+        ),
+        () async {
+          await tester.tap(first);
+        },
+        surface: find.byType(RecoveryEnteredWordsSheet),
+      );
       expect(
         find.byType(RecoveryEnteredWordsSheet, skipOffstage: false),
         findsNothing,
@@ -561,41 +581,54 @@ void main() {
     },
   );
 
-  testWidgets(
-    'owner retirement removes an open entered-word sheet before another frame can retain its words',
-    (tester) async {
-      final (flow, _) = await restoreFlow();
-      final input = InputActor();
-      addTearDown(flow.dispose);
-      VoidCallback? retire;
-      await mount(
-        tester,
-        flow,
-        input,
-        register: (callback) {
-          retire = callback;
-          return () {};
-        },
-      );
-      final field = tester.widget<VaultSecretTextField>(
-        find.byType(VaultSecretTextField),
-      );
-      field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
-      field.onSubmitted!();
-      await tester.pump();
-      await tester.ensureVisible(find.text('View entered'));
-      await tester.tap(find.text('View entered'));
-      await tester.pumpAndSettle();
-      expect(find.text(recoveryDictionary[0]), findsOneWidget);
-      retire!();
-      await tester.pumpAndSettle();
-      expect(find.text(recoveryDictionary[0]), findsNothing);
-      expect(find.text('Entered words'), findsNothing);
-      expect(tester.testTextInput.hasAnyClients, isFalse);
-      expect(find.byType(VaultSecretTextField), findsNothing);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+  for (final closing in [false, true]) {
+    testWidgets(
+      'owner retirement removes an open entered-word sheet before another frame can retain its words, closing=$closing',
+      (tester) async {
+        final (flow, _) = await restoreFlow();
+        final input = InputActor();
+        addTearDown(flow.dispose);
+        VoidCallback? retire;
+        await mount(
+          tester,
+          flow,
+          input,
+          register: (callback) {
+            retire = callback;
+            return () {};
+          },
+        );
+        final field = tester.widget<VaultSecretTextField>(
+          find.byType(VaultSecretTextField),
+        );
+        field.controller.replaceRecoveryPrefix(recoveryDictionary[0]);
+        field.onSubmitted!();
+        await tester.pump();
+        await tester.ensureVisible(find.text('View entered'));
+        await tester.tap(find.text('View entered'));
+        await tester.pumpAndSettle();
+        expect(find.text(recoveryDictionary[0]), findsOneWidget);
+        if (closing) {
+          await tester.tapAt(const Offset(10, 10));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 48));
+          expect(find.text(recoveryDictionary[0]), findsOneWidget);
+        }
+        retire!();
+        await tester.pump();
+        expect(
+          find.text(recoveryDictionary[0], skipOffstage: false),
+          findsNothing,
+        );
+        await tester.pumpAndSettle();
+        expect(find.text(recoveryDictionary[0]), findsNothing);
+        expect(find.text('Entered words'), findsNothing);
+        expect(tester.testTextInput.hasAnyClients, isFalse);
+        expect(find.byType(VaultSecretTextField), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  }
 
   testWidgets('late begin cannot revive a retired editor or retain its token', (
     tester,

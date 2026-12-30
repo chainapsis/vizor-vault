@@ -1,3 +1,4 @@
+import 'support/sheet_exit.dart';
 import 'support/wallet_display_lookup_fake.dart';
 
 import 'package:flutter/rendering.dart';
@@ -477,7 +478,11 @@ void main() {
         find.text("This option can't be used in the current vault."),
         findsOneWidget,
       );
-      await tester.tap(find.text('Done'));
+      await expectSheetExit(
+        tester,
+        find.text('Not available in this vault'),
+        () => tester.tap(find.text('Done')),
+      );
       await tester.pumpAndSettle();
       expect(rig.app.hasPassphraseWallet, isTrue);
       expect(rig.passphrase.closures, isEmpty);
@@ -496,11 +501,19 @@ void main() {
       await tapHiddenVault(tester);
       expect(find.text('Return to Public vault?'), findsOneWidget);
       expect(rig.passphrase.closures, isEmpty);
-      await tester.tap(find.text('Cancel'));
+      await expectSheetExit(
+        tester,
+        find.text('Return to Public vault?'),
+        () => tester.tap(find.text('Cancel')),
+      );
       await tester.pumpAndSettle();
       expect(rig.app.hasPassphraseWallet, isTrue);
       await tapHiddenVault(tester);
-      await tester.tap(find.text('Return'));
+      await expectSheetExit(
+        tester,
+        find.text('Return to Public vault?'),
+        () => tester.tap(find.text('Return')),
+      );
       await tester.pumpAndSettle();
       expect(rig.passphrase.closures, hasLength(1));
       expect(rig.app.hasPassphraseWallet, isFalse);
