@@ -38,9 +38,10 @@ Malformed inputs can produce a terminal refusal.
 
 Request account QR frames with `{"v":2,"seq":2,"op":"account_qr","density":0}`
 after opening the account. The simulator replies with `account_ready`.
-Use the next sequence number for each command. For `next`, optional `density`
-selects the primary cycle (0) or a coarser cycle, and optional `slot`
-selects a zero-based index within that cycle.
+Use the next sequence number for each command. For `next`, set `render` to
+`bytes`, `png` or `both`. Optional `density` overrides the current cycle
+(0 for primary). Optional `slot` selects a zero-based index in that cycle.
+Use `done` to retire the account display and return to idle.
 
 ## Signing rounds
 
@@ -48,8 +49,9 @@ Send one frame per `feed` command. Its JSON field `frame` is an array of
 integers from 0 to 255 and contains the exact Protobuf bytes read from the QR.
 Each frame is at most 1,568 bytes. To test Reed-Solomon recovery, omit a
 primary frame, reorder or duplicate others and continue with repair frames.
-The progress event reports unique and expected shard counts. Use cancel to
-end a partial scan. The reviewed event includes the original review_json string
+The progress event reports unique and expected shard counts. `cancel`
+retires the current state and ends the session, even during a partial scan.
+The reviewed event includes the original review_json string
 (parse it as JSON), purpose (payment or voting_delegation) and binding.
 Use review to read it again, reject to return to idle, or approve with the
 observed binding. Read response_ready.frame_count primary slots using next

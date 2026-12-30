@@ -17,25 +17,27 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 | Boundary | Vizor Vault guarantees | Wallet or user responsibility |
 | --- | --- | --- |
 | Offline validation | Vault checks each partially created Zcash transaction (PCZT) against the selected account, network and supported transaction rules. | The wallet must check live chain state, including height, accepted Merkle roots and whether inputs remain unspent. |
-| Pool policy | Vault rejects external Sapling recipients, new Sapling funding and net inflows to Orchard. | The wallet must build a supported transaction. The user must check that the proposed movement between pools is intentional. |
-| Post-quantum ownership | After approval, once the seed is unlocked and before producing signatures, Vault re-derives every Quantum-Safe input and every Quantum-Safe output claimed as its own from the selected account seed and refuses to sign on any mismatch. | Before approval, the review reflects the request's claimed Quantum-Safe ownership. The user must verify external destinations, as an address alone cannot establish the recipient's identity. |
-| Payment approval | Vault shows each external recipient, the exact amount and the fee from the parsed payment. It signs only the approved round. | The user must compare each recipient and amount with the intended payment and decide whether the fee is acceptable. |
+| Pool policy | Vault rejects valued external Sapling recipients, nonempty Sapling bundles with no positive input or a net inflow, and net inflows to Orchard. | The wallet must build a supported transaction. The user must check that the proposed movement between pools is intentional. |
+| Post-quantum ownership | After approval and seed unlock, Vault derives the keys for all post-quantum inputs and outputs claimed as its own. It checks their commitments before signing any member. | Review reflects the request’s ownership claims. The user must verify external destinations, since an address alone cannot establish the recipient’s identity. |
+| Payment approval | Review makes each external recipient, amount and fee available from the parsed payments. A summary may abbreviate an address or group recipients. | Open the details to compare full addresses and amounts with the intended payment and check the fee before approval. |
 | Air gap | QR codes are the only product data channel. Vault treats scanned data as untrusted. | The user must keep the device offline and protect its screen. App permissions cannot establish device isolation. |
-| Secret handling | Seeds and spending keys stay out of Dart. Each layer clears the mutable secret buffers it owns. | The user must protect the device and backup. Flutter handles transient input and recovery words. Erasure of every runtime copy cannot be guaranteed. |
+| Secret handling | Seeds and spending keys stay out of Dart. Each layer must clear its owned mutable secret buffers. | Protect the device and backup. Flutter handles transient credentials, BIP39 passphrases and recovery words. Erasure of every runtime copy cannot be guaranteed. |
 | Signature release | Locking Vault ends local access to the response. Vault cannot recall a signature already copied from the QR. | The wallet must generate proofs, broadcast and track confirmations. A signature alone guarantees neither acceptance nor settlement. |
 
 ## Wallet custody and authorization
 
-Credential and passphrase-account attempts have a five-minute (300,000 ms) limit from submission. Foreground input and retry delays before verification are untimed. Setup PIN entry starts the timer on confirmation. A verified credential change keeps its deadline through Set and Confirm. Account reveal and Testnet activation share the submitted credential deadline through rendering or staging and commit. Settings policy reads and biometric work remain timed. Signing approval retains its original post-Approve window. An earlier lock, cancellation or invalidation still ends access. Internal cleanup, cancellation retries and lock drains retain their separate two-minute (120,000 ms) budgets.
+Outside signing, a credential attempt starts a five-minute (300,000 ms) deadline on submission. Foreground input and retries without a grant are untimed before submission. Setup PIN entry starts the timer on confirmation. A verified credential change keeps its deadline through Set and Confirm. Account export and Testnet activation inherit the credential deadline for rendering or staging and commit. Settings policy reads and biometric work are timed. A passphrase-account attempt also has five minutes from submission. Setup save has its own five-minute deadline.
 
-- Each vault is encrypted at rest under a vault-scoped root key derived with Argon2id plus OS keystore/Keychain binding.
+Signing has a separate five-minute window from approval through authorization, signing and the first successful response metadata handoff. Credential retries do not restart it. A lock, cancellation or invalidation can end access earlier. Internal cleanup, cancellation retries and lock drains have separate two-minute (120,000 ms) budgets.
+
+- A store holds up to five encrypted vault slots. Argon2id derives slot keys from a PIN or password. ChaCha20-Poly1305 protects each slot and separately seals the slot ciphertexts under a random store root protected by Android Keystore or iOS Keychain. Slots contain recovery entropy, name and avatar. An unlocked selection holds slot and activity keys in Rust memory.
 - One Argon2id call uses 65,536 KiB, three iterations and one lane (`crates/vizor-vault-store/src/multi_wallet/mod.rs`).
-- All sensitive actions (signing, credential/biometric change, Testnet enablement, vault removal) require fresh credential authorization and any enrolled biometric policy check, sharing a single persistent attempt budget and lockout backoff.
+- Signing, account QR export, Testnet activation, credential changes and vault removal require fresh credential authorization. Credential checks share a persistent attempt budget and backoff. When biometrics are enrolled, unlock, credential change and removal require them. Signing, account export and Testnet activation follow the vault’s signing policy. Biometric settings changes use a separate flow with fresh credential proof.
 - On-device custody faults fail closed; never auto-delete or suggest reinstalling to repair custody.
 
 ### Flutter credential entry
 
-Bounded exception: transient PIN/password input may cross into Flutter only while the active operation holds a live native credential step; input is fenced during verification, never logged or retained, and cleared on revoke/background/completion.
+Flutter handles transient PIN and password input during credential entry. Each `verify` or `commit` submission consumes a step token. The client disposes the payload and clears the token bytes after encoding. Clear editors on revocation, backgrounding or completion and never log or persist their contents. The following sections cover restore, backup and passphrase-account input.
 
 ### Flutter recovery-word entry
 
@@ -43,7 +45,7 @@ During restore, Flutter collects [24 word indices](../app/lib/features/setup/sta
 
 ### Flutter recovery-word display
 
-Vault displays newly generated recovery words only during creation, before setup finishes. No saved wallet has a recovery-word display route. VoiceOver and TalkBack announce only option numbers for the quiz. Secret fields disable autofill and clipboard actions. Android sets FLAG_SECURE on the app window. iOS uses a secure-field shield in addition to capture and lifecycle handling.
+Vault displays newly generated words only during creation, before setup finishes. Saved vaults have no route to display those words. Quiz option semantics expose option numbers instead of the words. Secret fields disable Flutter autofill and interactive selection. Android sets `FLAG_SECURE` on the app window. iOS uses a secure-field shield alongside capture and lifecycle handling.
 
 Only an active, authorized, capture-protected display session may deliver the ordered list of 24 backup words or the choices for a quiz round to Flutter. Flutter clears its references on disposal. Whole-phrase strings, seeds and spending keys never cross this boundary.
 
@@ -51,7 +53,7 @@ Only an active, authorized, capture-protected display session may deliver the or
 
 An open passphrase account locks at the earlier of the configured Auto-lock delay and 15 seconds from the first external focus loss or background event. A zero delay allows no grace period. A safe foreground return before expiry cancels it. Internal biometric and camera permission prompts alone do not start it. No foreground idle timer applies. Expiry locks the session and discards the passphrase account. Unsafe device state and explicit lock still take precedence.
 
-An unsubmitted BIP39 passphrase draft survives only transient focus loss (`inactive`) concealed behind the privacy cover with reveal reset and the keyboard disconnected. Actual backgrounding (`hidden`, `paused`, `detached`), base wallet lock, capture revocation, cancellation, and disposal immediately retire and zeroize the fields. Submission clears the editors and transfers the bytes once to native code.
+An unsubmitted BIP39 passphrase draft can survive transient focus loss (`inactive`) behind the privacy cover with reveal reset and the keyboard disconnected. Actual backgrounding (`hidden`, `paused`, `detached`), base vault lock, capture revocation, cancellation and disposal retire the fields. Submission clears the editors and transfers the two entries for native comparison. Rust applies NFKD normalization without trimming or case folding. It keeps the normalized passphrase in `HiddenAuthorization` while the account is pending or active and until outstanding claims drain on close. It does not persist the passphrase. Recovering it requires the original 24 words and the matching passphrase.
 
 ## Native ownership, lifecycle and secret memory
 
@@ -61,46 +63,46 @@ An unsubmitted BIP39 passphrase draft survives only transient focus loss (`inact
 
 ## One custody record and derived networks
 
-One custody record derives both Mainnet and Testnet accounts deterministically. Enabling Testnet requires fresh signing-equivalent authorization for the selected vault.
+Each vault derives Mainnet and Testnet identities from the same recovery material. Close any open passphrase account before switching networks. Switching to Testnet requires a fresh, intent-bound credential proof for the selected vault. Switching back to Mainnet does not require that proof.
 
 ## Review, signing and QR presentation
 
 - Flutter decodes shape and bounds and never recomputes admission, topology, flags or signing authority; for display only, it derives presentation-only aggregate getters (`shieldedValueIncreaseZat` in `SpendReview` and `NativeSigningRoundReview`, clamping net decrease to zero, and `internalOutputZat` in `NativeSigningRoundReview`) by folding the verified Rust pool balances or member values.
-- The user must review and approve the exact immutable parsed request that Rust signs. Unsupported or partially verified requests fail closed.
+- Approval binds the immutable request and Rust-derived review. Post-quantum ownership remains provisional at review. After authorization Rust revalidates the members and review, then verifies the claimed keys before signing. A mismatch stops the round.
 
 ### QR presentation and protected actions
 
-Protected QR presentation sessions are bounded by payload size and lifetime. The ordinary payload limit is 1,536 bytes and the quantum account limit is 96 KiB. The first bounds the raw shielded-only account export. The second bounds the rendered [display packet](QR_TRANSPORT.md#account-and-receive-address-display-packets), which has the same cap for both account types and receive addresses.
+Rust holds the raw shielded-only account body or a rendered post-quantum account packet for one read. The ordinary payload limit is 1,536 bytes and the quantum account limit is 96 KiB. The protocol separately limits an account body to 2,048 bytes. Flutter accepts a [display packet](QR_TRANSPORT.md#account-and-receive-address-display-packets) of at most 96 KiB for either account option or receive addresses. The authorization deadline governs handoff. [Display lifetime](QR_TRANSPORT.md#qr-presentation-lifetime) also depends on session and lifecycle events.
 
 ### Account profile and disclosure
 
-The [account QR](../crates/vizor-vault-protocol/PROTOCOL.md#account) (kind 1) discloses the unified full viewing key (UFVK), derivation metadata, account commitment and account name. Choosing Quantum-Safe export also includes one PQ public key (`ACCOUNT_QR_PQ_KEYS = 1`, index 0) and its binding signature. Treat both exports as private wallet data. Spending keys and seeds never leave native custody.
+The [account QR](../crates/vizor-vault-protocol/PROTOCOL.md#account) (kind 1) discloses the unified full viewing key (UFVK), network, ZIP 32 seed fingerprint, account commitment and account name. Choosing **Shielded + post-quantum keys** also includes one public key (`ACCOUNT_QR_PQ_KEYS = 1`, index 0) and its binding signature. For the base account, Vault uses a valid whole-grapheme prefix of the stored name within 64 UTF-8 bytes when available. Otherwise, and for passphrase accounts, Vault derives a device-local label. Treat both exports as private wallet data. Spending keys and seeds never leave native custody.
 
-The vault ID under the vault name is the first four bytes of the selected account's ZIP 32 seed fingerprint, in order, as uppercase hex (`XXXX XXXX`). It stays the same across Mainnet and Testnet and after recovery, and changes with the BIP39 passphrase. The fallback avatar follows the first of those bytes, and a saved avatar takes precedence over it. Both help a person recognize a vault. They are never an authorization or equality check, and the lookup that shows them returns no other part of the fingerprint.
+The vault ID shown under the vault name encodes the first four bytes of the selected account’s ZIP 32 seed fingerprint in order as uppercase hex (`XXXX XXXX`). The same seed gives the same ID across networks and after recovery. Another BIP39 passphrase can change it, but short IDs can collide. The first byte selects the fallback avatar when there is no saved avatar. Use these cues only for recognition. The display lookup returns the short ID, avatar and name without the rest of the fingerprint.
 
 ### Receive address verification
 
-Vault derives and displays receive addresses from verified native viewing keys only; address-prefix inference is never used for trust decisions.
+The shielded receive address comes from the viewing identity. Rust prepares the index-0 post-quantum address from the seed while constructing that identity. Opening **My address** requires an open vault and no fresh credential prompt. Flutter receives both addresses and QR matrices together. Its shielded prefix check validates display format only. Native verification determines ownership when checking a scanned address.
 
 ### Scoped Sapling signing responses
 
-Sapling proof-generation keys are disclosed only inside an approved signing response that explicitly requires Sapling proving, and never outside that response.
+An approved response with Sapling signatures contains one or two scoped proof-generation keys. Responses without Sapling signatures must omit these keys. A response containing them is ineligible for background retention.
 
 ### Post-quantum transparent signing
 
-After approval, once the seed is unlocked and before producing signatures, post-quantum (Quantum-Safe / Bonsai) signing requires Vault to cryptographically prove ownership of every post-quantum input and every output claimed for the selected account. Review before approval reflects the request's claimed ownership.
+Review checks the transaction structure and records claimed post-quantum ownership. After approval and seed unlock, `prove_own_keys` verifies all claimed key commitments before any member signs. A failed ownership check maps to `PqTransparentNotOwned` (33).
 
-### Quantum-Safe receive address
+### Post-quantum receive address
 
-The precomputed Quantum-Safe receive address is private wallet data; it is displayed only on explicit user request while the vault is open and kept out of logs, backups, and unrequested storage.
+Treat the prepared post-quantum address as private wallet data. It remains available in the viewing identity and is included in the receive display packet even when the shielded address is selected. Keep it out of logs, backups and persistent storage.
 
-### Ironwood payments from Quantum-Safe coins
+### Ironwood payments from post-quantum coins
 
-An external Ironwood payment funded by Quantum-Safe coins must never be signed under a shielding-only approval; review must disclose the external recipient and amount.
+An external Ironwood payment funded by post-quantum coins must never be signed under a shielding-only approval. Review must disclose the external recipient and amount.
 
-### External recipients in Quantum-Safe payments
+### External recipients in post-quantum payments
 
-A version 7 Quantum-Safe payment may pay multiple external recipients within the existing output and review limits. Each external output is disclosed with its recipient and amount. This is distinct from several independent payments in one signing round: Vault validates and reviews an ordered batch when a request supplies one, while the recorded Wallet's Vault send builds one payment or one linked TEX pair and never independent payment members. Only index 0 is exported for receive verification. Higher-index own-key claims require proof at signing.
+A version 7 post-quantum payment may pay multiple external recipients within output and review limits. Review discloses each external output’s recipient and amount. Vault can also validate an ordered batch. The [recorded Wallet version](WALLET_PARITY.md) builds one payment or one linked TEX pair for Vault. Account export includes only index 0 when requested. The ownership proof covers all claimed own keys, including higher indices.
 
 ### Linked Bonsai payment to TEX
 
@@ -112,11 +114,11 @@ UFVKs, addresses, memos, PCZT/QR payloads, signatures, request hashes, and deriv
 
 ### Auto-lock and background privacy
 
-Backgrounding, screen lock, or inactivity locks/hides the active context and raises the native privacy cover before sensitive UI can be snapshotted.
+The native privacy cover conceals sensitive UI on loss of foreground. An explicit lock or unsafe device state can revoke access immediately. For a base account, backgrounding starts the configured Auto-lock delay (0, 30 or 60 seconds). A safe return before expiry can preserve the session and [eligible signing displays](QR_TRANSPORT.md#qr-presentation-lifetime).
 
 ### Transient inactivity
 
-Inactivity deadlines are owned by Rust session state; stale timer callbacks are rejected by generation/epoch fencing.
+Transient focus loss alone does not start the base account’s background timer. [Passphrase accounts](#flutter-passphrase-account-entry) have a grace period capped at 15 seconds. Rust evaluates wake events against current presence and deadlines on the sleep-inclusive clock. There is no foreground idle timer.
 
 ### iOS screenshot shield
 
@@ -124,15 +126,15 @@ iOS shields sensitive views against app-switcher snapshots and reports screensho
 
 ### App appearance and presentation preferences
 
-Vault persists only app-wide, non-secret presentation preferences: in-app theme (`system`, `light`, or `dark`), PIN keypad shuffle (including its one-time setup marker), and the in-app Vault keyboard preference. On iOS these 2-byte records live under `Application Support/vault-presentation-v1/` (`app-theme.v1`, `pin-shuffle.v1`, `pin-shuffle-setup.v1`, `vault-keyboard.v1`) with `FileProtectionType.complete`, `0700`/`0600` permissions, and `isExcludedFromBackup = true`; on Android they live in app-private `SharedPreferences("vizor_app_appearance")`, excluded from cloud backup and device transfer (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`). No secret material, credential, wallet identifier, vault name, viewing key, session state, or hidden-vault indicator is ever stored in presentation preferences.
+App-wide presentation preferences store the theme (`system`, `light`, `dark`), PIN keypad shuffle, its one-time setup marker and the in-app Vault keyboard choice. On iOS these two-byte records live under `Application Support/vault-presentation-v1/` (`app-theme.v1`, `pin-shuffle.v1`, `pin-shuffle-setup.v1`, `vault-keyboard.v1`) with `FileProtectionType.complete`, `0700`/`0600` permissions and backup exclusion. Android uses app-private `SharedPreferences("vizor_app_appearance")` excluded from cloud backup and device transfer (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`). Keep credentials, vault identity, names, viewing keys and session state out of these preferences.
 
 ### Local security activity
 
-Security activity logs record only non-sensitive event types and timestamps—never addresses, amounts, keys, or payloads.
+Base vault activity is sealed for local storage. Passphrase-account activity stays in memory with the open context. Each row records event kind, local calendar day and count. Repeats of the newest event kind on the same day increase its count. The log holds up to 20 rows and normally expires rows older than 90 days. Keep addresses, amounts, keys and payloads out of it.
 
-### Accepted hidden-vault presentation differences
+### Passphrase account privacy
 
-Hidden vaults must not leak their existence on the locked/base surface; any accepted presentation difference between base and hidden vaults is explicitly reviewed against plausible deniability.
+Keep the passphrase account control neutral on the base and locked surfaces. Review any presentation differences for disclosure of an open passphrase account.
 
 ### Connection warning
 
