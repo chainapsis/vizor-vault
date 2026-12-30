@@ -672,6 +672,78 @@ Map<String, dynamic> _event(
   'result': result,
 };
 
+// Public synthetic display facts only. Mainnet remains refused by the native signer.
+Map<String, dynamic> _shieldedRound(
+  Map<String, dynamic> round,
+  String mode,
+  SpendNetwork network,
+) {
+  final self = mode == 'self';
+  final pq = mode == 'pq';
+  final multiple = mode == 'multiple';
+  final payment = {
+    'address': 'utest1recipient',
+    'amount_zat': pq ? 336000 : 90000,
+    'memo': 'invoice 7',
+  };
+  return {
+    ...round,
+    'purpose': pq ? 'pq_shielded' : 'key_switch',
+    'network': network.name,
+    'projected_response_geometry': {
+      'canonical_bytes': pq ? 4500 : 131072,
+      'fragment_count': pq ? 6 : 149,
+      'max_qr_side': null,
+      'qr_payload_bytes': null,
+    },
+    'content': <String, dynamic>{
+      'request_fingerprint': '01' * 32,
+      'sighash': '02' * 32,
+      'account': 0,
+      'expiry_height': 3420100,
+      'joinsplits': multiple ? 2 : 1,
+      'input_zat': self ? 1245000000 : 500000,
+      'fee_zat': self
+          ? 20000
+          : pq
+          ? 64000
+          : 120000,
+      'total_leaving_zat': self
+          ? 20000
+          : pq
+          ? 400000
+          : multiple
+          ? 220000
+          : 210000,
+      'response_size_is_upper_bound': !pq,
+      if (pq) ...{
+        'total_inputs': 2,
+        'payment': payment,
+        'change_zat': 100000,
+      } else ...{
+        'self_upgrade_only': self,
+        'moved_to_new_keys_zat': self
+            ? 1244980000
+            : multiple
+            ? 280000
+            : 290000,
+        'external_outputs': [
+          if (!self) payment,
+          if (multiple)
+            {
+              'address': 'utest1second',
+              'amount_zat': 10000,
+              'memo': 'invoice 8',
+            },
+        ],
+        'funded_notes': self || multiple ? 2 : 1,
+        'orchard_spends': 0,
+        'rule_min_fee_zat': 120000,
+      },
+    },
+  };
+}
+
 final class _ScreenRig {
   _ScreenRig({
     this.finishReply,
@@ -685,6 +757,7 @@ final class _ScreenRig {
     Map<String, dynamic>? nativeReview,
     CameraPermissionClient? permissionCamera,
     this.roundTransform,
+    SpendNetwork? expectedNetwork,
   }) : nativeReview = nativeReview ?? _review {
     mockCredentialMethods(messenger, _channel, _handleCall);
     controller = SharedRequestController(
@@ -696,6 +769,7 @@ final class _ScreenRig {
         hiddenFrames++;
         await hiddenFrameGate?.future;
       },
+      expectedNetwork: expectedNetwork,
       camera: permissionCamera ?? _AllowedCamera(),
     );
   }
@@ -1299,6 +1373,12 @@ void main() {
   for (final (code, title) in [
     ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
     ('unsupported_version', ScreenCopy.updateRequestRefusal),
+    (
+      'mainnet_blocked_pending_audit',
+      ScreenCopy.mainnetBlockedPendingAuditTitle,
+    ),
+    ('hybrid_not_supported', ScreenCopy.hybridNotSupportedTitle),
+    ('fee_exceeds_minimum', ScreenCopy.feeExceedsMinimumTitle),
     ('unreviewable_memo', ScreenCopy.unreviewableMemoRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
   ]) {
@@ -1356,6 +1436,24 @@ void main() {
   }
 
   for (final (code, title, body, retry) in [
+    (
+      'fee_exceeds_minimum',
+      ScreenCopy.feeExceedsMinimumTitle,
+      ScreenCopy.feeExceedsMinimumDetail,
+      false,
+    ),
+    (
+      'hybrid_not_supported',
+      ScreenCopy.hybridNotSupportedTitle,
+      ScreenCopy.hybridNotSupportedDetail,
+      false,
+    ),
+    (
+      'mainnet_blocked_pending_audit',
+      ScreenCopy.mainnetBlockedPendingAuditTitle,
+      ScreenCopy.mainnetBlockedPendingAuditDetail,
+      false,
+    ),
     (
       'unreviewable_memo',
       'Vault can’t review a hidden memo',
@@ -1949,6 +2047,7 @@ void main() {
   });
 
   _ScreenRig rig({
+    SpendNetwork? expectedNetwork,
     Completer<Map<String, dynamic>>? finishReply,
     Completer<void>? hiddenFrameGate,
     bool cancelFirstPasscode = false,
@@ -1962,6 +2061,7 @@ void main() {
     Map<String, dynamic> Function(Map<String, dynamic>)? roundTransform,
   }) {
     final value = _ScreenRig(
+      expectedNetwork: expectedNetwork,
       finishReply: finishReply,
       hiddenFrameGate: hiddenFrameGate,
       cancelFirstPasscode: cancelFirstPasscode,
@@ -1977,6 +2077,247 @@ void main() {
     rigs.add(value);
     return value;
   }
+
+  for (final (mode, network, title, hero, debit) in [
+    (
+      'self',
+      SpendNetwork.testnet,
+      'Upgrade shielded keys',
+      '12.4498',
+      '0.0002',
+    ),
+    (
+      'self',
+      SpendNetwork.mainnet,
+      'Upgrade shielded keys',
+      '12.4498',
+      '0.0002',
+    ),
+    ('pay', SpendNetwork.testnet, 'Pay and upgrade', '0.0009', '0.0021'),
+    ('multiple', SpendNetwork.testnet, 'Pay and upgrade', '0.001', '0.0022'),
+    ('pq', SpendNetwork.testnet, ScreenCopy.reviewPayment, '0.00336', '0.004'),
+  ]) {
+    testWidgets('NU9 $mode review and details ${network.name}', (tester) async {
+      final viewport = captureViewports[1];
+      tester.view
+        ..physicalSize = viewport.size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final value = rig(
+        captureOverlay: true,
+        expectedNetwork: network,
+        roundTransform: (round) => _shieldedRound(round, mode, network),
+      );
+      await _reachReview(tester, value, walletName: 'Main Vault');
+      final frozen = value.controller.review;
+      final testnet = network == SpendNetwork.testnet;
+      final unit = testnet ? 'TAZ' : 'ZEC';
+      expect(find.text(title), findsOneWidget);
+      expect(find.byType(SlideToApprove), findsOneWidget);
+      final amount = tester.widget<AmountHero>(find.byType(AmountHero));
+      expect(amount.amount, hero);
+      expect(amount.unit, unit);
+      void checkTotals() {
+        final total = tester
+            .widgetList<DetailRow>(find.byType(DetailRow))
+            .singleWhere((row) => row.label == 'Total leaving');
+        expect(total.emphasis, isTrue);
+        expect(total.value, '$debit $unit');
+        expect(find.text('Tx fee'), findsOneWidget);
+      }
+
+      void checkPayment() {
+        expect(find.text('utest1recipient'), findsOneWidget);
+        expect(find.text('invoice 7'), findsOneWidget);
+        if (mode == 'multiple') {
+          expect(find.text('utest1second'), findsOneWidget);
+          expect(find.text('invoice 8'), findsOneWidget);
+          expect(find.text('0.0001 $unit'), findsOneWidget);
+          expect(find.text('0.0009 $unit'), findsOneWidget);
+        }
+        if (mode != 'pq') {
+          expect(find.text('Moved to new keys'), findsOneWidget);
+          expect(
+            find.text(mode == 'pay' ? '0.0029 $unit' : '0.0028 $unit'),
+            findsOneWidget,
+          );
+        } else {
+          expect(find.text('Moved to new keys'), findsNothing);
+          expect(find.text('0.001 $unit'), findsOneWidget);
+        }
+      }
+
+      checkTotals();
+      if (mode == 'self') {
+        expect(amount.caption, '2 notes in one transaction');
+        expect(find.text('Legacy'), findsOneWidget);
+        expect(find.text('Post-quantum'), findsOneWidget);
+        expect(find.byIcon(VaultIcons.arrowForward), findsWidgets);
+        expect(find.text('Main Vault'), findsOneWidget);
+        expect(find.text('0.0002 $unit'), findsNWidgets(2));
+        expect(find.byType(PayeeCard), findsNothing);
+        expect(
+          find.text('No funds leave this vault', findRichText: true),
+          findsOneWidget,
+        );
+      } else {
+        checkPayment();
+        expect(
+          find.text('No funds leave this vault', findRichText: true),
+          findsNothing,
+        );
+      }
+      Future<void> capture(String screen) async {
+        if (const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isEmpty) {
+          return;
+        }
+        await captureDesignSurface(
+          tester,
+          boundaryKey: value.boundaryKey,
+          scenario: 'nu9-$mode-${network.name}-$screen',
+          viewport: viewport,
+          primaryControls: [
+            screen == 'review' ? ScreenCopy.slideToSign : 'Back to review',
+          ],
+        );
+      }
+
+      await capture('review');
+      final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+      await tester.ensureVisible(link);
+      await tester.pumpAndSettle();
+      await tester.tap(link);
+      await tester.pumpAndSettle();
+      expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+      expect(
+        find.text(testnet ? 'Zcash Testnet' : 'Zcash Mainnet'),
+        findsOneWidget,
+      );
+      expect(find.text('Main Vault'), findsOneWidget);
+      expect(
+        find.text('Post-quantum shielded'),
+        findsNWidgets(mode == 'pq' ? 2 : 1),
+      );
+      expect(
+        find.text('Legacy shielded'),
+        mode == 'pq' ? findsNothing : findsOneWidget,
+      );
+      expect(
+        find.text(
+          mode == 'self'
+              ? 'Stays shielded · No external recipient'
+              : 'Stays shielded',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('JoinSplits'), findsOneWidget);
+      expect(find.text('Block 3,420,100'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'cannot check whether this covers your full wallet balance',
+        ),
+        findsOneWidget,
+      );
+      checkTotals();
+      if (mode == 'self') {
+        expect(find.text('Returned to this vault'), findsOneWidget);
+        expect(find.text('12.4498 $unit'), findsOneWidget);
+        expect(find.text('12.45 $unit'), findsOneWidget);
+      } else {
+        checkPayment();
+      }
+      await capture('details');
+      await tester.tap(find.text('Back to review'));
+      await tester.pumpAndSettle();
+      expect(value.controller.review, same(frozen));
+      expect(value.finishCalls, 0);
+    });
+  }
+
+  test('NU9 rejects inconsistent ownership, debit and geometry flags', () {
+    final envelope = _shieldedRound(
+      signingRoundReviewFixture(_handle, _review),
+      'pay',
+      SpendNetwork.testnet,
+    );
+    final content = envelope['content'] as Map<String, dynamic>;
+    NativeSigningRoundReview parse(Map<String, dynamic> overrides) =>
+        NativeSigningRoundReview.fromNative({
+          ...envelope,
+          'content': {...content, ...overrides},
+        }, expectedBinding: _handle);
+    expect(() => parse({'self_upgrade_only': true}), throwsFormatException);
+    expect(() => parse({'total_leaving_zat': 120000}), throwsFormatException);
+    expect(
+      () => parse({'response_size_is_upper_bound': false}),
+      throwsFormatException,
+    );
+    expect(
+      () => parse({}).shielded!.recipients.clear(),
+      throwsUnsupportedError,
+    );
+  });
+
+  test('NU9 only Key Switch can omit a fitting coarse cycle or shorten its projection', () {
+    final round = signingRoundReviewFixture(_handle, _review);
+    NativeSigningRoundReview parse(Map<String, dynamic> envelope) =>
+        NativeSigningRoundReview.fromNative(envelope, expectedBinding: _handle);
+    SharedSpendResponse response(int frames, {bool locked = false}) =>
+        SharedSpendResponse.fromNativeReply(_handle, {
+          'version': 1,
+          'id': _handle,
+          'phase': 'response',
+          'displayId': _display,
+          ...responseSchedule(frames),
+          if (locked) 'coarserFrameCounts': <int>[],
+        });
+    final keySwitch = parse(_shieldedRound(round, 'pay', SpendNetwork.testnet));
+    final payment = parse(_shieldedRound(round, 'pq', SpendNetwork.testnet));
+    expect(response(63).matchesProjection(keySwitch), isFalse);
+    expect(response(63, locked: true).matchesProjection(keySwitch), isTrue);
+    expect(response(5).matchesProjection(payment), isFalse);
+    expect(response(6, locked: true).matchesProjection(payment), isFalse);
+    expect(response(6).matchesProjection(payment), isTrue);
+    expect(response(2, locked: true).matchesProjection(parse(round)), isFalse);
+  });
+
+  testWidgets(
+    'NU9 Key Switch accepts a shorter 882-byte QR cycle and keeps help at primary density',
+    (tester) async {
+      final finish = Completer<Map<String, dynamic>>();
+      final value = rig(
+        finishReply: finish,
+        roundTransform: (round) =>
+            _shieldedRound(round, 'self', SpendNetwork.testnet),
+      );
+      value.captureFrames = List.filled(63, <String, dynamic>{});
+      await _reachReview(tester, value);
+      finish.complete({
+        'version': 1,
+        'id': value.id,
+        'phase': 'response',
+        'displayId': _display,
+        ...responseSchedule(63),
+        'coarserFrameCounts': <int>[],
+      });
+      await _completeApprovalSlide(tester, pointer: 33);
+      await tester.pump(const Duration(seconds: 1));
+      await _pumpFrames(tester, count: 12);
+      expect(value.controller.phase, RequestPhase.responded);
+      final source = value.controller.responseSource!;
+      expect(source.canAdvanceDensity, isFalse);
+      expect(find.byKey(const ValueKey('qr-plate-square')), findsOneWidget);
+      await tester.tap(find.text(ScreenCopy.scanNotWorking));
+      await _pumpFrames(tester, count: 12);
+      expect(value.controller.responseSource, same(source));
+      expect(find.textContaining('of 63'), findsOneWidget);
+      expect(find.textContaining('of 126'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('qr-frame-previous')));
+      await _pumpFrames(tester, count: 12);
+      expect(value.controller.phase, RequestPhase.responded);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   for (final (primaryCount, coarseCounts) in [
     (1, <int>[2]),

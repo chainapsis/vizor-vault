@@ -1,0 +1,133 @@
+part of 'native_signing_round_review.dart';
+
+/// Rebuilt HWKS facts for one transaction. There is no PCZT member list.
+final class ShieldedRoundReview extends NativeSigningRoundContent {
+  const ShieldedRoundReview._({
+    required super.network,
+    required super.accountCommitmentHex,
+    required this.purpose,
+    required this.requestFingerprint,
+    required this.sighash,
+    required this.account,
+    required this.expiryHeight,
+    required this.joinSplits,
+    required this.inputCount,
+    required this.inputZat,
+    required this.feeZat,
+    required this.totalLeavingZat,
+    required this.returnedZat,
+    required this.recipients,
+    required this.orchardSpends,
+    required this.ruleMinFeeZat,
+  });
+
+  final NativeSigningRoundPurpose purpose;
+  final String requestFingerprint, sighash;
+  final int account, expiryHeight, joinSplits, inputCount;
+  final int inputZat, feeZat, totalLeavingZat, returnedZat;
+  final List<ShieldedRecipient> recipients;
+  final int? orchardSpends, ruleMinFeeZat;
+
+  bool get keySwitch => purpose == NativeSigningRoundPurpose.keySwitch;
+  bool get selfUpgrade => keySwitch && recipients.isEmpty;
+  int get headlineZat => selfUpgrade ? returnedZat : totalLeavingZat - feeZat;
+
+  factory ShieldedRoundReview._decode(
+    Map<String, dynamic> content,
+    NativeSigningRoundPurpose purpose,
+    SpendNetwork network,
+    String commitment,
+  ) {
+    final switching = purpose == NativeSigningRoundPurpose.keySwitch;
+    _keys(content, {
+      'request_fingerprint',
+      'sighash',
+      'account',
+      'expiry_height',
+      'joinsplits',
+      'input_zat',
+      'fee_zat',
+      'total_leaving_zat',
+      'response_size_is_upper_bound',
+      if (switching) ...{
+        'self_upgrade_only',
+        'moved_to_new_keys_zat',
+        'external_outputs',
+        'orchard_spends',
+        'funded_notes',
+        'rule_min_fee_zat',
+      } else ...{
+        'total_inputs',
+        'payment',
+        'change_zat',
+      },
+    });
+    final splits = _positiveUint(content['joinsplits'], switching ? 2 : 3);
+    final orchard = switching
+        ? _uint(content['orchard_spends'], 3 - splits)
+        : null;
+    final recipients = switching
+        ? _list(
+            content['external_outputs'],
+            splits * 2,
+          ).map(ShieldedRecipient._decode).toList()
+        : [ShieldedRecipient._decode(content['payment'])];
+    final input = _positiveMoney(content['input_zat']);
+    final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
+    final fee = _uint(content['fee_zat'], _maximumMoney);
+    final returned = switching
+        ? _positiveMoney(content['moved_to_new_keys_zat'])
+        : _uint(content['change_zat'], _maximumMoney);
+    // Never show a self-only confirmation if any recipient or debit disagrees.
+    if (content['response_size_is_upper_bound'] != switching ||
+        (switching && content['self_upgrade_only'] != recipients.isEmpty) ||
+        input != leaving + returned ||
+        leaving !=
+            recipients.fold<int>(
+              fee,
+              (sum, recipient) => sum + recipient.amountZat,
+            )) {
+      throw const FormatException();
+    }
+    return ShieldedRoundReview._(
+      network: network,
+      accountCommitmentHex: commitment,
+      purpose: purpose,
+      requestFingerprint: _hex(content['request_fingerprint'], 32),
+      sighash: _hex(content['sighash'], 32),
+      account: _uint(content['account'], 0xffffffff),
+      expiryHeight: _positiveUint(content['expiry_height'], 499999999),
+      joinSplits: splits,
+      inputCount: orchard == null
+          ? _positiveUint(content['total_inputs'], splits * 5)
+          : _positiveUint(content['funded_notes'], (splits + orchard) * 10),
+      inputZat: input,
+      feeZat: fee,
+      totalLeavingZat: leaving,
+      returnedZat: returned,
+      recipients: List.unmodifiable(recipients),
+      orchardSpends: orchard,
+      ruleMinFeeZat: switching
+          ? _uint(content['rule_min_fee_zat'], _maximumMoney)
+          : null,
+    );
+  }
+}
+
+final class ShieldedRecipient {
+  const ShieldedRecipient._(this.address, this.amountZat, this.memo);
+  final String address;
+  final int amountZat;
+  final String? memo;
+
+  factory ShieldedRecipient._decode(Object? raw) {
+    final value = _object(raw);
+    _keys(value, const {'address', 'amount_zat', 'memo'});
+    final memo = value['memo'];
+    return ShieldedRecipient._(
+      _boundedText(value['address'], ResponseLimits.maximumReviewAddressBytes),
+      _positiveMoney(value['amount_zat']),
+      memo == null ? null : _boundedText(memo, 512),
+    );
+  }
+}

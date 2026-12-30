@@ -192,16 +192,23 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
   }) async {
     await _openBoundReviewPage(
       frozen,
-      (onBack) => PaymentDetailsScreen(
-        review: round.members.single.review.review,
-        coinFunding: round.members.single.coinFunding,
-        round: round,
-        account: _reviewWalletName,
-        isPassphraseWallet: widget.isPassphraseWallet,
-        moveZat: moveZat,
-        kindLabel: kindLabel,
-        onBack: onBack,
-      ),
+      (onBack) => round.shielded != null
+          ? PaymentDetailsScreen.shielded(
+              review: round.shielded!,
+              account: _reviewWalletName,
+              isPassphraseWallet: widget.isPassphraseWallet,
+              onBack: onBack,
+            )
+          : PaymentDetailsScreen(
+              review: round.members.single.review.review,
+              coinFunding: round.members.single.coinFunding,
+              round: round,
+              account: _reviewWalletName,
+              isPassphraseWallet: widget.isPassphraseWallet,
+              moveZat: moveZat,
+              kindLabel: kindLabel,
+              onBack: onBack,
+            ),
     );
   }
 
@@ -210,7 +217,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     NativeSigningRoundReview round,
     SpecialRequestKind kind,
   ) {
-    if (round.voting == null && round.members.length == 1) {
+    if (round.shielded != null) return _openPaymentDetails(frozen, round);
+    if (round.isPayment && round.members.length == 1) {
       return _openPaymentDetails(
         frozen,
         round,
@@ -654,6 +662,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
       final roundReview = roundReady?.review;
       final votingRound = roundReview?.voting;
+      final shielded = roundReview?.shielded;
       final payment = roundReview?.isPayment == true
           ? roundReview!.presentation
           : null;
@@ -663,6 +672,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           value.members.single.review.review,
         _ => null,
       };
+      final singleTransaction =
+          shielded != null ||
+          (singleRoundReview != null && roundReview!.intermediates.isEmpty);
       final collection =
           (coinPayment && singleRoundReview != null) ||
               roundReview?.isPayment == true &&
@@ -689,7 +701,9 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           return;
         }
         setState(() => _responseHelpDisplayId = response.displayId);
-        controller.advanceResponseQrDensity();
+        if (source?.canAdvanceDensity == true) {
+          controller.advanceResponseQrDensity();
+        }
       }
 
       final showingReview = frozen != null && response == null;
@@ -699,13 +713,17 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       // A single transaction that pays no one else is a move, even when Rust
       // projects its owned destination as a payment.
       final internalMove =
+          shielded?.selfUpgrade == true ||
           (roundReview?.allMembersInternalMove ?? false) ||
           (singleRoundReview != null && !roundReview!.hasExternalPayment);
       final batchRound =
           roundReview?.isPayment == true && roundReview!.members.length > 1;
       final authorizing = controller.phase == RequestPhase.authorizing;
       final responseAmount =
-          votingRound?.delegatedAmountZat ?? payment?.headlineZat ?? 0;
+          votingRound?.delegatedAmountZat ??
+          shielded?.headlineZat ??
+          payment?.headlineZat ??
+          0;
       final approvalAmount = formatReviewZecAmount(responseAmount);
       final unit = roundReview == null ? null : reviewUnit(roundReview.network);
       final approvalAction = votingRound != null
@@ -737,7 +755,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           ? ScreenCopy.approvingTransactions(roundReview.members.length)
           : ScreenCopy.approvingPayment(
               approvalAmount,
-              payment?.recipientCount ?? 1,
+              shielded?.recipients.length ?? payment?.recipientCount ?? 1,
               unit: unit,
             );
       final contentIdentity = showingReview
@@ -770,6 +788,8 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       final pageTitle = showingReview
           ? specialReview != null
                 ? specialReview.title
+                : shielded?.keySwitch == true
+                ? 'Pay and upgrade'
                 : coinPayment
                 ? switch (payment!.action) {
                     PaymentAction.texPayment ||
@@ -1064,10 +1084,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                                                 widget.walletName ??
                                                 widget.accountName.signingLabel,
                                             onOpenDetails: () => unawaited(
-                                              roundReview.members.length == 1 &&
-                                                      roundReview
-                                                          .intermediates
-                                                          .isEmpty
+                                              singleTransaction
                                                   ? _openPaymentDetails(
                                                       frozen,
                                                       roundReview,

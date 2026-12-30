@@ -733,6 +733,27 @@ final class SharedSpendTests: XCTestCase {
     ))!
   }
 
+  func testOnlyKeySwitchAllowsShorterPrimaryOnlyResponses() throws {
+    let id = String(repeating: "ab", count: 32)
+    var value = roundReview(operationId: id, fragmentCount: 149, canonicalBytes: 131072).review
+    value["purpose"] = "key_switch"
+    value["content"] = ["response_size_is_upper_bound": true]
+    let binding = [UInt8](repeating: 7, count: 32)
+    let review = try XCTUnwrap(parseRequestReview(value, binding: binding))
+    var proof = roundFrameEnvelope(frameCount: 63, canonicalBytes: 55000)
+    proof["coarserFrameCounts"] = [Int]()
+    XCTAssertTrue(try XCTUnwrap(parseRoundFrames(proof)).matches(review))
+    for (key, other) in [("canonicalBytes", 131073), ("frameCount", 150), ("coarserFrameCounts", [126]),
+                         ("requestDigest", "other")] as [(String, Any)] {
+      var invalid = proof
+      invalid[key] = other
+      XCTAssertFalse(try XCTUnwrap(parseRoundFrames(invalid)).matches(review), key)
+    }
+    value["purpose"] = "pq_shielded"
+    let payment = try XCTUnwrap(parseRequestReview(value, binding: binding))
+    XCTAssertFalse(try XCTUnwrap(parseRoundFrames(proof)).matches(payment))
+  }
+
   func testSigningRoundMetadataMatchesOnlyItsReview() throws {
     let exact = roundFrameEnvelope()
     for key in ["operationId", "requestDigest", "aggregateReviewHash", "itemCount", "canonicalBytes",

@@ -1111,8 +1111,7 @@ final class SharedRequestController extends ChangeNotifier {
 
     final presentedReview = review ?? _review;
     if (presentedReview is! SharedRoundReviewReady ||
-        pending.frameCount !=
-            presentedReview.review.projectedResponseFragments) {
+        !pending.matchesProjection(presentedReview.review)) {
       throw const NativeFailure('invalid_shared_spend_response');
     }
     current.retention = current.retention.published(presentedReview);
@@ -1802,19 +1801,19 @@ final class SharedRequestController extends ChangeNotifier {
           failure,
           VaultNativeStatus.mainnetBlockedPendingAudit,
         ) =>
-      const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+      const ControllerMessage(ControllerMessageCode.mainnetBlockedPendingAudit),
     NativeFailure()
         when _matchesRequestRefusal(
           failure,
           VaultNativeStatus.hybridNotSupported,
         ) =>
-      const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+      const ControllerMessage(ControllerMessageCode.hybridNotSupported),
     NativeFailure()
         when _matchesRequestRefusal(
           failure,
           VaultNativeStatus.feeExceedsMinimum,
         ) =>
-      const ControllerMessage(ControllerMessageCode.unsupportedRequest),
+      const ControllerMessage(ControllerMessageCode.feeExceedsMinimum),
     NativeFailure()
         when _matchesRequestRefusal(
           failure,

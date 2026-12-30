@@ -7,6 +7,7 @@ import 'spend_review.dart';
 import 'review_projection_failure.dart';
 
 part 'round_codes.dart';
+part 'shielded_round_review.dart';
 
 const _maximumMoney = ResponseLimits.maximumMoney;
 const _maximumRoundNameBytes = ResponseLimits.maximumRoundNameBytes;
@@ -14,7 +15,12 @@ const _maximumAddressBytes = ResponseLimits.maximumRoundAddressBytes;
 const _maximumBallots = ResponseLimits.maximumBallots;
 final _lowerHex = RegExp(r'^[0-9a-f]+$');
 
-enum NativeSigningRoundPurpose { payment, votingDelegation }
+enum NativeSigningRoundPurpose {
+  payment,
+  votingDelegation,
+  keySwitch,
+  pqShielded,
+}
 
 final class NativeSigningRoundPool {
   const NativeSigningRoundPool._({
@@ -214,12 +220,22 @@ final class NativeSigningRoundReview {
       // Rust rereads member count, ordinals and every member's network and
       // account against the envelope before native receives this JSON. The
       // first member stands for the content here.
-      final parsed = switch (_roundPurpose(map['purpose'])) {
+      final purpose = _roundPurpose(map['purpose']);
+      final parsed = switch (purpose) {
         NativeSigningRoundPurpose.payment => _payment(
           content,
           envelopeBytes: byteCount,
         ),
         NativeSigningRoundPurpose.votingDelegation => _voting(content),
+        NativeSigningRoundPurpose.keySwitch ||
+        NativeSigningRoundPurpose.pqShielded when memberCount == 1 =>
+          ShieldedRoundReview._decode(
+            content,
+            purpose,
+            network,
+            accountCommitment,
+          ),
+        _ => throw const FormatException(),
       };
       if (parsed.network != network ||
           parsed.accountCommitmentHex != accountCommitment) {
@@ -259,6 +275,7 @@ final class NativeSigningRoundReview {
   final int projectedResponseBytes;
   final int projectedResponseFragments;
   NativeSigningRoundPurpose get purpose => switch (content) {
+    ShieldedRoundReview(:final purpose) => purpose,
     _PaymentContent() => NativeSigningRoundPurpose.payment,
     NativeVotingRoundContent() => NativeSigningRoundPurpose.votingDelegation,
   };
@@ -269,13 +286,19 @@ final class NativeSigningRoundReview {
       ? content as NativeVotingRoundContent
       : null;
 
+  ShieldedRoundReview? get shielded => switch (content) {
+    final ShieldedRoundReview review => review,
+    _ => null,
+  };
+
   bool get isPayment => purpose == NativeSigningRoundPurpose.payment;
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
   PaymentPresentation get presentation => _paymentContent.presentation;
-  int get feeZat => _paymentContent.feeZat;
+  int get feeZat => shielded?.feeZat ?? _paymentContent.feeZat;
   bool get feeAboveStandard => _paymentContent.feeAboveStandard;
   bool get changeIndexUnusual => _paymentContent.changeIndexUnusual;
-  int get totalLeavingZat => _paymentContent.totalLeavingZat;
+  int get totalLeavingZat =>
+      shielded?.totalLeavingZat ?? _paymentContent.totalLeavingZat;
   List<NativeSigningRoundPool> get pools => _paymentContent.pools;
   List<NativeSigningRoundMember> get members => _paymentContent.members;
   List<NativeSigningRoundIntermediate> get intermediates =>

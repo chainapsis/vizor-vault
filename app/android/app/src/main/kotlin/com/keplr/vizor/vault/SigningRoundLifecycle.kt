@@ -22,8 +22,7 @@ internal sealed class SigningRoundLifecycle(
     private val ownerRetained: (String, Boolean) -> Boolean,
 ) : SigningRoundPackets(scheduler, native, jsonDecoder) {
     protected class Response(
-        val pair: ByteArray, val requestDigest: String, val reviewBinding: String,
-        val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
+        val pair: ByteArray, val reviewBinding: String, val facts: SigningRoundReviewFacts,
     ) {
         var displayId: String? = null
         var metadata: RoundResponseMetadata? = null
