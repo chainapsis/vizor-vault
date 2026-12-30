@@ -131,18 +131,6 @@ def load_catalog() -> dict[str, dict]:
     return result
 
 
-def verify_testnet() -> None:
-    manifests = load_catalog()
-    if {name for name in manifests if manifests[name]["network"] == "testnet"} != EXPECTED_FIXTURES["testnet"]:
-        raise ValueError("Testnet native producer corpus changed")
-
-
-def verify_mainnet() -> None:
-    manifests = load_catalog()
-    if {name for name in manifests if manifests[name]["network"] == "mainnet"} != EXPECTED_FIXTURES["mainnet"]:
-        raise ValueError("Mainnet native producer corpus changed")
-
-
 def main() -> None:
     manifests = load_catalog()
     print(f"Native producer protocol-v1 fixtures: {len(manifests)} exact Mainnet/Testnet cases passed.")
