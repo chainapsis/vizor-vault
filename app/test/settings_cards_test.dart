@@ -238,19 +238,9 @@ void main() {
     testWidgets(
       'Privacy Policy shows an offline QR below removal ${viewport.name}',
       (tester) async {
-        var attempts = 0;
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-            .setMockMethodCallHandler(channel, (call) async {
-              if (call.method != 'openPrivacyPolicy') {
-                return _settingsNativeReply(call);
-              }
-              attempts++;
-              return false;
-            });
         final boundary = await _mount(tester, viewport);
         await _show(tester, 'Privacy Policy');
         final button = vaultControl(VaultSemanticIds.settingsPrivacyPolicy);
-        expect(attempts, 0);
         expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
         expect(
           tester.getRect(button).top,
@@ -263,11 +253,30 @@ void main() {
         const qr = AssetImage('assets/marks/privacy-policy.png');
         expect(find.image(qr), findsNothing);
         await tester.runAsync(() => precacheImage(qr, tester.element(button)));
+        // Observe the whole open/close interaction, after Settings has loaded.
+        final calls = <String>[];
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call.method);
+          return _settingsNativeReply(call);
+        });
+        messenger.setMockMethodCallHandler(SystemChannels.platform, (
+          call,
+        ) async {
+          if (call.method != 'HapticFeedback.vibrate' &&
+              call.method != 'SystemSound.play') {
+            calls.add(call.method);
+          }
+          return null;
+        });
+        addTearDown(
+          () =>
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+        );
         await tester.tap(button);
         await tester.pumpAndSettle();
         expect(find.image(qr), findsOneWidget);
         expect(find.text('vizor.cash/privacy-policy'), findsOneWidget);
-        expect(attempts, 0);
         if (const bool.hasEnvironment('VAULT_CAPTURE_DIRECTORY')) {
           await captureDesignSurface(
             tester,
@@ -280,8 +289,8 @@ void main() {
         }
         await tester.tap(vaultControl(VaultSemanticIds.actionClose));
         await tester.pumpAndSettle();
+        expect(calls, isEmpty);
         expect(find.image(qr), findsNothing);
-        expect(attempts, 0);
       },
     );
   }

@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/design/widgets/vault_logo.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -561,6 +562,174 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
+    for (final flow in [CredentialFlow.setupCreate, CredentialFlow.change]) {
+      for (final reduced in [false, true]) {
+        testWidgets(
+          '${platform.name} ${flow.name} PIN confirmation mismatch returns to Set and accepts a new PIN (reduced motion: $reduced)',
+          (tester) async {
+            debugDefaultTargetPlatformOverride = platform;
+            tester.view
+              ..devicePixelRatio = 1
+              ..physicalSize = const Size(390, 844);
+            tester.platformDispatcher.accessibilityFeaturesTestValue =
+                FakeAccessibilityFeatures(disableAnimations: reduced);
+            final messenger = tester.binding.defaultBinaryMessenger;
+            final haptics = <Object?>[];
+            messenger.setMockMethodCallHandler(SystemChannels.platform, (
+              call,
+            ) async {
+              if (call.method == 'HapticFeedback.vibrate') {
+                haptics.add(call.arguments);
+              }
+              return null;
+            });
+            addTearDown(() {
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+              tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+              tester.view.reset();
+              debugDefaultTargetPlatformOverride = null;
+            });
+
+            final changing = flow == CredentialFlow.change;
+            context = CredentialContext(
+              flow,
+              vault: changing ? CredentialVaultLabel('Vault', 1) : null,
+            );
+            await mount(tester, platform: platform);
+            // Only the native boundary is simulated. Compare the actual keypad
+            // payloads and discard the candidate after each confirmation.
+            var purpose = changing
+                ? CredentialPurpose.current
+                : CredentialPurpose.set;
+            Uint8List? candidate;
+            final commits = <bool>[];
+            native.onSubmit = (operation, commit) async {
+              commits.add(commit);
+              final digits = submissions.last['primary']! as Uint8List;
+              var feedback = CredentialFeedback.none;
+              switch (purpose) {
+                case CredentialPurpose.current:
+                  purpose = CredentialPurpose.set;
+                case CredentialPurpose.set:
+                  candidate = digits;
+                  purpose = CredentialPurpose.confirm;
+                case CredentialPurpose.confirm:
+                  final matches = listEquals(candidate, digits);
+                  candidate = null;
+                  if (matches) {
+                    return CredentialDone(
+                      operation,
+                      CredentialResult(
+                        CredentialOutcome.completed,
+                        changing ? '0100000000000000' : null,
+                        false,
+                        null,
+                      ),
+                    );
+                  }
+                  purpose = CredentialPurpose.set;
+                  feedback = CredentialFeedback.confirmationMismatch;
+                default:
+                  fail('Unexpected PIN prompt');
+              }
+              return native.need(
+                operation,
+                purpose: purpose,
+                feedback: feedback,
+              );
+            };
+            final id = '1'.padLeft(64, '0');
+            final result = controller.run(
+              id,
+              flow,
+              () async => native.need(id, purpose: purpose),
+            );
+            await tester.pumpAndSettle();
+            Future<void> type(String digits) async {
+              for (final digit in digits.split('')) {
+                await tester.tap(find.text(digit));
+                await tester.pump();
+              }
+              await tester.pump();
+            }
+
+            final current = find.text('Enter your current PIN');
+            final set = find.text('Set a PIN');
+            final confirm = find.text('Confirm PIN');
+            final message = find.text('PINs didn’t match. Try again.');
+            final dots = find.byType(VaultPinDots);
+            if (changing) {
+              expect(current, findsOneWidget);
+              await type('246810');
+            }
+            expect(set, findsOneWidget);
+            await type('123456');
+            expect(confirm, findsOneWidget);
+            expect(message, findsNothing);
+            await type('12345');
+            expect(tester.widget<VaultPinDots>(dots).length, 5);
+            haptics.clear();
+            await type('7');
+            expect(set, findsOneWidget);
+            expect(current, findsNothing);
+            expect(confirm, findsNothing);
+            expect(message, findsOneWidget);
+            expect(
+              tester.widget<Text>(message).style!.color,
+              tester.element(message).colors.danger,
+            );
+            expect(tester.widget<VaultPinDots>(dots).length, 0);
+            expect(tester.widget<VaultPinDots>(dots).error, isTrue);
+            final fills = tester
+                .widgetList<Container>(
+                  find.descendant(of: dots, matching: find.byType(Container)),
+                )
+                .map((dot) => (dot.decoration! as BoxDecoration).color);
+            expect(
+              fills,
+              List.filled(6, tester.element(dots).colors.surfacePressed),
+            );
+            final center = tester.getCenter(dots).dx;
+            await tester.pump(const Duration(milliseconds: 32));
+            expect(
+              tester.getCenter(dots).dx - center,
+              reduced ? equals(0) : greaterThan(0),
+            );
+            await tester.pump(const Duration(milliseconds: 64));
+            expect(
+              tester.getCenter(dots).dx - center,
+              reduced ? equals(0) : lessThan(0),
+            );
+            final warning = platform == TargetPlatform.iOS
+                ? 'HapticFeedbackType.warningNotification'
+                : 'HapticFeedbackType.heavyImpact';
+            expect(haptics.where((value) => value == warning), hasLength(1));
+
+            await type('6');
+            expect(message, findsNothing);
+            expect(tester.widget<VaultPinDots>(dots).length, 1);
+            expect(tester.widget<VaultPinDots>(dots).error, isFalse);
+            await type('54321');
+            expect(confirm, findsOneWidget);
+            await type('654321');
+            await tester.pumpAndSettle();
+            expect(dots, findsNothing);
+            expect(find.text('Underlying private route'), findsOneWidget);
+            expect((await result).outcome, CredentialOutcome.completed);
+            expect(commits, [if (changing) false, true, true, true, true]);
+            expect(submissions.map((entry) => entry['primary']), [
+              if (changing) '246810'.codeUnits,
+              '123456'.codeUnits,
+              '123457'.codeUnits,
+              '654321'.codeUnits,
+              '654321'.codeUnits,
+            ]);
+            expect(native.revokes, 0);
+          },
+        );
+      }
+    }
+
     for (final exit in ['retry', 'background', 'privacy']) {
       testWidgets('${platform.name} submitted password checks clear on $exit', (
         tester,
@@ -591,7 +760,7 @@ void main() {
               '1'.padLeft(64, '0'),
               purpose: CredentialPurpose.set,
               method: CredentialMethod.password,
-              feedback: CredentialFeedback.confirmationMismatch,
+              feedback: CredentialFeedback.duplicate,
             ),
           );
         } else if (exit == 'privacy') {
