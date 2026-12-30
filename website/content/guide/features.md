@@ -34,5 +34,5 @@ In Wallet, open **Settings → Coinholder voting**, choose a round, answer its q
 | Networks | Mainnet and Testnet. Turn on Testnet under **Settings → Experimental**. |
 | Payments | Unified, transparent, TEX and post-quantum addresses. Not someone else’s Sapling address. |
 | Ironwood migration | Immediate migration only. |
-| Private swaps | Turn on **Enhance swap privacy** in Wallet’s **Settings**, and **One-time address signing** in Vault under **Settings → Experimental**. |
+| Private swaps | Not available for now. Keep **Enhance swap privacy** off in Wallet. Vault cannot spend what those swaps pay out. |
 | Accounts | One account in each vault, plus its passphrase accounts. |
