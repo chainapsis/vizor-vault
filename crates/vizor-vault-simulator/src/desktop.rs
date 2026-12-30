@@ -73,10 +73,12 @@ fn step(
         }
         _ => return Err(Status::InvalidInput),
     };
-    device
-        .as_mut()
-        .ok_or(Status::InvalidHandle)?
-        .step(cmd, credential, stage)
+    let device = device.as_mut().ok_or(Status::InvalidHandle)?;
+    let mut reply = device.step(cmd, credential, stage)?;
+    if matches!(op, 4 | 9) {
+        reply["canonical_bytes"] = json!(device.desktop_response_bytes()?);
+    }
+    Ok(reply)
 }
 
 fn send(output: &mut impl Write, bytes: &[u8]) -> io::Result<()> {

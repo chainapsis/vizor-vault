@@ -672,79 +672,32 @@ Map<String, dynamic> _event(
   'result': result,
 };
 
-// Public synthetic display facts only. Mainnet remains refused by the native signer.
-Map<String, dynamic> _shieldedRound(
-  Map<String, dynamic> round,
-  String mode,
-  SpendNetwork network,
-) {
-  final self = mode == 'self';
-  final pq = mode == 'pq';
-  final multiple = mode == 'multiple';
-  final payment = {
-    'address': 'utest1recipient',
-    'amount_zat': pq ? 336000 : 90000,
-    'memo': 'invoice 7',
+Map<String, dynamic> _shieldedRound(String mode) {
+  final name = switch (mode) {
+    'self' => 'self_upgrade',
+    'pay' || 'multiple' => 'pay_and_upgrade',
+    'pq' => 'pq_shielded',
+    _ => throw ArgumentError.value(mode),
   };
-  return {
-    ...round,
-    'purpose': pq ? 'pq_shielded' : 'key_switch',
-    'network': network.name,
-    'projected_response_geometry': {
-      'canonical_bytes': pq ? 4500 : 131072,
-      'fragment_count': pq ? 6 : 149,
-      'max_qr_side': null,
-      'qr_payload_bytes': null,
-    },
-    'content': <String, dynamic>{
-      'request_fingerprint': '01' * 32,
-      'sighash': '02' * 32,
-      'account': 0,
-      'expiry_height': 3420100,
-      'joinsplits': multiple ? 2 : 1,
-      'input_zat': self ? 1245000000 : 500000,
-      'fee_warning': self ? 'below_standard' : null,
-      'fee_zat': self
-          ? 20000
-          : pq
-          ? 64000
-          : 120000,
-      'total_leaving_zat': self
-          ? 20000
-          : pq
-          ? 400000
-          : multiple
-          ? 220000
-          : 210000,
-      'response_size_is_upper_bound': !pq,
-      if (pq) ...{
-        'total_inputs': 2,
-        'funded_notes': 1,
-        'rule_min_fee_zat': 64000,
-        'payment': payment,
-        'change_zat': 100000,
-      } else ...{
-        'self_upgrade_only': self,
-        'moved_to_new_keys_zat': self
-            ? 1244980000
-            : multiple
-            ? 280000
-            : 290000,
-        'external_outputs': [
-          if (!self) payment,
-          if (multiple)
-            {
-              'address': 'utest1second',
-              'amount_zat': 10000,
-              'memo': 'invoice 8',
-            },
-        ],
-        'funded_notes': self || multiple ? 2 : 1,
-        'orchard_spends': 0,
-        'rule_min_fee_zat': 120000,
-      },
-    },
-  };
+  final envelope = jsonDecode(
+    File('../fixtures/app/nu9/$name.json').readAsStringSync(),
+  ) as Map<String, dynamic>;
+  // Additional layout case derived from the one-recipient native review.
+  if (mode == 'multiple') {
+    final content = envelope['content'] as Map<String, dynamic>;
+    content.addAll({
+      'joinsplits': 2,
+      'funded_notes': 2,
+      'total_leaving_zat': 220000,
+      'moved_to_new_keys_zat': 280000,
+    });
+    (content['external_outputs'] as List).add({
+      'address': 'utest1second',
+      'amount_zat': 10000,
+      'memo': 'invoice 8',
+    });
+  }
+  return envelope;
 }
 
 final class _ScreenRig {
@@ -915,6 +868,13 @@ final class _ScreenRig {
 
   Future<void> reviewReady() async {
     if (!_reviewReply.isCompleted) {
+      final review = (roundTransform ?? (round) => round)(
+        signingRoundReviewFixture(
+          id!,
+          nativeReview,
+          responseFrames: captureFrames?.length ?? 1,
+        ),
+      );
       _reviewReply.complete({
         'version': 1,
         'id': id!,
@@ -922,14 +882,8 @@ final class _ScreenRig {
         'phase': 'reviewing',
         'ownerId': id!,
         'reviewId': _handle,
-        'binding': _handle,
-        'review': (roundTransform ?? (round) => round)(
-          signingRoundReviewFixture(
-            id!,
-            nativeReview,
-            responseFrames: captureFrames?.length ?? 1,
-          ),
-        ),
+        'binding': review['review_binding'],
+        'review': review,
       });
     }
     await flush();
@@ -2074,26 +2028,14 @@ void main() {
     return value;
   }
 
-  for (final (mode, network, title, hero, debit) in [
-    (
-      'self',
-      SpendNetwork.testnet,
-      'Upgrade shielded keys',
-      '12.4498',
-      '0.0002',
-    ),
-    (
-      'self',
-      SpendNetwork.mainnet,
-      'Upgrade shielded keys',
-      '12.4498',
-      '0.0002',
-    ),
-    ('pay', SpendNetwork.testnet, 'Pay and upgrade', '0.0009', '0.0021'),
-    ('multiple', SpendNetwork.testnet, 'Pay and upgrade', '0.001', '0.0022'),
-    ('pq', SpendNetwork.testnet, ScreenCopy.reviewPayment, '0.00336', '0.004'),
+  for (final (mode, title, hero, debit) in [
+    ('self', 'Upgrade shielded keys', '0.0038', '0.0012'),
+    ('pay', 'Pay and upgrade', '0.0009', '0.0021'),
+    ('multiple', 'Pay and upgrade', '0.001', '0.0022'),
+    ('pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
   ]) {
-    testWidgets('NU9 $mode review and details ${network.name}', (tester) async {
+    testWidgets('NU9 $mode review and details testnet', (tester) async {
+      const network = SpendNetwork.testnet;
       final viewport = captureViewports[1];
       tester.view
         ..physicalSize = viewport.size
@@ -2102,12 +2044,11 @@ void main() {
       final value = rig(
         captureOverlay: true,
         expectedNetwork: network,
-        roundTransform: (round) => _shieldedRound(round, mode, network),
+        roundTransform: (_) => _shieldedRound(mode),
       );
       await _reachReview(tester, value, walletName: 'Main Vault');
       final frozen = value.controller.review;
-      final testnet = network == SpendNetwork.testnet;
-      final unit = testnet ? 'TAZ' : 'ZEC';
+      const unit = 'TAZ';
       expect(find.text(title), findsOneWidget);
       expect(find.byType(SlideToApprove), findsOneWidget);
       final amount = tester.widget<AmountHero>(find.byType(AmountHero));
@@ -2123,8 +2064,15 @@ void main() {
       }
 
       void checkPayment() {
-        expect(find.text('utest1recipient'), findsOneWidget);
-        expect(find.text('invoice 7'), findsOneWidget);
+        final content = _shieldedRound(mode)['content'] as Map;
+        final payment = mode == 'pq'
+            ? content['payment']
+            : content['external_outputs'].first;
+        expect(find.text(payment['address'] as String), findsOneWidget);
+        expect(
+          find.text('invoice 7'),
+          mode == 'pq' ? findsOneWidget : findsNothing,
+        );
         if (mode == 'multiple') {
           expect(find.text('utest1second'), findsOneWidget);
           expect(find.text('invoice 8'), findsOneWidget);
@@ -2145,20 +2093,14 @@ void main() {
 
       checkTotals();
       if (mode == 'self') {
-        expect(amount.caption, '2 notes in one transaction');
-        expect(
-          find.text(ScreenCopy.networkLabel),
-          testnet ? findsOneWidget : findsNothing,
-        );
-        expect(
-          find.text(ScreenCopy.zcashTestnet),
-          testnet ? findsOneWidget : findsNothing,
-        );
+        expect(amount.caption, '1 note in one transaction');
+        expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
+        expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
         expect(find.text('Legacy'), findsOneWidget);
         expect(find.text('Post-quantum'), findsOneWidget);
         expect(find.byIcon(VaultIcons.arrowForward), findsWidgets);
         expect(find.text('Main Vault'), findsOneWidget);
-        expect(find.text('0.0002 $unit'), findsNWidgets(2));
+        expect(find.text('0.0012 $unit'), findsNWidgets(2));
         expect(find.byType(PayeeCard), findsNothing);
         expect(
           find.text(
@@ -2199,10 +2141,7 @@ void main() {
       await tester.tap(link);
       await tester.pumpAndSettle();
       expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-      expect(
-        find.text(testnet ? 'Zcash Testnet' : 'Zcash Mainnet'),
-        findsOneWidget,
-      );
+      expect(find.text('Zcash Testnet'), findsOneWidget);
       expect(find.text('Main Vault'), findsOneWidget);
       expect(
         find.text('Post-quantum shielded'),
@@ -2221,7 +2160,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('JoinSplits'), findsOneWidget);
-      expect(find.text('Block 3,420,100'), findsOneWidget);
+      expect(find.text('Block 5,000,000'), findsOneWidget);
       expect(
         find.textContaining(
           'cannot check whether this covers your full wallet balance',
@@ -2231,8 +2170,8 @@ void main() {
       checkTotals();
       if (mode == 'self') {
         expect(find.text('Returned to this vault'), findsOneWidget);
-        expect(find.text('12.4498 $unit'), findsOneWidget);
-        expect(find.text('12.45 $unit'), findsOneWidget);
+        expect(find.text('0.0038 $unit'), findsOneWidget);
+        expect(find.text('0.005 $unit'), findsOneWidget);
       } else {
         checkPayment();
       }
@@ -2251,18 +2190,14 @@ void main() {
   }
 
   test('NU9 funded notes must fit the payment input slots', () {
-    final envelope = _shieldedRound(
-      signingRoundReviewFixture(_handle, _review),
-      'pq',
-      SpendNetwork.testnet,
-    );
+    final envelope = _shieldedRound('pq');
     final content = envelope['content'] as Map<String, dynamic>;
     for (final count in [0, 3]) {
       content['funded_notes'] = count;
       expect(
         () => NativeSigningRoundReview.fromNative(
           envelope,
-          expectedBinding: _handle,
+          expectedBinding: envelope['review_binding'] as String,
         ),
         throwsFormatException,
       );
@@ -2270,17 +2205,13 @@ void main() {
   });
 
   test('NU9 rejects inconsistent ownership, debit and geometry flags', () {
-    final envelope = _shieldedRound(
-      signingRoundReviewFixture(_handle, _review),
-      'pay',
-      SpendNetwork.testnet,
-    );
+    final envelope = _shieldedRound('pay');
     final content = envelope['content'] as Map<String, dynamic>;
     NativeSigningRoundReview parse(Map<String, dynamic> overrides) =>
         NativeSigningRoundReview.fromNative({
           ...envelope,
           'content': {...content, ...overrides},
-        }, expectedBinding: _handle);
+        }, expectedBinding: envelope['review_binding'] as String);
     expect(() => parse({'fee_warning': 'unknown'}), throwsFormatException);
     expect(
       () => parse({
@@ -2309,8 +2240,8 @@ void main() {
       ) async {
         final value = rig(
           expectedNetwork: SpendNetwork.testnet,
-          roundTransform: (round) {
-            final envelope = _shieldedRound(round, mode, SpendNetwork.testnet);
+          roundTransform: (_) {
+            final envelope = _shieldedRound(mode);
             final content = envelope['content'] as Map<String, dynamic>;
             final standard = mode == 'pq' ? 64000 : 120000;
             final fee = standard + offset;
@@ -2351,7 +2282,10 @@ void main() {
   test('NU9 only Key Switch can omit a fitting coarse cycle or shorten its projection', () {
     final round = signingRoundReviewFixture(_handle, _review);
     NativeSigningRoundReview parse(Map<String, dynamic> envelope) =>
-        NativeSigningRoundReview.fromNative(envelope, expectedBinding: _handle);
+        NativeSigningRoundReview.fromNative(
+          envelope,
+          expectedBinding: envelope['review_binding'] as String,
+        );
     SharedSpendResponse response(
       int frames, {
       bool locked = false,
@@ -2365,8 +2299,8 @@ void main() {
       'canonicalBytes': ?bytes,
       if (locked) 'coarserFrameCounts': <int>[],
     });
-    final keySwitch = parse(_shieldedRound(round, 'pay', SpendNetwork.testnet));
-    final payment = parse(_shieldedRound(round, 'pq', SpendNetwork.testnet));
+    final keySwitch = parse(_shieldedRound('pay'));
+    final payment = parse(_shieldedRound('pq'));
     expect(response(63).matchesProjection(keySwitch), isFalse);
     expect(
       response(63, locked: true, bytes: 55000).matchesProjection(keySwitch),
@@ -2389,8 +2323,8 @@ void main() {
       isFalse,
     );
     expect(response(5).matchesProjection(payment), isFalse);
-    expect(response(6, locked: true).matchesProjection(payment), isFalse);
-    expect(response(6).matchesProjection(payment), isTrue);
+    expect(response(11, locked: true).matchesProjection(payment), isFalse);
+    expect(response(11).matchesProjection(payment), isTrue);
     expect(response(2, locked: true).matchesProjection(parse(round)), isFalse);
   });
 
@@ -2400,8 +2334,7 @@ void main() {
       final finish = Completer<Map<String, dynamic>>();
       final value = rig(
         finishReply: finish,
-        roundTransform: (round) =>
-            _shieldedRound(round, 'self', SpendNetwork.testnet),
+        roundTransform: (_) => _shieldedRound('self'),
       );
       value.captureFrames = List.filled(63, <String, dynamic>{});
       await _reachReview(tester, value);

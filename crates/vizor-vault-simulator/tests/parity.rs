@@ -255,3 +255,115 @@ fn one_time_addresses_follow_selected_network_and_account() {
     assert_eq!(other["verdict"], 8);
     foreign.close();
 }
+
+#[test]
+fn nu9_mobile_review_approval_display_and_policy() {
+    use vizor_vault_protocol::{
+        AccountCommitment, NetworkId, RequestFormat, RequestId, SigningRequest,
+        logical_manifest::LogicalOperationId,
+        signing_round::{ShieldedAuthorization, SigningRoundRequest, SigningRoundRequestChild},
+    };
+    const SELF: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/self.hwks");
+    const PAY: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/pay.hwks");
+    const PQ: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/payment.hwks");
+    const HYBRID: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/hybrid.hwks");
+    for (network, body, refusal) in [
+        ("testnet", SELF, None),
+        ("testnet", PAY, None),
+        ("testnet", PQ, None),
+        ("mainnet", SELF, Some("MainnetBlockedPendingAudit")),
+        ("testnet", HYBRID, Some("HybridNotSupported")),
+    ] {
+        let mut peer = Peer::open(network, "base");
+        let ready = peer.send(json!({"op":"account_qr","density":0}));
+        assert_eq!(ready["frame_count"], 2);
+        let ready = peer.send(json!({"op":"done"}));
+        let mut account = [0; 32];
+        hex::decode_to_slice(ready["account_commitment"].as_str().unwrap(), &mut account).unwrap();
+        let account = AccountCommitment::new(account);
+        let id = if network == "testnet" {
+            NetworkId::Testnet
+        } else {
+            NetworkId::Mainnet
+        };
+        let format = if body == PQ {
+            RequestFormat::HwksPqShielded
+        } else {
+            RequestFormat::HwksKeySwitch
+        };
+        let child = SigningRequest::with_format(
+            RequestId::new([17; 32]),
+            id,
+            account,
+            format,
+            body.to_vec(),
+        )
+        .unwrap();
+        let request = SigningRoundRequest::new(
+            LogicalOperationId::new([17; 32]),
+            id,
+            account,
+            vec![SigningRoundRequestChild::new(0, child)],
+        )
+        .unwrap();
+        let mut encoder = QrFrameEncoder::for_signing_round_request(&request, 800).unwrap();
+        let mut review = Value::Null;
+        for i in 0..encoder.fragment_count() {
+            review = peer.send(json!({"op":"feed","frame":encoder.next_frame().unwrap()}));
+            if i + 1 < encoder.fragment_count() {
+                assert_eq!(review["event"], "progress");
+            }
+        }
+        if let Some(status) = refusal {
+            assert_eq!(review["code"], "policy");
+            peer.refused(review, status);
+            continue;
+        }
+        assert_eq!(review["event"], "reviewed");
+        assert_eq!(
+            review["purpose"],
+            if body == PQ {
+                "pq_shielded"
+            } else {
+                "key_switch"
+            }
+        );
+        let mut binding = [0; 32];
+        hex::decode_to_slice(review["binding"].as_str().unwrap(), &mut binding).unwrap();
+        let ready = peer.send(json!({"op":"approve","binding":review["binding"]}));
+        assert_eq!(ready["event"], "response_ready");
+        let count = ready["frame_count"].as_u64().unwrap();
+        assert_eq!(ready["repair"], count);
+        if body != PQ {
+            assert_eq!(ready["coarser"], json!([]));
+        }
+        let mut decoder = SigningRoundResponseReassembler::for_request_untimed(&request, false);
+        let mut response = None;
+        for slot in 0..count {
+            let frame = peer.send(json!({"op":"next","slot":slot,"render":"bytes"}));
+            let bytes = serde_json::from_value::<Vec<u8>>(frame["frame"].clone()).unwrap();
+            if let SigningRoundResponseReceiveStatus::Complete(value) =
+                decoder.receive(&bytes, Duration::ZERO).unwrap()
+            {
+                assert_eq!(slot + 1, count);
+                response = Some(value);
+            }
+        }
+        let response = response.unwrap();
+        response
+            .verify_binding(&request, ReviewHash::new(binding))
+            .unwrap();
+        assert_eq!(
+            response.encode_sensitive().unwrap().len().div_ceil(882) as u64,
+            count
+        );
+        match response.children()[0].authorization().unwrap() {
+            ShieldedAuthorization::KeySwitch(proof) => assert!(body != PQ && proof.len() > 50_000),
+            ShieldedAuthorization::PqShielded(signature) => {
+                assert!(body == PQ && signature.len() == 8954)
+            }
+        }
+        assert_eq!(peer.send(json!({"op":"done"}))["event"], "ready");
+        peer.close();
+    }
+}

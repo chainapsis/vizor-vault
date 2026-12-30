@@ -68,6 +68,7 @@ impl Account {
         let account: Self = serde_json::from_slice(metadata).map_err(|_| Status::Internal)?;
         let (medium, coarse) = account.coarser_frame_sizes;
         let schedule = Schedule {
+            canonical_bytes: bytes.len(),
             frame_count: account.frame_sizes.len(),
             coarser_frame_counts: vec![medium.len(), coarse.len()],
             repair_frame_count: 0,
@@ -151,6 +152,7 @@ impl Matrix<'_> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Schedule {
+    canonical_bytes: usize,
     frame_count: usize,
     coarser_frame_counts: Vec<usize>,
     repair_frame_count: usize,
@@ -229,6 +231,9 @@ impl Player {
         };
         *self = Self::response(handle.clone())?;
         Ok(self.ready())
+    }
+    pub fn canonical_bytes(&self) -> usize {
+        self.schedule.canonical_bytes
     }
     pub fn ready(&self) -> Value {
         let s = &self.schedule;

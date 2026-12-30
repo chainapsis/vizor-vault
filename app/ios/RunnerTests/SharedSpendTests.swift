@@ -733,6 +733,33 @@ final class SharedSpendTests: XCTestCase {
     ))!
   }
 
+  func testNativeNu9Reviews() throws {
+    for name in ["self_upgrade", "pay_and_upgrade", "pq_shielded"] {
+      let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
+      let data = try Data(contentsOf: url)
+      let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      let hex = try XCTUnwrap(raw["review_binding"] as? String)
+      XCTAssertEqual(hex.count, 64)
+      let binding = try stride(from: 0, to: hex.count, by: 2).map { offset -> UInt8 in
+        let start = hex.index(hex.startIndex, offsetBy: offset)
+        return try XCTUnwrap(UInt8(hex[start..<hex.index(start, offsetBy: 2)], radix: 16))
+      }
+      let review = try XCTUnwrap(data.withUnsafeBytes {
+        IOSSigningRoundReview(bytes: $0.bindMemory(to: UInt8.self), binding: binding)
+      })
+      defer { review.close() }
+      let switching = name != "pq_shielded"
+      XCTAssertEqual(review.bindingHex, hex)
+      XCTAssertEqual(review.review["network"] as? String, "testnet")
+      XCTAssertEqual(review.review["purpose"] as? String, switching ? "key_switch" : name)
+      XCTAssertEqual(review.memberCount, 1)
+      XCTAssertEqual(review.operationId, raw["operation_id"] as? String)
+      XCTAssertEqual(review.requestDigest, raw["request_digest"] as? String)
+      XCTAssertEqual(review.canonicalBytes, switching ? 131072 : 9098)
+      XCTAssertEqual(review.fragmentCount, switching ? 149 : 11)
+    }
+  }
+
   func testOnlyKeySwitchAllowsShorterPrimaryOnlyResponses() throws {
     let id = String(repeating: "ab", count: 32)
     var value = roundReview(operationId: id, fragmentCount: 149, canonicalBytes: 131072).review
