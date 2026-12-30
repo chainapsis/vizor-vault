@@ -1,7 +1,7 @@
 //! Only this module can issue a payment approval. HWKS carries no input
 //! selection, so the only admissible range covers all reconstructed notes.
 use super::{KeySwitchError as Error, PaymentSummary, facts::PaymentFacts};
-use std::{collections::BTreeSet, ops::Range};
+use std::ops::Range;
 
 pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
     if bytes.is_empty() || !bytes.iter().all(|c| matches!(c, b'\n' | b' '..=b'~')) {
@@ -66,7 +66,7 @@ impl ApprovedPqShieldedPayment {
 }
 
 pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
-    let mut spent = BTreeSet::new();
+    let mut total_inputs = 0;
     let mut funded_notes = 0;
     let mut input_value = 0;
     let mut amount = 0;
@@ -75,19 +75,12 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     let mut memo = None;
     for (j, split) in f.splits.iter().enumerate() {
         // Each amount is money-range checked. At most 15 inputs and 15 outputs.
-        let mut incoming = 0;
-        let mut outgoing = 0;
-        for (value, nf) in &split.inputs {
-            if !spent.insert(*nf) {
-                return Err(Error::DuplicateNullifier);
-            }
+        total_inputs += split.inputs.len();
+        for (value, _) in &split.inputs {
             funded_notes += usize::from(*value > 0);
-            incoming += value;
+            input_value += value;
         }
         for (i, output) in split.outputs.iter().enumerate() {
-            if !output.random_encryption_matches {
-                return Err(Error::HybridNotSupported);
-            }
             if let Some(bytes) = &output.memo {
                 if (j, i) != (0, 0) {
                     return Err(Error::InvalidMemo);
@@ -101,21 +94,14 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
                 }
                 amount += output.value;
             } else {
-                if output.recipient.is_some() || (output.value != 0 && !output.internal) {
+                if output.recipient.is_some() {
                     return Err(Error::ExternalRecipient);
                 }
                 change += output.value;
             }
-            outgoing += output.value;
         }
-        if i128::from(incoming) - i128::from(outgoing) != i128::from(split.declared_balance) {
-            return Err(Error::BalanceMismatch);
-        }
-        input_value += incoming;
     }
-    if input_value.checked_sub(amount + change) != Some(f.fee)
-        || i128::from(f.ironwood_delta) != i128::from(f.fee)
-    {
+    if input_value.checked_sub(amount + change) != Some(f.fee) {
         return Err(Error::BalanceMismatch);
     }
     if f.fee == 0 {
@@ -129,7 +115,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             account: f.account,
             expiry: f.expiry,
             joinsplits: f.splits.len(),
-            total_inputs: u16::try_from(spent.len()).map_err(|_| Error::InvalidShape)?,
+            total_inputs: u16::try_from(total_inputs).map_err(|_| Error::InvalidShape)?,
             input_value,
             recipient: recipient.ok_or(Error::InvalidShape)?.clone(),
             amount,

@@ -265,11 +265,13 @@ fn nu9_mobile_review_approval_display_and_policy() {
     };
     const SELF: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/self.hwks");
     const PAY: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/pay.hwks");
+    const MAX: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/max.hwks");
     const PQ: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/payment.hwks");
     const HYBRID: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/hybrid.hwks");
     for (network, body, refusal) in [
         ("testnet", SELF, None),
         ("testnet", PAY, None),
+        ("testnet", MAX, None),
         ("testnet", PQ, None),
         ("mainnet", SELF, Some("MainnetBlockedPendingAudit")),
         ("testnet", HYBRID, Some("HybridNotSupported")),

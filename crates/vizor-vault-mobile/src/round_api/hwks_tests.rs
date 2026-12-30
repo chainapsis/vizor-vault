@@ -11,6 +11,7 @@ use vizor_vault_protocol::{
 
 const SELF: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/self.hwks");
 const PAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/pay.hwks");
+const MAX: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/max.hwks");
 const PAYMENT: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/payment.hwks");
 const HYBRID: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/hybrid.hwks");
 const UNDERPAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/underpay.hwks");
@@ -101,6 +102,10 @@ fn hwks_round_review_authorization_and_display() {
             include_bytes!("../../../../fixtures/app/nu9/pay_and_upgrade.json").as_slice(),
         ),
         (
+            MAX,
+            include_bytes!("../../../../fixtures/app/nu9/pay_and_upgrade_max.json").as_slice(),
+        ),
+        (
             PAYMENT,
             include_bytes!("../../../../fixtures/app/nu9/pq_shielded.json").as_slice(),
         ),
@@ -112,7 +117,25 @@ fn hwks_round_review_authorization_and_display() {
         let first = frames.next_frame().unwrap();
         let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&first));
         let adopted = crate::viewing_api::unified_flow::test_adopt_round(ticket);
-        assert_eq!(adopted.status, VaultNativeStatus::Pending);
+        // The complete v15 payment fits in the first 800-byte fragment.
+        assert_eq!(
+            frames.fragment_count(),
+            if body == PAYMENT {
+                1
+            } else if body == SELF {
+                2
+            } else {
+                3
+            }
+        );
+        assert_eq!(
+            adopted.status,
+            if body == PAYMENT {
+                VaultNativeStatus::Ok
+            } else {
+                VaultNativeStatus::Pending
+            }
+        );
         for _ in 1..frames.fragment_count() {
             let frame = frames.next_frame().unwrap();
             // SAFETY: The frame lives for the entire call.
@@ -169,18 +192,33 @@ fn hwks_round_review_authorization_and_display() {
             assert_eq!(content["self_upgrade_only"], body == SELF);
             assert_eq!(
                 content["moved_to_new_keys_zat"],
-                if body == SELF { 380_000 } else { 290_000 }
+                if body == SELF {
+                    380_000
+                } else if body == MAX {
+                    0
+                } else {
+                    290_000
+                }
             );
             assert_eq!(content["funded_notes"], 1);
             assert_eq!(content["fee_zat"], 120_000);
             assert_eq!(
                 snapshot.total_leaving_zat(),
-                if body == SELF { 120_000 } else { 210_000 }
+                if body == SELF {
+                    120_000
+                } else if body == MAX {
+                    500_000
+                } else {
+                    210_000
+                }
             );
             let outputs = content["external_outputs"].as_array().unwrap();
-            assert_eq!(outputs.len(), usize::from(body == PAY));
-            if body == PAY {
-                assert_eq!(outputs[0]["amount_zat"], 90_000);
+            assert_eq!(outputs.len(), usize::from(body != SELF));
+            if body != SELF {
+                assert_eq!(
+                    outputs[0]["amount_zat"],
+                    if body == MAX { 380_000 } else { 90_000 }
+                );
                 assert!(outputs[0]["address"].as_str().unwrap().starts_with("utest"));
             }
             assert_eq!(projected.canonical_bytes, PQ_RESPONSE.bytes);
@@ -290,5 +328,32 @@ fn hwks_round_review_authorization_and_display() {
             crate::vault_round_terminal_cancel(begun.terminal_cancel),
             VaultNativeStatus::Ok
         );
+    }
+}
+
+#[test]
+#[ignore = "regenerate public Testnet NU9 reviews"]
+fn write_nu9_reviews() {
+    for (body, name) in [
+        (SELF, "self_upgrade"),
+        (PAY, "pay_and_upgrade"),
+        (MAX, "pay_and_upgrade_max"),
+        (PAYMENT, "pq_shielded"),
+    ] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = select(NetworkId::Testnet);
+        let scan = product_begin();
+        intake_tests::feed(&scan, &request(selection.account_commitment, body));
+        let hidden = camera_stopped(&scan).unwrap().hidden;
+        let RoundHiddenOutcome::Reviewed(round) = acknowledge_hidden(&hidden).unwrap() else {
+            panic!("expected an admitted request");
+        };
+        let snapshot = review(round.review()).unwrap();
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/app/nu9")
+            .join(format!("{name}.json"));
+        std::fs::write(path, snapshot.review_json()).unwrap();
+        drop(snapshot);
+        conceal_request(round.request_retire()).unwrap();
     }
 }

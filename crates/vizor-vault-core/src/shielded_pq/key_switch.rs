@@ -1,7 +1,4 @@
-use super::facts::{
-    ExternalOutput, Facts, Group, KeySwitchError as Error, Network, Output, Summary,
-};
-use std::collections::BTreeSet;
+use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Network, Output, Summary};
 
 pub(super) fn network(network: Network) -> Result<(), Error> {
     if network == Network::Mainnet {
@@ -10,15 +7,8 @@ pub(super) fn network(network: Network) -> Result<(), Error> {
     Ok(())
 }
 
-// The v7 decoder already checks the version, group ID and ordered maps.
-pub(super) fn shape(
-    nu9: bool,
-    expiry: u32,
-    tip: u32,
-    splits: usize,
-    spends: usize,
-) -> Result<(), Error> {
-    if !nu9 || !(1..=2).contains(&splits) || spends > 3 - splits {
+pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, splits: usize) -> Result<(), Error> {
+    if !nu9 || !(1..=2).contains(&splits) {
         return Err(Error::InvalidShape);
     }
     if expiry <= tip || expiry >= 500_000_000 {
@@ -71,7 +61,6 @@ impl ApprovedKeySwitch {
 
 #[derive(Default)]
 struct Totals {
-    spent: BTreeSet<[u8; 32]>,
     inputs: u64,
     funded_notes: usize,
     outputs: u64,
@@ -80,29 +69,26 @@ struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, group: &Group, outputs: &[Output]) -> Result<i128, Error> {
-        for nf in group.nullifiers {
-            if !self.spent.insert(nf) {
-                return Err(Error::DuplicateNullifier);
-            }
+    fn add_inputs(&mut self, values: impl Iterator<Item = u64>) {
+        for value in values {
+            self.inputs += value;
+            self.funded_notes += usize::from(value > 0);
         }
+    }
+
+    fn add_outputs(&mut self, outputs: &[Output]) -> Result<(), Error> {
         for o in outputs {
-            // HWKS has no explicit hybrid flag. Reject any encryption outside
-            // the deterministic random-payload construction, including hybrid.
-            if !o.random_encryption_matches {
-                return Err(Error::HybridNotSupported);
-            }
-            // Only the switched internal FVK can establish change. A label
-            // cannot turn a payment into change or hide a positive output.
-            if o.internal || o.value == 0 {
+            self.outputs += o.value;
+            // Only locally derived change and zero-value padding lack a recipient.
+            if o.recipient.is_none() {
                 if o.memo.is_some() {
                     return Err(Error::NonEmptyMemo);
                 }
-                if o.recipient.is_some() {
-                    return Err(Error::OutputMismatch);
-                }
                 self.moved += o.value;
             } else {
+                if o.value == 0 {
+                    return Err(Error::OutputMismatch);
+                }
                 self.external.push(ExternalOutput {
                     address: o.recipient.clone().ok_or(Error::ExternalRecipient)?,
                     amount_zat: o.value,
@@ -114,48 +100,36 @@ impl Totals {
                 });
             }
         }
-        // At most 30 checked money amounts per request.
-        let incoming = group.inputs.iter().sum::<u64>();
-        let outgoing = outputs.iter().map(|o| o.value).sum::<u64>();
-        let balance = i128::from(incoming) - i128::from(outgoing);
-        if balance != i128::from(group.declared_balance) {
-            return Err(Error::BalanceMismatch);
-        }
-        self.funded_notes += group.inputs.iter().filter(|&&value| value > 0).count();
-        self.inputs += incoming;
-        self.outputs += outgoing;
-        Ok(balance)
+        Ok(())
     }
 }
 
 pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
     network(f.network)?;
-    if f.commitment != f.declared_commitment {
-        return Err(Error::CommitmentMismatch);
-    }
     let mut totals = Totals::default();
-    let mut ironwood = 0;
-    for (group, outputs) in &f.splits {
-        ironwood += totals.add(group, outputs)?;
+    for split in &f.splits {
+        totals.add_inputs(split.inputs.iter().map(|(value, _)| *value));
+        totals.add_outputs(&split.outputs)?;
     }
-    let mut orchard = 0;
     for group in &f.spends {
-        orchard += totals.add(group, &[])?;
+        totals.add_inputs(group.inputs.into_iter());
     }
-    if ironwood != i128::from(f.ironwood_delta)
-        || orchard != i128::from(f.orchard_delta)
-        || totals.inputs.checked_sub(totals.outputs) != Some(f.fee)
-    {
+    if totals.inputs.checked_sub(totals.outputs) != Some(f.fee) {
         return Err(Error::BalanceMismatch);
     }
     if f.fee == 0 {
         return Err(Error::ZeroFee);
     }
-    if totals.moved == 0 {
+    if totals.external.is_empty() && totals.moved == 0 {
         return Err(Error::MissingChange);
     }
     Ok(KeySwitchReview {
-        first: f.splits.first().ok_or(Error::InvalidShape)?.0.nullifiers[0],
+        first: f
+            .splits
+            .first()
+            .and_then(|s| s.inputs.first())
+            .ok_or(Error::InvalidShape)?
+            .1,
         commitment: f.commitment,
         funded_notes: totals.funded_notes,
         summary: Summary {

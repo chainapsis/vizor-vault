@@ -32,6 +32,7 @@
 		7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */ = {isa = PBXBuildFile; fileRef = 7D5341504C00000200000001 /* sapling-self-only-native-review.json */; };
 		9D4E55390100000100000001 /* self_upgrade.json in Resources */ = {isa = PBXBuildFile; fileRef = 9D4E55390100000200000001 /* self_upgrade.json */; };
 		9D4E55390200000100000001 /* pay_and_upgrade.json in Resources */ = {isa = PBXBuildFile; fileRef = 9D4E55390200000200000001 /* pay_and_upgrade.json */; };
+		9D4E55390400000100000001 /* pay_and_upgrade_max.json in Resources */ = {isa = PBXBuildFile; fileRef = 9D4E55390400000200000001 /* pay_and_upgrade_max.json */; };
 		9D4E55390300000100000001 /* pq_shielded.json in Resources */ = {isa = PBXBuildFile; fileRef = 9D4E55390300000200000001 /* pq_shielded.json */; };
 		C02120000000000100000001 /* ConnectionPathMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000001 /* ConnectionPathMonitor.swift */; };
 		C02120000000000100000002 /* ConnectionPathMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02120000000000200000002 /* ConnectionPathMonitorTests.swift */; };
@@ -218,6 +219,7 @@
 		7D5341504C00000200000001 /* sapling-self-only-native-review.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "sapling-self-only-native-review.json"; path = "../../../fixtures/app/sapling-self-only-native-review.json"; sourceTree = "<group>"; };
 		9D4E55390100000200000001 /* self_upgrade.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "self_upgrade.json"; path = "../../../fixtures/app/nu9/self_upgrade.json"; sourceTree = "<group>"; };
 		9D4E55390200000200000001 /* pay_and_upgrade.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "pay_and_upgrade.json"; path = "../../../fixtures/app/nu9/pay_and_upgrade.json"; sourceTree = "<group>"; };
+		9D4E55390400000200000001 /* pay_and_upgrade_max.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "pay_and_upgrade_max.json"; path = "../../../fixtures/app/nu9/pay_and_upgrade_max.json"; sourceTree = "<group>"; };
 		9D4E55390300000200000001 /* pq_shielded.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; name = "pq_shielded.json"; path = "../../../fixtures/app/nu9/pq_shielded.json"; sourceTree = "<group>"; };
 		C02120000000000200000001 /* ConnectionPathMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitor.swift; sourceTree = "<group>"; };
 		C02120000000000200000002 /* ConnectionPathMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionPathMonitorTests.swift; sourceTree = "<group>"; };
@@ -408,6 +410,7 @@
 				7D5341504C00000200000001 /* sapling-self-only-native-review.json */,
 				9D4E55390100000200000001 /* self_upgrade.json */,
 				9D4E55390200000200000001 /* pay_and_upgrade.json */,
+				9D4E55390400000200000001 /* pay_and_upgrade_max.json */,
 				9D4E55390300000200000001 /* pq_shielded.json */,
 				7D5345414C00000200000027 /* VaultStorageGateTests.swift */,
 				7D5345414C00000200000029 /* NativeWorkTests.swift */,
@@ -750,6 +753,7 @@
 				7D5341504C00000100000001 /* sapling-self-only-native-review.json in Resources */,
 				9D4E55390100000100000001 /* self_upgrade.json in Resources */,
 				9D4E55390200000100000001 /* pay_and_upgrade.json in Resources */,
+				9D4E55390400000100000001 /* pay_and_upgrade_max.json in Resources */,
 				9D4E55390300000100000001 /* pq_shielded.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

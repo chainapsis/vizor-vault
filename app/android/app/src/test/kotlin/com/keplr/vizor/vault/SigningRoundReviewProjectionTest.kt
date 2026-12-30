@@ -27,7 +27,7 @@ class SigningRoundReviewProjectionTest {
 
     @Test fun projectsNativeNu9Reviews() {
         val root = checkNotNull(System.getProperty("vault.nu9Reviews"))
-        for (name in listOf("self_upgrade", "pay_and_upgrade", "pq_shielded")) {
+        for (name in listOf("self_upgrade", "pay_and_upgrade", "pay_and_upgrade_max", "pq_shielded")) {
             val raw = java.io.File(root, "$name.json").readText()
             val review = IndependentNativeReviews.fields(org.json.JSONObject(raw))
             val facts = checkNotNull(signingRoundReviewFacts(review))

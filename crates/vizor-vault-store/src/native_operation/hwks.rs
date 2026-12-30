@@ -116,10 +116,11 @@ mod tests {
         signing_round::{ShieldedAuthorization, SigningRoundRequestChild},
     };
 
-    // Synthetic Testnet HWKS v14 from the core host builders with the public
+    // Synthetic Testnet HWKS v15 from the core host builders with the public
     // 24-word zero-entropy vector, account zero and expiry 5,000,000.
     const SELF: &[u8] = include_bytes!("../../tests/hwks/self.hwks");
     const PAY: &[u8] = include_bytes!("../../tests/hwks/pay.hwks");
+    const MAX: &[u8] = include_bytes!("../../tests/hwks/max.hwks");
     const PAYMENT: &[u8] = include_bytes!("../../tests/hwks/payment.hwks");
 
     fn vault(network: NetworkId) -> VaultMaterial {
@@ -164,7 +165,7 @@ mod tests {
         let identity = vault(NetworkId::Testnet)
             .process_viewing_identity()
             .unwrap();
-        for (body, other) in [(SELF, PAYMENT), (PAY, SELF), (PAYMENT, PAY)] {
+        for (body, other) in [(SELF, PAYMENT), (PAY, SELF), (MAX, PAY), (PAYMENT, PAY)] {
             let material = vault(NetworkId::Testnet);
             let before = seed_derivations_on_this_thread();
             let wrong = prepare(&identity, other).unwrap();
@@ -245,7 +246,7 @@ mod tests {
         let identity = vault(NetworkId::Mainnet)
             .process_viewing_identity()
             .unwrap();
-        for body in [SELF, PAY, PAYMENT] {
+        for body in [SELF, PAY, MAX, PAYMENT] {
             assert!(matches!(
                 prepare(&identity, body),
                 Err(KeySwitchError::MainnetBlockedPendingAudit)

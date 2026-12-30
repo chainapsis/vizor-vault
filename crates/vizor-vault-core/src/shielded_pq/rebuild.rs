@@ -1,159 +1,148 @@
+//! Reconstruct the effects shared by both HWKS v15 request kinds.
 use super::{
     Account, KeySwitchError as Error,
-    facts::{Facts, Group, Output},
-    sighash,
-    wire::{Reader, Request, TAG},
+    facts::{Facts, Group, Output, Split},
+    key_switch, sighash,
+    wire::{self, Destination, Reader},
 };
 use orchard::{
-    Note,
+    NoteVersion,
     bundle::commitments::OpaquePayloadHash,
-    hardware_wallet::{JoinSplitNotes, OrchardRecoveryNotes},
-    note::Nullifier,
+    hardware_wallet::{
+        JoinSplitNotes, KEY_SWITCH_INPUTS, KEY_SWITCH_ORCHARD_INPUTS, KEY_SWITCH_OUTPUTS,
+        OrchardRecoveryNotes,
+    },
+    keys::FullViewingKey,
     note_encryption::JoinSplitOutput,
 };
-use zcash_primitives::transaction::v7::{
-    BundleType, ironwood_joinsplit::JoinSplit, pq_shielded::FeeInputs,
-};
-use zcash_protocol::{
-    memo::MemoBytes,
-    value::{ZatBalance, Zatoshis},
-};
+use zcash_primitives::transaction::v7::{ironwood_joinsplit::JoinSplit, pq_shielded::FeeInputs};
+use zcash_protocol::{consensus::BranchId, memo::MemoBytes, value::ZatBalance};
 use zip32::Scope;
 
-fn group(r: &mut Reader<'_>, notes: &[Note; 10], nfs: [Nullifier; 10]) -> Result<Group, Error> {
-    let nullifiers = nfs.map(Nullifier::to_bytes);
-    if r.take(320)? != nullifiers.as_flattened() {
-        return Err(Error::NullifierMismatch);
-    }
-    let declared_balance = i64::from_le_bytes(r.array()?);
-    ZatBalance::from_i64(declared_balance).map_err(|_| Error::BalanceMismatch)?;
-    Ok(Group {
-        inputs: notes.each_ref().map(|n| n.value().inner()),
-        nullifiers,
-        declared_balance,
-    })
+#[derive(Default)]
+pub(super) struct Transaction {
+    pub splits: Vec<JoinSplit>,
+    pub hashes: Vec<OpaquePayloadHash>,
 }
 
-pub(super) fn facts(account: &Account, request: Request) -> Result<Facts, Error> {
-    let Request {
-        id,
-        tx,
-        splits,
-        spends,
-    } = request;
-    let fee = tx
-        .value_pool_delta(BundleType::FEE)
-        .checked_neg()
-        .and_then(|v| Zatoshis::from_nonnegative_i64(v).ok())
-        .ok_or(Error::BalanceMismatch)?;
-    let rule = FeeInputs::KeySwitch {
-        joinsplits: splits.len(),
-        orchard_spends: spends.len(),
-    };
-    for delta in tx.value_pool_deltas() {
-        ZatBalance::from_i64(delta.value.get()).map_err(|_| Error::BalanceMismatch)?;
-    }
-    let mut old = Vec::new();
-    if let Some(bundle) = tx.effect_bundle(BundleType::ORCHARD) {
-        let mut r = Reader(&bundle.data[1..]);
-        for inputs in spends {
-            let checked = OrchardRecoveryNotes::new(&account.legacy, inputs)
-                .map_err(|_| Error::InvalidInput)?;
-            old.push(group(&mut r, &inputs, checked.nullifiers())?);
-        }
-        r.end()?;
-    }
-
-    let mut r = Reader(
-        &tx.effect_bundle(BundleType::IRONWOOD)
-            .ok_or(Error::InvalidShape)?
-            .data,
-    );
-    if usize::from(r.byte()?) != splits.len() {
-        return Err(Error::InvalidShape);
-    }
-    let mut rebuilt = Vec::new();
-    let mut groups = Vec::new();
-    for split in splits {
-        if r.array()? != [10, 2] {
-            return Err(Error::InvalidShape);
-        }
-        // Both upstream constructors check every input against the legacy
-        // key, including padding. Old Orchard padding has a special nullifier.
+impl Transaction {
+    pub fn split<const N: usize, const M: usize>(
+        &mut self,
+        account: &Account,
+        key: &FullViewingKey,
+        r: &mut Reader<'_>,
+    ) -> Result<Split, Error> {
+        let notes = r.inputs::<N>(NoteVersion::V3)?;
+        let fields = (0..M)
+            .map(|_| r.output(account))
+            .collect::<Result<Vec<_>, _>>()?;
+        // Common checks ownership even for padding and derives output rho
+        // from the corresponding input nullifier.
         let checked = JoinSplitNotes::new(
-            &account.legacy,
-            split.inputs,
-            split.outputs.each_ref().map(|o| o.parts),
+            key,
+            notes,
+            std::array::from_fn::<_, M, _>(|i| fields[i].parts),
         )
         .map_err(|_| Error::InvalidInput)?;
-        let g = group(&mut r, &split.inputs, checked.nullifiers())?;
-        let mut outputs = Vec::new();
-        let mut rebuild = |i: usize| -> Result<Output, Error> {
-            let note = checked.outputs()[i];
-            let memo = &split.outputs[i].memo;
-            let internal =
-                account.switched.scope_for_address(&note.recipient()) == Some(Scope::Internal);
-            let scope = if internal {
-                Scope::Internal
-            } else {
-                Scope::External
+        let mut outputs = Vec::with_capacity(M);
+        let mut sealed = Vec::with_capacity(M);
+        for (field, note) in fields.into_iter().zip(checked.outputs()) {
+            let (scope, recipient) = match field.destination {
+                Destination::Change => (Scope::Internal, None),
+                Destination::Address(text) => (Scope::External, Some(text)),
+                Destination::Padding => (Scope::External, None),
             };
-            let output =
-                JoinSplitOutput::rebuild(&account.switched.to_ovk(scope), note, *memo.as_array())
-                    .map_err(|_| Error::OutputMismatch)?;
-            let matches = check_ciphertext(&mut r, &output)?;
-            outputs.push(output);
-            Ok(Output {
+            let ovk = account.switched.to_ovk(scope);
+            sealed.push(
+                JoinSplitOutput::rebuild(&ovk, *note, *field.memo.as_array())
+                    .map_err(|_| Error::OutputMismatch)?,
+            );
+            self.hashes.push(field.payload);
+            outputs.push(Output {
                 value: note.value().inner(),
-                internal,
-                recipient: split.outputs[i].address.clone(),
-                memo: (*memo != MemoBytes::empty()).then(|| memo.as_slice().to_vec()),
-                random_encryption_matches: matches,
-            })
-        };
-        groups.push((g, [rebuild(0)?, rebuild(1)?]));
-        rebuilt.push(JoinSplit {
+                recipient,
+                memo: (field.memo != MemoBytes::empty()).then(|| field.memo.as_slice().to_vec()),
+            });
+        }
+        self.splits.push(JoinSplit {
             nullifiers: checked.nullifiers().to_vec(),
             value_balance: ZatBalance::from_i64(checked.value_balance())
                 .map_err(|_| Error::BalanceMismatch)?,
-            outputs,
+            outputs: sealed,
         });
+        Ok(Split {
+            inputs: notes
+                .iter()
+                .zip(checked.nullifiers())
+                .map(|(n, nf)| (n.value().inner(), nf.to_bytes()))
+                .collect(),
+            outputs,
+        })
     }
-    if r.byte()? != TAG {
-        return Err(Error::InvalidShape);
-    }
-    let declared_commitment = r.array()?;
-    let commitment = sighash::commitment(account, &rebuilt[0].nullifiers[0]);
-    let mut hashes = Vec::new();
-    for _ in 0..rebuilt.len() * 2 {
-        hashes.push(OpaquePayloadHash::from_bytes(r.take(32)?).ok_or(Error::InvalidWire)?);
-    }
-    r.end()?;
-    Ok(Facts {
-        request_id: id,
-        network: account.network,
-        account: account.index,
-        expiry: tx.header().expiry_height,
-        splits: groups,
-        spends: old,
-        ironwood_delta: tx.value_pool_delta(BundleType::IRONWOOD),
-        orchard_delta: tx.value_pool_delta(BundleType::ORCHARD),
-        fee: fee.into_u64(),
-        rule_min_fee: rule.minimum_fee().ok_or(Error::InvalidShape)?.into_u64(),
-        commitment,
-        declared_commitment,
-        sighash: sighash::digest(&tx, &rebuilt, Some(&commitment), &hashes)?,
-    })
 }
 
-pub(super) fn check_ciphertext(
-    r: &mut Reader<'_>,
-    output: &JoinSplitOutput,
-) -> Result<bool, Error> {
-    if r.array()? != output.cmx().to_bytes() || r.array()? != output.ephemeral_key().0 {
-        return Err(Error::OutputMismatch);
+pub(super) fn request_id(bytes: &[u8], domain: &[u8; 16]) -> [u8; 32] {
+    blake2b_simd::Params::new()
+        .hash_length(32)
+        .personal(domain)
+        .hash(bytes)
+        .as_bytes()
+        .try_into()
+        .expect("32-byte digest")
+}
+
+pub(super) fn facts(account: &Account, bytes: &[u8], tip: u32) -> Result<Facts, Error> {
+    let (terms, mut r) = wire::start(bytes, b"HWKS\x0f\x01")?;
+    key_switch::shape(
+        terms.header.consensus_branch_id == u32::from(BranchId::Nu9),
+        terms.header.expiry_height,
+        tip,
+        terms.count,
+    )?;
+    let mut tx = Transaction::default();
+    let mut splits = Vec::with_capacity(terms.count);
+    for _ in 0..terms.count {
+        if r.array()? != [KEY_SWITCH_INPUTS as u8, KEY_SWITCH_OUTPUTS as u8] {
+            return Err(Error::InvalidShape);
+        }
+        splits.push(tx.split::<KEY_SWITCH_INPUTS, KEY_SWITCH_OUTPUTS>(
+            account,
+            &account.legacy,
+            &mut r,
+        )?);
     }
-    let enc = r.take(output.enc_ciphertext().len())?;
-    let out = r.take(output.out_ciphertext().len())?;
-    Ok(enc == output.enc_ciphertext() && out == output.out_ciphertext())
+    let count = usize::from(r.byte()?);
+    if count > 3 - terms.count {
+        return Err(Error::InvalidShape);
+    }
+    let mut spends = Vec::with_capacity(count);
+    for _ in 0..count {
+        let inputs = r.inputs::<KEY_SWITCH_ORCHARD_INPUTS>(NoteVersion::V2)?;
+        let checked =
+            OrchardRecoveryNotes::new(&account.legacy, inputs).map_err(|_| Error::InvalidInput)?;
+        spends.push(Group {
+            inputs: inputs.each_ref().map(|n| n.value().inner()),
+            nullifiers: checked.nullifiers().map(|nf| nf.to_bytes()),
+            balance: checked.value_balance(),
+        });
+    }
+    r.end()?;
+    let commitment = sighash::commitment(account, &tx.splits[0].nullifiers[0]);
+    let rule = FeeInputs::KeySwitch {
+        joinsplits: terms.count,
+        orchard_spends: count,
+    };
+    let sighash = sighash::verify(&terms, &tx, Some(&commitment), &spends)?;
+    Ok(Facts {
+        request_id: request_id(bytes, b"VaultHWKSReview1"),
+        network: account.network,
+        account: account.index,
+        expiry: terms.header.expiry_height,
+        splits,
+        spends,
+        fee: terms.fee,
+        rule_min_fee: rule.minimum_fee().ok_or(Error::InvalidShape)?.into_u64(),
+        commitment,
+        sighash,
+    })
 }

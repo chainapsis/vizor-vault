@@ -7,15 +7,19 @@ import {
 } from '../src/protocol/protocol';
 
 for (const [format, kind, length] of [
-  [RequestFormat.HwksKeySwitch, 3, 60_000],
-  [RequestFormat.HwksPqShielded, 5, 8_954],
+  [RequestFormat.HwksKeySwitch, 1, 60_000],
+  [RequestFormat.HwksPqShielded, 3, 8_954],
 ] as const) {
   test(`round-trips HWKS kind ${kind} only under its pending format`, () => {
     const network = NetworkId.Testnet;
     const operationId = new Uint8Array(32).fill(1);
     const accountCommitment = new Uint8Array(32).fill(2);
     const requestId = new Uint8Array(32).fill(3);
-    const hwks = new Uint8Array([72, 87, 75, 83, 14, kind]);
+    const hwks = new Uint8Array([72, 87, 75, 83, 15, kind]);
+    for (const [version, type] of [[14, 3], [14, 5], [15, kind === 1 ? 3 : 1], [15, 5]]) {
+      const wrong = new Uint8Array([72, 87, 75, 83, version, type]);
+      expect(() => computeRequestDigest(requestId, network, accountCommitment, wrong, format)).toThrow();
+    }
     const requestDigest = computeRequestDigest(requestId, network, accountCommitment, hwks, format);
     const children = [{ ordinal: 0, requestId, requestDigest, format, hwks }];
     const roundDigest = computeRoundDigest(operationId, network, accountCommitment, children);
@@ -31,10 +35,10 @@ for (const [format, kind, length] of [
     const encoded = encodeSigningRoundResponseProtobuf(response);
     expect(decodeSigningRoundResponseProtobuf(encoded, { pendingFormat: format })).toEqual(response);
     expect(() => decodeSigningRoundResponseProtobuf(encoded)).toThrow();
-    const other = kind === 3 ? RequestFormat.HwksPqShielded : RequestFormat.HwksKeySwitch;
+    const other = kind === 1 ? RequestFormat.HwksPqShielded : RequestFormat.HwksKeySwitch;
     expect(() => decodeSigningRoundResponseProtobuf(encoded, { pendingFormat: other })).toThrow();
     expect(() => verifySigningRoundResponse(request, response)).toThrow(/original wallet/);
-    if (kind === 5) {
+    if (kind === 3) {
       response.shieldedAuthorization.bytes = new Uint8Array(8_953);
       expect(() => encodeSigningRoundResponseProtobuf(response)).toThrow(/size/);
     }

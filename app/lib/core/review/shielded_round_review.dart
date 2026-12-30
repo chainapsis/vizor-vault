@@ -85,11 +85,12 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
     final fee = _positiveMoney(content['fee_zat']);
     final returned = switching
-        ? _positiveMoney(content['moved_to_new_keys_zat'])
+        ? _uint(content['moved_to_new_keys_zat'], _maximumMoney)
         : _uint(content['change_zat'], _maximumMoney);
     // Never show a self-only confirmation if any recipient or debit disagrees.
     if (content['response_size_is_upper_bound'] != switching ||
         (switching && content['self_upgrade_only'] != recipients.isEmpty) ||
+        (switching && recipients.isEmpty && returned == 0) ||
         input != leaving + returned ||
         leaving !=
             recipients.fold<int>(
