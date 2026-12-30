@@ -441,7 +441,7 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
                 "manifest.json", "request.pb", "expected-review-oracle.json",
                 *(record["frames"] for record in expected["cases"]),
             ]))
-            current_account = (ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb").read_bytes()
+            current_account = (ROOT / "fixtures/sapling-viewing-account/testnet-shielded-pq.pb").read_bytes()
             self.assertEqual(hashlib.sha256(current_account).hexdigest(), expected["sourceAccountExportSha256"])
             request = (fixture / "request.pb").read_bytes()
             self.assertEqual(len(request), 65963)
