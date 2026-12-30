@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui';
 
+import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/shell_copy.dart';
+import 'package:vizor_vault/core/design/widgets/balanced_title.dart';
 import 'package:vizor_vault/core/l10n/layout_words.dart';
 import 'package:vizor_vault/core/l10n/vault_l10n.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
@@ -257,6 +258,27 @@ void main() {
       expect(layoutWords('Vizor\u00a0Vault is'), ['Vizor\u00a0Vault', 'is']);
       expect(layoutWords('打开 Vizor'), ['打', '开', 'Vizor']);
       expect(layoutWords('밀어서 서명'), ['밀어서', '서명']);
+    });
+
+    test('Chinese sentences meet without English punctuation', () {
+      expect(ScreenCopy.scanSemantics('A', 'B'), 'A. B');
+      applyVaultLanguage(AppLanguage.zhHans);
+      expect(ScreenCopy.scanSemantics('甲', '乙'), '甲。乙');
+    });
+
+    testWidgets('a long Chinese title wraps at its own size', (tester) async {
+      applyVaultLanguage(AppLanguage.zhHans);
+      for (final scale in [1.0, 1.5, 2.0]) {
+        final layout = balancedTitleLayout(
+          title: ScreenCopy.otherWalletRefusal,
+          style: const TextStyle(fontSize: 30),
+          scaler: TextScaler.linear(scale),
+          direction: TextDirection.ltr,
+          maxWidth: 335,
+        );
+        expect(layout.style.fontSize, 30, reason: 'text scale $scale');
+        expect(layout.width, lessThan(335), reason: 'text scale $scale');
+      }
     });
   });
 }

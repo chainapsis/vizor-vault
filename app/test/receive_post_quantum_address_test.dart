@@ -14,6 +14,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/grouped.dart' show GroupCard;
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
     show AddressBlock;
+import 'package:vizor_vault/core/l10n/vault_l10n.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/native/presentation_preferences_client.dart';
 import 'package:vizor_vault/core/qr/widgets/qr_frame_player.dart';
@@ -182,6 +183,21 @@ void main() {
   }
   setUp(() => _selectNetwork(2));
   tearDown(() => _selectNetwork(1));
+
+  testWidgets('the address kinds follow a language change', (tester) async {
+    addTearDown(() => applyVaultLanguage(AppLanguage.en));
+    await _open(tester);
+    expect(find.text('Shielded'), findsOneWidget);
+    expect(find.text('Post-quantum'), findsOneWidget);
+
+    applyVaultLanguage(AppLanguage.ko);
+    rebuildForLanguage(tester.element(find.byType(MaterialApp)));
+    await tester.pumpAndSettle();
+    expect(find.text('Shielded'), findsNothing);
+    expect(find.text('Post-quantum'), findsNothing);
+    expect(find.text(ScreenCopy.shieldedAddressKind), findsOneWidget);
+    expect(find.text(ScreenCopy.postQuantumAddressKind), findsOneWidget);
+  });
 
   test('one receipt carries a bounded post-quantum address beside the shielded one', () {
     final valid = receiveDisplayFixture(_receipt());

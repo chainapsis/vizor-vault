@@ -194,21 +194,25 @@ class _HomeScreenState extends State<HomeScreen> {
     var exposure = false;
     RefusalAction? nextAction;
     final scanPurpose = controller.unified.purpose;
-    final message = attention.appMessage != null
+    // Read on every build, so an open page follows a language change.
+    String message() => attention.appMessage != null
         ? AppCopy.message(attention.appMessage!)
         : controllerMessageText(attention.controllerMessage!);
     final requests = controller.requests;
     final beforeApproval =
         requests.approvalAttempt == 0 && !requests.hasUnconfirmedResponse;
-    final refusal =
+    final walletName = controller.homeWalletName;
+    final ios = Theme.of(context).platform == TargetPlatform.iOS;
+    RequestRefusalPresentation? readRefusal() =>
         beforeApproval && attention.kind == HomeAttentionKind.scanFailure
         ? requestRefusalPresentation(
             attention.controllerMessage,
-            walletName: controller.homeWalletName,
+            walletName: walletName,
             walletNetwork: kSignerNetwork,
-            ios: Theme.of(context).platform == TargetPlatform.iOS,
+            ios: ios,
           )
         : null;
+    final refusal = readRefusal();
     try {
       if (refusal != null) {
         final navigator = Navigator.of(context);
@@ -227,8 +231,8 @@ class _HomeScreenState extends State<HomeScreen> {
           transitionDuration: Duration.zero,
           reverseTransitionDuration: Duration.zero,
           pageBuilder: (pageContext, _, _) => RequestRefusalPage(
-            presentation: refusal,
-            detail: refusal.detail ?? message,
+            presentation: readRefusal()!,
+            detail: readRefusal()!.detail ?? message(),
             close: close,
             exitIdentifier: VaultSemanticIds.actionCloseRequest,
             onPrimary: switch (refusal.action) {
@@ -263,7 +267,7 @@ class _HomeScreenState extends State<HomeScreen> {
             return VaultResult(
               variant: VaultResultVariant.notice,
               title: ShellCopy.notice,
-              detail: message,
+              detail: message(),
               onClose: onClose,
               supplement: Column(
                 key: const ValueKey('home-attention-sheet'),

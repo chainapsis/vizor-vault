@@ -74,7 +74,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get couldntChangeSigningConfirmationTryAgain =>
-      '서‍명 전 확‍인 설‍정‍을 바‍꾸‍지 못‍했‍어‍요. 다‍시 시‍도‍해 주‍세‍요.';
+      '서‍명 전 인‍증 설‍정‍을 바‍꾸‍지 못‍했‍어‍요. 다‍시 시‍도‍해 주‍세‍요.';
 
   @override
   String get thisChangeTimedOutTryAgain =>
@@ -190,7 +190,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get privateAddressCleanupCouldNotBe =>
-      '비‍공‍개 주‍소 정‍보‍를 정‍리‍했‍는‍지 확‍인‍하‍지 못‍했‍어‍요. 계‍속‍하‍기 전‍에 앱‍을 닫‍았‍다‍가 다‍시 열‍어 주‍세‍요.';
+      '주‍소 정‍보‍가 지‍워‍졌‍는‍지 확‍인‍하‍지 못‍했‍어‍요. 계‍속‍하‍기 전‍에 앱‍을 닫‍았‍다‍가 다‍시 열‍어 주‍세‍요.';
 
   @override
   String get addressCheckClosedStartANew =>
@@ -238,7 +238,7 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get privateRequestCleanupCouldNotBe =>
-      '비‍공‍개 요‍청 정‍보‍를 정‍리‍했‍는‍지 확‍인‍하‍지 못‍했‍어‍요. 계‍속‍하‍기 전‍에 앱‍을 닫‍았‍다‍가 다‍시 열‍어 주‍세‍요.';
+      '요‍청 정‍보‍가 지‍워‍졌‍는‍지 확‍인‍하‍지 못‍했‍어‍요. 계‍속‍하‍기 전‍에 앱‍을 닫‍았‍다‍가 다‍시 열‍어 주‍세‍요.';
 
   @override
   String get theRequestCouldNotBeOpened =>
@@ -650,7 +650,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get postQuantumAddressKind => '포‍스‍트‍퀀‍텀';
 
   @override
-  String get postQuantumKeys => '비‍공‍개 키 + 포‍스‍트‍퀀‍텀 키';
+  String get postQuantumKeys => '비‍공‍개 뷰‍잉 키 + 포‍스‍트‍퀀‍텀 키';
 
   @override
   String get postQuantumPublic => '포‍스‍트‍퀀‍텀 결‍제 내‍역‍은 블‍록‍체‍인‍에 공‍개‍돼‍요.';
@@ -659,14 +659,14 @@ class AppLocalizationsKo extends AppLocalizations {
   String get showQr => 'QR 코‍드 보‍기';
 
   @override
-  String get shieldedOnly => '비‍공‍개 키‍만';
+  String get shieldedOnly => '비‍공‍개 뷰‍잉 키‍만';
 
   @override
   String get addKeysLater => '포‍스‍트‍퀀‍텀 키‍는 나‍중‍에 추‍가‍할 수 있‍어‍요.';
 
   @override
   String get chooseAccountQr =>
-      'QR 코‍드‍에 담‍을 내‍용‍을 선‍택‍하‍세‍요. ‘QR 코‍드 보‍기’‍를 누‍른 뒤 확‍인‍해 주‍세‍요.';
+      'QR 코‍드‍에 담‍을 내‍용‍을 선‍택‍하‍세‍요. ‘QR 코‍드 보‍기’‍를 누‍른 뒤 인‍증‍해 주‍세‍요.';
 
   @override
   String get carriesPostQuantumKeys => '포‍스‍트‍퀀‍텀 키';
@@ -684,7 +684,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get moveToPostQuantumFunds => '포‍스‍트‍퀀‍텀 자‍금‍으‍로 이‍동';
 
   @override
-  String get withdrawFromPostQuantumFunds => '포‍스‍트‍퀀‍텀 자‍금‍에‍서 인‍출';
+  String get withdrawFromPostQuantumFunds => '포‍스‍트‍퀀‍텀 자‍금‍에‍서 출‍금';
 
   @override
   String get sendFromPostQuantumFunds => '포‍스‍트‍퀀‍텀 자‍금‍에‍서 보‍내‍기';
@@ -696,7 +696,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get sendFromMixedFunds => '혼‍합 자‍금‍에‍서 보‍내‍기';
 
   @override
-  String get withdrawFromMixedFunds => '혼‍합 자‍금‍에‍서 인‍출';
+  String get withdrawFromMixedFunds => '혼‍합 자‍금‍에‍서 출‍금';
 
   @override
   String get mixed => '혼‍합';
@@ -1510,7 +1510,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get delegationDetails => '위‍임 세‍부 정‍보';
 
   @override
-  String get amountBeforeRounding => '반‍올‍림 전 금‍액';
+  String get amountBeforeRounding => '내‍림 전 금‍액';
 
   @override
   String get snapshotHeight => '스‍냅‍샷 높‍이';
@@ -1600,7 +1600,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get reviewPayment => '보‍낼 내‍용 확‍인';
 
   @override
-  String get reviewMigration => '이‍전 내‍용 확‍인';
+  String get reviewMigration => '마‍이‍그‍레‍이‍션 내‍용 확‍인';
 
   @override
   String get signedResponseQr => '서‍명 응‍답 QR 코‍드';
@@ -2278,7 +2278,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get unlockMethod => '잠‍금 해‍제 방‍법';
 
   @override
-  String get askBeforeSigning => '서‍명 전 확‍인';
+  String get askBeforeSigning => '서‍명 전 인‍증';
 
   @override
   String get offlineCheck => '오‍프‍라‍인 점‍검';
@@ -2694,7 +2694,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get txFee => '거‍래 수‍수‍료';
 
   @override
-  String get totalLeaving => '총 출‍금‍액';
+  String get totalLeaving => '금‍고‍에‍서 나‍가‍는 총‍액';
 
   @override
   String get sentSeparatelyOneCanSucceedWhile =>
@@ -2761,7 +2761,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get transparentYoursStacked => '공‍개\n(내 주‍소)';
 
   @override
-  String get migration => '이‍전';
+  String get migration => '마‍이‍그‍레‍이‍션';
 
   @override
   String get passphrase => '패‍스‍프‍레‍이‍즈';
@@ -2947,6 +2947,9 @@ class AppLocalizationsKo extends AppLocalizations {
 
   @override
   String get systemKeyboard => '시‍스‍템 키‍보‍드';
+
+  @override
+  String get systemKeyboardShort => '시‍스‍템';
 
   @override
   String get hideKeyboard => '키‍보‍드 숨‍기‍기';

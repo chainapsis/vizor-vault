@@ -80,7 +80,7 @@ abstract final class ModelCopy {
     return messages.entries
         .where((entry) => observation.interfaces.contains(entry.key))
         .map((entry) => entry.value)
-        .join(' ');
+        .join(vaultLanguage.sentenceGap);
   }
 
   static String? connectionWarning(ConnectionObservation observation) {
@@ -102,7 +102,7 @@ abstract final class ModelCopy {
         l10n.usbDebuggingIsOn,
       if (causes.contains(ConnectionWarningCause.settingsUnknown))
         l10n.someConnectionSettingsCouldNotBe,
-    ].join(' ');
+    ].join(vaultLanguage.sentenceGap);
   }
 
   static String recoveryProfile(RecoveryProfile profile) => switch (profile) {

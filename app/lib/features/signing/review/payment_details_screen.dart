@@ -167,7 +167,7 @@ class PaymentDetailsScreen extends StatelessWidget {
         Section(
           label: ScreenCopy.expiry,
           footer: review.scope is DependentSpendScope
-              ? '${ScreenCopy.offlineChainLimit} ${ScreenCopy.scheduleDetail}'
+              ? '${ScreenCopy.offlineChainLimit}${vaultLanguage.sentenceGap}${ScreenCopy.scheduleDetail}'
               : null,
           children: [
             if (review.expiryHeight == 0)

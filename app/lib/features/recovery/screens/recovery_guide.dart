@@ -4,6 +4,7 @@ import '../../../app/app_controller.dart';
 import '../../../app/storage/vault_problem.dart';
 import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/l10n/vault_l10n.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
@@ -150,7 +151,8 @@ class _RecoveryStep extends StatelessWidget {
         .clamp(26.0, 36.0);
     return Semantics(
       container: true,
-      label: '${ScreenCopy.numberedStep(number, title)}. $detail',
+      label:
+          '${ScreenCopy.numberedStep(number, title)}${vaultLanguage.sentenceEnd}$detail',
       excludeSemantics: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),

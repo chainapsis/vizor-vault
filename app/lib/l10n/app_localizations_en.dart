@@ -2910,6 +2910,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get systemKeyboard => 'System keyboard';
 
   @override
+  String get systemKeyboardShort => 'System';
+
+  @override
   String get hideKeyboard => 'Hide keyboard';
 
   @override

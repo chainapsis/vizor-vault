@@ -93,6 +93,13 @@ android {
         buildConfig = true
     }
 
+    // The app offers languages the phone may not use, so an install needs them all.
+    bundle {
+        language {
+            enableSplit = false
+        }
+    }
+
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {

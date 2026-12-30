@@ -429,7 +429,7 @@ class _SigningChoice extends StatelessWidget {
         inMutuallyExclusiveGroup: true,
         child: Pressable(
           identifier: identifier,
-          semanticLabel: '$title. $detail',
+          semanticLabel: '$title${vaultLanguage.sentenceEnd}$detail',
           checked: selected,
           onPressed: onPressed == null
               ? null

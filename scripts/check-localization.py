@@ -31,8 +31,8 @@ SAME_TEXT = {
 FORBIDDEN = {
     # A translation never says more about a passphrase account than English.
     "ko": [r"숨은", r"숨겨진", r"비밀 계정", r"을\(를\)", r"를\(을\)", r"이\(가\)", r"\(으\)로",
-           r"은\(는\)", r"차폐", r"퀀텀 세이프", r"지갑"],
-    "zh": [r"隐藏账户", r"隐藏保险库", r"您", r"数字密码", r"金库", r"签署请求", r"钱包", r"[,!?;]$"],
+           r"은\(는\)", r"차폐", r"퀀텀 세이프", r"지갑", r"비공개 ?키", r"인출"],
+    "zh": [r"隐藏账户", r"隐藏保险库", r"隐私密钥", r"您", r"数字密码", r"金库", r"签署请求", r"钱包", r"[,!?;]$"],
 }
 # A brace straight after a select case, like m1{Jan}, opens its text instead.
 PLACEHOLDER = re.compile(r"(?<![A-Za-z0-9])\{(\w+)(?=[,}])")
@@ -130,6 +130,10 @@ def declaration_errors(root):
     folders = {path.parent.name for path in (root / "app/android/app/src/main/res").glob("values*/strings.xml")}
     if folders != {files[2] for files in LANGUAGES.values()}:
         yield f"Android declares {sorted(folders)}"
+    # Play installs only the languages the phone uses, unless the bundle keeps them together.
+    if not re.search(r"bundle \{\s*language \{\s*enableSplit = false\s*\}",
+                     (root / "app/android/app/build.gradle.kts").read_text()):
+        yield "Android app bundles split languages, so the app may offer one that is not installed"
     for path in ("app/lib/core/l10n/app_language.dart", "app/ios/Runner/AppLanguage.swift",
                  "app/android/app/src/main/kotlin/com/keplr/vizor/vault/AppLanguage.kt"):
         choices = set(re.findall(r"""['"](system|en|ko|zh-Han[st])['"]""", (root / path).read_text()))

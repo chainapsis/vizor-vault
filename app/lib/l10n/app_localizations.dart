@@ -5267,6 +5267,12 @@ abstract class AppLocalizations {
   /// **'System keyboard'**
   String get systemKeyboard;
 
+  /// No description provided for @systemKeyboardShort.
+  ///
+  /// In en, this message translates to:
+  /// **'System'**
+  String get systemKeyboardShort;
+
   /// No description provided for @hideKeyboard.
   ///
   /// In en, this message translates to:

@@ -204,7 +204,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                     Icon(VaultIcons.keyboard, size: 16, color: c.ink),
                     const SizedBox(width: 4),
                     Text(
-                      l10n.system,
+                      l10n.systemKeyboardShort,
                       maxLines: 1,
                       style: style.copyWith(color: c.ink),
                     ),
@@ -374,40 +374,42 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     );
   }
 
-  static final _names = <int, String>{
-    32: l10n.space,
-    33: l10n.exclamationMark,
-    34: l10n.doubleQuote,
-    35: l10n.numberSign,
-    36: l10n.dollarSign,
-    37: l10n.percent,
-    38: l10n.ampersand,
-    39: l10n.apostrophe,
-    40: l10n.leftParenthesis,
-    41: l10n.rightParenthesis,
-    42: l10n.asterisk,
-    43: l10n.plus,
-    44: l10n.comma,
-    45: l10n.hyphen,
-    46: l10n.period,
-    47: l10n.slash,
-    58: l10n.colon,
-    59: l10n.semicolon,
-    60: l10n.lessThan,
-    61: l10n.equals,
-    62: l10n.greaterThan,
-    63: l10n.questionMark,
-    64: l10n.atSign,
-    91: l10n.leftBracket,
-    92: l10n.backslash,
-    93: l10n.rightBracket,
-    94: l10n.caret,
-    95: l10n.underscore,
-    96: l10n.backtick,
-    123: l10n.leftBrace,
-    124: l10n.verticalBar,
-    125: l10n.rightBrace,
-    126: l10n.tilde,
+  /// Read on every build, so a language change reaches the spoken names.
+  static String? _symbolName(int code) => switch (code) {
+    32 => l10n.space,
+    33 => l10n.exclamationMark,
+    34 => l10n.doubleQuote,
+    35 => l10n.numberSign,
+    36 => l10n.dollarSign,
+    37 => l10n.percent,
+    38 => l10n.ampersand,
+    39 => l10n.apostrophe,
+    40 => l10n.leftParenthesis,
+    41 => l10n.rightParenthesis,
+    42 => l10n.asterisk,
+    43 => l10n.plus,
+    44 => l10n.comma,
+    45 => l10n.hyphen,
+    46 => l10n.period,
+    47 => l10n.slash,
+    58 => l10n.colon,
+    59 => l10n.semicolon,
+    60 => l10n.lessThan,
+    61 => l10n.equals,
+    62 => l10n.greaterThan,
+    63 => l10n.questionMark,
+    64 => l10n.atSign,
+    91 => l10n.leftBracket,
+    92 => l10n.backslash,
+    93 => l10n.rightBracket,
+    94 => l10n.caret,
+    95 => l10n.underscore,
+    96 => l10n.backtick,
+    123 => l10n.leftBrace,
+    124 => l10n.verticalBar,
+    125 => l10n.rightBrace,
+    126 => l10n.tilde,
+    _ => null,
   };
 
   Widget character(int code, {int flex = 1}) {
@@ -418,7 +420,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
         ? l10n.capitalLetter(text)
         : lower
         ? l10n.lowercaseLetter(text)
-        : _names[code] ?? text;
+        : _symbolName(code) ?? text;
     return key(
       'key.$code',
       label,

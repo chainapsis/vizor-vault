@@ -15,7 +15,8 @@ SPEC.loader.exec_module(CHECK)
 ROOT = Path(__file__).resolve().parents[1]
 INPUTS = ["app/lib", "app/ios/Runner/Localizable.xcstrings", "app/ios/Runner/InfoPlist.xcstrings",
           "app/ios/Runner/AppLanguage.swift", "app/ios/Runner.xcodeproj/project.pbxproj",
-          "app/android/app/src/main/res", "app/android/app/src/main/kotlin/com/keplr/vizor/vault/AppLanguage.kt"]
+          "app/android/app/build.gradle.kts", "app/android/app/src/main/res",
+          "app/android/app/src/main/kotlin/com/keplr/vizor/vault/AppLanguage.kt"]
 KO, ZH, EN = (f"app/lib/l10n/{name}" for name in ("source/app_ko.arb", "app_zh.arb", "app_en.arb"))
 
 
@@ -97,6 +98,16 @@ class LocalizationCheckTest(unittest.TestCase):
     def test_a_language_one_platform_does_not_declare(self):
         self.replace("app/ios/Runner.xcodeproj/project.pbxproj", '				"zh-Hans",\n', "")
         self.reports("Xcode declares ['en', 'ko']")
+
+    def test_an_app_bundle_that_splits_languages(self):
+        self.replace("app/android/app/build.gradle.kts", "enableSplit = false", "enableSplit = true")
+        self.reports("Android app bundles split languages")
+
+    def test_wording_that_reads_as_a_private_key(self):
+        self.message(KO, "shieldedOnly", "비공개 키만")
+        self.message(ZH, "shieldedOnly", "仅隐私密钥")
+        self.reports("ko: shieldedOnly uses forbidden")
+        self.reports("zh: shieldedOnly uses forbidden")
 
     def test_a_choice_only_one_platform_offers(self):
         path = "app/android/app/src/main/kotlin/com/keplr/vizor/vault/AppLanguage.kt"

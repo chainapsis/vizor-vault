@@ -141,7 +141,7 @@ class _ProfileCard extends StatelessWidget {
           l10n.vaultIdSpoken(id.replaceAll(' ', '').split('').join(' ')),
         detail,
         if (avatar case final picture?) picture.label,
-      ].join('. '),
+      ].join(vaultLanguage.sentenceEnd),
       scale: .98,
       onPressed: onPressed,
       builder: (context, pressed) => AnimatedContainer(

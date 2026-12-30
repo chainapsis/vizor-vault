@@ -177,7 +177,7 @@ class RoundDetailsScreen extends StatelessWidget {
                   round.members.length,
                 ),
                 footer: !compact || index == round.members.length - 1
-                    ? '${ScreenCopy.offlineChainLimit}${(compact ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
+                    ? '${ScreenCopy.offlineChainLimit}${(compact ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? '${vaultLanguage.sentenceGap}${ScreenCopy.scheduleDetail}' : ''}'
                     : null,
                 children: [
                   ...reviewOutputRows(

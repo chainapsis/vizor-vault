@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../l10n/layout_words.dart';
+
 /// Keeps the existing title role and line count while balancing wrapped words.
 ({TextStyle style, double width}) balancedTitleLayout({
   required String title,
@@ -18,9 +20,7 @@ import 'package:material_ui/material_ui.dart';
   final measuredStyle = bold
       ? style.merge(const TextStyle(fontWeight: FontWeight.bold))
       : style;
-  final words = title
-      .split(RegExp(r'[^\S\u00a0\u2007\u202f]+', unicode: true))
-      .where((word) => word.isNotEmpty);
+  final words = layoutWords(title);
   final painter = TextPainter(
     textDirection: direction,
     textScaler: scaler,

@@ -357,7 +357,7 @@ abstract final class ScreenCopy {
   // Shared scanning.
   static String get scanRequest => l10n.scanRequest;
   static String scanSemantics(String context, String message) =>
-      '$context. $message';
+      '$context${vaultLanguage.sentenceEnd}$message';
 
   // QR presentation and scanning.
   static String get enlargeQr => l10n.enlargeQr;

@@ -17,6 +17,9 @@ enum AppLanguage {
   /// Between two complete sentences. Chinese punctuation carries its own space.
   String get sentenceGap => this == zhHans ? '' : ' ';
 
+  /// Ends a title that another sentence follows in the same text.
+  String get sentenceEnd => this == zhHans ? '。' : '. ';
+
   /// The first shipped language in the device's own order of preference.
   ///
   /// Traditional Chinese is a different written language, so it is passed over

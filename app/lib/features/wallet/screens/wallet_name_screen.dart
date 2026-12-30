@@ -52,8 +52,9 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ? widget.controller.accountAvatars.beginEdit()
       : null;
   bool _saving = false;
-  String? _nameError;
-  String? _error;
+  // Read on every build, so an error on screen follows a language change.
+  String Function()? _nameError;
+  String Function()? _error;
   bool _pictureChosen = false;
   bool get _valid => _name.text.trim().isNotEmpty;
   bool get _nameChanged => _name.text != _initialName;
@@ -145,20 +146,20 @@ class _WalletNamePageState extends State<WalletNamePage> {
       if (_current) {
         setState(() {
           if (writingPicture) {
-            _error = ScreenCopy.profileImageSaveFailed;
+            _error = () => ScreenCopy.profileImageSaveFailed;
             return;
           }
           _nameError = switch (error) {
             FormatException(message: AccountDisplayName.tooLongFormatError) =>
-              l10n.thisNameIsTooLongTry,
+              () => l10n.thisNameIsTooLongTry,
             FormatException(message: AccountDisplayName.invalidFormatError) ||
             NativeFailure(
               code: 'invalid_account_display_name',
-            ) => l10n.chooseADifferentVaultName,
+            ) => () => l10n.chooseADifferentVaultName,
             _ => null,
           };
           if (_nameError == null) {
-            _error = l10n.nameOrPictureCouldNotBe;
+            _error = () => l10n.nameOrPictureCouldNotBe;
           }
         });
       }
@@ -267,7 +268,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
         ),
         const SizedBox(height: 12),
         if (_nameError case final message?)
-          Note(message, tone: NoteTone.warn)
+          Note(message(), tone: NoteTone.warn)
         else
           Center(
             child: BalancedText(
@@ -357,7 +358,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
         if (_error case final message?)
           Semantics(
             liveRegion: true,
-            child: Note(message, tone: NoteTone.warn),
+            child: Note(message(), tone: NoteTone.warn),
           ),
       ],
       actions: [

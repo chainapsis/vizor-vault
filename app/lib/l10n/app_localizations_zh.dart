@@ -159,7 +159,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get privateAddressCleanupCouldNotBe =>
-      '未能确认隐私地址信息是否已清除。请关闭应用并重新打开，然后再继续。';
+      '未能确认地址信息是否已清除。请关闭应用并重新打开，然后再继续。';
 
   @override
   String get addressCheckClosedStartANew => '地址核对已关闭。准备好后，请重新开始扫描。';
@@ -563,7 +563,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get postQuantumAddressKind => '后量子';
 
   @override
-  String get postQuantumKeys => '隐私密钥 + 后量子密钥';
+  String get postQuantumKeys => '隐私查看密钥 + 后量子密钥';
 
   @override
   String get postQuantumPublic => '后量子付款会在链上公开。';
@@ -572,7 +572,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get showQr => '显示二维码';
 
   @override
-  String get shieldedOnly => '仅隐私密钥';
+  String get shieldedOnly => '仅隐私查看密钥';
 
   @override
   String get addKeysLater => '后量子密钥可以稍后添加。';
@@ -596,7 +596,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get moveToPostQuantumFunds => '转入后量子资金';
 
   @override
-  String get withdrawFromPostQuantumFunds => '从后量子资金转出';
+  String get withdrawFromPostQuantumFunds => '从后量子资金提取';
 
   @override
   String get sendFromPostQuantumFunds => '使用后量子资金付款';
@@ -608,7 +608,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get sendFromMixedFunds => '使用混合资金付款';
 
   @override
-  String get withdrawFromMixedFunds => '从混合资金转出';
+  String get withdrawFromMixedFunds => '从混合资金提取';
 
   @override
   String get mixed => '混合';
@@ -627,7 +627,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get postQuantumAddressNotOwnedTitle => '后量子地址不匹配';
 
   @override
-  String get postQuantumFundsMoveInNote => '后量子资金是公开的。转出时手续费更高。';
+  String get postQuantumFundsMoveInNote => '后量子资金是公开的。提取时手续费更高。';
 
   @override
   String get postQuantumFundsShieldNote => '此次转移是公开的。转为隐私余额后，你的资金将保持隐私。';
@@ -703,7 +703,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get walletLabel => '保险库';
 
   @override
-  String get connectionQrAccessCaution => '任何人扫描此二维码后，都能看到此保险库的活动。';
+  String get connectionQrAccessCaution => '任何人扫描此二维码后，都能看到此保险库的活动记录。';
 
   @override
   String get walletNameVisibility => '会显示在这部手机上，以及向 Vizor Wallet 出示的账户二维码中。';
@@ -833,7 +833,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get saplingResponseWarning =>
-      '请仅用你自己的 Vizor Wallet 扫描。任何人扫描此二维码后，都能看到此保险库的 Sapling 活动。';
+      '请仅用你自己的 Vizor Wallet 扫描。任何人扫描此二维码后，都能看到此保险库的 Sapling 活动记录。';
 
   @override
   String get responseInstruction => '屏幕会保持常亮。请用 Vizor Wallet 扫描此二维码，以完成此请求。';
@@ -929,7 +929,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get scanReceiveAddressInVizor => '扫描地址';
 
   @override
-  String get addressQrOnly => '请在 Vizor Wallet 中打开“收款”。';
+  String get addressQrOnly => '请在 Vizor Wallet 中打开“接收”。';
 
   @override
   String get addressResultType => '类型';
@@ -972,11 +972,11 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get addressInconclusiveWithUnsupportedBody =>
-      '这部手机未能确认公开选项，也无法核对其他所有选项。使用前，请在 Vizor Wallet 中核对账户和完整地址。';
+      '这部手机未能确认公开地址，也无法核对其他所有地址。使用前，请在 Vizor Wallet 中核对账户和完整地址。';
 
   @override
   String get addressInconclusiveBody =>
-      '这部手机未能确认公开选项。请在 Vizor Wallet 中检查账户，或使用隐私收款地址。';
+      '这部手机未能确认公开地址。请在 Vizor Wallet 中检查账户，或使用隐私收款地址。';
 
   @override
   String get addressPartialBody =>
@@ -1006,7 +1006,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get notChecked => '未核对';
 
   @override
-  String get otherOptionsNotChecked => '其他选项 — 未核对';
+  String get otherOptionsNotChecked => '其他地址 — 未核对';
 
   @override
   String get unifiedAddress => '统一地址';
@@ -1855,7 +1855,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get vizorWalletWillSeeThisVaults =>
-      'Vizor Wallet 将能看到此保险库的余额、活动和消息。没有 Vizor Vault，它无法动用资金。';
+      'Vizor Wallet 将能看到此保险库的余额、活动记录和消息。没有 Vizor Vault，它无法动用资金。';
 
   @override
   String get connectVizorWallet => '连接 Vizor Wallet';
@@ -2703,6 +2703,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get systemKeyboard => '系统键盘';
 
   @override
+  String get systemKeyboardShort => '系统';
+
+  @override
   String get hideKeyboard => '隐藏键盘';
 
   @override
@@ -3004,12 +3007,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String shieldedOption(String state) {
-    return '隐私选项 — $state';
+    return '隐私地址 — $state';
   }
 
   @override
   String publicOption(String state) {
-    return '公开选项 — $state';
+    return '公开地址 — $state';
   }
 
   @override

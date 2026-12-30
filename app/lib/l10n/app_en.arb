@@ -959,6 +959,7 @@
   "useSystemKeyboardForThisEntry": "Use system keyboard for this entry. Clears the current word.",
   "useSystemKeyboardForThisEntryClearsWhatYou": "Use system keyboard for this entry. Clears what you typed.",
   "systemKeyboard": "System keyboard",
+  "systemKeyboardShort": "System",
   "hideKeyboard": "Hide keyboard",
   "space": "Space",
   "exclamationMark": "Exclamation mark",

@@ -177,7 +177,7 @@ class _QrChoice extends StatelessWidget {
         inMutuallyExclusiveGroup: true,
         child: Pressable(
           identifier: identifier,
-          semanticLabel: '$title. $detail',
+          semanticLabel: '$title${vaultLanguage.sentenceEnd}$detail',
           checked: checked,
           onPressed: onPressed,
           child: Padding(

@@ -152,7 +152,7 @@ class _AddressKindSwitch extends StatelessWidget {
   final bool postQuantum;
   final ValueChanged<bool>? onChanged;
 
-  static final _labels = [
+  static List<String> get _labels => [
     ScreenCopy.shieldedAddressKind,
     ScreenCopy.postQuantumAddressKind,
   ];

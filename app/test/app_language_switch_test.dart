@@ -4,24 +4,39 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app.dart';
+import 'package:vizor_vault/app/app_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
+import 'package:vizor_vault/core/copy/app_copy.dart';
+import 'package:vizor_vault/core/copy/app_messages.dart';
+import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/keyboard_toolbar.dart';
+import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/l10n/vault_l10n.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
+import 'package:vizor_vault/features/scanning/native/unified_scan_client.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 import 'package:vizor_vault/features/setup/widgets/welcome_language_button.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/credential_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/credential_route_presenter.dart';
 import 'package:vizor_vault/features/wallet/widgets/pin_entry_widgets.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
+import 'package:vizor_vault/features/wallet/widgets/vault_keyboard_presence.dart'
+    show VaultKeyboardMode;
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/app_language_fake.dart';
 import 'support/connection_state_fake.dart';
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/request_fakes.dart';
+import 'support/retirement_fakes.dart';
+import 'support/shared_spend_fixture_service.dart';
+import 'support/unified_scan_fakes.dart';
 import 'support/vault_semantic_finders.dart';
 
 /// Matches shipped Korean, whose joiners keep words whole and draw nothing.
@@ -155,6 +170,180 @@ void main() {
     await _paint(tester);
     expect(RendererBinding.instance.sendFramesToEngine, isTrue);
     expect(vaultLanguage, AppLanguage.ko);
+  });
+
+  testWidgets('a language that never answers still opens the app', (
+    tester,
+  ) async {
+    // The other preferences arrive first, so only the language ends the wait.
+    final silent = Completer<AppLanguageChoice>();
+    await mountWelcome(tester, _PendingLanguage(silent.future));
+    expect(find.byType(WelcomeScreen), findsOneWidget);
+  });
+
+  testWidgets('an open keyboard speaks the new language', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            width: 375,
+            height: VaultKeyboard.height(375, 1),
+            child: VaultKeyboard(
+              onKey: (_) {},
+              onDelete: () {},
+              onSystemKeyboard: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.byKey(const ValueKey('page.1')));
+    await tester.pump();
+    String? spoken() => tester
+        .widget<Pressable>(find.byKey(const ValueKey('key.33')))
+        .semanticLabel;
+    expect(spoken(), 'Exclamation mark');
+
+    applyVaultLanguage(AppLanguage.ko);
+    rebuildForLanguage(tester.element(find.byType(MaterialApp)));
+    await tester.pump();
+    expect(spoken(), l10n.exclamationMark);
+    expect(spoken(), isNot('Exclamation mark'));
+  });
+
+  testWidgets('the compact keyboard chip names the keyboard, not a setting', (
+    tester,
+  ) async {
+    applyVaultLanguage(AppLanguage.ko);
+    const mode = VaultKeyboardMode.bip39Word;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Align(
+          alignment: Alignment.bottomCenter,
+          child: SizedBox(
+            width: 375,
+            height: VaultKeyboard.height(375, 1, mode: mode),
+            child: VaultKeyboard(
+              mode: mode,
+              suggestions: const [0],
+              onKey: (_) {},
+              onDelete: () {},
+              onSystemKeyboard: () {},
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(shown('시스템'), findsOneWidget);
+    expect(shown('시스템 설정'), findsNothing);
+  });
+
+  /// Opens Home, then changes the device language while [app] is away.
+  Future<void> changeLanguageOverHome(
+    WidgetTester tester,
+    AppController app, {
+    required String before,
+  }) async {
+    tester.view
+      ..physicalSize = const Size(393, 852)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(before), findsOneWidget);
+    void visit(List<AppLifecycleState> states) {
+      for (final state in states) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+        app.onLifecycle(state);
+      }
+    }
+
+    visit(const [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+    ]);
+    await tester.pump(const Duration(seconds: 1));
+    applyVaultLanguage(AppLanguage.ko);
+    rebuildForLanguage(tester.element(find.byType(MaterialApp)));
+    visit(const [
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text(before), findsNothing);
+  }
+
+  testWidgets('an open refusal on Home follows a language change', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final signer = VaultController(CustodyObservationNative());
+    final requests = RecordingSharedSpendService()..installChannel();
+    final unified = RecordingUnifiedScanService();
+    final app = AppController(
+      signer,
+      vaultService: MemoryVaultService(
+        state: VaultState.locked,
+        profile: 'android-strongbox',
+      ),
+      passphraseService: PassphraseFake(),
+      networkService: RemovalNetworkService(),
+      sharedSpendService: requests,
+      requestCameraService: RequestCamera(),
+      unifiedScanService: unified,
+      unifiedCameraService: RequestCamera(),
+      waitForHiddenFrame: () async {},
+    );
+    addTearDown(() async {
+      app.dispose();
+      signer.dispose();
+      await requests.dispose();
+      await unified.dispose();
+    });
+    await app.refreshInventory();
+    await app.openUnifiedScan();
+    final session = unified.session;
+    unified.eventsController.add(
+      UnifiedScanEvent.fromNative({
+        'version': 1,
+        'id': session.id,
+        'handle': session.handle,
+        'generation': session.generation,
+        'phase': 'error',
+        'result': {'code': 'network_mismatch'},
+      }),
+    );
+    for (var i = 0; i < 10; i++) {
+      await tester.pump();
+    }
+    await changeLanguageOverHome(tester, app, before: 'Wrong network');
+    expect(find.text(ScreenCopy.wrongNetwork), findsOneWidget);
+  });
+
+  testWidgets('an open notice on Home follows a language change', (
+    tester,
+  ) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final rig = RetirementRig();
+    addTearDown(rig.dispose);
+    await rig.app.refreshInventory();
+    rig.app.recoveryMessage = AppMessage.recoveryInterrupted;
+    final before = AppCopy.message(AppMessage.recoveryInterrupted);
+    await changeLanguageOverHome(tester, rig.app, before: before);
+    expect(
+      find.text(AppCopy.message(AppMessage.recoveryInterrupted)),
+      findsOneWidget,
+    );
   });
 
   testWidgets('the device changing language follows only when asked to', (
