@@ -13,13 +13,13 @@
 use orchard::{Address, Note, keys::Scope, note::ExtractedNoteCommitment, value::NoteValue};
 use pczt::v3::Pczt as V3Pczt;
 use zcash_primitives::transaction::{
-    Authorization, TransactionData, TxVersion,
+    Authorization, TransactionData,
     sighash::V7SignatureHashes,
     txid::{TxIdDigester, to_txid},
     v7::{ShieldedBundleType, V7Fields},
 };
 use zcash_protocol::{
-    consensus::{BranchId, NetworkUpgrade, Parameters as _},
+    consensus::{NetworkUpgrade, Parameters as _},
     constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
     value::ZatBalance,
 };
@@ -60,10 +60,7 @@ pub(crate) fn is_v3(bytes: &[u8]) -> bool {
 /// The allocation-bounded structural pass that must precede the upstream parser,
 /// before the network is known: either network's coin type. A shape this pass
 /// refuses is invalid input, not a newer encoding.
-pub(crate) fn preflight_any_network(
-    bytes: &[u8],
-    max_bytes: usize,
-) -> Result<SupportedBranchId, crate::Error> {
+pub(crate) fn preflight_any_network(bytes: &[u8], max_bytes: usize) -> Result<u32, crate::Error> {
     if bytes.len() > max_bytes {
         return Err(crate::Error::PcztTooLarge);
     }
@@ -78,15 +75,12 @@ pub(crate) fn preflight_any_network(
         Err(PqError::WrongNetwork) => walk(NetworkId::Testnet),
         result => result,
     }
-    .map(|preflight| SupportedBranchId(preflight.consensus_branch_id))
+    .map(|preflight| preflight.consensus_branch_id)
     .map_err(|error| match error {
         PqError::ResourceLimit => crate::Error::CollectionTooLarge,
         _ => crate::Error::Preflight("version 3 PCZT".to_owned()),
     })
 }
-
-/// The consensus branch a version 3 PCZT declares, before any other check.
-pub(crate) struct SupportedBranchId(pub(crate) u32);
 
 /// The transaction without proofs or signatures: what every v7 signature commits to.
 struct Effects;
@@ -140,7 +134,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         request.request_digest(),
         request.account_commitment(),
     );
-    if policy.consensus_branch != crate::SupportedConsensusBranch::Nu8 {
+    if policy.consensus_branch.rules() != crate::SupportedConsensusBranch::Nu8 {
         // This Vault knows the branch; the version 7 payment does not belong on it.
         return Err(SpendError::UnsupportedShape("version 7 payment before NU8"));
     }
@@ -158,7 +152,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         _ => SpendError::Parse("version 3 PCZT".to_owned()),
     })?;
-    if preflight.consensus_branch_id != u32::from(policy.consensus_branch) {
+    if preflight.consensus_branch_id != policy.consensus_branch.raw() {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
     let params = crate::consensus_parameters::network_parameters(policy.network);
@@ -177,6 +171,9 @@ pub(super) fn analyze<R: SpendRequestView>(
     }
 
     let global = pczt.global();
+    if global.consensus_branch_id() != policy.consensus_branch.raw() {
+        return Err(SpendError::UnsupportedConsensusBranch);
+    }
     if global.tx_version() != V7_TX_VERSION || global.version_group_id() != V7_VERSION_GROUP_ID {
         return Err(SpendError::UnsupportedTransactionVersion);
     }
@@ -185,6 +182,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     }
     policy
         .consensus_branch
+        .rules()
         .validate_expiry(policy.network, global.expiry_height())
         .map_err(|error| match error {
             crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
@@ -278,7 +276,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     if rule_fee % rule_rate != 0 || total_actions < action_count {
         return Err(SpendError::UnsupportedShape("version 7 fee rule"));
     }
-    let conventional_fee_zat = conventional_fee(policy.consensus_branch, total_actions)?;
+    let conventional_fee_zat = conventional_fee(policy.consensus_branch.rules(), total_actions)?;
     // A Bonsai signature pays for its byte weight. That weight is not a
     // collection of actions and cannot drive allocations or the action bound.
     let total_actions = if quantum_safe_inputs.is_empty() {
@@ -344,7 +342,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         network: policy.network.into(),
         account_commitment: *account_commitment.as_bytes(),
         transaction_version: V7_TX_VERSION,
-        consensus_branch_id: pczt.global().consensus_branch_id(),
+        consensus_branch_id: policy.consensus_branch.raw(),
         expiry_height: pczt.global().expiry_height(),
         scope,
         effect_hash,
@@ -468,8 +466,12 @@ fn ironwood_member(
     }
 
     let effects = effects(pczt, &bundle, fee_zat)?;
-    let effect_hash: [u8; 32] =
-        *to_txid(TxVersion::V7, BranchId::Nu8, &effects.digest(TxIdDigester)).as_ref();
+    let effect_hash: [u8; 32] = *to_txid(
+        effects.version(),
+        effects.consensus_branch_id(),
+        &effects.digest(TxIdDigester),
+    )
+    .as_ref();
     let digests = V7SignatureHashes::new(&effects, &[])
         .and_then(|hashes| hashes.shielded_sighashes(ShieldedBundleType::Ironwood))
         .map_err(|_| invalid("signature digests"))?;
@@ -751,7 +753,7 @@ fn effects(
     fields.value_deltas.transparent = negative(paid)?;
     fields.value_deltas.fee = negative(fee_zat)?;
     let effects = TransactionData::<Effects>::from_parts_v7_with_pq(
-        BranchId::Nu8,
+        bonsai::v7_signing_id(pczt).map_err(|_| SpendError::UnsupportedConsensusBranch)?,
         0,
         pczt.expiry_height(),
         pczt.transparent()
@@ -948,9 +950,8 @@ mod tests {
             crate::bounded::PcztPurpose::Payment
         );
         assert_eq!(
-            crate::SupportedConsensusBranch::from_pczt(&bytes, PROVISIONAL_MAX_SIGNER_PCZT_BYTES)
-                .unwrap(),
-            crate::SupportedConsensusBranch::Nu8
+            crate::TransactionBranch::from_pczt(&bytes, PROVISIONAL_MAX_SIGNER_PCZT_BYTES).unwrap(),
+            crate::TransactionBranch::from(crate::SupportedConsensusBranch::Nu8)
         );
         let validated = context
             .validate_member(policy(), &request(&context, bytes), SpendScope::Single)
@@ -1171,6 +1172,28 @@ mod tests {
             )
             .unwrap();
         bonsai::prove_own_keys(wallet.seed(), &account, validated.pq_own_key_claims()).unwrap();
+    }
+
+    #[test]
+    fn v3_branch_discovery_enforces_the_byte_limit_and_rejects_nu9() {
+        let wallet = wallet();
+        let bytes = wallet
+            .build_spending_own_note(&payment(&wallet, own_output(&wallet)))
+            .unwrap()
+            .pczt;
+        assert!(matches!(
+            crate::TransactionBranch::from_pczt(&bytes, bytes.len() - 1),
+            Err(crate::Error::PcztTooLarge)
+        ));
+        let nu9 = replaced(
+            &bytes,
+            &postcard::to_allocvec(&0x42e1_3092u32).unwrap(),
+            &postcard::to_allocvec(&0x3d9f_4c21u32).unwrap(),
+        );
+        assert!(matches!(
+            crate::TransactionBranch::from_pczt(&nu9, nu9.len()),
+            Err(crate::Error::UnsupportedConsensusBranch)
+        ));
     }
 
     #[test]

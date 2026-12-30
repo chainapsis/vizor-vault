@@ -1,4 +1,4 @@
-//! Closed signing eras. Admission selects one era; validated policies are exact.
+//! Closed rule eras and the exact consensus branch each transaction commits to.
 
 use zcash_protocol::consensus::{BranchId, NetworkUpgrade, Parameters as _};
 
@@ -15,8 +15,9 @@ pub enum SupportedConsensusBranch {
 }
 
 impl SupportedConsensusBranch {
+    /// The latest supported upgrade for public metadata. Admission uses the PCZT.
     pub const fn latest() -> Self {
-        Self::Nu7
+        Self::Nu8
     }
 
     pub const fn display_name(self) -> &'static str {
@@ -25,18 +26,6 @@ impl SupportedConsensusBranch {
             Self::Nu7 => "NU7",
             Self::Nu8 => "NU8",
         }
-    }
-
-    pub fn from_pczt(bytes: &[u8], max_bytes: usize) -> Result<Self, Error> {
-        // Never let branch discovery bypass the allocation-bounded parser.
-        let inspected = bounded::inspect(bytes, max_bytes)?;
-        if crate::spend::v7::is_v3(bytes) {
-            let crate::spend::v7::SupportedBranchId(branch) =
-                crate::spend::v7::preflight_any_network(bytes, max_bytes)?;
-            return Self::try_from(branch);
-        }
-        let pczt = inspected.into_legacy()?;
-        Self::try_from(*pczt.global().consensus_branch_id())
     }
 
     pub fn validate_expiry(self, network: NetworkId, expiry: u32) -> Result<(), Error> {
@@ -92,5 +81,60 @@ impl From<SupportedConsensusBranch> for BranchId {
 impl From<SupportedConsensusBranch> for u32 {
     fn from(value: SupportedConsensusBranch) -> Self {
         u32::from(BranchId::from(value))
+    }
+}
+
+/// An admitted transaction's validation rules and exact signing domain.
+/// Keep both fields private so callers cannot pair rules with an unapproved ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransactionBranch {
+    rules: SupportedConsensusBranch,
+    raw: u32,
+}
+
+impl TransactionBranch {
+    pub const fn rules(self) -> SupportedConsensusBranch {
+        self.rules
+    }
+
+    /// The original PCZT branch ID for exact comparisons, signing and review.
+    pub const fn raw(self) -> u32 {
+        self.raw
+    }
+
+    /// The pinned transaction library requires a typed branch ID for effects.
+    pub(crate) fn signing_id(self) -> Result<BranchId, Error> {
+        BranchId::try_from(self.raw).map_err(|_| Error::UnsupportedConsensusBranch)
+    }
+
+    pub fn from_pczt(bytes: &[u8], max_bytes: usize) -> Result<Self, Error> {
+        // Each encoding must pass its allocation-bounded parser before admission.
+        let raw = if crate::spend::v7::is_v3(bytes) {
+            crate::spend::v7::preflight_any_network(bytes, max_bytes)?
+        } else {
+            let pczt = bounded::inspect(bytes, max_bytes)?.into_legacy()?;
+            *pczt.global().consensus_branch_id()
+        };
+        Self::try_from(raw)
+    }
+}
+
+impl TryFrom<u32> for TransactionBranch {
+    type Error = Error;
+
+    fn try_from(raw: u32) -> Result<Self, Self::Error> {
+        Ok(Self {
+            rules: SupportedConsensusBranch::try_from(raw)?,
+            raw,
+        })
+    }
+}
+
+impl From<SupportedConsensusBranch> for TransactionBranch {
+    fn from(rules: SupportedConsensusBranch) -> Self {
+        Self {
+            rules,
+            raw: rules.into(),
+        }
     }
 }

@@ -4,7 +4,7 @@ use orchard::primitives::redpallas::{Signature, SpendAuth, VerificationKey};
 use pczt::{Pczt, roles::updater::Updater};
 use serde_json::Value;
 use vizor_vault_core::{
-    RequestId, SigningRequest, SupportedConsensusBranch,
+    RequestId, SigningRequest, SupportedConsensusBranch, TransactionBranch,
     governance::{
         GovernanceContext, PaddingOpening, RealNoteOpening, context_key, validate_delegation,
     },
@@ -338,8 +338,7 @@ fn current_member_policy_rejects_context_free_delegations_at_the_exact_branch() 
             assert!(!pczt.global().proprietary().contains_key(context_key()));
             // Use the actual supported branch, so rejection cannot be an
             // accidental mismatch between the test policy and its fixture.
-            let branch =
-                SupportedConsensusBranch::try_from(*pczt.global().consensus_branch_id()).unwrap();
+            let branch = TransactionBranch::try_from(*pczt.global().consensus_branch_id()).unwrap();
             let policy = SpendPolicy::provisional_exact(context.account_export().network, branch);
             let payment = request(&context, raw.to_vec());
             assert!(
@@ -835,8 +834,14 @@ fn synthetic_branch_edits_cannot_replace_the_sdk_tx1_signature_profile() {
                 ),
                 "{network:?} header {raw_branch:#x} must be refused with the fixed TX1 policy"
             );
-            let branch = SupportedConsensusBranch::try_from(raw_branch)
-                .unwrap_or(SupportedConsensusBranch::Nu6_3);
+            if raw_branch == 0xdead_beef {
+                assert!(matches!(
+                    TransactionBranch::try_from(raw_branch),
+                    Err(vizor_vault_core::Error::UnsupportedConsensusBranch)
+                ));
+                continue;
+            }
+            let branch = TransactionBranch::try_from(raw_branch).unwrap();
             assert!(matches!(
                 validate_delegation(
                     &account,
