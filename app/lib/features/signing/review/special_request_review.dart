@@ -180,7 +180,7 @@ class SpecialRequestReview extends StatelessWidget {
     final upgrade = round.shielded;
     final notes = shielding
         ? null
-        : upgrade?.inputCount ??
+        : upgrade?.fundedNotes ??
               round.members.single.review.review.inputs
                   .where(
                     (input) =>
@@ -225,7 +225,7 @@ class SpecialRequestReview extends StatelessWidget {
             : null,
       ),
       if (compact) stays,
-      if (upgrade == null && round.network == SpendNetwork.testnet)
+      if (round.network == SpendNetwork.testnet)
         const DetailRow(
           label: ScreenCopy.networkLabel,
           value: ScreenCopy.zcashTestnet,
@@ -274,7 +274,10 @@ class SpecialRequestReview extends StatelessWidget {
       warnings: [
         ?connectionWarning,
         if (upgrade != null) ...[
-          const Note('No funds leave this vault', tone: NoteTone.ok),
+          const Note(
+            'Only the network fee leaves this vault',
+            tone: NoteTone.ok,
+          ),
           const SizedBox(height: 16),
         ] else if (connectionWarning == null)
           SizedBox(

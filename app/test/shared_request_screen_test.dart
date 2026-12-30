@@ -719,6 +719,8 @@ Map<String, dynamic> _shieldedRound(
       'response_size_is_upper_bound': !pq,
       if (pq) ...{
         'total_inputs': 2,
+        'funded_notes': 1,
+        'rule_min_fee_zat': 64000,
         'payment': payment,
         'change_zat': 100000,
       } else ...{
@@ -2144,6 +2146,14 @@ void main() {
       checkTotals();
       if (mode == 'self') {
         expect(amount.caption, '2 notes in one transaction');
+        expect(
+          find.text(ScreenCopy.networkLabel),
+          testnet ? findsOneWidget : findsNothing,
+        );
+        expect(
+          find.text(ScreenCopy.zcashTestnet),
+          testnet ? findsOneWidget : findsNothing,
+        );
         expect(find.text('Legacy'), findsOneWidget);
         expect(find.text('Post-quantum'), findsOneWidget);
         expect(find.byIcon(VaultIcons.arrowForward), findsWidgets);
@@ -2151,13 +2161,19 @@ void main() {
         expect(find.text('0.0002 $unit'), findsNWidgets(2));
         expect(find.byType(PayeeCard), findsNothing);
         expect(
-          find.text('No funds leave this vault', findRichText: true),
+          find.text(
+            'Only the network fee leaves this vault',
+            findRichText: true,
+          ),
           findsOneWidget,
         );
       } else {
         checkPayment();
         expect(
-          find.text('No funds leave this vault', findRichText: true),
+          find.text(
+            'Only the network fee leaves this vault',
+            findRichText: true,
+          ),
           findsNothing,
         );
       }
@@ -2220,6 +2236,12 @@ void main() {
       } else {
         checkPayment();
       }
+      if (mode == 'pq') {
+        expect(find.text('1 note'), findsOneWidget);
+        expect(find.text('2 notes'), findsNothing);
+        expect(find.text('0.00064 $unit'), findsOneWidget);
+        expect(find.text('Rule minimum'), findsOneWidget);
+      }
       await capture('details');
       await tester.tap(find.text('Back to review'));
       await tester.pumpAndSettle();
@@ -2227,6 +2249,25 @@ void main() {
       expect(value.finishCalls, 0);
     });
   }
+
+  test('NU9 funded notes must fit the payment input slots', () {
+    final envelope = _shieldedRound(
+      signingRoundReviewFixture(_handle, _review),
+      'pq',
+      SpendNetwork.testnet,
+    );
+    final content = envelope['content'] as Map<String, dynamic>;
+    for (final count in [0, 3]) {
+      content['funded_notes'] = count;
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          envelope,
+          expectedBinding: _handle,
+        ),
+        throwsFormatException,
+      );
+    }
+  });
 
   test('NU9 rejects inconsistent ownership, debit and geometry flags', () {
     final envelope = _shieldedRound(
@@ -2311,19 +2352,42 @@ void main() {
     final round = signingRoundReviewFixture(_handle, _review);
     NativeSigningRoundReview parse(Map<String, dynamic> envelope) =>
         NativeSigningRoundReview.fromNative(envelope, expectedBinding: _handle);
-    SharedSpendResponse response(int frames, {bool locked = false}) =>
-        SharedSpendResponse.fromNativeReply(_handle, {
-          'version': 1,
-          'id': _handle,
-          'phase': 'response',
-          'displayId': _display,
-          ...responseSchedule(frames),
-          if (locked) 'coarserFrameCounts': <int>[],
-        });
+    SharedSpendResponse response(
+      int frames, {
+      bool locked = false,
+      int? bytes,
+    }) => SharedSpendResponse.fromNativeReply(_handle, {
+      'version': 1,
+      'id': _handle,
+      'phase': 'response',
+      'displayId': _display,
+      ...responseSchedule(frames),
+      'canonicalBytes': ?bytes,
+      if (locked) 'coarserFrameCounts': <int>[],
+    });
     final keySwitch = parse(_shieldedRound(round, 'pay', SpendNetwork.testnet));
     final payment = parse(_shieldedRound(round, 'pq', SpendNetwork.testnet));
     expect(response(63).matchesProjection(keySwitch), isFalse);
-    expect(response(63, locked: true).matchesProjection(keySwitch), isTrue);
+    expect(
+      response(63, locked: true, bytes: 55000).matchesProjection(keySwitch),
+      isTrue,
+    );
+    expect(
+      response(63, locked: true, bytes: 63 * 882).matchesProjection(keySwitch),
+      isTrue,
+    );
+    expect(
+      response(
+        63,
+        locked: true,
+        bytes: 63 * 882 + 1,
+      ).matchesProjection(keySwitch),
+      isFalse,
+    );
+    expect(
+      response(64, locked: true, bytes: 55000).matchesProjection(keySwitch),
+      isFalse,
+    );
     expect(response(5).matchesProjection(payment), isFalse);
     expect(response(6, locked: true).matchesProjection(payment), isFalse);
     expect(response(6).matchesProjection(payment), isTrue);

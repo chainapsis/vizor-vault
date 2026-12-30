@@ -141,6 +141,8 @@ fn hwks_round_review_authorization_and_display() {
         if body == PAYMENT {
             assert_eq!(json["purpose"], "pq_shielded");
             assert_eq!(content["total_inputs"], 2);
+            assert_eq!(content["funded_notes"], 1);
+            assert_eq!(content["rule_min_fee_zat"], 64_000);
             assert_eq!(content["payment"]["memo"], "invoice 7");
             assert_eq!(content["payment"]["amount_zat"], 336_000);
             assert_eq!(content["change_zat"], 100_000);

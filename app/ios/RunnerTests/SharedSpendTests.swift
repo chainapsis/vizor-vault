@@ -743,7 +743,10 @@ final class SharedSpendTests: XCTestCase {
     var proof = roundFrameEnvelope(frameCount: 63, canonicalBytes: 55000)
     proof["coarserFrameCounts"] = [Int]()
     XCTAssertTrue(try XCTUnwrap(parseRoundFrames(proof)).matches(review))
-    for (key, other) in [("canonicalBytes", 131073), ("frameCount", 150), ("coarserFrameCounts", [126]),
+    proof["canonicalBytes"] = 63 * 882
+    XCTAssertTrue(try XCTUnwrap(parseRoundFrames(proof)).matches(review))
+    for (key, other) in [("canonicalBytes", 63 * 882 + 1), ("frameCount", 64),
+                         ("canonicalBytes", 131073), ("frameCount", 150), ("coarserFrameCounts", [126]),
                          ("requestDigest", "other")] as [(String, Any)] {
       var invalid = proof
       invalid[key] = other

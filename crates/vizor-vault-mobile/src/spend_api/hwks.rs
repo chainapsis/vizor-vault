@@ -40,6 +40,8 @@ enum Details<'a> {
     },
     PqShielded {
         total_inputs: u16,
+        funded_notes: usize,
+        rule_min_fee_zat: u64,
         payment: Recipient<'a>,
         change_zat: u64,
     },
@@ -112,6 +114,8 @@ pub(crate) fn encode_hwks_review(
                     response_size_is_upper_bound: false,
                     details: Details::PqShielded {
                         total_inputs: s.total_inputs,
+                        funded_notes: r.funded_notes(),
+                        rule_min_fee_zat: s.rule_min_fee,
                         payment: Recipient {
                             address: &s.recipient,
                             amount_zat: s.amount,

@@ -10,5 +10,6 @@ object ResponseLimits {
     const val maximumSide = 117
     const val requestSourceParts = 256
     const val requestUniqueFragments = 512
+    const val responseFragmentBytes = 882
     const val votingUnitZat = 12500000
 }

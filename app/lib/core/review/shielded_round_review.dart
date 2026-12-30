@@ -13,7 +13,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     required this.account,
     required this.expiryHeight,
     required this.joinSplits,
-    required this.inputCount,
+    required this.fundedNotes,
     required this.inputZat,
     required this.feeZat,
     required this.feeWarning,
@@ -26,11 +26,12 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
 
   final NativeSigningRoundPurpose purpose;
   final String requestFingerprint, sighash;
-  final int account, expiryHeight, joinSplits, inputCount;
+  final int account, expiryHeight, joinSplits, fundedNotes;
   final int inputZat, feeZat, totalLeavingZat, returnedZat;
   final ShieldedFeeWarning? feeWarning;
   final List<ShieldedRecipient> recipients;
-  final int? orchardSpends, ruleMinFeeZat;
+  final int? orchardSpends;
+  final int ruleMinFeeZat;
 
   bool get keySwitch => purpose == NativeSigningRoundPurpose.keySwitch;
   bool get selfUpgrade => keySwitch && recipients.isEmpty;
@@ -50,6 +51,8 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
       'expiry_height',
       'joinsplits',
       'input_zat',
+      'funded_notes',
+      'rule_min_fee_zat',
       'fee_zat',
       'fee_warning',
       'total_leaving_zat',
@@ -59,8 +62,6 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
         'moved_to_new_keys_zat',
         'external_outputs',
         'orchard_spends',
-        'funded_notes',
-        'rule_min_fee_zat',
       } else ...{
         'total_inputs',
         'payment',
@@ -71,6 +72,9 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     final orchard = switching
         ? _uint(content['orchard_spends'], 3 - splits)
         : null;
+    final maxFundedNotes = orchard == null
+        ? _positiveUint(content['total_inputs'], splits * 5)
+        : (splits + orchard) * 10;
     final recipients = switching
         ? _list(
             content['external_outputs'],
@@ -103,9 +107,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
       account: _uint(content['account'], 0xffffffff),
       expiryHeight: _positiveUint(content['expiry_height'], 499999999),
       joinSplits: splits,
-      inputCount: orchard == null
-          ? _positiveUint(content['total_inputs'], splits * 5)
-          : _positiveUint(content['funded_notes'], (splits + orchard) * 10),
+      fundedNotes: _positiveUint(content['funded_notes'], maxFundedNotes),
       inputZat: input,
       feeZat: fee,
       feeWarning: switch (content['fee_warning']) {
@@ -118,9 +120,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
       returnedZat: returned,
       recipients: List.unmodifiable(recipients),
       orchardSpends: orchard,
-      ruleMinFeeZat: switching
-          ? _uint(content['rule_min_fee_zat'], _maximumMoney)
-          : null,
+      ruleMinFeeZat: _uint(content['rule_min_fee_zat'], _maximumMoney),
     );
   }
 }
