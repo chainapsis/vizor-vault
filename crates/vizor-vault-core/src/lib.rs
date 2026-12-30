@@ -526,7 +526,7 @@ pub enum Error {
     UnsupportedConsensusBranch,
     #[error("transaction expires before its network upgrade can activate")]
     ConsensusBranchExpiry,
-    #[error("NU8 transaction expiry height is zero or above the node maximum")]
+    #[error("transaction expiry height is zero or above the node maximum")]
     ExpiryOutOfRange,
     #[error("request digest mismatch")]
     RequestDigestMismatch,

@@ -48,7 +48,7 @@ use zcash_address::{
     unified::{PqReceiver, PqScheme, pq_lookup},
 };
 use zcash_primitives::transaction::{
-    fees::{FeeRule as _, transparent::InputSize, zip317::FeeRule},
+    fees::{FeeRule as _, IronwoodFeeInputs, transparent::InputSize, zip317::FeeRule},
     pq::{
         pczt::{KeyOrigin, Output as PqOutput, ParseError},
         pq_input_size, single_key_script_sig_len,
@@ -93,7 +93,7 @@ pub enum PqError {
     Amounts,
     #[error("the expiry height is out of range")]
     ExpiryOutOfRange,
-    #[error("the transaction expires before NU8 can be active")]
+    #[error("the transaction expires before its branch can be active")]
     ExpiresBeforeActivation,
     #[error("the request differs from the approved review")]
     ReviewChanged,
@@ -288,16 +288,18 @@ fn verify_signature_result(message: &SigningMessage, signature: &[u8]) -> Result
     }
 }
 
-/// V7 requires NU8 rules. Build effects with the exact ID carried by the PCZT.
+/// Build effects with the exact ID carried by the PCZT.
 pub(crate) fn v7_signing_id(pczt: &Pczt) -> Result<BranchId, PqError> {
     let branch = crate::TransactionBranch::try_from(pczt.global().consensus_branch_id())
         .map_err(|_| PqError::Unsupported)?;
-    if branch.rules() != crate::SupportedConsensusBranch::Nu8 {
+    if !branch.rules().supports_v7() {
         return Err(PqError::Unsupported);
     }
     branch.signing_id().map_err(|_| PqError::Unsupported)
 }
 
+// SeedPqSigner checks only ZIP 333 key availability, which starts at NU8.
+// The PCZT and its digests use the separately validated transaction branch.
 fn nu8_target(params: Network) -> Result<BlockHeight, PqError> {
     params
         .activation_height(NetworkUpgrade::Nu8)
@@ -341,20 +343,11 @@ struct Spent {
     signing: Signing,
 }
 
-/// The pinned NU8 fee rule for an ordinary round payment's verified shapes.
+/// Apply ZIP 317 to the verified shapes. The bounded v3 parser admits only
+/// ordinary Ironwood actions, without opaque payloads.
 pub(crate) fn conventional_round_fee(
     pczt: &Pczt,
-    params: &Network,
-    target: BlockHeight,
-    ironwood_actions: usize,
-) -> Result<u64, PqError> {
-    conventional_fee(pczt, *params, target, ironwood_actions)
-}
-
-/// Applies the pinned NU8 fee rule to the same verified input and output shapes.
-fn conventional_fee(
-    pczt: &Pczt,
-    params: Network,
+    params: &impl Parameters,
     target: BlockHeight,
     ironwood_actions: usize,
 ) -> Result<u64, PqError> {
@@ -376,7 +369,7 @@ fn conventional_fee(
         .transparent()
         .inputs()
         .iter()
-        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(&params, target));
+        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(params, target));
     let outputs = pczt
         .transparent()
         .outputs()
@@ -388,7 +381,7 @@ fn conventional_fee(
         ));
     FeeRule::standard()
         .fee_required_with_pq(
-            &params,
+            params,
             target,
             legacy_sizes,
             pq_sizes,
@@ -396,7 +389,7 @@ fn conventional_fee(
             0,
             0,
             0,
-            ironwood_actions,
+            IronwoodFeeInputs::without_payloads(ironwood_actions),
         )
         .map(|fee| fee.into_u64())
         .map_err(|_| PqError::Amounts)

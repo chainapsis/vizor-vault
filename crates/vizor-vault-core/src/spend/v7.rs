@@ -19,7 +19,7 @@ use zcash_primitives::transaction::{
     v7::{ShieldedBundleType, V7Fields},
 };
 use zcash_protocol::{
-    consensus::{NetworkUpgrade, Parameters as _},
+    consensus::{BlockHeight, Parameters},
     constants::{V7_TX_VERSION, V7_VERSION_GROUP_ID},
     value::ZatBalance,
 };
@@ -121,6 +121,22 @@ pub(super) struct V7Analysis {
     pub(super) pq_claims: Vec<PqOwnKeyClaim>,
 }
 
+fn target_height(
+    policy: SpendPolicy,
+    params: &impl Parameters,
+    expiry: u32,
+) -> Result<BlockHeight, SpendError> {
+    policy
+        .consensus_branch
+        .rules()
+        .v7_target(params, expiry)
+        .map_err(|error| match error {
+            crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
+            crate::Error::ConsensusBranchExpiry => SpendError::ConsensusBranchExpiry,
+            _ => SpendError::UnsupportedConsensusBranch,
+        })
+}
+
 pub(super) fn analyze<R: SpendRequestView>(
     policy: SpendPolicy,
     request: &R,
@@ -128,13 +144,31 @@ pub(super) fn analyze<R: SpendRequestView>(
     transparent: &TransparentAccountContext,
     scope: SpendScope,
 ) -> Result<V7Analysis, SpendError> {
+    analyze_with_params(
+        policy,
+        request,
+        account,
+        transparent,
+        scope,
+        &network_params(policy.network),
+    )
+}
+
+fn analyze_with_params<R: SpendRequestView>(
+    policy: SpendPolicy,
+    request: &R,
+    account: &AccountContext,
+    transparent: &TransparentAccountContext,
+    scope: SpendScope,
+    params: &impl Parameters,
+) -> Result<V7Analysis, SpendError> {
     let bytes = request.pczt();
     let (request_id, request_digest, account_commitment) = (
         request.request_id(),
         request.request_digest(),
         request.account_commitment(),
     );
-    if policy.consensus_branch.rules() != crate::SupportedConsensusBranch::Nu8 {
+    if !policy.consensus_branch.rules().supports_v7() {
         // This Vault knows the branch; the version 7 payment does not belong on it.
         return Err(SpendError::UnsupportedShape("version 7 payment before NU8"));
     }
@@ -148,6 +182,7 @@ pub(super) fn analyze<R: SpendRequestView>(
     )
     .map_err(|error| match error {
         PqError::ResourceLimit => SpendError::ResourceCollections,
+        PqError::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
         PqError::UnreviewableMemo => SpendError::UnreviewableMemo,
         PqError::WrongNetwork => SpendError::NetworkMismatch,
         _ => SpendError::Parse("version 3 PCZT".to_owned()),
@@ -155,11 +190,8 @@ pub(super) fn analyze<R: SpendRequestView>(
     if preflight.consensus_branch_id != policy.consensus_branch.raw() {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
-    let params = crate::consensus_parameters::network_parameters(policy.network);
-    let target = params
-        .activation_height(NetworkUpgrade::Nu8)
-        .ok_or(SpendError::UnsupportedConsensusBranch)?;
-    let mut pczt = V3Pczt::parse(bytes, &params, target).map_err(|error| match error {
+    let target = target_height(policy, params, preflight.expiry_height)?;
+    let mut pczt = V3Pczt::parse(bytes, params, target).map_err(|error| match error {
         pczt::v3::Error::WrongNetwork => SpendError::NetworkMismatch,
         pczt::v3::Error::InvalidExpiryHeight => SpendError::ExpiryOutOfRange,
         pczt::v3::Error::Inactive => SpendError::ConsensusBranchExpiry,
@@ -180,14 +212,9 @@ pub(super) fn analyze<R: SpendRequestView>(
     if global.coin_type() != crate::coin_type(policy.network) {
         return Err(SpendError::NetworkMismatch);
     }
-    policy
-        .consensus_branch
-        .rules()
-        .validate_expiry(policy.network, global.expiry_height())
-        .map_err(|error| match error {
-            crate::Error::ExpiryOutOfRange => SpendError::ExpiryOutOfRange,
-            _ => SpendError::ConsensusBranchExpiry,
-        })?;
+    if global.expiry_height() != preflight.expiry_height {
+        return Err(SpendError::ConsensusBranchExpiry);
+    }
     if global.fallback_lock_time() != Some(0) {
         return Err(SpendError::UnsupportedShape("fallback lock time"));
     }
@@ -239,7 +266,7 @@ pub(super) fn analyze<R: SpendRequestView>(
         // omit. Review a private copy that states this account's.
         let filled =
             Zeroizing::new(preflight.with_viewing_key(bytes, &pq_account.orchard_viewing_key));
-        let reviewed = V3Pczt::parse(&filled, &params, target)
+        let reviewed = V3Pczt::parse(&filled, params, target)
             .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
         ironwood_member(&pczt, &reviewed, account, &pq_account, policy, fee_zat)?
     };
@@ -266,11 +293,11 @@ pub(super) fn analyze<R: SpendRequestView>(
         return Err(SpendError::InvalidBalance);
     }
 
-    // The pinned NU8 fee rule over the same verified shapes counts the logical actions
+    // The pinned ZIP 317 fee rule over the same verified shapes counts the logical actions
     // that the review shows, at whatever rate the library holds. The comparison uses the
     // rate of the era.
     let rule_fee =
-        bonsai::conventional_round_fee(&pczt, &params, target, action_count).map_err(pq_error)?;
+        bonsai::conventional_round_fee(&pczt, params, target, action_count).map_err(pq_error)?;
     let rule_rate = zcash_primitives::transaction::fees::zip317::MARGINAL_FEE.into_u64();
     let total_actions = usize::try_from(rule_fee / rule_rate).map_err(|_| SpendError::Overflow)?;
     if rule_fee % rule_rate != 0 || total_actions < action_count {
@@ -771,7 +798,9 @@ fn effects(
             .extract_effects()
             .map_err(|_| invalid("Ironwood effects"))?,
         fields,
-        pczt.pq_transparent().extract_effects(),
+        pczt.pq_transparent()
+            .extract_effects()
+            .map_err(|_| invalid("PQ effects"))?,
     )
     .map_err(|_| invalid("effects"))?;
     effects
@@ -787,9 +816,7 @@ pub(super) fn verify_response(
     response: &SigningResponse,
 ) -> Result<(), SpendError> {
     let params = crate::consensus_parameters::network_parameters(validated.policy.network);
-    let target = params
-        .activation_height(NetworkUpgrade::Nu8)
-        .ok_or(SpendError::UnsupportedConsensusBranch)?;
+    let target = target_height(validated.policy, &params, validated.review.expiry_height)?;
     let mut pczt = V3Pczt::parse(&validated.exact_pczt, &params, target)
         .map_err(|error| SpendError::Parse(format!("{error:?}")))?;
     if !validated.review.quantum_safe_inputs.is_empty() {
@@ -1220,7 +1247,7 @@ mod tests {
     }
 
     #[test]
-    fn v3_branch_discovery_enforces_the_byte_limit_and_rejects_nu9() {
+    fn v3_branch_discovery_enforces_the_byte_limit_and_rejects_unknown_ids() {
         let wallet = wallet();
         let bytes = wallet
             .build_spending_own_note(&payment(&wallet, own_output(&wallet)))
@@ -1230,15 +1257,132 @@ mod tests {
             crate::TransactionBranch::from_pczt(&bytes, bytes.len() - 1),
             Err(crate::Error::PcztTooLarge)
         ));
-        let nu9 = replaced(
+        let unknown = replaced(
             &bytes,
+            &postcard::to_allocvec(&0x42e1_3092u32).unwrap(),
+            &postcard::to_allocvec(&0x3d9f_4c22u32).unwrap(),
+        );
+        assert!(matches!(
+            crate::TransactionBranch::from_pczt(&unknown, unknown.len()),
+            Err(crate::Error::UnsupportedConsensusBranch)
+        ));
+    }
+
+    #[derive(Clone)]
+    struct ScheduledNu9;
+
+    impl Parameters for ScheduledNu9 {
+        fn network_type(&self) -> zcash_protocol::consensus::NetworkType {
+            zcash_protocol::consensus::NetworkType::Test
+        }
+
+        fn activation_height(
+            &self,
+            upgrade: zcash_protocol::consensus::NetworkUpgrade,
+        ) -> Option<BlockHeight> {
+            match upgrade {
+                zcash_protocol::consensus::NetworkUpgrade::Nu9 => Some(EXPIRY_HEIGHT.into()),
+                _ => network_params(NetworkId::Testnet).activation_height(upgrade),
+            }
+        }
+    }
+
+    #[test]
+    fn nu9_zip333_requires_a_schedule_and_commits_to_the_exact_branch() {
+        use crate::SupportedConsensusBranch::Nu9;
+        use zakura_pq_keys::{
+            PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _,
+            SeedPqSigner,
+        };
+        let w = wallet();
+        let c = context(&w);
+        let nu8 = w.build(&w.payment().unwrap()).unwrap().pczt;
+        let bytes = replaced(
+            &nu8,
             &postcard::to_allocvec(&0x42e1_3092u32).unwrap(),
             &postcard::to_allocvec(&0x3d9f_4c21u32).unwrap(),
         );
-        assert!(matches!(
-            crate::TransactionBranch::from_pczt(&nu9, nu9.len()),
-            Err(crate::Error::UnsupportedConsensusBranch)
-        ));
+        let branch = crate::TransactionBranch::from_pczt(&bytes, bytes.len()).unwrap();
+        assert_eq!(branch.rules(), Nu9);
+        let p = SpendPolicy::provisional_exact(NetworkId::Testnet, branch);
+        let req = request(&c, bytes.clone());
+        for policy in [policy(), p] {
+            assert_eq!(
+                c.validate_member(policy, &req, SpendScope::Single).err(),
+                Some(SpendError::UnsupportedConsensusBranch)
+            );
+        }
+        let scheduled = |req: &SigningRequest| {
+            analyze_with_params(
+                p,
+                req,
+                c.account_context(),
+                c.transparent_context(),
+                SpendScope::Single,
+                &ScheduledNu9,
+            )
+        };
+        for (expiry, error) in [
+            (0, SpendError::ExpiryOutOfRange),
+            (EXPIRY_HEIGHT - 1, SpendError::ConsensusBranchExpiry),
+            (500_000_000, SpendError::ExpiryOutOfRange),
+        ] {
+            let invalid = replaced(
+                &bytes,
+                &postcard::to_allocvec(&EXPIRY_HEIGHT).unwrap(),
+                &postcard::to_allocvec(&expiry).unwrap(),
+            );
+            assert_eq!(scheduled(&request(&c, invalid)).err(), Some(error));
+        }
+        assert!(Nu9.v7_target(&ScheduledNu9, 499_999_999).is_ok());
+        let mut current = scheduled(&req).unwrap();
+        let mut prior = analyze(
+            policy(),
+            &request(&c, nu8),
+            c.account_context(),
+            c.transparent_context(),
+            SpendScope::Single,
+        )
+        .unwrap();
+        assert_eq!(current.review.consensus_branch_id, 0x3d9f_4c21);
+        assert_ne!(current.review.effect_hash, prior.review.effect_hash);
+        let rows = &current.review.quantum_safe_inputs;
+        let old_rows = &prior.review.quantum_safe_inputs;
+        assert_ne!(rows[0].digest, old_rows[0].digest);
+
+        // Sign the public fixture with the wallet library and verify against both domains.
+        let seed = secrecy::SecretVec::new(w.seed().to_vec());
+        let mut signer = SeedPqSigner::new(&seed, &ScheduledNu9, EXPIRY_HEIGHT.into()).unwrap();
+        let mut signatures = vec![];
+        current
+            .pczt
+            .sign_bonsai(|input| {
+                let signed = signer
+                    .sign(&[PqSignRequest {
+                        origin: PqKeyOrigin {
+                            network: ScheduledNu9.network_type(),
+                            account: zip32::AccountId::ZERO,
+                            policy: PqKeyPolicy::first_slice(),
+                            scope: PqKeyScope::External,
+                            index: PqKeyIndex::new(0).unwrap(),
+                        },
+                        message: input.digest().to_vec(),
+                        ctx: input.signing_context().to_vec(),
+                    }])
+                    .unwrap();
+                signatures.push(ActionSignature {
+                    pool: PoolId::QuantumSafe,
+                    action_index: 0,
+                    signature: signed[0].0.clone().into(),
+                });
+                Ok::<_, PqError>(None)
+            })
+            .unwrap();
+        bonsai::round::verify(&mut current.pczt, rows, &signatures).unwrap();
+        assert_eq!(
+            bonsai::round::verify(&mut prior.pczt, old_rows, &signatures),
+            Err(PqError::Signing)
+        );
     }
 
     #[test]

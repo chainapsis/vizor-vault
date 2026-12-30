@@ -15,48 +15,57 @@ SPEC.loader.exec_module(CHECK)
 
 class DependencyFamilyTests(unittest.TestCase):
     def setUp(self):
+        common = "b0631d3bf4192176595a420bff1d8daa218bc4c7"
+        wallet = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69"
+        common_source = f"git+https://github.com/zakura-core/common.git?rev={common}#{common}"
+        wallet_source = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={wallet}#{wallet}"
         self.graph = {"packages": [
-            {"name": name, "version": version, "source": CHECK.CRATES_IO}
-            for name, version in (
-                ("zakura-protocol", "7.0.1-rc.3"),
-                ("zakura-primitives", "7.0.1-rc.3"),
-                ("zakura-keys", "7.0.1-rc.3"),
-                ("zakura-zcash-script", "0.0.4"),
-                ("zpq-blake2-160", "0.4.0"),
-                ("zakura-client-backend", "0.2.0-rc.14"),
-                ("zakura-client-sqlite", "0.2.0-rc.14"),
-                ("zakura-one-time-ivk", "0.2.0-rc.7"),
-                ("zakura-pir-protocol", "0.2.0-rc.7"),
-                ("zakura-pq-keys", "0.2.0-rc.11"),
-                ("zakura-filters", "0.0.1-rc2"),
-                ("zakura-pczt", "0.2.0-rc.9"),
+            {"name": name, "version": version, "source": source}
+            for name, version, source in (
+                ("zakura-protocol", "8.0.0-alpha.10", common_source),
+                ("zakura-primitives", "8.0.0-alpha.10", common_source),
+                ("zakura-keys", "8.0.0-alpha.10", common_source),
+                ("zakura-zcash-script", "0.0.5", common_source),
+                ("zpq-blake2-144", "0.1.0-alpha.1", CHECK.CRATES_IO),
+                ("zpq-blake2-160", "0.5.0-alpha.2", CHECK.CRATES_IO),
+                ("zpq-blake2-core", "0.1.0-alpha.1", CHECK.CRATES_IO),
+                ("zakura-client-backend", "0.2.0-rc.14", wallet_source),
+                ("zakura-client-sqlite", "0.2.0-rc.14", wallet_source),
+                ("zakura-one-time-ivk", "0.2.0-rc.7", wallet_source),
+                ("zakura-pir-protocol", "0.2.0-rc.7", wallet_source),
+                ("zakura-pq-keys", "0.2.0-rc.11", wallet_source),
+                ("zakura-filters", "0.0.1-rc2", wallet_source),
+                ("zakura-pczt", "0.2.0-rc.9", wallet_source),
             )
         ]}
-
-    def test_path_dependency_cannot_replace_the_registry_source(self):
-        package = self.graph["packages"][0]
-        package["source"] = None
-        self.assertEqual(CHECK.violations(self.graph, False),
-                         ["uncoordinated source: zakura-protocol 7.0.1-rc.3"])
 
     def test_coordinated_graph_is_accepted(self):
         self.assertEqual(CHECK.violations(self.graph, False), [])
 
-    def test_git_source_is_refused(self):
-        self.graph["packages"][0]["source"] = "git+https://github.com/zakura-core/common.git"
-        self.assertTrue(CHECK.violations(self.graph, False))
+    def test_mixed_sources_and_rev_drift_are_refused(self):
+        for index, package in enumerate(self.graph["packages"]):
+            source = package["source"]
+            alternatives = {None, CHECK.COMMON, CHECK.WALLET, CHECK.CRATES_IO} - {source}
+            if source.startswith("git+"):
+                alternatives.update([source.split("?")[0], source.replace("?rev=", "?branch="),
+                                     source[:-1] + "0", source.replace("?rev=", "?rev=0")])
+            for other in alternatives:
+                with self.subTest(name=package["name"], source=other):
+                    graph = copy.deepcopy(self.graph)
+                    graph["packages"][index]["source"] = other
+                    self.assertTrue(CHECK.violations(graph, False))
 
-    def test_duplicate_family_is_refused_on_crates_io(self):
-        package = copy.deepcopy(self.graph["packages"][0])
-        self.graph["packages"].append(package)
-        self.assertTrue(CHECK.violations(self.graph, False))
+    def test_duplicate_family_is_refused(self):
+        for package in self.graph["packages"]:
+            graph = copy.deepcopy(self.graph)
+            graph["packages"].append(package)
+            self.assertTrue(CHECK.violations(graph, False))
 
-    def test_unknown_zpq_crate_cannot_inherit_the_common_version(self):
-        self.graph["packages"].append({
-            "name": "zpq-other", "version": "7.0.1-rc.3", "source": CHECK.CRATES_IO,
-        })
-        self.assertEqual(CHECK.violations(self.graph, False),
-                         ["unexpected version: zpq-other 7.0.1-rc.3"])
+    def test_unknown_members_cannot_inherit_a_coordinated_version(self):
+        for name in ("zpq-other", "zakura-other"):
+            graph = copy.deepcopy(self.graph)
+            graph["packages"].append(dict(graph["packages"][0], name=name))
+            self.assertEqual(CHECK.violations(graph, False), [f"unknown family member: {name}"])
 
     def test_version_drift_is_refused(self):
         for index, package in enumerate(self.graph["packages"]):

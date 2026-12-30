@@ -152,7 +152,7 @@ impl SpendDigests {
                     pending.orchard.ok_or(SpendError::ReviewBinding)?,
                     effects,
                 );
-                let hashes = digest(tx)?;
+                let hashes = digest(tx.map_err(invalid)?)?;
                 for dummy in self
                     .first_dummy
                     .take()
