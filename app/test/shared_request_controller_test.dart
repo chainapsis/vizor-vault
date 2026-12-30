@@ -2591,32 +2591,29 @@ void main() {
     },
   );
 
-  test(
-    'experimental refusal during signing keeps its Settings action copy',
-    () async {
-      final (service, controller) = fixtureController();
-      service.onFinish = (_, _) async =>
-          throw const NativeFailure('one_time_address_verification_disabled');
-      await controller.start();
-      final id = controller.operationId!;
-      service.emitScanReady(id);
-      await flush();
-      await service.emitReview(id);
+  test('one-time refusal during signing explains unavailability without suggesting Settings', () async {
+    final (service, controller) = fixtureController();
+    service.onFinish = (_, _) async =>
+        throw const NativeFailure('one_time_address_verification_disabled');
+    await controller.start();
+    final id = controller.operationId!;
+    service.emitScanReady(id);
+    await flush();
+    await service.emitReview(id);
 
-      await controller.approve();
+    await controller.approve();
 
-      expect(
-        controller.message,
-        SharedRequestController.oneTimeAddressVerificationDisabledMessage,
-      );
-      expect(
-        controllerMessageText(controller.message!),
-        'Turn on One-time address signing in Settings › Experimental to use this request.',
-      );
-      expect(controller.review, isNull);
-      expect(controller.canStart, isTrue);
-    },
-  );
+    expect(
+      controller.message,
+      SharedRequestController.oneTimeAddressVerificationDisabledMessage,
+    );
+    expect(
+      controllerMessageText(controller.message!),
+      'One-time address signing is currently unavailable.',
+    );
+    expect(controller.review, isNull);
+    expect(controller.canStart, isTrue);
+  });
 
   test('approval cancellation restores the exact review', () async {
     final (service, controller) = fixtureController();

@@ -712,25 +712,22 @@ void main() {
   for (final recovery in const [
     (
       code: 'one_time_address_verification_disabled',
-      action: 'Open Vault settings',
-      opensVaultSettings: true,
+      action: ScreenCopy.close,
       opensApplicationSettings: false,
     ),
     (
       code: 'camera_permission',
       action: 'Open Settings',
-      opensVaultSettings: false,
       opensApplicationSettings: true,
     ),
     (
       code: 'network_mismatch',
       action: ScreenCopy.close,
-      opensVaultSettings: false,
       opensApplicationSettings: false,
     ),
   ]) {
     testWidgets(
-      '${recovery.action} waits for retained-owner cleanup before leaving',
+      '${recovery.code} ${recovery.action} waits for retained-owner cleanup before leaving',
       (tester) async {
         late RecordingSharedSpendService service;
         service = RecordingSharedSpendService(
@@ -786,21 +783,15 @@ void main() {
         await tester.runAsync(_flush);
         await tester.pumpAndSettle();
 
-        if (recovery.opensVaultSettings) {
+        if (recovery.code == 'one_time_address_verification_disabled') {
           expect(
             app.requests.message,
             SharedRequestController.oneTimeAddressVerificationDisabledMessage,
           );
-          expect(
-            find.descendant(
-              of: vaultControl(VaultSemanticIds.settingsEntry),
-              matching: find.text(ScreenCopy.refusalOpenSettings),
-            ),
-            findsOneWidget,
-          );
-        } else {
-          expect(find.text(recovery.action), findsOneWidget);
+          expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
+          expect(find.text(ScreenCopy.oneTimeOffRefusalDetail), findsOneWidget);
         }
+        expect(find.text(recovery.action), findsOneWidget);
         expect(app.requests.hasOwner, isTrue);
         final approvals = service.approvals.length;
         final reads = app.requests.protectedReadSerial;
@@ -824,9 +815,7 @@ void main() {
         service.onTerminate = (_) => terminate.future;
         await tester.tap(
           vaultControl(
-            recovery.opensVaultSettings
-                ? VaultSemanticIds.settingsEntry
-                : recovery.opensApplicationSettings
+            recovery.opensApplicationSettings
                 ? VaultSemanticIds.actionOpenSettings
                 : VaultSemanticIds.actionCloseRequest,
           ),
@@ -845,10 +834,7 @@ void main() {
         terminate.complete();
         await tester.pumpAndSettle();
         expect(app.stage, AppStage.shell);
-        expect(
-          app.section,
-          recovery.opensVaultSettings ? AppSection.settings : AppSection.home,
-        );
+        expect(app.section, AppSection.home);
         expect(
           applicationSettings.calls,
           recovery.opensApplicationSettings ? 1 : 0,

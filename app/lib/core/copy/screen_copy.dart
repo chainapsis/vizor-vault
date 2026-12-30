@@ -38,7 +38,6 @@ abstract final class ScreenCopy {
   static const carriesShielded = 'Shielded';
   static const carriesPostQuantumKeys = 'Post-quantum keys';
   static const networkLabel = 'Network';
-  static const verificationSetting = 'One-time address signing';
   static const postQuantumAddress = 'Post-quantum address';
   static const moveToPostQuantumFunds = 'Move to post-quantum funds';
   static const withdrawFromPostQuantumFunds =
@@ -64,7 +63,6 @@ abstract final class ScreenCopy {
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';
-  static const settingOff = 'Off';
   static const openControlCenterAdvice =
       'Open Control Center and turn on Airplane Mode.';
   static const bluetooth = 'Bluetooth';
@@ -266,7 +264,6 @@ abstract final class ScreenCopy {
   static const removeThisVault = 'Remove this vault';
   static const detailsForSupport = 'Details for support';
   static const settings = 'Settings';
-  static const experimentalFeatureIsOff = 'Experimental feature is off';
 
   // Account naming.
   static String accountNumberNonBreaking(String number) =>
@@ -541,7 +538,6 @@ abstract final class ScreenCopy {
   static const receivingRequestLabel = 'Receiving request';
   static String receivingRequest(int percent) =>
       'Receiving request · $percent%';
-  static const openVaultSettings = 'Open Vault settings';
   static const openSettings = 'Open Settings';
   static const scanNewRequest = 'Scan new request';
   static const tryAgain = 'Try again';
@@ -627,12 +623,11 @@ abstract final class ScreenCopy {
   static const otherWalletRefusal = "This vault can't sign this request.";
   static const otherWalletRefusalDetail = 'Check the account in Vizor Wallet.';
   static const lockVault = 'Lock Vizor Vault';
-  static const refusalOpenSettings = 'Open settings';
   static const howToUpdate = 'How to update';
   static const updateRequestRefusal = 'Check for a Vizor Vault update';
-  static const oneTimeOffRefusal = 'One-time addresses are off';
+  static const oneTimeOffRefusal = 'This request uses a one-time address';
   static const oneTimeOffRefusalDetail =
-      'Turn them on in Settings › Experimental, then scan again.';
+      'One-time address signing is currently unavailable.';
   static String wrongNetworkRefusal({
     required String requestNetwork,
     required String walletName,

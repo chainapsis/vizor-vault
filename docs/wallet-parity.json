@@ -163,8 +163,8 @@
       "software": "works", "keystone": "not supported", "ledger": "not supported",
       "capability": "privateSwap",
       "rows": [],
-      "vault": "works",
-      "notes": "Enable One-time address signing in Vault Settings under Experimental to spend funds from one-time addresses"
+      "vault": "partial",
+      "notes": "Vault can sign standard inputs but refuses one-time and refund inputs while one-time signing is paused for NU9"
     },
     {
       "feature": "Gift Card, single",

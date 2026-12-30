@@ -172,7 +172,6 @@ void main() {
   for (final code in [
     ControllerMessageCode.unifiedScanNetworkMismatch,
     ControllerMessageCode.unsupportedRequestVersion,
-    ControllerMessageCode.oneTimeAddressVerificationDisabled,
     ControllerMessageCode.requestMalformed,
   ]) {
     testWidgets('$code keeps its corrective action style and callback', (
