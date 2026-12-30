@@ -181,27 +181,17 @@ final class _ScanRoutes {
     await _app.requests.start();
   }
 
-  // Cleanup can release the lease before the exit animation leaves this route.
-  AppRouteStamp? _exitingRequest;
-
   Future<void> retryRequestScan(AppRouteStamp route) async {
+    final lease = _app._privateOwner.current;
     if (route.stage != AppStage.requestReview ||
         route != _app._state.stamp ||
-        route == _exitingRequest ||
+        lease == null ||
+        lease.kind != PrivateOperationKind.request ||
+        lease.phase != PrivateOperationPhase.nativeOwned ||
+        !_app._operationIsCurrent(lease) ||
         !_canStartRequest ||
         _app.addresses.hasOwner ||
         _app.unified.hasOwner) {
-      return;
-    }
-    // Permission failures keep the lease. A settled scan releases it even
-    // when its refusal and retry action remain on the same route.
-    final lease =
-        _app._privateOwner.current ??
-        _app._beginOperation(PrivateOperationKind.request);
-    if (lease == null ||
-        lease.kind != PrivateOperationKind.request ||
-        lease.phase != PrivateOperationPhase.nativeOwned ||
-        !_app._operationIsCurrent(lease)) {
       return;
     }
     await _app.requests.start();
@@ -213,7 +203,6 @@ final class _ScanRoutes {
   }) async {
     if (_app._disposed || _app.stage != AppStage.requestReview) return;
     final route = _app._state.stamp;
-    _exitingRequest = route;
     final lease = _app._privateOwner.current;
     if (lease != null) _app._privateOwner.close(lease);
     final epoch = ++_app._navigationEpoch;
@@ -287,7 +276,6 @@ final class _ScanRoutes {
   }) async {
     if (_app.stage != AppStage.requestReview) return;
     final route = _app._state.stamp;
-    _exitingRequest = route;
     await _app._scanHandoff.closeRequest(
       afterHidden: afterHidden,
       awaitExit: _awaitPresentationExit,
@@ -313,8 +301,15 @@ final class _ScanRoutes {
       PrivateOperationKind.address => _app.addresses.settledOutcome,
       _ => null,
     };
-    if (outcome != null) _app._settleOperation(lease, outcome);
-    if (outcome != null) _app.unified.selectedOperationSettled();
+    if (outcome != null) {
+      _app.unified.selectedOperationSettled();
+      // The request route owns one UI lease across scan attempts. Only
+      // route exit or a blocking fault ends that presentation.
+      if (lease?.kind != PrivateOperationKind.request ||
+          _app.requests.phase == RequestPhase.blocked) {
+        _app._settleOperation(lease, outcome);
+      }
+    }
     if (_app.requests.hasOwner || _app.addresses.hasOwner) {
       _app._consumeSetupCompletedMessage();
     }

@@ -368,6 +368,12 @@ final class SharedRequestController extends ChangeNotifier {
   bool get presentationPending => _operation?.presentationPending == true;
   int get approvalAttempt => _approvalAttempt;
 
+  /// Both rescanning and retrying approval invalidate earlier credentials.
+  ({int generation, int attempt})? get pendingApproval =>
+      phase == RequestPhase.authorizing
+      ? (generation: _generation, attempt: _approvalAttempt)
+      : null;
+
   String? get operationId => _operation?.id;
   bool get awaitingReview =>
       phase == RequestPhase.verifying && _operation?.session != null;

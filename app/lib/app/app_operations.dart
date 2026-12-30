@@ -46,6 +46,20 @@ extension _PrivateOperations on AppController {
         ? _inventoryReads.entryPresentation
         : null;
     final lease = _privateOwner.current;
+    final approval = requests.pendingApproval;
+    bool hasCurrentCaller() => switch (flow) {
+      CredentialFlow.unlock =>
+        inventoryEpoch == sessionProjection.inventoryEpoch,
+      CredentialFlow.signing =>
+        route.stage == AppStage.requestReview &&
+            approval != null &&
+            approval == requests.pendingApproval,
+      _ =>
+        lease != null &&
+            lease.kind != PrivateOperationKind.request &&
+            _operationIsCurrent(lease),
+    };
+
     final selection = WalletSelectionController.latest;
     final number = selectedWalletNumber;
     final review = requests.review;
@@ -80,9 +94,7 @@ extension _PrivateOperations on AppController {
         if (_disposed ||
             route != _state.stamp ||
             walletEpoch != _walletEntryEpoch ||
-            (flow == CredentialFlow.unlock
-                ? inventoryEpoch != sessionProjection.inventoryEpoch
-                : lease == null || !_operationIsCurrent(lease)) ||
+            !hasCurrentCaller() ||
             (WalletSelectionController.latest != selection &&
                 WalletSelectionController.latest != result.selectionSession)) {
           return false;

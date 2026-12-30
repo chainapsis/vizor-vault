@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/widgets/vault_result.dart';
+import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_context.dart';
 import 'package:vizor_vault/features/settings/native/auto_lock_client.dart';
@@ -481,6 +482,64 @@ void main() {
       },
     );
   }
+
+  test('only the pending approval can adopt a signing receipt', () async {
+    await rig.openAt(RequestPhase.reviewing);
+    final app = rig.app;
+    const receipt = CredentialResult(
+      CredentialOutcome.completed,
+      null,
+      false,
+      null,
+    );
+    final before = app.credentialContext(CredentialFlow.signing);
+    rig.request.onFinish = (_, _) async =>
+        throw const NativeFailure('cancelled');
+    final first = app.requests.approve();
+    final cancelled = app.credentialContext(CredentialFlow.signing);
+    await first;
+    expect(app.requests.canApprove, isTrue);
+
+    final retry = app.requests.approve();
+    final current = app.credentialContext(CredentialFlow.signing);
+    expect(cancelled.accept!(receipt), isFalse);
+    expect(before.accept!(receipt), isFalse);
+    expect(
+      app.credentialContext(CredentialFlow.account).accept!(receipt),
+      isFalse,
+    );
+    expect(current.accept!(receipt), isTrue);
+    final closing = app.closeRequestReview();
+    expect(current.accept!(receipt), isFalse);
+    await retry;
+    await closing;
+    expect(app.requests.response, isNull);
+  });
+
+  test(
+    'a late review cannot replace the next scan on the same route',
+    () async {
+      await rig.openAt(RequestPhase.verifying);
+      final app = rig.app;
+      final first = app.requests.operationId!;
+      await _settleUntil(
+        () => rig.request.roundScanAcknowledgements.contains(first),
+      );
+      rig.request.emitError(first, 'invalid_input');
+      await _settleUntil(() => app.requests.canStart);
+      await app.retryRequestScan();
+      final second = app.requests.operationId!;
+      expect(second, isNot(first));
+      await rig.request.emitReview(first);
+      await _settle();
+      expect(app.requests.operationId, second);
+      expect(app.requests.phase, RequestPhase.scanning);
+      expect(app.requests.review, isNull);
+      expect(app.requests.canApprove, isFalse);
+      await app.closeRequestReview();
+      expect(app.canManageWallet, isTrue);
+    },
+  );
 
   test(
     'inactive verifying retains the route and accepts its exact late review',
