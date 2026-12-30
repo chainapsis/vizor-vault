@@ -18,7 +18,7 @@ pub struct SignedFixture {
     pub review: SpendReview,
     pub response: SigningResponse,
     pub finalized: FinalizedTransaction,
-    pub account_wire: Vec<u8>,
+    pub account_wire: zeroize::Zeroizing<Vec<u8>>,
     pub request_wire: Vec<u8>,
     pub response_wire: Vec<u8>,
 }
@@ -83,7 +83,7 @@ pub fn sign_vault_fixture_for_network(
         completed.response().children()[0].signatures().to_vec(),
     )?;
     let finalized = verify_and_finalize(&fixture.proven_pczt, &request, review_hash, &response)?;
-    let account_wire = Message::AccountExport(account_export.clone()).encode()?;
+    let account_wire = Message::AccountExport(account_export.clone()).encode_zeroizing()?;
     let request_wire = round.encode()?;
     let response_wire = completed.canonical_response().to_vec();
     Ok(SignedFixture {

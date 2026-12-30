@@ -107,8 +107,8 @@ fn current_pairing(f: &fixtures::Fixture) -> Result<vizor_vault_protocol::Accoun
     material(f)?.account_export().map_err(debug_error)
 }
 
-fn current_pairing_bytes(f: &fixtures::Fixture) -> Result<Vec<u8>> {
-    Ok(Message::AccountExport(current_pairing(f)?).encode()?)
+fn current_pairing_bytes(f: &fixtures::Fixture) -> Result<zeroize::Zeroizing<Vec<u8>>> {
+    Ok(Message::AccountExport(current_pairing(f)?).encode_zeroizing()?)
 }
 
 fn verify_source() -> Result<String> {
@@ -301,28 +301,22 @@ pub fn package(output: &Path) -> Result<Vec<Value>> {
         ensure!(!target.exists(), "voting fixture destination exists");
         fs::create_dir(&target)?;
         fs::create_dir(target.join("rounds"))?;
+        let account = current_pairing_bytes(f)?;
+        let review_bytes = serde_json::to_vec_pretty(&review_json)?;
+        let frame_bytes = serde_json::to_vec(&json!({
+            "schema": "vault.signing-round-app-e2e-frames.v1", "message": "SigningRoundRequest",
+            "kind": MessageKind::RoundRequest as u8,
+            "fragmentDataBytes": 200, "frames": frames,
+        }))?;
         for (name, bytes) in [
-            ("account-export.pb", current_pairing_bytes(f)?),
-            ("rounds/000-request.pb", request_bytes),
-            (
-                "rounds/000-response.pb",
-                completed.canonical_response().to_vec(),
-            ),
-            (
-                "rounds/000-review.json",
-                serde_json::to_vec_pretty(&review_json)?,
-            ),
-            (
-                "rounds/000-request-frames.json",
-                serde_json::to_vec(&json!({
-                    "schema": "vault.signing-round-app-e2e-frames.v1", "message": "SigningRoundRequest",
-                    "kind": MessageKind::RoundRequest as u8,
-                    "fragmentDataBytes": 200, "frames": frames,
-                }))?,
-            ),
+            ("account-export.pb", account.as_slice()),
+            ("rounds/000-request.pb", request_bytes.as_slice()),
+            ("rounds/000-response.pb", completed.canonical_response()),
+            ("rounds/000-review.json", review_bytes.as_slice()),
+            ("rounds/000-request-frames.json", frame_bytes.as_slice()),
         ] {
-            fs::write(target.join(name), &bytes)?;
-            descriptors.push(json!({"path": format!("{case}/{name}"), "bytes": bytes.len(), "sha256": sha256(&bytes)}));
+            fs::write(target.join(name), bytes)?;
+            descriptors.push(json!({"path": format!("{case}/{name}"), "bytes": bytes.len(), "sha256": sha256(bytes)}));
         }
     }
     Ok(descriptors)

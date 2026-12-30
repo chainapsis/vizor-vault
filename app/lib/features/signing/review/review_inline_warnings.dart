@@ -3,16 +3,28 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 
 /// Presents the native fee warning without interpreting fee policy in Dart.
 class NetworkFeeWarning extends StatelessWidget {
-  const NetworkFeeWarning({super.key});
+  const NetworkFeeWarning({super.key})
+    : text = ScreenCopy.feeAboveStandardWarning;
+  const NetworkFeeWarning._below() : text = ScreenCopy.feeBelowStandardWarning;
+
+  final String text;
+
+  static NetworkFeeWarning? forRound(NativeSigningRoundReview round) {
+    if (round.shielded?.feeWarning == ShieldedFeeWarning.belowStandard) {
+      return const NetworkFeeWarning._below();
+    }
+    return round.feeAboveStandard ? const NetworkFeeWarning() : null;
+  }
 
   @override
   Widget build(BuildContext context) => _InlineReviewWarning(
-    text: ScreenCopy.feeAboveStandardWarning,
+    text: text,
     style: Theme.of(context).textTheme.bodyLarge
         ?.copyWith(color: context.colors.inkSecondary),
   );

@@ -495,7 +495,9 @@ fn shielded_keys_are_canonical_independent_and_outside_account_identity() {
         assert_eq!(shielded.public_key, [2; 36]);
         assert!(shielded.trapdoor_secret[..] == [3; 32]);
         assert_eq!(shielded.binding_signature, [4; 64]);
-        assert_eq!(Message::AccountExport(parsed).encode().unwrap(), valid);
+        let message = Message::AccountExport(parsed);
+        assert_eq!(message.encode(), Err(Error::SensitiveAccountExport));
+        assert_eq!(message.encode_zeroizing().unwrap().as_slice(), valid);
         let mut duplicate = valid.clone();
         proto::field(&mut duplicate, 25, &nested);
         assert!(decode(&duplicate).is_err());

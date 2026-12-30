@@ -110,8 +110,8 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     {
         return Err(Error::BalanceMismatch);
     }
-    if f.fee > f.rule_min_fee {
-        return Err(Error::FeeExceedsMinimum);
+    if f.fee == 0 {
+        return Err(Error::ZeroFee);
     }
     Ok(PaymentReview {
         public: f.public,
@@ -128,6 +128,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             change,
             total_leaving_zat: amount + f.fee,
             fee: f.fee,
+            rule_min_fee: f.rule_min_fee,
             request_id: f.request_id,
             sighash: f.sighash,
         },

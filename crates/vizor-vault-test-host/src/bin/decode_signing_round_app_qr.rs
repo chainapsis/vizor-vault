@@ -127,16 +127,19 @@ fn read_bounded(path: &Path, limit: usize) -> Result<zeroize::Zeroizing<Vec<u8>>
     Ok(bytes)
 }
 
-fn decode_primary_cycle(kind: Kind, frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
+fn decode_primary_cycle(
+    kind: Kind,
+    frames: &[zeroize::Zeroizing<Vec<u8>>],
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     validate_primary_cycle(kind, frames)?;
     match kind {
         Kind::Account => decode_account(frames),
-        Kind::Request => decode_request(frames),
-        Kind::Response => decode_response(frames),
+        Kind::Request => decode_request(frames).map(zeroize::Zeroizing::new),
+        Kind::Response => decode_response(frames).map(zeroize::Zeroizing::new),
     }
 }
 
-fn decode_account(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
+fn decode_account(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     let mut reassembler = QrReassembler::new_for(MessageKind::Account);
     let mut complete = None;
     for (index, frame) in frames.iter().enumerate() {
@@ -166,7 +169,7 @@ fn decode_account(frames: &[zeroize::Zeroizing<Vec<u8>>]) -> Result<Vec<u8>> {
         }
     }
     Message::AccountExport(complete.context("decoded account frames did not complete")?)
-        .encode()
+        .encode_zeroizing()
         .context("encode canonical account export")
 }
 
@@ -174,7 +177,7 @@ fn decode_to_path(
     kind: Kind,
     frames: &[zeroize::Zeroizing<Vec<u8>>],
     output: &Path,
-) -> Result<Vec<u8>> {
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     let canonical = decode_primary_cycle(kind, frames)?;
     write_new(output, &canonical)?;
     Ok(canonical)

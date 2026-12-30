@@ -183,12 +183,12 @@ impl NativeImmediateCase {
         self.bytes().response
     }
 
-    pub fn account_export_bytes(self) -> Result<Vec<u8>> {
+    pub fn account_export_bytes(self) -> Result<zeroize::Zeroizing<Vec<u8>>> {
         let material = public_vault(self.network())?;
         let account = material
             .account_export()
             .map_err(|_| anyhow::anyhow!("derive public native account"))?;
-        Ok(Message::AccountExport(account).encode()?)
+        Ok(Message::AccountExport(account).encode_zeroizing()?)
     }
 
     #[cfg(test)]

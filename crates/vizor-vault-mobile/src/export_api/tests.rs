@@ -92,7 +92,7 @@ fn the_account_says_nothing_about_when_the_vault_was_set_up() {
             .with_display_name(Some("Public fixture".to_owned()))
             .unwrap(),
     )
-    .encode()
+    .encode_zeroizing()
     .unwrap();
     for (origin, month) in [
         (Created, Some("2026-11")),
@@ -102,7 +102,7 @@ fn the_account_says_nothing_about_when_the_vault_was_set_up() {
         select_vault(material(102), origin, month);
         assert_eq!(
             copied(export_for_test(ACCOUNT_EXPORT_KIND)).as_slice(),
-            expected
+            expected.as_slice()
         );
         assert_eq!(
             crate::viewing_api::wallet_selection::lock(),
@@ -152,7 +152,7 @@ fn account_exports_omit_start_height_on_testnet_and_hidden_vaults() {
             panic!("account")
         };
         let display = crate::display::account_display(&hex::encode(
-            Message::AccountExport(account).encode().unwrap(),
+            Message::AccountExport(account).encode_zeroizing().unwrap(),
         ))
         .unwrap();
         let (receipt, _) = crate::display::split_display(&display);
@@ -175,7 +175,7 @@ fn account_exports_omit_start_height_on_testnet_and_hidden_vaults() {
             panic!("hidden")
         };
         let display = crate::display::account_display(&hex::encode(
-            Message::AccountExport(account).encode().unwrap(),
+            Message::AccountExport(account).encode_zeroizing().unwrap(),
         ))
         .unwrap();
         let (receipt, _) = crate::display::split_display(&display);

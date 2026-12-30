@@ -425,7 +425,7 @@ fn annotate_native_account_export(source: &[u8]) -> Result<Vec<u8>> {
         "packaged fixture must contain only account identity; runtime names are checked separately"
     );
     ensure!(
-        message.encode()? == source,
+        message.encode_zeroizing()?.as_slice() == source,
         "packaged account bytes changed"
     );
     Ok(source.to_vec())

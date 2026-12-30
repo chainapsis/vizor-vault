@@ -114,7 +114,7 @@ fn recoverable_source_inventory_and_pairing_are_exact_and_distinct_from_raw_seed
         assert_eq!(export, current_expected);
         assert!(export.shielded_pq_keys.is_some());
         SigningAccountContext::from_account_export(&export).unwrap();
-        let extended = Message::AccountExport(export).encode().unwrap();
+        let extended = Message::AccountExport(export).encode_zeroizing().unwrap();
         assert_eq!(extended.len(), current.len() + 144);
         assert_eq!(&extended[..current.len()], current);
         assert_ne!(f.pairing, old.pairing);

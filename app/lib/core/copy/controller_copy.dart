@@ -68,7 +68,6 @@ String controllerMessageText(
     ScreenCopy.mainnetBlockedPendingAuditDetail,
   ControllerMessageCode.hybridNotSupported =>
     ScreenCopy.hybridNotSupportedDetail,
-  ControllerMessageCode.feeExceedsMinimum => ScreenCopy.feeExceedsMinimumDetail,
   ControllerMessageCode.unreviewableMemo =>
     ScreenCopy.unreviewableMemoRefusalDetail,
   ControllerMessageCode.externalSaplingRecipient =>

@@ -296,7 +296,6 @@ fn review_hwks(
         .map_err(|error| match error {
             Error::MainnetBlockedPendingAudit => VaultNativeStatus::MainnetBlockedPendingAudit,
             Error::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
-            Error::FeeExceedsMinimum => VaultNativeStatus::FeeExceedsMinimum,
             Error::InvalidExpiry => VaultNativeStatus::ExpiryOutOfRange,
             Error::InvalidKey | Error::ReviewChanged => VaultNativeStatus::BindingMismatch,
             Error::TooLarge => VaultNativeStatus::ResourceLimit,

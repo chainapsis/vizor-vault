@@ -101,14 +101,27 @@ impl PreparedShieldedKeys {
             UnifiedFullViewingKey::decode(&network_params(export.network), &export.canonical_ufvk)
                 .map_err(|_| Error::InvalidQuantumSafeKey)?;
         let public = transparent.to_account_pubkey();
-        if SeedFingerprint::from_seed(seed).map(|fp| fp.to_bytes())
-            != Some(*export.seed_fingerprint.as_bytes())
+        if seed.len() < 32
+            || SeedFingerprint::from_seed(seed).map(|fp| fp.to_bytes())
+                != Some(*export.seed_fingerprint.as_bytes())
             || ufvk.orchard().map(FullViewingKey::to_bytes) != Some(*self.orchard)
             || ufvk.p2pkh().map(AccountPubKey::serialize) != Some(public.serialize())
-            || export.checked_index().is_err()
             || commitment != export.account_commitment
         {
             return Err(Error::InvalidQuantumSafeKey);
+        }
+        let index = export
+            .checked_index()
+            .map_err(|_| Error::InvalidQuantumSafeKey)?;
+        if let Some(exported_sapling) = ufvk.sapling() {
+            let sapling = crate::inline_key_slot::InlineKeySlot::derive_viewing_key(
+                seed,
+                crate::coin_type(export.network),
+                crate::zip32_account(index),
+            );
+            if exported_sapling.to_bytes() != sapling.to_bytes() {
+                return Err(Error::InvalidQuantumSafeKey);
+            }
         }
         let message = binding_message(&self.keys, export);
         let mut secret = transparent

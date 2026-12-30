@@ -846,6 +846,9 @@ impl Message {
         }
     }
     pub fn encode(&self) -> Result<Vec<u8>, Error> {
+        if matches!(self, Self::AccountExport(a) if a.shielded_pq_keys.is_some()) {
+            return Err(Error::SensitiveAccountExport);
+        }
         if let Self::SigningRoundResponse(response) = self
             && !response.sapling_proof_keys().is_empty()
         {
@@ -855,6 +858,10 @@ impl Message {
         }
         let mut bytes = self.encode_sensitive()?;
         Ok(std::mem::take(&mut *bytes))
+    }
+    /// Encode into an owner that wipes the account trapdoor or proof keys on drop.
+    pub fn encode_zeroizing(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
+        self.encode_sensitive()
     }
     pub fn encode_sensitive(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate_for_encode()?;
@@ -1249,6 +1256,7 @@ pub enum Error {
     InvalidIndependentSpendBundle(&'static str),
     InvalidSigningRound(&'static str),
     InvalidTransparentOperation(&'static str),
+    SensitiveAccountExport,
     InvalidAccountIndex(u32),
     UnsupportedRequest,
     ResourceLimit,

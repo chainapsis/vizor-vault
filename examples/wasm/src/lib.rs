@@ -1110,7 +1110,7 @@ mod tests {
                 let pk = keys.as_ref().map(|k| k.public_keys()[0]);
                 let export = identity.account_export().unwrap().with_pq_keys(keys);
                 assert!(export.shielded_pq_keys.is_some());
-                let input = Message::AccountExport(export).encode().unwrap();
+                let input = Message::AccountExport(export).encode_zeroizing().unwrap();
                 let mut tampered = input.clone();
                 *tampered.last_mut().unwrap() ^= 1;
                 assert!(decode_account(&tampered).is_err());
@@ -1755,7 +1755,7 @@ mod tests {
             let identity = restore().process_viewing_identity().unwrap();
             let keys = quantum.then(|| restore().pq_account_keys(None, &identity).unwrap());
             let export = identity.account_export().unwrap().with_pq_keys(keys);
-            let account_pb = Message::AccountExport(export).encode().unwrap();
+            let account_pb = Message::AccountExport(export).encode_zeroizing().unwrap();
             let addr = derive_unified_address_from_account(&account_pb).unwrap();
 
             let built = if quantum {

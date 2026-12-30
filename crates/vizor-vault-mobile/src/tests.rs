@@ -9,11 +9,13 @@ fn account_for(network: NetworkId) -> vizor_vault_protocol::AccountExport {
     draft.complete_restore().unwrap().account_export().unwrap()
 }
 
-pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
-    static WIRES: OnceLock<(Vec<u8>, Vec<u8>)> = OnceLock::new();
+pub(crate) fn selected_vault_wires() -> &'static (Zeroizing<Vec<u8>>, Vec<u8>) {
+    static WIRES: OnceLock<(Zeroizing<Vec<u8>>, Vec<u8>)> = OnceLock::new();
     WIRES.get_or_init(|| match selected_network() {
         NetworkId::Testnet => (
-            include_bytes!("../../../fixtures/native-vault/account-export.pb").to_vec(),
+            Zeroizing::new(
+                include_bytes!("../../../fixtures/native-vault/account-export.pb").to_vec(),
+            ),
             include_bytes!("../../../fixtures/native-vault/request.pb").to_vec(),
         ),
         NetworkId::Mainnet => {
@@ -30,7 +32,7 @@ pub(crate) fn selected_vault_wires() -> &'static (Vec<u8>, Vec<u8>) {
             )
             .unwrap();
             (
-                Message::AccountExport(account).encode().unwrap(),
+                Message::AccountExport(account).encode_zeroizing().unwrap(),
                 vizor_vault_test_host::round_fixture::single_request(request)
                     .unwrap()
                     .encode()

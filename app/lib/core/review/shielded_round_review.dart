@@ -1,5 +1,7 @@
 part of 'native_signing_round_review.dart';
 
+enum ShieldedFeeWarning { aboveStandard, belowStandard }
+
 /// Rebuilt HWKS facts for one transaction. There is no PCZT member list.
 final class ShieldedRoundReview extends NativeSigningRoundContent {
   const ShieldedRoundReview._({
@@ -14,6 +16,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     required this.inputCount,
     required this.inputZat,
     required this.feeZat,
+    required this.feeWarning,
     required this.totalLeavingZat,
     required this.returnedZat,
     required this.recipients,
@@ -25,6 +28,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
   final String requestFingerprint, sighash;
   final int account, expiryHeight, joinSplits, inputCount;
   final int inputZat, feeZat, totalLeavingZat, returnedZat;
+  final ShieldedFeeWarning? feeWarning;
   final List<ShieldedRecipient> recipients;
   final int? orchardSpends, ruleMinFeeZat;
 
@@ -47,6 +51,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
       'joinsplits',
       'input_zat',
       'fee_zat',
+      'fee_warning',
       'total_leaving_zat',
       'response_size_is_upper_bound',
       if (switching) ...{
@@ -74,7 +79,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
         : [ShieldedRecipient._decode(content['payment'])];
     final input = _positiveMoney(content['input_zat']);
     final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
-    final fee = _uint(content['fee_zat'], _maximumMoney);
+    final fee = _positiveMoney(content['fee_zat']);
     final returned = switching
         ? _positiveMoney(content['moved_to_new_keys_zat'])
         : _uint(content['change_zat'], _maximumMoney);
@@ -103,6 +108,12 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
           : _positiveUint(content['funded_notes'], (splits + orchard) * 10),
       inputZat: input,
       feeZat: fee,
+      feeWarning: switch (content['fee_warning']) {
+        'above_standard' => ShieldedFeeWarning.aboveStandard,
+        'below_standard' => ShieldedFeeWarning.belowStandard,
+        null => null,
+        _ => throw const FormatException(),
+      },
       totalLeavingZat: leaving,
       returnedZat: returned,
       recipients: List.unmodifiable(recipients),

@@ -122,9 +122,13 @@ impl RoundOperation {
         let identity = authorization.identity_arc();
 
         let completed = match self {
-            Self::Hwks(op) => {
-                material.finish_hwks_authorized(*op, lease, authorization.passphrase(), &identity)
-            }
+            Self::Hwks(op) => material.finish_hwks_authorized(
+                *op,
+                lease,
+                authorization.passphrase(),
+                &identity,
+                crate::zeroizing_allocator::Scope::enter,
+            ),
             Self::Pczt(op) => match authorization.passphrase() {
                 Some(passphrase) => material.finish_signing_round_with_passphrase_authorized(
                     *op, lease, passphrase, &identity,
