@@ -37,7 +37,7 @@
       "app/lib/*",
       "app/test/*",
       "app/pubspec*",
-      "DESIGN.md"
+      "docs/DESIGN.md"
     ]
   },
   "checks": [

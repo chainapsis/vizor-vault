@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compile the approved monochrome SVGs; used only by icon maintainers.
 
-Install design/icons/requirements.txt in a development venv. Runtime clients
+Install app/design/icons/requirements.txt in a development venv. Runtime clients
 consume the checked-in filled paths, never this tool or an SVG parser.
 """
 
@@ -15,7 +15,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = Path("design/icons")
+SOURCES = Path("app/design/icons")
 DART = Path("app/lib/core/design/widgets/vault_icon_paths.g.dart")
 RENDERER = DART.with_name("vault_icon.dart")
 SYMBOLS = Path("app/lib/core/design/theme/vault_icons.dart")
