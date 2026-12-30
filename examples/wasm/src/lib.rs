@@ -1033,19 +1033,19 @@ mod tests {
         for (format, kind, item) in [
             (
                 RequestFormat::HwksKeySwitch,
-                3,
+                1,
                 SigningRoundResponseItem::key_switch(vec![1; 56_278]).unwrap(),
             ),
             (
                 RequestFormat::HwksPqShielded,
-                5,
+                3,
                 SigningRoundResponseItem::pq_shielded(vec![2; BONSAI_LITE_SIGNATURE_BYTES])
                     .unwrap(),
             ),
         ] {
             let account = AccountCommitment::new([3; 32]);
             let network = NetworkId::Testnet;
-            let body = [b"HWKS\x0e".as_slice(), &[kind]].concat();
+            let body = [b"HWKS\x0f".as_slice(), &[kind]].concat();
             let child = SigningRequest::with_format(
                 RequestId::new([4; 32]),
                 network,

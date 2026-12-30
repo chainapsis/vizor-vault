@@ -1,6 +1,6 @@
 use super::{
     Account, KeySwitchError as Error, KeySwitchMode, MAX_REQUEST_BYTES, Network,
-    test_host::{NOTE, OUTPUT, Options, SEALED, account, build, ua},
+    test_host::{NOTE, OUTPUT, Options, account, build, request, ua},
 };
 use orchard::circuit::{KeySwitchAuthKey, KeySwitchAuthProof};
 
@@ -169,7 +169,6 @@ fn only_live_nu9_transactions() {
 
 #[test]
 fn only_key_switch_bundles_and_proof_budget() {
-    use zcash_primitives::transaction::v7::{BundleData, BundleId};
     let a = account();
     let mut host = build(&a, Options::default());
     for count in [0, 3, 255] {
@@ -180,13 +179,7 @@ fn only_key_switch_bundles_and_proof_budget() {
         );
     }
     host.notes[0] = 1;
-    host.effects.insert(
-        0,
-        BundleData {
-            bundle: BundleId::TRANSPARENT,
-            data: vec![],
-        },
-    );
+    host.notes[1] = 5;
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
         Error::InvalidShape
@@ -199,14 +192,15 @@ fn only_key_switch_bundles_and_proof_budget() {
             ..Default::default()
         },
     );
-    host.effects[0].data[0] = 2;
+    let count = host.notes.len() - 10 * NOTE - 1;
+    host.notes[count] = 2;
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
         Error::InvalidShape
     );
 }
 
-const FIRST_OUTPUT: usize = 1 + 2 + 320 + 8;
+const FIRST_OUTPUT: usize = 1 + 2 + 10 * NOTE;
 
 #[test]
 fn legacy_ownership_includes_padding() {
@@ -237,11 +231,7 @@ fn duplicate_nullifier_across_otherwise_valid_splits() {
     // Repeat a padding note whose nullifier does not seed either output.
     let at = 3 + 9 * NOTE;
     host.notes
-        .copy_within(at..at + NOTE, at + 2 + 10 * NOTE + 2 * OUTPUT);
-    let nf = 3 + 9 * 32;
-    host.effects[0]
-        .data
-        .copy_within(nf..nf + 32, nf + 2 + 320 + 8 + 2 * SEALED);
+        .copy_within(at..at + NOTE, at + 2 + 10 * NOTE + 2 * OUTPUT + 43);
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
         Error::DuplicateNullifier
@@ -249,19 +239,15 @@ fn duplicate_nullifier_across_otherwise_valid_splits() {
 }
 
 #[test]
-fn input_nullifiers_and_commitment_are_recomputed() {
+fn key_switch_requires_the_paired_wallet_digest() {
     let a = account();
     let mut host = build(&a, Options::default());
-    host.effects[0].data[3] ^= 1;
+    let missing = request(1, host.header, host.fee, None, &host.notes);
+    assert_eq!(a.review(&missing, 999).unwrap_err(), Error::InvalidWire);
+    host.digest[0] ^= 1;
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
-        Error::NullifierMismatch
-    );
-    host.effects[0].data[3] ^= 1;
-    host.effects[0].data[FIRST_OUTPUT + 2 * SEALED + 1] ^= 1;
-    assert_eq!(
-        a.review(&host.bytes(), 999).unwrap_err(),
-        Error::CommitmentMismatch
+        Error::SighashMismatch
     );
 }
 
@@ -275,23 +261,19 @@ fn check_each_balance_and_the_fee_delta() {
             ..Default::default()
         },
     );
-    for (i, offset) in [(0, 321), (1, 323)] {
-        host.effects[i].data[offset] ^= 1;
+    for offset in [3 + 43, FIRST_OUTPUT, host.notes.len() - 10 * NOTE + 43] {
+        host.notes[offset] ^= 1;
         assert_eq!(
             a.review(&host.bytes(), 999).unwrap_err(),
             Error::BalanceMismatch
         );
-        host.effects[i].data[offset] ^= 1;
+        host.notes[offset] ^= 1;
     }
-    for i in 0..3 {
-        let v = host.balances[i].value;
-        host.balances[i].value = (v.get() + 1).try_into().unwrap();
-        assert_eq!(
-            a.review(&host.bytes(), 999).unwrap_err(),
-            Error::BalanceMismatch
-        );
-        host.balances[i].value = v;
-    }
+    host.fee += 1;
+    assert_eq!(
+        a.review(&host.bytes(), 999).unwrap_err(),
+        Error::BalanceMismatch
+    );
 }
 
 #[test]
@@ -304,49 +286,58 @@ fn hybrid_delivery_is_unsupported() {
             ..Default::default()
         },
     );
+    // Without a hybrid receiver tag, different encryption is detectable only by its digest.
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
-        Error::HybridNotSupported
+        Error::SighashMismatch
     );
 }
 
 #[test]
-fn corrupt_encryption_including_padding() {
+fn output_seeds_and_hashes_including_padding_are_bound() {
     let a = account();
     let mut host = build(&a, Options::default());
-    // Hybrid delivery preserves cmx and epk but changes the encrypted note
-    // and outgoing ciphertext. HWKS has no separate mode byte.
-    for start in [FIRST_OUTPUT, FIRST_OUTPUT + SEALED] {
-        for offsets in [&[64, 644][..], &[64], &[644]] {
-            for offset in offsets {
-                host.effects[0].data[start + offset] ^= 1;
-            }
+    for start in [FIRST_OUTPUT, FIRST_OUTPUT + OUTPUT] {
+        for offset in [8, 40] {
+            host.notes[start + offset] ^= 1;
             assert_eq!(
                 a.review(&host.bytes(), 999).unwrap_err(),
-                Error::HybridNotSupported
+                Error::SighashMismatch
             );
-            for offset in offsets {
-                host.effects[0].data[start + offset] ^= 1;
-            }
+            host.notes[start + offset] ^= 1;
         }
-        host.effects[0].data[start] ^= 1;
-        assert_eq!(
-            a.review(&host.bytes(), 999).unwrap_err(),
-            Error::OutputMismatch
-        );
-        host.effects[0].data[start] ^= 1;
     }
 }
 
 #[test]
-fn a_changed_payload_hash_cannot_reuse_confirmation() {
+fn exact_amount_is_only_allowed_for_an_external_payment() {
     let a = account();
-    let mut host = build(&a, Options::default());
-    let shown = a.review(&host.bytes(), 999).unwrap().summary().clone();
-    *host.effects[0].data.last_mut().unwrap() ^= 1;
-    let changed = a.review(&host.bytes(), 999).unwrap();
-    assert_ne!(changed.summary().sighash, host.digest);
-    assert!(matches!(changed.approve(&shown), Err(Error::ReviewChanged)));
+    let host = build(
+        &a,
+        Options {
+            payment: true,
+            missing_change: true,
+            ..Default::default()
+        },
+    );
+    let review = a.review(&host.bytes(), 999).unwrap();
+    let shown = review.summary();
+    assert_eq!(shown.mode(), KeySwitchMode::PayAndUpgrade);
+    assert_eq!(shown.moved_to_new_keys_zat, 0);
+    assert_eq!(shown.external_outputs[0].amount_zat, 380_000);
+    assert_eq!(shown.total_leaving_zat, shown.input_value);
+    assert_eq!(shown.sighash, host.digest);
+    let empty = build(
+        &a,
+        Options {
+            fee: Some(500_000),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        a.review(&empty.bytes(), 999).unwrap_err(),
+        Error::MissingChange
+    );
 }
 
 #[test]
@@ -363,12 +354,31 @@ fn wrong_account_cannot_prove_an_approved_statement() {
 }
 
 #[test]
-fn changed_anchor_requires_confirmation_even_with_identical_sighash() {
+fn different_address_text_requires_confirmation_even_with_identical_sighash() {
+    use zcash_address::unified::{Address, Container, Encoding, Receiver, Revision, Uitem};
+    use zcash_protocol::consensus::NetworkType;
     let a = account();
-    let mut host = build(&a, Options::default());
+    let mut host = build(
+        &a,
+        Options {
+            payment: true,
+            ..Default::default()
+        },
+    );
     let original = a.review(&host.bytes(), 999).unwrap();
     let shown = original.summary().clone();
-    host.auth[0].data[0] ^= 1;
+    let text = &shown.external_outputs[0].address;
+    let receiver = Address::decode(text).unwrap().2.items().remove(0);
+    let other = Address::try_from_items(
+        Revision::R0,
+        vec![Uitem::Data(receiver), Uitem::Data(Receiver::P2pkh([1; 20]))],
+    )
+    .unwrap()
+    .encode(&NetworkType::Regtest);
+    let start = FIRST_OUTPUT + OUTPUT;
+    let mut encoded = vec![];
+    super::test_host::prefix(&mut encoded, other.as_bytes());
+    host.notes.splice(start..start + 4 + text.len(), encoded);
     let changed = a.review(&host.bytes(), 999).unwrap();
     assert_eq!(changed.summary().sighash, shown.sighash);
     assert_ne!(
@@ -435,17 +445,10 @@ fn pay_and_upgrade_checks_address_change_and_memo() {
     for (mut options, expected) in [
         (
             Options {
-                missing_change: true,
-                ..Default::default()
-            },
-            Error::MissingChange,
-        ),
-        (
-            Options {
                 wrong_address: true,
                 ..Default::default()
             },
-            Error::OutputMismatch,
+            Error::SighashMismatch,
         ),
         (
             Options {
@@ -477,9 +480,9 @@ fn pay_and_upgrade_checks_address_change_and_memo() {
     );
     let review = a.review(&host.bytes(), 999).unwrap();
     assert!(review.summary().external_outputs[0].memo.is_none());
-    host.effects[0].data[FIRST_OUTPUT + 64] ^= 1;
+    host.notes[FIRST_OUTPUT + 40] ^= 1;
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
-        Error::HybridNotSupported
+        Error::SighashMismatch
     );
 }

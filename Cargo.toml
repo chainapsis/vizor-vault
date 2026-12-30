@@ -20,26 +20,26 @@ license = "Apache-2.0"
 # examples/wasm/Cargo.toml and refresh both lockfiles.
 [workspace.dependencies]
 # zakura-core/common.
-orchard = { package = "zakura-orchard", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-pasta_curves = { package = "zakura-pasta-curves", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-poseidon = { package = "zakura-halo2-poseidon", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-sapling = { package = "zakura-sapling-crypto", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-sinsemilla = { package = "zakura-sinsemilla", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-transparent = { package = "zakura-transparent", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_address = { package = "zakura-address", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_keys = { package = "zakura-keys", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_note_encryption = { package = "zakura-note-encryption", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_primitives = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_proofs = { package = "zakura-proofs", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_protocol = { package = "zakura-protocol", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
-zcash_script = { package = "zakura-zcash-script", git = "https://github.com/zakura-core/common.git", rev = "b0631d3bf4192176595a420bff1d8daa218bc4c7", default-features = false }
+orchard = { package = "zakura-orchard", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+pasta_curves = { package = "zakura-pasta-curves", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+poseidon = { package = "zakura-halo2-poseidon", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+sapling = { package = "zakura-sapling-crypto", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+sinsemilla = { package = "zakura-sinsemilla", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+transparent = { package = "zakura-transparent", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_address = { package = "zakura-address", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_keys = { package = "zakura-keys", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_note_encryption = { package = "zakura-note-encryption", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_primitives = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_proofs = { package = "zakura-proofs", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_protocol = { package = "zakura-protocol", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
+zcash_script = { package = "zakura-zcash-script", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
 # zakura-core/wallet-libraries.
-transaction_wire = { package = "zakura-transaction-wire", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69" }
-one_time_ivk = { package = "zakura-one-time-ivk", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69" }
-pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69", default-features = false }
-zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69", default-features = false }
-zcash_client_backend = { package = "zakura-client-backend", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69", default-features = false }
-zcash_client_sqlite = { package = "zakura-client-sqlite", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69", default-features = false }
+transaction_wire = { package = "zakura-transaction-wire", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3" }
+one_time_ivk = { package = "zakura-one-time-ivk", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3" }
+pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3", default-features = false }
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3", default-features = false }
+zcash_client_backend = { package = "zakura-client-backend", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3", default-features = false }
+zcash_client_sqlite = { package = "zakura-client-sqlite", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3", default-features = false }
 # Other Zcash crates.
 incrementalmerkletree = "0.8"
 shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }

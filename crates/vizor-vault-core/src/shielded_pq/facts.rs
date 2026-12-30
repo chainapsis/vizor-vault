@@ -21,13 +21,12 @@ pub enum KeySwitchError {
     InvalidInputRange,
     InvalidMemo,
     DuplicateNullifier,
-    NullifierMismatch,
+    SighashMismatch,
     ExternalRecipient,
     NonEmptyMemo,
     HybridNotSupported,
     OutputMismatch,
     BalanceMismatch,
-    CommitmentMismatch,
     ReviewChanged,
     ProofFailed,
     SigningFailed,
@@ -76,30 +75,25 @@ impl Summary {
 
 pub(super) struct Output {
     pub value: u64,
-    pub internal: bool,
     pub recipient: Option<String>,
     pub memo: Option<Vec<u8>>,
-    pub random_encryption_matches: bool,
 }
 
 pub(super) struct Group {
     pub inputs: [u64; 10],
     pub nullifiers: [[u8; 32]; 10],
-    pub declared_balance: i64,
+    pub balance: i64,
 }
 
 pub(super) struct Facts {
     pub network: Network,
     pub account: u32,
     pub expiry: u32,
-    pub splits: Vec<(Group, [Output; 2])>,
+    pub splits: Vec<Split>,
     pub spends: Vec<Group>,
-    pub ironwood_delta: i64,
-    pub orchard_delta: i64,
     pub fee: u64,
     pub rule_min_fee: u64,
     pub commitment: [u8; 64],
-    pub declared_commitment: [u8; 64],
     pub request_id: [u8; 32],
     pub sighash: [u8; 32],
 }
@@ -123,9 +117,8 @@ pub struct PaymentSummary {
     pub sighash: [u8; 32],
 }
 
-pub(super) struct PaymentSplit {
+pub(super) struct Split {
     pub inputs: Vec<(u64, [u8; 32])>,
-    pub declared_balance: i64,
     pub outputs: Vec<Output>,
 }
 
@@ -134,8 +127,7 @@ pub(super) struct PaymentFacts {
     pub account: u32,
     pub public: [u8; 36],
     pub expiry: u32,
-    pub splits: Vec<PaymentSplit>,
-    pub ironwood_delta: i64,
+    pub splits: Vec<Split>,
     pub fee: u64,
     pub rule_min_fee: u64,
     pub request_id: [u8; 32],

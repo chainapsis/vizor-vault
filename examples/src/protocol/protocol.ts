@@ -273,8 +273,8 @@ function validateRequestBody(body: Uint8Array, format: RequestFormat): void {
   if (format !== RequestFormat.HwksKeySwitch && format !== RequestFormat.HwksPqShielded) {
     throw new Error('Unknown HWKS request format');
   }
-  const kind = format === RequestFormat.HwksKeySwitch ? 3 : 5;
-  if (!hwks || body.length > 16 * 1024 || body[4] !== 14 || body[5] !== kind) {
+  const kind = format === RequestFormat.HwksKeySwitch ? 1 : 3;
+  if (!hwks || body.length > 16 * 1024 || body[4] !== 15 || body[5] !== kind) {
     throw new Error('Invalid HWKS request body');
   }
 }

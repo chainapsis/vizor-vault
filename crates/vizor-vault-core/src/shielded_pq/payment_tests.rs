@@ -3,7 +3,7 @@
 use super::{
     Account, KeySwitchError as Error, MAX_REQUEST_BYTES, Network, ReviewedRequest,
     account_tests::fixture,
-    test_host::{NOTE, OUTPUT, SEALED, account, build, inputs, prefix, ua},
+    test_host::{NOTE, OUTPUT, account, build, inputs, output, request, ua},
 };
 use orchard::{
     NoteVersion,
@@ -16,7 +16,7 @@ use vizor_vault_test_host::hwks_fixture::{
 };
 use zcash_address::unified::{self, Encoding};
 use zcash_primitives::transaction::v7::{
-    BundleData, BundleId, Envelope, Header, ValuePoolDelta,
+    Header,
     ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind},
 };
 use zcash_protocol::{
@@ -29,6 +29,7 @@ use zip32::Scope;
 #[derive(Default)]
 struct Options {
     fee: Option<i64>,
+    expiry: Option<u32>,
     hybrid: bool,
     foreign_change: bool,
     hidden_memo: bool,
@@ -40,7 +41,6 @@ struct Options {
 struct Host {
     header: Header,
     fee: i64,
-    iron: Vec<u8>,
     notes: Vec<u8>,
     recipient: String,
     digest: [u8; 32],
@@ -48,39 +48,7 @@ struct Host {
 
 impl Host {
     fn bytes(&self) -> Vec<u8> {
-        let bundle = BundleId::IRONWOOD_JOINSPLIT;
-        let envelope = Envelope::new(
-            self.header,
-            if self.fee == 0 {
-                vec![]
-            } else {
-                vec![
-                    ValuePoolDelta {
-                        bundle,
-                        value: self.fee.try_into().unwrap(),
-                    },
-                    ValuePoolDelta {
-                        bundle: BundleId::FEE,
-                        value: (-self.fee).try_into().unwrap(),
-                    },
-                ]
-            },
-            vec![BundleData {
-                bundle,
-                data: self.iron.clone(),
-            }],
-            vec![BundleData {
-                bundle,
-                data: vec![3; 32],
-            }],
-        )
-        .unwrap();
-        let mut tx = vec![];
-        envelope.write(&mut tx).unwrap();
-        let mut bytes = b"HWKS\x0e\x05".to_vec();
-        prefix(&mut bytes, &tx);
-        bytes.extend(&self.notes);
-        bytes
+        request(3, self.header, self.fee, Some(self.digest), &self.notes)
     }
 
     fn build(a: &Account, fives: u8, two: bool, options: Options) -> Self {
@@ -88,24 +56,20 @@ impl Host {
         let mut host = Self {
             header: Header {
                 consensus_branch_id: BranchId::Nu9.into(),
-                expiry_height: 1000,
+                expiry_height: options.expiry.unwrap_or(1000),
             },
             fee: 0,
-            iron: vec![count],
             notes: vec![count],
             recipient: String::new(),
             digest: [0; 32],
         };
         let mut encrypted = vec![];
-        let mut hashes = vec![];
         for j in 0..fives {
-            encrypted.push(host.add::<5>(a, j, &options, &mut hashes));
+            encrypted.push(host.add::<5>(a, j, &options));
         }
         if two {
-            encrypted.push(host.add::<2>(a, fives, &options, &mut hashes));
+            encrypted.push(host.add::<2>(a, fives, &options));
         }
-        host.iron.push(1);
-        host.iron.extend(hashes);
         let effects = Effects::new(
             host.header,
             Zatoshis::from_nonnegative_i64(host.fee).unwrap(),
@@ -121,13 +85,7 @@ impl Host {
         host
     }
 
-    fn add<const N: usize>(
-        &mut self,
-        a: &Account,
-        j: u8,
-        opt: &Options,
-        hashes: &mut Vec<u8>,
-    ) -> EncryptedJoinSplit {
+    fn add<const N: usize>(&mut self, a: &Account, j: u8, opt: &Options) -> EncryptedJoinSplit {
         self.notes.extend([N as u8; 2]);
         let salt = if opt.duplicate { 1 } else { 1 + j * 5 };
         let spent = inputs::<N>(&mut self.notes, &a.switched, NoteVersion::V3, salt);
@@ -157,10 +115,6 @@ impl Host {
             (addr, NoteValue::from_raw(value), [30 + j * 5 + i as u8; 32])
         });
         let js = JoinSplitNotes::new(&a.switched, spent, outputs).unwrap();
-        self.iron.extend([N as u8; 2]);
-        self.iron
-            .extend(js.nullifiers().into_iter().flat_map(|nf| nf.to_bytes()));
-        self.iron.extend(js.value_balance().to_le_bytes());
         let mut sealed = vec![];
         let mut payloads = vec![];
         for (i, note) in js.outputs().iter().enumerate() {
@@ -169,10 +123,6 @@ impl Host {
                 (_, 1) if opt.hidden_memo => MemoBytes::from_bytes(b"hidden").unwrap(),
                 _ => MemoBytes::empty(),
             };
-            self.notes.extend(note.recipient().to_raw_address_bytes());
-            self.notes.extend(note.value().inner().to_le_bytes());
-            self.notes.extend(note.rseed().as_bytes());
-            prefix(&mut self.notes, memo.as_slice());
             let address = if i != 0 {
                 String::new()
             } else if opt.oversized_address {
@@ -182,23 +132,25 @@ impl Host {
             } else {
                 self.recipient.clone()
             };
-            prefix(&mut self.notes, address.as_bytes());
             let ovk = a.switched.to_ovk(if i == 1 && change_value > 0 {
                 Scope::Internal
             } else {
                 Scope::External
             });
-            let (output, payload) = if opt.hybrid && i == 0 {
-                hybrid_output(*note, memo.into_bytes(), &ovk)
+            let (ciphertext, payload) = if opt.hybrid && i == 0 {
+                hybrid_output(*note, *memo.as_array(), &ovk)
             } else {
-                random_output(*note, memo.into_bytes(), &ovk)
+                random_output(*note, *memo.as_array(), &ovk)
             };
-            self.iron.extend(output.cmx().to_bytes());
-            self.iron.extend(output.ephemeral_key().0);
-            self.iron.extend(output.enc_ciphertext());
-            self.iron.extend(output.out_ciphertext());
-            hashes.extend(ironwood_opaque_payload_hash(payload.as_bytes()));
-            sealed.push(output);
+            output(
+                &mut self.notes,
+                note,
+                ironwood_opaque_payload_hash(payload.as_bytes()),
+                &memo,
+                (i == 0).then_some(address.as_str()),
+                note.value().inner() == 0 || opt.foreign_change,
+            );
+            sealed.push(ciphertext);
             payloads.push(payload);
         }
         EncryptedJoinSplit::new(
@@ -341,8 +293,27 @@ fn approval_requires_full_range_account_and_displayed_digest() {
     ));
     // Only hashes are on the wire. A changed hash must invalidate prior
     // confirmation and cannot produce a signature for the host transaction.
-    *host.iron.last_mut().unwrap() ^= 1;
-    let changed = a.review_pq_shielded(&host.bytes(), 999).unwrap();
+    let hash = host.notes.len() - OUTPUT + 40;
+    host.notes[hash] ^= 1;
+    assert_eq!(
+        a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
+        Error::SighashMismatch
+    );
+    let changed = a
+        .review_pq_shielded(
+            &Host::build(
+                &a,
+                1,
+                true,
+                Options {
+                    fee: Some(79_999),
+                    ..Default::default()
+                },
+            )
+            .bytes(),
+            999,
+        )
+        .unwrap();
     assert_ne!(changed.summary().sighash, shown.sighash);
     assert!(matches!(
         changed.approve(&shown, 0..7),
@@ -367,18 +338,17 @@ fn checks_late_inputs_and_padding_across_splits() {
         Error::DuplicateNullifier
     );
     let mut host = Host::build(&a, 1, true, Options::default());
-    let nf = 3 + 5 * 32 + 8 + 5 * SEALED + 2 + 32;
-    host.iron[nf] ^= 1;
+    let last = host.notes.len() - 2 * OUTPUT - 4 - host.recipient.len() - 43 - NOTE;
+    host.notes[last + NOTE - 1] ^= 1;
     assert_eq!(
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
-        Error::NullifierMismatch
+        Error::SighashMismatch
     );
-    host.iron[nf] ^= 1;
+    host.notes[last + NOTE - 1] ^= 1;
     let legacy = a
         .legacy
         .address_at(0u32, Scope::External)
         .to_raw_address_bytes();
-    let last = host.notes.len() - 2 * OUTPUT - host.recipient.len() - NOTE;
     host.notes[last..last + 43].copy_from_slice(&legacy);
     assert_eq!(
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
@@ -395,7 +365,7 @@ fn rejects_inconsistent_recipient_memo_change_and_hybrid_delivery() {
                 wrong_recipient: true,
                 ..Default::default()
             },
-            Error::OutputMismatch,
+            Error::SighashMismatch,
         ),
         (
             Options {
@@ -416,7 +386,7 @@ fn rejects_inconsistent_recipient_memo_change_and_hybrid_delivery() {
                 hybrid: true,
                 ..Default::default()
             },
-            Error::HybridNotSupported,
+            Error::SighashMismatch,
         ),
         (
             Options {
@@ -435,23 +405,34 @@ fn rejects_inconsistent_recipient_memo_change_and_hybrid_delivery() {
 }
 
 #[test]
-fn checks_both_ciphertexts_and_balances_of_last_split() {
+fn checks_last_padding_and_fee_and_requires_a_digest() {
     let a = account();
     let mut host = Host::build(&a, 1, true, Options::default());
-    let last = host.iron.len() - 7 * 32 - 1 - SEALED;
+    let last = host.notes.len() - 43 - OUTPUT;
     for (offset, expected) in [
-        (last, Error::OutputMismatch),
-        (last + 64, Error::HybridNotSupported),
-        (last + 64 + 580, Error::HybridNotSupported),
-        (last - SEALED - 8, Error::BalanceMismatch),
+        (last, Error::ExternalRecipient),
+        (last + 8, Error::SighashMismatch),
+        (last + 40, Error::SighashMismatch),
+        (last + 76, Error::NonEmptyMemo),
+        (last + 77, Error::InvalidWire),
     ] {
-        host.iron[offset] ^= 1;
+        host.notes[offset] ^= 1;
         assert_eq!(
             a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
             expected
         );
-        host.iron[offset] ^= 1;
+        host.notes[offset] ^= 1;
     }
+    let missing = request(3, host.header, host.fee, None, &host.notes);
+    assert_eq!(
+        a.review_pq_shielded(&missing, 999).unwrap_err(),
+        Error::InvalidWire
+    );
+    host.digest[0] ^= 1;
+    assert_eq!(
+        a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
+        Error::SighashMismatch
+    );
     host.fee -= 1;
     assert_eq!(
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
@@ -468,7 +449,7 @@ fn bounded_v7_payment_only() {
     let bytes = host.bytes();
     assert_eq!(bad(b"ZIWP"), Error::InvalidWire);
     assert_eq!(bad(&bytes[..bytes.len() - 1]), Error::InvalidWire);
-    for offset in [4, 5, 10, 14] {
+    for offset in [4, 5, 22] {
         let mut damaged = bytes.clone();
         damaged[offset] ^= 1;
         assert_eq!(bad(&damaged), Error::InvalidWire);
@@ -561,4 +542,78 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
         assert_eq!(decoded, response);
         assert!(SigningRoundResponse::decode_for_request(&wire, &build(2), false).is_err());
     }
+}
+
+#[test]
+fn public_testnet_hwks_vectors() {
+    use super::test_host::Options as Switch;
+    let wallet = vizor_vault_test_host::pq_wallet::PqWallet::public("").unwrap();
+    let account = Account::derive(Network::Testnet, 0, wallet.seed()).unwrap();
+    let expiry = Some(5_000_000);
+    let check = |name: &str, bytes: Vec<u8>| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../vizor-vault-store/tests/hwks")
+            .join(format!("{name}.hwks"));
+        if std::env::var_os("VAULT_WRITE_HWKS_FIXTURES").is_some() {
+            std::fs::write(&path, &bytes).unwrap();
+        }
+        assert_eq!(std::fs::read(path).unwrap(), bytes, "{name}");
+    };
+    for (name, options) in [
+        ("self", Switch::default()),
+        (
+            "pay",
+            Switch {
+                payment: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "max",
+            Switch {
+                payment: true,
+                missing_change: true,
+                ..Default::default()
+            },
+        ),
+        (
+            "fee",
+            Switch {
+                fee: Some(120_001),
+                ..Default::default()
+            },
+        ),
+        (
+            "underpay",
+            Switch {
+                payment: true,
+                fee: Some(119_999),
+                ..Default::default()
+            },
+        ),
+        (
+            "hybrid",
+            Switch {
+                payment: true,
+                hybrid_address: true,
+                hybrid: true,
+                ..Default::default()
+            },
+        ),
+    ] {
+        check(name, build(&account, Switch { expiry, ..options }).bytes());
+    }
+    check(
+        "payment",
+        Host::build(
+            &account,
+            0,
+            true,
+            Options {
+                expiry,
+                ..Default::default()
+            },
+        )
+        .bytes(),
+    );
 }

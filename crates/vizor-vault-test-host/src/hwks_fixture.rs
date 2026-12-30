@@ -82,5 +82,8 @@ pub fn random_output(
     memo: [u8; 512],
     ovk: &OutgoingViewingKey,
 ) -> (JoinSplitOutput, OpaquePayload) {
-    JoinSplitOutput::encrypt(Some(ovk), note, memo, &mut rand::rng()).unwrap()
+    // Reproducible filler for the public synthetic HWKS vectors.
+    use rand::{SeedableRng, rngs::StdRng};
+    let mut rng = StdRng::from_seed(*note.rseed().as_bytes());
+    JoinSplitOutput::encrypt(Some(ovk), note, memo, &mut rng).unwrap()
 }

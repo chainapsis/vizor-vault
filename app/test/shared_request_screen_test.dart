@@ -675,6 +675,7 @@ Map<String, dynamic> _event(
 Map<String, dynamic> _shieldedRound(String mode) {
   final name = switch (mode) {
     'self' => 'self_upgrade',
+    'max' => 'pay_and_upgrade_max',
     'pay' || 'multiple' => 'pay_and_upgrade',
     'pq' => 'pq_shielded',
     _ => throw ArgumentError.value(mode),
@@ -2031,6 +2032,7 @@ void main() {
   for (final (mode, title, hero, debit) in [
     ('self', 'Upgrade shielded keys', '0.0038', '0.0012'),
     ('pay', 'Pay and upgrade', '0.0009', '0.0021'),
+    ('max', 'Pay and upgrade', '0.0038', '0.005'),
     ('multiple', 'Pay and upgrade', '0.001', '0.0022'),
     ('pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
   ]) {
@@ -2082,7 +2084,11 @@ void main() {
         if (mode != 'pq') {
           expect(find.text('Moved to new keys'), findsOneWidget);
           expect(
-            find.text(mode == 'pay' ? '0.0029 $unit' : '0.0028 $unit'),
+            find.text(switch (mode) {
+              'max' => '0 $unit',
+              'pay' => '0.0029 $unit',
+              _ => '0.0028 $unit',
+            }),
             findsOneWidget,
           );
         } else {
@@ -2222,6 +2228,16 @@ void main() {
       throwsFormatException,
     );
     expect(() => parse({'self_upgrade_only': true}), throwsFormatException);
+    expect(
+      () => parse({
+        'self_upgrade_only': true,
+        'external_outputs': [],
+        'input_zat': 120000,
+        'total_leaving_zat': 120000,
+        'moved_to_new_keys_zat': 0,
+      }),
+      throwsFormatException,
+    );
     expect(() => parse({'total_leaving_zat': 120000}), throwsFormatException);
     expect(
       () => parse({'response_size_is_upper_bound': false}),

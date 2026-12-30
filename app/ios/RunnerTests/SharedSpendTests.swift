@@ -734,7 +734,7 @@ final class SharedSpendTests: XCTestCase {
   }
 
   func testNativeNu9Reviews() throws {
-    for name in ["self_upgrade", "pay_and_upgrade", "pq_shielded"] {
+    for name in ["self_upgrade", "pay_and_upgrade", "pay_and_upgrade_max", "pq_shielded"] {
       let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: name, withExtension: "json"))
       let data = try Data(contentsOf: url)
       let raw = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])

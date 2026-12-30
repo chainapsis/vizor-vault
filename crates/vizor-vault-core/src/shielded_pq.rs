@@ -18,6 +18,8 @@ mod wire;
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
+mod firmware_tests;
+#[cfg(test)]
 mod key_switch_tests;
 #[cfg(test)]
 mod payment_tests;
@@ -204,7 +206,6 @@ impl Account {
     /// Supply the trusted local chain tip. HWKS carries neither network nor tip.
     pub fn review(&self, request: &[u8], tip: u32) -> Result<KeySwitchReview, KeySwitchError> {
         key_switch::network(self.network)?;
-        let parsed = wire::parse(request, tip, self.network)?;
-        key_switch::review(rebuild::facts(self, parsed)?)
+        key_switch::review(rebuild::facts(self, request, tip)?)
     }
 }
