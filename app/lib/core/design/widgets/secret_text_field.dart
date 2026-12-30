@@ -428,11 +428,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
         _enabled &&
         _focusNode.hasFocus &&
         (_connection?.attached ?? false)) {
-      if (_preparesKeyboard ||
-          (defaultTargetPlatform == TargetPlatform.iOS &&
+      if (defaultTargetPlatform == TargetPlatform.iOS &&
+          (!widget.showPasswordSuggestions ||
               !oldWidget.showPasswordSuggestions)) {
-        // Reconfiguration resets UIKit traits. Replace the client while the
-        // keyboard stays open, then prepare the new view before showing it.
+        // Replace the client to refresh UIKit traits, including the return key.
+        // Only secure inputs need preparation before showing the new view.
         _closeInput();
         _openInput();
       } else {
@@ -595,20 +595,25 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     if (_focusNode.hasFocus) _openInput();
   }
 
+  // UIKit secure entry restricts keyboard languages. Keep passphrases
+  // masked in _paintedText while allowing the system IME to compose Unicode.
+  bool get _obscureText => switch (defaultTargetPlatform) {
+    TargetPlatform.iOS => !widget.controller._passphraseAccount,
+    TargetPlatform.android => !widget.controller._recoveryWord,
+    _ => true,
+  };
+
   TextInputConfiguration get _configuration => TextInputConfiguration(
     viewId: View.of(context).viewId,
-    // UIKit maps visiblePassword to an ASCII keyboard. Keep Unicode
-    // passphrases secure without restricting the keyboard language. Android
-    // adds PASSWORD to obscured text, so start from the plain variation.
+    // UIKit maps visiblePassword to an ASCII keyboard. Android adds
+    // PASSWORD to obscured text, so start from the plain variation.
     inputType:
         widget.controller._passphraseAccount ||
             (defaultTargetPlatform == TargetPlatform.android &&
                 !widget.controller._recoveryWord)
         ? TextInputType.text
         : TextInputType.visiblePassword,
-    obscureText:
-        !widget.controller._recoveryWord ||
-        defaultTargetPlatform != TargetPlatform.android,
+    obscureText: _obscureText,
     autocorrect: false,
     enableSuggestions: false,
     enableIMEPersonalizedLearning: false,
@@ -679,6 +684,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
 
   bool get _preparesKeyboard =>
       defaultTargetPlatform == TargetPlatform.iOS &&
+      _obscureText &&
       !widget.showPasswordSuggestions;
 
   Future<void> _prepareKeyboardAndShow(TextInputConnection connection) async {

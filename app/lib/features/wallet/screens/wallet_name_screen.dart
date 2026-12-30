@@ -238,8 +238,12 @@ class _WalletNamePageState extends State<WalletNamePage> {
                           contextMenuBuilder: null,
                           textAlign: TextAlign.center,
                           textInputAction: TextInputAction.done,
-                          textCapitalization: TextCapitalization.words,
-                          onChanged: (_) => setState(() => _nameError = null),
+                          textCapitalization: TextCapitalization.none,
+                          onChanged: (_) {
+                            if (_nameError != null) {
+                              setState(() => _nameError = null);
+                            }
+                          },
                           onSubmitted: (_) => unawaited(_save()),
                           style: nameStyle,
                           cursorColor: c.onDarkCard,
@@ -360,18 +364,21 @@ class _WalletNamePageState extends State<WalletNamePage> {
           ),
       ],
       actions: [
-        VaultButton(
-          label: !avatars.available && !avatars.replacementRequired
-              ? 'Try again'
-              : 'Save',
-          identifier: VaultSemanticIds.settingsNameSave,
-          onPressed: _saving || avatars.loading
-              ? null
-              : !avatars.available && !avatars.replacementRequired
-              ? widget.controller.refreshAccountAvatar
-              : !_valid
-              ? null
-              : _save,
+        ListenableBuilder(
+          listenable: _name,
+          builder: (context, _) => VaultButton(
+            label: !avatars.available && !avatars.replacementRequired
+                ? 'Try again'
+                : 'Save',
+            identifier: VaultSemanticIds.settingsNameSave,
+            onPressed: _saving || avatars.loading
+                ? null
+                : !avatars.available && !avatars.replacementRequired
+                ? widget.controller.refreshAccountAvatar
+                : !_valid
+                ? null
+                : _save,
+          ),
         ),
       ],
     );
