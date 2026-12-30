@@ -119,7 +119,7 @@ void main() {
       purpose: purpose,
       method: method,
       feedback: purpose == CredentialPurpose.set
-          ? CredentialFeedback.confirmationMismatch
+          ? CredentialFeedback.duplicate
           : CredentialFeedback.mismatch,
     );
     addTearDown(() async {
@@ -314,7 +314,7 @@ void main() {
             }
             if (++reads == 1) {
               if (timeout) return first.future;
-              throw PlatformException(code: 'read_failed');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             return next.future;
           },
@@ -599,49 +599,57 @@ void main() {
             tester.view.viewInsets = const FakeViewPadding(bottom: 340);
             await _paint(tester);
             await enter(tester, _primary, _password);
-            if (combined) await enter(tester, _confirmation, _password);
+            if (combined) {
+              await enter(tester, _confirmation, 'Public8!');
+              expect(
+                _outline(tester, _confirmation),
+                tester.element(_confirmation).colors.danger,
+              );
+              expect(
+                tester.widget<VaultButton>(find.byType(VaultButton)).onPressed,
+                isNull,
+              );
+              expect(native.comparisons, 0);
+              await enter(tester, _confirmation, _password);
+              expect(
+                _outline(tester, _confirmation),
+                isNot(tester.element(_confirmation).colors.danger),
+              );
+            }
             await submit(tester);
-            final errorField = combined ? _confirmation : _primary;
+            // Equal entries can still be in use by another vault.
             final message = find.text(
               combined
-                  ? 'Passwords didn’t match. Try again.'
+                  ? 'Another vault uses this password. Choose a different password.'
                   : 'That password didn’t open a vault.',
             );
             expect(message, findsOneWidget);
             expect(
-              _outline(tester, errorField),
-              tester.element(errorField).colors.danger,
+              _outline(tester, _primary),
+              tester.element(_primary).colors.danger,
             );
-            expect(tester.getSize(errorField).height, closeTo(76, .01));
+            expect(tester.getSize(_primary).height, closeTo(76, .01));
             expect(native.comparisons, 1);
             // Focus, reveal and rejected input do not constitute re-entry.
-            await tester.tap(errorField);
+            await tester.tap(_primary);
             await _paint(tester);
             expect(message, findsOneWidget);
-            await tester.tap(
-              find.bySemanticsLabel(
-                combined ? 'Show confirm password' : 'Show password',
-              ),
-            );
+            await tester.tap(find.bySemanticsLabel('Show password'));
             await _paint(tester);
             expect(message, findsOneWidget);
             tester.testTextInput.enterText(' ');
             await _paint(tester);
             expect(message, findsOneWidget);
             // Either field can start a combined-form retry.
-            final retryField = combined ? _primary : errorField;
-            final input = tester
-                .widget<VaultSecretTextField>(retryField)
-                .controller;
-            final focus = tester
-                .widget<VaultSecretTextField>(retryField)
-                .focusNode!;
-            await enter(tester, retryField, 'P');
+            final editor = tester.widget<VaultSecretTextField>(_primary);
+            final input = editor.controller;
+            final focus = editor.focusNode!;
+            await enter(tester, _primary, 'P');
             expect(message, findsNothing);
             expect(input.length, 1);
             expect(focus.hasFocus, isTrue);
             expect(
-              tester.widget<VaultSecretTextField>(retryField).controller,
+              tester.widget<VaultSecretTextField>(_primary).controller,
               same(input),
             );
             for (final field in find.byType(VaultSecretTextField).evaluate()) {
@@ -905,7 +913,9 @@ void main() {
         PlatformAppAppearanceClient.channel,
         (call) async {
           calls.add(call.method);
-          if (calls.length == 1) throw PlatformException(code: 'unavailable');
+          if (calls.length == 1) {
+            throw PlatformException(code: 'app_appearance_unavailable');
+          }
           return {'version': 1, 'enabled': false};
         },
       );
@@ -954,7 +964,9 @@ void main() {
         PlatformAppAppearanceClient.channel,
         (call) async {
           calls.add(call.method);
-          if (calls.length == 1) throw PlatformException(code: 'unavailable');
+          if (calls.length == 1) {
+            throw PlatformException(code: 'app_appearance_unavailable');
+          }
           return {'version': 1, 'enabled': true};
         },
       );

@@ -231,8 +231,9 @@ void main() {
             if (variant != 'none') {
               final allowed = switch (variant) {
                 'confirmationMismatch' => const {
-                  'setup-create-confirm-pin',
-                  'setup-create-password',
+                  'setup-create-pin',
+                  'setup-restore-pin',
+                  'change-set-pin',
                 },
                 'duplicate' => const {
                   'setup-create-pin',
@@ -394,6 +395,13 @@ void main() {
                   );
                 }
                 await _paint(tester);
+                if (variant == 'confirmationMismatch') {
+                  expect(find.text('Set a PIN'), findsOneWidget);
+                  expect(
+                    find.text('PINs didn’t match. Try again.'),
+                    findsOneWidget,
+                  );
+                }
                 if (flow == CredentialFlow.removal) {
                   expect(vaultName.characters.length, 20);
                   expect(
@@ -591,7 +599,7 @@ void main() {
                   );
                 }
               },
-              skip: _capture.isEmpty,
+              skip: _capture.isEmpty && variant != 'confirmationMismatch',
             );
           }
         }

@@ -37,12 +37,14 @@ Future<void> _captureScreen(
   String name,
 ) async {
   expect(tester.takeException(), isNull);
+  const directory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+  if (directory.isEmpty) return;
   final boundary =
       key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   await tester.runAsync(() async {
     final image = await boundary.toImage();
     final png = await image.toByteData(format: ui.ImageByteFormat.png);
-    final path = File('../artifacts/flutter-captures/$name.png');
+    final path = File('$directory/$name.png');
     await path.parent.create(recursive: true);
     await path.writeAsBytes(png!.buffer.asUint8List());
     image.dispose();
@@ -205,50 +207,68 @@ void main() {
     },
   );
   for (final width in [308, 342, 272]) {
-    testWidgets('actual Flutter QR raster is exported at $width logical pixels', (
-      tester,
-    ) async {
-      final source = fixture();
-      final display = AccountDisplay.fromNative(source);
-      addTearDown(display.close);
-      final key = GlobalKey();
-      for (var index = 0; index < display.frames.length; index++) {
-        await tester.pumpWidget(
-          MaterialApp(
-            home: Center(
-              child: RepaintBoundary(
-                key: key,
-                child: SizedBox.square(
-                  dimension: width.toDouble(),
-                  child: CustomPaint(
-                    painter: QrMatrixPainter(display.frames[index]),
+    testWidgets(
+      'Flutter QR raster has a non-uniform PNG at $width logical pixels',
+      (tester) async {
+        final source = fixture();
+        final display = AccountDisplay.fromNative(source);
+        addTearDown(display.close);
+        expect(display.frames, isNotEmpty);
+        final key = GlobalKey();
+        for (var index = 0; index < display.frames.length; index++) {
+          await tester.pumpWidget(
+            MaterialApp(
+              home: Center(
+                child: RepaintBoundary(
+                  key: key,
+                  child: SizedBox.square(
+                    dimension: width.toDouble(),
+                    child: CustomPaint(
+                      painter: QrMatrixPainter(display.frames[index]),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final boundary =
-            key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
-        await tester.runAsync(() async {
-          final image = await boundary.toImage(pixelRatio: 1);
-          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          final path = File(
-            '../artifacts/account-qr/flutter-$width/frame-${index.toString().padLeft(3, '0')}.png',
           );
-          await path.parent.create(recursive: true);
-          await File('${path.parent.path}/metadata.json').writeAsString(
-            jsonEncode({
-              'network': kSignerNetwork,
-              'frameCount': display.frames.length,
-            }),
-          );
-          await path.writeAsBytes(bytes!.buffer.asUint8List());
-          image.dispose();
-        });
-      }
-    });
+          await tester.pumpAndSettle();
+          final boundary =
+              key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          await tester.runAsync(() async {
+            final image = await boundary.toImage(pixelRatio: 1);
+            try {
+              expect(image.width, width);
+              expect(image.height, width);
+              final pixels = (await image.toByteData())!.buffer.asUint32List();
+              expect(pixels, hasLength(width * width));
+              expect(pixels.any((pixel) => pixel != pixels.first), isTrue);
+              final bytes = (await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              ))!.buffer.asUint8List();
+              expect(bytes.length, greaterThan(8));
+              expect(bytes.take(8), [137, 80, 78, 71, 13, 10, 26, 10]);
+              const directory = String.fromEnvironment(
+                'VAULT_CAPTURE_DIRECTORY',
+              );
+              if (directory.isEmpty) return;
+              final path = File(
+                '$directory/account-qr/flutter-$width/frame-${index.toString().padLeft(3, '0')}.png',
+              );
+              await path.parent.create(recursive: true);
+              await File('${path.parent.path}/metadata.json').writeAsString(
+                jsonEncode({
+                  'network': kSignerNetwork,
+                  'frameCount': display.frames.length,
+                }),
+              );
+              await path.writeAsBytes(bytes);
+            } finally {
+              image.dispose();
+            }
+          });
+        }
+      },
+    );
   }
   for (final size in [
     const Size(390, 844),

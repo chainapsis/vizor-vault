@@ -55,6 +55,44 @@ void main() {
     }
   });
 
+  for (final code in [
+    'one_time_address_verification_setting_unavailable',
+    'vault_busy',
+  ]) {
+    test(
+      'only an explicit unavailable read authorizes repair for $code',
+      () async {
+        messenger.setMockMethodCallHandler(
+          channel,
+          (_) async => throw PlatformException(code: code),
+        );
+        final ordinary = throwsA(
+          allOf(
+            isA<NativeFailure>().having(
+              (failure) => failure.code,
+              'code',
+              'one_time_address_verification_setting_unavailable',
+            ),
+            isNot(isA<ExperimentalSettingNeedsRepair>()),
+          ),
+        );
+        await expectLater(
+          service.read(),
+          code == 'vault_busy'
+              ? ordinary
+              : throwsA(
+                  isA<ExperimentalSettingNeedsRepair>().having(
+                    (failure) => failure.code,
+                    'code',
+                    code,
+                  ),
+                ),
+        );
+        await expectLater(service.set(enabled: true), ordinary);
+      },
+    );
+  }
+
   test('bounds channel failures to a setting-scoped failure', () async {
     messenger.setMockMethodCallHandler(
       channel,

@@ -150,7 +150,9 @@ void main() {
       ('accented', accentedSequence, 'éá'),
     ]) {
       testWidgets(
-        '$platform $label passphrase composes without editor echoes',
+        // Inject Dart editing values. KoreanKeyboardTests in AppFlowUITests.swift
+        // exercises replacement ranges with the UIKit software keyboard.
+        'Dart passphrase editor accepts $label composing values without echo ($platform policy)',
         (tester) async {
           final controller = await mount(tester, platform, 'extra');
           await composeImeSequence(tester, () => _value(tester), steps);

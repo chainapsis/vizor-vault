@@ -2347,22 +2347,6 @@ void main() {
     },
   );
 
-  test(
-    'selection receipt delay commits the exact prepared owner once',
-    () async {
-      final value = rig();
-      value.service.selectionReceipt = Completer<void>();
-      await value.controller.start();
-      value.service.eventsController.add(
-        _event(value.service.session, 'candidate'),
-      );
-      await _flush();
-
-      value.service.selectionReceipt!.complete();
-      await _flush();
-    },
-  );
-
   test('transient inactive covers and resumes without cleanup', () async {
     final value = rig();
     await value.controller.start();

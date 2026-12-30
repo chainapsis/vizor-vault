@@ -27,7 +27,7 @@ void main() {
         if (call.method == 'pinShuffleWrite') {
           writes++;
           if (!reject) stored = call.arguments['enabled'] as bool;
-          throw PlatformException(code: 'lost_reply');
+          throw PlatformException(code: 'app_appearance_unavailable');
         }
         if (fail) return {'version': 1, 'enabled': 1};
         return {'version': 1, 'enabled': stored};
@@ -111,7 +111,7 @@ void main() {
         (call) async {
           if (call.method == 'pinShuffleRead') reads++;
           if (call.method == 'pinShuffleWrite') {
-            throw PlatformException(code: 'lost_reply');
+            throw PlatformException(code: 'app_appearance_unavailable');
           }
           return {'version': 1, 'enabled': malformed ? 1 : false};
         },

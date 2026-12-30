@@ -114,7 +114,9 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.android, TargetPlatform.iOS]) {
-    testWidgets('Korean name composes and saves once on $platform', (
+    // Inject Dart editing values. KoreanKeyboardTests in AppFlowUITests.swift
+    // exercises replacement ranges with the UIKit software keyboard.
+    testWidgets('Dart name handles composing values without echo ($platform)', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = platform;
@@ -247,7 +249,9 @@ void main() {
       },
     );
 
-    testWidgets('live name input keeps local input privacy on $platform', (
+    // Observe Flutter intents and Clipboard.setData. KeyboardToolbarHandlerTests.swift
+    // checks that VaultTextExportGuard blocks UIKit export to UIPasteboard.
+    testWidgets('Name blocks Flutter clipboard writes via intents ($platform)', (
       tester,
     ) async {
       debugDefaultTargetPlatformOverride = platform;

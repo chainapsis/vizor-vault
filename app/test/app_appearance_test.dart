@@ -39,7 +39,7 @@ void main() {
           case 'missing plugin':
             throw MissingPluginException();
           case 'platform exception':
-            throw PlatformException(code: 'synthetic');
+            throw PlatformException(code: 'app_appearance_unavailable');
           case 'malformed reply':
             return {'version': 1, 'theme': 'unknown'};
           default:

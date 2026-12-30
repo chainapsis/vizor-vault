@@ -44,11 +44,13 @@ void main() {
         calls.add(call.method);
         if (call.method == '${name}Write') {
           if (commit) stored = call.arguments['enabled'] as bool;
-          throw PlatformException(code: 'lost_reply');
+          throw PlatformException(code: 'app_appearance_unavailable');
         }
         if (call.method == '${name}Read') {
           await pending?.future;
-          if (failRead) throw PlatformException(code: 'read_failed');
+          if (failRead) {
+            throw PlatformException(code: 'app_appearance_unavailable');
+          }
         }
         return {'version': 1, 'enabled': stored};
       });
@@ -221,7 +223,7 @@ void main() {
               return {'version': 1, 'enabled': true};
             }
             if (failRead && call.method == 'pinShuffleRead') {
-              throw PlatformException(code: 'read_failed');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             final key = saved.keys.singleWhere(call.method.startsWith);
             if (call.method.endsWith('Write')) {

@@ -7,13 +7,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_privacy_host.dart';
 import 'package:vizor_vault/app/privacy_cover_controller.dart';
+import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
-import 'package:vizor_vault/core/design/widgets/task_components.dart'
-    show showVaultDetailsSheet;
-import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
 import 'package:vizor_vault/features/settings/native/app_appearance_client.dart';
@@ -22,12 +20,14 @@ import 'package:vizor_vault/features/setup/native/recovery_client.dart';
 import 'package:vizor_vault/features/setup/native/recovery_input_client.dart';
 import 'package:vizor_vault/features/setup/screens/recovery_input_screen.dart';
 import 'package:vizor_vault/features/setup/state/setup_flow_controller.dart';
+import 'package:vizor_vault/features/setup/widgets/recovery_entered_words_sheet.dart';
 import 'package:vizor_vault/features/wallet/native/passphrase_account_contract.dart';
 import 'package:vizor_vault/features/wallet/screens/passphrase_account_screen.dart';
 import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 import 'package:vizor_vault/features/wallet/widgets/vault_keyboard.dart';
 import 'package:vizor_vault/features/wallet/widgets/vault_keyboard_presence.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'setup_flow_controller_test.dart'
     show ControlledSetupClient, nextMicrotasks;
 import 'support/credential_operation_actor.dart';
@@ -115,6 +115,132 @@ class _StubRecoveryInputClient implements RecoveryInputClient {
 
   @override
   Future<void> cancel(RecoveryInputBinding binding) async {}
+}
+
+Future<void> _mountRestoreWithKeyboard(WidgetTester tester) async {
+  tester.view
+    ..devicePixelRatio = 1
+    ..physicalSize = const Size(390, 844);
+  addTearDown(tester.view.reset);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  final messenger = tester.binding.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(
+    PlatformAppAppearanceClient.channel,
+    (_) async => {'version': 1, 'enabled': true},
+  );
+  final pref = VaultKeyboardPreference();
+  await pref.load();
+  final native = ControlledSetupClient();
+  final rig = RetirementRig(recoveryClient: native)..empty();
+  const channel = MethodChannel(credentialChannelName);
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    final fields = call.arguments as Map;
+    return switch (call.method) {
+      'recoveryInput.begin' => {
+        ...fields,
+        'status': 'input',
+        'token': Uint8List(32)..fillRange(0, 32, 7),
+      },
+      'recoveryInput.cancel' => {...fields, 'status': 'closed'},
+      _ => fail('Unexpected recovery method ${call.method}'),
+    };
+  });
+  addTearDown(() async {
+    await tester.pumpWidget(const SizedBox.shrink());
+    await rig.dispose();
+    pref.dispose();
+    messenger.setMockMethodCallHandler(channel, null);
+  });
+  await rig.app.refreshInventory();
+  await rig.app.beginRestore();
+  rig.app.continueSetupIntroduction();
+  await rig.app.inspectProtection();
+  await tester.pumpWidget(
+    MaterialApp(
+      theme: buildAppTheme(Brightness.light),
+      builder: (_, child) => VaultKeyboardHost(preference: pref, child: child!),
+      home: ProductShell(controller: rig.app),
+    ),
+  );
+  unawaited(rig.app.launchRecovery(RecoveryMode.restore));
+  await tester.pumpAndSettle();
+  native.continueReply = Completer<SetupFlowSnapshot>()
+    ..complete(native.receipt(SetupFlowPhase.restoreInput));
+  await rig.app.setupFlow.continueFlow();
+  await tester.pumpAndSettle();
+  expect(find.byType(RecoveryInputScreen), findsOneWidget);
+  expect(find.byType(VaultKeyboard), findsOneWidget);
+  // The real discard prompt requires a committed word, not just a prefix.
+  await tester.tap(_kbKey('key.97'));
+  await tester.pump();
+  await tester.tap(_kbKey('key.98'));
+  await tester.pump();
+  await tester.tap(vaultControl('vault.recovery.input.suggestion.0'));
+  await tester.pumpAndSettle();
+  expect(find.byType(VaultKeyboard), findsOneWidget);
+}
+
+Future<void> _expectPassphraseKeyboardExit(
+  WidgetTester tester, {
+  required bool switchToSystem,
+}) async {
+  final panel = find.byType(VaultKeyboard);
+  final layout = find.byType(VaultKeyboardLayout);
+  final scaffold = find.byType(StepScaffold);
+  final fields = find.byType(VaultSecretTextField);
+  final originalLayout = tester.element(layout);
+  final originalScaffold = tester.element(scaffold);
+  final states = tester.stateList(fields).toList();
+  expect(states, hasLength(2));
+  final original = [for (var i = 0; i < 2; i++) tester.getRect(fields.at(i))];
+  final height = tester.view.physicalSize.height / tester.view.devicePixelRatio;
+  final start = tester.getTopLeft(panel).dy;
+  var top = start;
+  var sawTravel = false;
+  var closed = false;
+  var inset = 0.0;
+  await tester.tap(_kbKey(switchToSystem ? 'system' : 'dismiss'));
+  for (var ms = 0; ms <= 960; ms += 16) {
+    // The host has no OS keyboard. Drive its inset only after TextInput attaches.
+    if (switchToSystem && tester.testTextInput.hasAnyClients && inset < 300) {
+      inset += 20;
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+    }
+    await tester.pump(Duration(milliseconds: ms == 0 ? 0 : 16));
+    final reason = 'at ${ms}ms';
+    expect(tester.element(layout), same(originalLayout), reason: reason);
+    expect(tester.element(scaffold), same(originalScaffold), reason: reason);
+    expect(fields, findsNWidgets(2), reason: reason);
+    final visible = panel.evaluate().isNotEmpty;
+    if (visible) {
+      expect(closed, isFalse, reason: reason);
+      expect(tester.testTextInput.hasAnyClients, isFalse, reason: reason);
+      expect(tester.view.viewInsets.bottom, 0, reason: reason);
+      final next = tester.getTopLeft(panel).dy;
+      expect(next, greaterThanOrEqualTo(top), reason: reason);
+      top = next;
+      if (top > start && top < height) sawTravel = true;
+    } else {
+      closed = true;
+    }
+    for (var i = 0; i < 2; i++) {
+      final field = fields.at(i);
+      expect(tester.state(field), same(states[i]), reason: reason);
+      final rect = tester.getRect(field);
+      expect(rect.isEmpty, isFalse, reason: reason);
+      expect(rect, original[i], reason: reason);
+      expect(rect.top, greaterThanOrEqualTo(0), reason: reason);
+      expect(
+        rect.bottom,
+        lessThanOrEqualTo(visible ? top : height - inset),
+        reason: reason,
+      );
+    }
+  }
+  expect(sawTravel, isTrue);
+  expect(panel, findsNothing);
+  expect(tester.testTextInput.hasAnyClients, switchToSystem);
+  expect(inset, switchToSystem ? 300 : 0);
 }
 
 void main() {
@@ -596,92 +722,25 @@ void main() {
     testWidgets(
       'modal bottom sheet over RecoveryInputScreen hides hoisted VaultKeyboard, allows tapping sheet buttons, and restores keyboard on dismiss',
       (tester) async {
-        tester.view
-          ..devicePixelRatio = 1
-          ..physicalSize = const Size(390, 844);
-        addTearDown(tester.view.reset);
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          PlatformAppAppearanceClient.channel,
-          (_) async => {'version': 1, 'enabled': true},
-        );
-        final pref = VaultKeyboardPreference();
-        await pref.load();
-        final native = ControlledSetupClient();
-        final flow = SetupFlowController(native);
-        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
-        await nextMicrotasks();
-        native.continueReply = Completer()
-          ..complete(native.receipt(SetupFlowPhase.restoreInput));
-        await flow.continueFlow();
-        final inputClient = _StubRecoveryInputClient();
-        bool? sheetResult;
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          pref.dispose();
-          flow.dispose();
-        });
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            // Mirror production app.dart: VaultKeyboardHost wraps the Navigator.
-            builder: (context, child) =>
-                VaultKeyboardHost(preference: pref, child: child!),
-            home: Builder(
-              builder: (pageContext) => RecoveryInputScreen(
-                flow: flow,
-                frame: flow.publicFrame!,
-                onBack: () async {
-                  sheetResult = await showVaultDetailsSheet<bool>(
-                    pageContext,
-                    title: 'Discard what you entered?',
-                    closeLabel: 'Keep going',
-                    child: Builder(
-                      builder: (promptContext) => Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          VaultButton(
-                            label: 'Keep going',
-                            identifier: 'vault.setup.discard.keep',
-                            onPressed: () =>
-                                Navigator.of(promptContext).pop(false),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                },
-                client: inputClient,
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        expect(find.byType(VaultKeyboard), findsOneWidget);
+        await _mountRestoreWithKeyboard(tester);
+        final field = find.byType(VaultSecretTextField);
+        final state = tester.state(field);
         await tester.tap(_kbKey('key.97')); // 'a'
         await tester.pump();
 
         // Tap Back to open the modal bottom sheet above RecoveryInputScreen.
         await tester.tap(vaultControl(VaultSemanticIds.actionBack));
-        await tester.pumpAndSettle();
-
-        // Hoisted VaultKeyboardPanel is hidden so it never overlays or intercepts
-        // the bottom sheet's controls.
+        final title = find.text('Discard what you entered?');
+        await tester.pump();
         expect(find.byType(VaultKeyboard), findsNothing);
-        expect(find.text('Discard what you entered?'), findsOneWidget);
-
-        // Tap 'Keep going' on the modal sheet -> sheet dismisses cleanly.
+        await tester.pumpAndSettle();
+        expect(title, findsOneWidget);
+        expect(vaultControl('vault.setup.discard.confirm'), findsOneWidget);
+        expect(find.byType(VaultKeyboard), findsNothing);
         await tester.tap(vaultControl('vault.setup.discard.keep'));
         await tester.pumpAndSettle();
-
-        expect(sheetResult, isFalse);
-        expect(find.text('Discard what you entered?'), findsNothing);
-        // VaultKeyboard restores cleanly and continues typing into the draft.
+        expect(title, findsNothing);
+        expect(tester.state(field), same(state));
         expect(find.byType(VaultKeyboard), findsOneWidget);
         await tester.tap(_kbKey('key.98')); // 'b' -> 'ab' -> 'abandon'
         await tester.pump();
@@ -881,9 +940,7 @@ void main() {
         expect(tester.getSemantics(dismiss).label, 'Hide keyboard');
 
         // Tap toolbar Done/check button -> Vault keyboard animates down.
-        await tester.tap(dismiss);
-        await tester.pumpAndSettle();
-        expect(find.byType(VaultKeyboard), findsNothing);
+        await _expectPassphraseKeyboardExit(tester, switchToSystem: false);
 
         // Tapping Passphrase field re-focuses it and re-opens Vault keyboard.
         await tester.tap(vaultControl('vault.passphraseAccount.primary'));
@@ -946,7 +1003,7 @@ void main() {
     );
 
     testWidgets(
-      'PassphraseAccountScreen System keyboard switch clears both fields and keeps screen state mounted without remount flicker',
+      'PassphraseAccountScreen System keyboard switch clears both fields and keeps them in place on each frame',
       (tester) async {
         tester.view
           ..devicePixelRatio = 1
@@ -984,13 +1041,6 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Capture mounted elements/states before switching keyboards.
-        final layoutBefore = tester.element(find.byType(VaultKeyboardLayout));
-        final scaffoldBefore = tester.element(find.byType(StepScaffold));
-        final fieldStatesBefore = tester
-            .stateList(find.byType(VaultSecretTextField))
-            .toList();
-
         // Type into both fields.
         await tester.tap(_kbKey('key.97'));
         await tester.pump();
@@ -999,29 +1049,12 @@ void main() {
         await tester.tap(_kbKey('key.98'));
         await tester.pump();
 
-        // Switch to System keyboard.
-        await tester.tap(_kbKey('system'));
-        await tester.pumpAndSettle();
-
-        // Security invariant: both fields cleared, VaultKeyboard hidden, OS IME attached.
-        expect(find.byType(VaultKeyboard), findsNothing);
-        final fields = tester
+        Iterable<int> lengths() => tester
             .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
-            .toList();
-        expect(fields[0].controller.isEmpty, isTrue);
-        expect(fields[1].controller.isEmpty, isTrue);
-        expect(tester.testTextInput.hasAnyClients, isTrue);
-
-        // No remount flicker: layout, StepScaffold, and field states stayed mounted.
-        final layoutAfter = tester.element(find.byType(VaultKeyboardLayout));
-        final scaffoldAfter = tester.element(find.byType(StepScaffold));
-        final fieldStatesAfter = tester
-            .stateList(find.byType(VaultSecretTextField))
-            .toList();
-        expect(identical(layoutAfter, layoutBefore), isTrue);
-        expect(identical(scaffoldAfter, scaffoldBefore), isTrue);
-        expect(identical(fieldStatesAfter[0], fieldStatesBefore[0]), isTrue);
-        expect(identical(fieldStatesAfter[1], fieldStatesBefore[1]), isTrue);
+            .map((field) => field.controller.length);
+        expect(lengths(), [1, 1]);
+        await _expectPassphraseKeyboardExit(tester, switchToSystem: true);
+        expect(lengths(), [0, 0]);
       },
     );
 
@@ -1165,71 +1198,7 @@ void main() {
       (tester) async {
         debugDefaultTargetPlatformOverride = TargetPlatform.android;
         addTearDown(() => debugDefaultTargetPlatformOverride = null);
-        tester.view
-          ..devicePixelRatio = 1
-          ..physicalSize = const Size(390, 844);
-        addTearDown(tester.view.reset);
-        tester.binding.handleAppLifecycleStateChanged(
-          AppLifecycleState.resumed,
-        );
-        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-          PlatformAppAppearanceClient.channel,
-          (_) async => {'version': 1, 'enabled': true},
-        );
-        final pref = VaultKeyboardPreference();
-        await pref.load();
-        final native = ControlledSetupClient();
-        final flow = SetupFlowController(native);
-        flow.run(RecoveryMode.restore, RecoveryProfile.iosKeychain).ignore();
-        await nextMicrotasks();
-        native.continueReply = Completer()
-          ..complete(native.receipt(SetupFlowPhase.restoreInput));
-        await flow.continueFlow();
-        final inputClient = _StubRecoveryInputClient();
-        addTearDown(() async {
-          await tester.pumpWidget(const SizedBox.shrink());
-          pref.dispose();
-          flow.dispose();
-        });
-
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(Brightness.light),
-            builder: (context, child) =>
-                VaultKeyboardHost(preference: pref, child: child!),
-            home: Builder(
-              builder: (pageContext) => RecoveryInputScreen(
-                flow: flow,
-                frame: flow.publicFrame!,
-                onBack: () async {
-                  await showVaultDetailsSheet<bool>(
-                    pageContext,
-                    title: 'Discard what you entered?',
-                    closeLabel: 'Keep going',
-                    child: Builder(
-                      builder: (promptContext) => VaultButton(
-                        label: 'Keep going',
-                        identifier: 'vault.setup.discard.keep',
-                        onPressed: () => Navigator.of(promptContext).pop(false),
-                      ),
-                    ),
-                  );
-                },
-                client: inputClient,
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        // Enter Word 1 ('abandon') so 'View entered' becomes available.
-        await tester.tap(_kbKey('key.97'));
-        await tester.pump();
-        await tester.tap(_kbKey('key.98'));
-        await tester.pump();
-        await tester.tap(vaultControl('vault.recovery.input.suggestion.0'));
-        await tester.pumpAndSettle();
-        expect(find.byType(VaultKeyboard), findsOneWidget);
+        await _mountRestoreWithKeyboard(tester);
 
         // 1) Tap 'View entered' while keyboard is open: the sheet must never be
         // overlaid by a closing VaultKeyboard on the first or intermediate frames.
@@ -1241,8 +1210,9 @@ void main() {
         await tester.pumpAndSettle();
 
         // Close the entered-words sheet and verify VaultKeyboard returns.
-        tester.state<NavigatorState>(find.byType(Navigator)).pop();
+        await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
+        expect(find.byType(RecoveryEnteredWordsSheet), findsNothing);
         expect(find.byType(VaultKeyboard), findsOneWidget);
 
         // 2) Unfocus first so _client becomes null and a closing animation is
@@ -1522,7 +1492,7 @@ void main() {
           (call) async {
             calls.add(call.method);
             if (calls.length == 1) {
-              throw PlatformException(code: 'unavailable');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             return {'version': 1, 'enabled': false};
           },
@@ -1599,7 +1569,7 @@ void main() {
           (call) async {
             calls.add(call.method);
             if (calls.length == 1) {
-              throw PlatformException(code: 'unavailable');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             return {'version': 1, 'enabled': false};
           },

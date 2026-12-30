@@ -80,6 +80,24 @@ void main() {
     ]);
   });
 
+  for (final code in ['vault_camera_permission', 'vault_inactive']) {
+    test('address scan start preserves $code across the channel', () async {
+      final service = PlatformAddressCheckClient(
+        selectedContext: fixtureWalletContext,
+      );
+      mockWalletMethods(messenger, channel, (call) async {
+        expect(call.method, 'startVaultAddressScan');
+        throw PlatformException(code: code);
+      });
+      await expectLater(
+        service.start(id),
+        throwsA(
+          isA<NativeFailure>().having((failure) => failure.code, 'code', code),
+        ),
+      );
+    });
+  }
+
   test('all six public native results preserve external internal and not-owned distinctions', () {
     for (final (name, expected) in [
       ('default_external', AddressVerdict.ownedReceive),

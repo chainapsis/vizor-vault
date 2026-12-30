@@ -94,40 +94,42 @@ class _CameraPlatform {
 }
 
 void main() {
-  testWidgets('replacement view owns results and delayed start errors', (
-    tester,
-  ) async {
-    final start = Completer<void>();
-    final camera = _CameraPlatform(tester, TargetPlatform.iOS);
-    await camera.mount(start: start.future);
-    final oldId = camera.ids.single;
-    final nextId = oldId + 1;
-    final channel = MethodChannel('com.keplr.vizor.vault/qr-camera/$nextId');
-    camera.messenger.setMockMethodCallHandler(channel, (call) async => null);
-    addTearDown(() async {
-      await tester.pumpWidget(const SizedBox.shrink());
-      camera.messenger.setMockMethodCallHandler(channel, null);
-    });
-    tester.widget<UiKitView>(find.byType(UiKitView)).onPlatformViewCreated!(
-      nextId,
-    );
-    await tester.pump();
-    await camera.emit(null, method: 'result');
-    start.completeError(PlatformException(code: 'replaced'));
-    await tester.pump();
-    expect(camera.results, isEmpty);
-    expect(camera.calls.where((call) => call.method == 'stop'), hasLength(1));
-    await camera.messenger.handlePlatformMessage(
-      channel.name,
-      _codec.encodeMethodCall(
-        MethodCall('result', Uint8List.fromList(utf8.encode('{"ok":true}'))),
-      ),
-      (_) {},
-    );
-    expect(camera.results, [
-      {'ok': true},
-    ]);
-  }, variant: TargetPlatformVariant({TargetPlatform.iOS}));
+  testWidgets(
+    'replacement view owns results and synthetic delayed start errors',
+    (tester) async {
+      final start = Completer<void>();
+      final camera = _CameraPlatform(tester, TargetPlatform.iOS);
+      await camera.mount(start: start.future);
+      final oldId = camera.ids.single;
+      final nextId = oldId + 1;
+      final channel = MethodChannel('com.keplr.vizor.vault/qr-camera/$nextId');
+      camera.messenger.setMockMethodCallHandler(channel, (call) async => null);
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        camera.messenger.setMockMethodCallHandler(channel, null);
+      });
+      tester.widget<UiKitView>(find.byType(UiKitView)).onPlatformViewCreated!(
+        nextId,
+      );
+      await tester.pump();
+      await camera.emit(null, method: 'result');
+      start.completeError(PlatformException(code: 'replaced'));
+      await tester.pump();
+      expect(camera.results, isEmpty);
+      expect(camera.calls.where((call) => call.method == 'stop'), hasLength(1));
+      await camera.messenger.handlePlatformMessage(
+        channel.name,
+        _codec.encodeMethodCall(
+          MethodCall('result', Uint8List.fromList(utf8.encode('{"ok":true}'))),
+        ),
+        (_) {},
+      );
+      expect(camera.results, [
+        {'ok': true},
+      ]);
+    },
+    variant: TargetPlatformVariant({TargetPlatform.iOS}),
+  );
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
     void platformTest(
@@ -267,7 +269,7 @@ void main() {
     });
 
     platformTest(
-      '$platform ignores results and start failure after background',
+      '$platform ignores results and synthetic start failure after background',
       (tester) async {
         final start = Completer<void>();
         final camera = _CameraPlatform(tester, platform);
@@ -287,7 +289,29 @@ void main() {
       },
     );
 
-    platformTest('$platform reports a current start failure', (tester) async {
+    for (final code in [
+      'camera_unavailable',
+      'camera_timeout',
+      'camera_invalid_handle',
+    ]) {
+      platformTest('$platform routes async camera result $code', (
+        tester,
+      ) async {
+        final camera = _CameraPlatform(tester, platform);
+        await camera.mount();
+        await tester.pump();
+        expect(camera.results, isEmpty);
+        final response = {'ok': false, 'error': code};
+        final payload = Uint8List.fromList(utf8.encode(jsonEncode(response)));
+        await camera.emit(payload, method: 'result');
+        await tester.pump();
+        expect(camera.results, [response]);
+      });
+    }
+
+    platformTest('$platform reports a synthetic start exception', (
+      tester,
+    ) async {
       final start = Completer<void>();
       final camera = _CameraPlatform(tester, platform);
       await camera.mount(start: start.future);

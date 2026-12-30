@@ -222,7 +222,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 else if (!retireDirectCapture(id)) result.error("vault_storage", "Camera closure was not confirmed.", null)
                 else activity.addressScans.verify(id) { completion -> completion.fold(
                     { verification -> result.success(mapOf("version" to 2, "id" to id, "verification" to verification)) },
-                    { failure -> result.error("vault_${((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Address verification did not complete.", null) },
+                    { failure -> result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), "Address verification did not complete.", null) },
                 ) }
             }
             "sharedSpendResponseFrame" -> {
@@ -260,7 +260,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
     fun startAddressScan(id: String, result: MethodChannel.Result) {
         val scope = try { host.reserveScope(ScopeKind.ADDRESS, id) }
             catch (error: Exception) {
-                result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Scan is unavailable now.", null)
+                result.error(androidVaultChannelCode(AndroidVaultStore.failureCode(error)), "Scan is unavailable now.", null)
                 return
             }
         scope.committed = true
@@ -272,7 +272,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                         put("version", 1); put("id", id); put("handle", accepted)
                     })
                 },
-                { error -> result.error("vault_${((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE).name.lowercase(java.util.Locale.ROOT)}", "Scan did not complete.", null) },
+                { error -> result.error(androidVaultChannelCode((error as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), "Scan did not complete.", null) },
             )
             if (!activity.addressScans.hasOwner) host.finishScope(scope, !host.custodyFault, ::deliver)
             else if (runCatching(::deliver).isFailure) {
@@ -307,7 +307,8 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
         val retained = host.nativeScope?.takeIf { it.kind == ScopeKind.SHARED_SPEND && it.id == id && activity.sharedSpends.ownsRound(id) }
         val scope = try { retained ?: host.reserveScope(ScopeKind.SHARED_SPEND, id) }
         catch (error: Exception) {
-            result.error("vault_${AndroidVaultStore.failureCode(error).name.lowercase(java.util.Locale.ROOT)}", "Signing scan is unavailable now.", null)
+            val failure = error as? VaultFailure ?: VaultFailure(AndroidVaultStore.failureCode(error))
+            result.success(sharedSpendError(id, failure))
             return
         }
         scope.committed = true
