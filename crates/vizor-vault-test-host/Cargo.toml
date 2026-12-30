@@ -12,6 +12,11 @@ name = "vault-test-host"
 path = "src/main.rs"
 
 [dependencies]
+# HWKS synthetic host, independent payload hashes and hybrid rejection fixture.
+blake2b_simd = "=1.0.5"
+transaction_wire = { workspace = true }
+chacha20poly1305 = { version = "0.11", default-features = false }
+libcrux-ml-kem = { version = "=0.0.12", default-features = false, features = ["mlkem1024"] }
 # Clears the stdio peer's command lines, frames and leases. RustCrypto; Apache-2.0 OR MIT.
 zeroize = { version = "1.9.1", features = ["serde"] }
 # Error context in fixture binaries, examples and builders. MIT OR Apache-2.0.
@@ -88,7 +93,7 @@ zcash_keys = { workspace = true, features = ["orchard", "transparent-inputs"] }
 # Note decryption checks in synthetic fixtures. zakura-core/common; MIT OR Apache-2.0.
 zcash_note_encryption = { workspace = true, default-features = true }
 # Transaction types, fees and IDs for synthetic transactions. zakura-core/common; MIT OR Apache-2.0.
-zcash_primitives = { workspace = true, default-features = true, features = ["non-standard-fees", "transparent-inputs", "backend-halo2"] }
+zcash_primitives = { workspace = true, default-features = true, features = ["pq-shielded-verification", "non-standard-fees", "transparent-inputs", "backend-halo2"] }
 # Network parameters, values and memos. zakura-core/common; MIT OR Apache-2.0.
 zcash_protocol = { workspace = true, default-features = true }
 # ZIP-32 account and diversifier indices. zcash/zip32; MIT OR Apache-2.0.

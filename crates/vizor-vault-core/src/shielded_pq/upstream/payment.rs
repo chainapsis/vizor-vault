@@ -6,51 +6,26 @@ use super::{
     sighash,
     wire::{self, IRON, Reader},
 };
-use crate::{
-    Network, PaymentReview,
-    facts::{PaymentFacts, PaymentOutput, PaymentSplit},
+use crate::shielded_pq::{
+    PaymentReview,
+    facts::{Output, PaymentFacts, PaymentSplit},
     policy::pq_shielded,
 };
 use orchard::{
     NoteVersion, bundle::commitments::OpaquePayloadHash, hardware_wallet::JoinSplitNotes,
     note_encryption::JoinSplitOutput,
 };
-use zcash_address::unified::{Address, Container, Encoding, Receiver};
 use zcash_primitives::transaction::v7::{
     BundleId, BundleType, ironwood_joinsplit::JoinSplit, pq_shielded::FeeInputs,
 };
 use zcash_protocol::{
-    consensus::{BranchId, NetworkType},
+    consensus::BranchId,
     memo::MemoBytes,
     value::{ZatBalance, Zatoshis},
 };
 use zip32::Scope;
 
 pub(super) const TAG: u8 = 1;
-
-fn recipient(network: Network, bytes: &[u8], to: [u8; 43]) -> Result<Option<String>, Error> {
-    if bytes.is_empty() {
-        return Ok(None);
-    }
-    if bytes.len() > pq_shielded::MAX_ADDRESS_BYTES {
-        return Err(Error::HybridNotSupported);
-    }
-    let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidWire)?;
-    let (chain, _, ua) = Address::decode(text).map_err(|_| Error::InvalidWire)?;
-    let expected = match network {
-        Network::Mainnet => return Err(Error::MainnetBlockedPendingAudit),
-        Network::Testnet => NetworkType::Test,
-        Network::Regtest => NetworkType::Regtest,
-    };
-    if chain != expected
-        || !ua.metadata_items().is_empty()
-        || ua.encode(&chain) != text
-        || !ua.contains_receiver(&Receiver::Orchard(to))
-    {
-        return Err(Error::OutputMismatch);
-    }
-    Ok(Some(text.to_owned()))
-}
 
 fn split<const N: usize>(
     a: &Account,
@@ -60,20 +35,14 @@ fn split<const N: usize>(
     let notes = open.inputs::<N>(NoteVersion::V3)?;
     let mut fields = Vec::with_capacity(N);
     for _ in 0..N {
-        let output = open.output()?;
-        let address = recipient(
-            a.network,
-            open.prefixed()?,
-            output.parts.0.to_raw_address_bytes(),
-        )?;
-        fields.push((output, address));
+        fields.push(open.output(a.network)?);
     }
     // Common checks V3 ownership even for padding and derives output rho
     // from the corresponding recomputed input nullifier.
     let checked = JoinSplitNotes::new(
         &a.switched,
         notes,
-        std::array::from_fn::<_, N, _>(|i| fields[i].0.parts),
+        std::array::from_fn::<_, N, _>(|i| fields[i].parts),
     )
     .map_err(|_| Error::InvalidInput)?;
     let mut inputs = Vec::with_capacity(N);
@@ -86,7 +55,7 @@ fn split<const N: usize>(
     let declared_balance = i64::from_le_bytes(effects.array()?);
     let mut outputs = Vec::with_capacity(N);
     let mut sealed = Vec::with_capacity(N);
-    for (i, ((field, recipient), note)) in fields.into_iter().zip(checked.outputs()).enumerate() {
+    for (i, (field, note)) in fields.into_iter().zip(checked.outputs()).enumerate() {
         let value = note.value().inner();
         // The wallet uses the external OVK for the first output and
         // throwaway padding. Change must also be independently owned.
@@ -98,9 +67,9 @@ fn split<const N: usize>(
         let output =
             JoinSplitOutput::rebuild(&a.switched.to_ovk(scope), *note, *field.memo.as_array())
                 .map_err(|_| Error::OutputMismatch)?;
-        outputs.push(PaymentOutput {
+        outputs.push(Output {
             value,
-            recipient,
+            recipient: field.address,
             internal: a.switched.scope_for_address(&note.recipient()) == Some(Scope::Internal),
             memo: (field.memo != MemoBytes::empty()).then(|| field.memo.as_slice().to_vec()),
             random_encryption_matches: check_ciphertext(effects, &output)?,
@@ -129,7 +98,7 @@ impl Account {
         let count = usize::from(open.byte()?);
         let header = tx.header();
         pq_shielded::shape(
-            header.consensus_branch_id == BranchId::Nu9.into(),
+            header.consensus_branch_id == u32::from(BranchId::Nu9),
             header.expiry_height,
             tip,
             count,

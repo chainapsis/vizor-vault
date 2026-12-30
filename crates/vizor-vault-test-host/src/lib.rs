@@ -59,6 +59,7 @@ pub mod dynamic_voting_response;
 pub mod finalization;
 pub mod fixture;
 pub mod governance_app_fixture;
+pub mod hwks_fixture;
 pub mod intake_budget_fixture;
 pub mod native_immediate_corpus;
 pub mod native_producer_corpus;

@@ -2,7 +2,7 @@ use super::{
     Account, Error, sighash,
     wire::{Reader, Request, TAG},
 };
-use crate::facts::{Facts, Group, Output};
+use crate::shielded_pq::facts::{Facts, Group, Output};
 use orchard::{
     Note,
     bundle::commitments::OpaquePayloadHash,
@@ -105,7 +105,8 @@ pub(super) fn facts(account: &Account, request: Request) -> Result<Facts, Error>
             Ok(Output {
                 value: note.value().inner(),
                 internal,
-                empty_memo: *memo == MemoBytes::empty(),
+                recipient: split.outputs[i].address.clone(),
+                memo: (*memo != MemoBytes::empty()).then(|| memo.as_slice().to_vec()),
                 random_encryption_matches: matches,
             })
         };

@@ -3,8 +3,9 @@
 //! or signing authority. No manifest or cross-request state is accepted.
 use crate::{
     AccountCommitment, ActionSignature, BoundedQrReassembler, BoundedReceiveStatus, Error,
-    MessageKind, NetworkId, PoolId, ReviewHash, ScopedSaplingProofKey, SigningRequest,
-    logical_manifest::LogicalOperationId, protobuf, signing_limits, validate_action_signatures,
+    MessageKind, NetworkId, PoolId, RequestFormat, ReviewHash, ScopedSaplingProofKey,
+    SigningRequest, logical_manifest::LogicalOperationId, protobuf, signing_limits,
+    validate_action_signatures,
 };
 use std::time::Duration;
 use zeroize::{Zeroize, Zeroizing};
@@ -140,10 +141,18 @@ impl Default for SigningRoundResponseReassembler {
 }
 
 impl SigningRoundResponseReassembler {
-    /// Select from the locally verified pending request before receiving any frame.
+    /// Select the format from a locally reviewed request, never from a response.
+    pub fn for_request_untimed(request: &SigningRoundRequest, has_bonsai: bool) -> Self {
+        let mut value = Self::for_pending_untimed(has_bonsai);
+        value.inner.pending_format = request.format();
+        value.inner.pending_pq |= value.inner.pending_format != RequestFormat::Pczt;
+        value
+    }
+
+    /// Select from the locally verified pending PCZT before receiving any frame.
     pub fn for_pending_untimed(has_bonsai: bool) -> Self {
         let mut value = Self::new_untimed();
-        value.inner.pending_bonsai = has_bonsai;
+        value.inner.pending_pq = has_bonsai;
         value
     }
     /// Creates a reassembler with the canonical 120-second timeout.
@@ -184,10 +193,11 @@ impl SigningRoundResponseReassembler {
         fragment: &[u8],
         now: Duration,
     ) -> Result<SigningRoundResponseReceiveStatus, Error> {
-        let has_bonsai = self.inner.pending_bonsai;
+        let pending_pq = self.inner.pending_pq;
+        let expected = self.inner.pending_format;
         self.inner
             .receive(fragment, now, |bytes| {
-                SigningRoundResponse::decode_for_pending(&bytes, has_bonsai)
+                SigningRoundResponse::decode_expected(&bytes, pending_pq, expected)
             })
             .map(|status| match status {
                 BoundedReceiveStatus::Incomplete {
@@ -322,6 +332,9 @@ impl SigningRoundRequest {
     pub const fn account_commitment(&self) -> AccountCommitment {
         self.account_commitment
     }
+    pub fn format(&self) -> RequestFormat {
+        self.children[0].request.format()
+    }
     pub fn children(&self) -> &[SigningRoundRequestChild] {
         &self.children
     }
@@ -329,14 +342,68 @@ impl SigningRoundRequest {
         self.round_digest
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
+pub enum ShieldedAuthorization {
+    PqShielded(Zeroizing<Vec<u8>>),
+    KeySwitch(Zeroizing<Vec<u8>>),
+}
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct SigningRoundResponseItem {
     pub(crate) signatures: Vec<ActionSignature>,
+    authorization: Option<ShieldedAuthorization>,
+}
+
+impl std::fmt::Debug for SigningRoundResponseItem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SigningRoundResponseItem")
+            .field("format", &self.format())
+            .finish_non_exhaustive()
+    }
 }
 
 impl SigningRoundResponseItem {
     pub const fn new(signatures: Vec<ActionSignature>) -> Self {
-        Self { signatures }
+        Self {
+            signatures,
+            authorization: None,
+        }
+    }
+
+    pub fn pq_shielded(bytes: Vec<u8>) -> Result<Self, Error> {
+        let bytes = Zeroizing::new(bytes);
+        if bytes.len() != crate::BONSAI_LITE_SIGNATURE_BYTES {
+            return Err(Error::InvalidFixedLength {
+                expected: crate::BONSAI_LITE_SIGNATURE_BYTES,
+            });
+        }
+        Ok(Self {
+            signatures: vec![],
+            authorization: Some(ShieldedAuthorization::PqShielded(bytes)),
+        })
+    }
+
+    pub fn key_switch(bytes: Vec<u8>) -> Result<Self, Error> {
+        let bytes = Zeroizing::new(bytes);
+        if bytes.is_empty() || bytes.len() > signing_limits::PQ_RESPONSE.bytes {
+            return Err(invalid("Key Switch proof length"));
+        }
+        Ok(Self {
+            signatures: vec![],
+            authorization: Some(ShieldedAuthorization::KeySwitch(bytes)),
+        })
+    }
+
+    pub fn authorization(&self) -> Option<&ShieldedAuthorization> {
+        self.authorization.as_ref()
+    }
+
+    fn format(&self) -> RequestFormat {
+        match self.authorization {
+            None => RequestFormat::Pczt,
+            Some(ShieldedAuthorization::PqShielded(_)) => RequestFormat::HwksPqShielded,
+            Some(ShieldedAuthorization::KeySwitch(_)) => RequestFormat::HwksKeySwitch,
+        }
     }
 
     pub fn signatures(&self) -> &[ActionSignature] {
@@ -357,7 +424,7 @@ impl Drop for SigningRoundResponseItem {
 #[derive(PartialEq, Eq)]
 pub struct SigningRoundResponse {
     // Local admission state only. Never read this bit from the wire.
-    pub(crate) pending_bonsai: bool,
+    pub(crate) pending_pq: bool,
     pub(crate) operation_id: LogicalOperationId,
     pub(crate) network: NetworkId,
     pub(crate) account_commitment: AccountCommitment,
@@ -374,7 +441,7 @@ impl std::fmt::Debug for SigningRoundResponse {
 }
 impl SigningRoundResponse {
     pub fn limit(&self) -> crate::ResponseLimit {
-        if self.pending_bonsai {
+        if self.pending_pq {
             signing_limits::PQ_RESPONSE
         } else {
             signing_limits::ORDINARY_RESPONSE
@@ -410,7 +477,7 @@ impl SigningRoundResponse {
         has_bonsai: bool,
     ) -> Result<Self, Error> {
         let value = Self {
-            pending_bonsai: has_bonsai,
+            pending_pq: has_bonsai || request.format() != RequestFormat::Pczt,
             operation_id: request.operation_id,
             network: request.network,
             account_commitment: request.account_commitment,
@@ -429,8 +496,32 @@ impl SigningRoundResponse {
     }
     /// Set has_bonsai only for a locally verified request requiring Bonsai signatures.
     pub fn decode_for_pending(bytes: &[u8], has_bonsai: bool) -> Result<Self, Error> {
-        match protobuf::decode_pending(crate::MessageKind::RoundResponse, bytes, has_bonsai)? {
-            crate::Message::SigningRoundResponse(value) => Ok(*value),
+        Self::decode_expected(bytes, has_bonsai, RequestFormat::Pczt)
+    }
+    pub fn decode_for_request(
+        bytes: &[u8],
+        request: &SigningRoundRequest,
+        has_bonsai: bool,
+    ) -> Result<Self, Error> {
+        let response = Self::decode_expected(
+            bytes,
+            has_bonsai || request.format() != RequestFormat::Pczt,
+            request.format(),
+        )?;
+        response.validate_request_metadata(request)?;
+        Ok(response)
+    }
+    fn decode_expected(
+        bytes: &[u8],
+        pending_pq: bool,
+        expected: RequestFormat,
+    ) -> Result<Self, Error> {
+        match protobuf::decode_pending(crate::MessageKind::RoundResponse, bytes, pending_pq)? {
+            crate::Message::SigningRoundResponse(value)
+                if value.children.iter().all(|c| c.format() == expected) =>
+            {
+                Ok(*value)
+            }
             _ => Err(Error::InvalidProtobuf),
         }
     }
@@ -468,6 +559,7 @@ impl SigningRoundResponse {
             || self.account_commitment != request.account_commitment
             || self.round_digest != request.round_digest
             || self.children.len() != request.children.len()
+            || self.children.iter().any(|c| c.format() != request.format())
         {
             return Err(invalid("response binding"));
         }
@@ -511,9 +603,13 @@ fn validate_request_shape(
         if child.request.network != network || child.request.account_commitment != account {
             return Err(invalid("child request binding"));
         }
+        // One IndependentReview purpose per round.
+        if child.request.format() != children[0].request.format() {
+            return Err(invalid("mixed request formats"));
+        }
         child.request.verify_digest()?;
         total = total
-            .checked_add(child.request.pczt().len())
+            .checked_add(child.request.body().len())
             .ok_or(Error::ResourceLimit)?;
         if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
             return Err(Error::ResourceLimit);
@@ -575,11 +671,21 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
     if pq_count > signing_limits::MAX_PQ_INPUTS {
         return Err(Error::ActionSignatureCount(pq_count));
     }
-    if (pq_count != 0) != value.pending_bonsai {
-        return Err(invalid("unexpected Bonsai signature requirement"));
+    let format = value.children[0].format();
+    if value.children.iter().any(|c| c.format() != format) {
+        return Err(invalid("mixed response formats"));
+    }
+    if (pq_count != 0 || format != RequestFormat::Pczt) != value.pending_pq {
+        return Err(invalid("unexpected PQ response requirement"));
     }
     let mut has_sapling = false;
     for child in &value.children {
+        if child.authorization.is_some() {
+            if !child.signatures.is_empty() {
+                return Err(invalid("mixed authorization"));
+            }
+            continue;
+        }
         validate_action_signatures(&child.signatures)?;
         has_sapling |= child
             .signatures
@@ -604,6 +710,10 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "hwks_tests.rs"]
+mod hwks_tests;
 
 #[cfg(test)]
 mod constructor_cleanup_tests {

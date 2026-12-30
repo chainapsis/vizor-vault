@@ -473,12 +473,60 @@ impl AccountExport {
     }
 }
 
+pub const MAX_HWKS_BYTES: usize = 16 * 1024;
+pub const BONSAI_LITE_SIGNATURE_BYTES: usize = 8_954;
+
+/// Included in both Transaction and RequestPreimage. Zero uses proto3 omission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum RequestFormat {
+    Pczt = 0,
+    HwksKeySwitch = 1,
+    HwksPqShielded = 2,
+}
+
+impl TryFrom<u32> for RequestFormat {
+    type Error = Error;
+
+    fn try_from(value: u32) -> Result<Self, Error> {
+        match value {
+            0 => Ok(Self::Pczt),
+            1 => Ok(Self::HwksKeySwitch),
+            2 => Ok(Self::HwksPqShielded),
+            _ => Err(Error::UnsupportedRequest),
+        }
+    }
+}
+
+impl RequestFormat {
+    fn validate(self, body: &[u8]) -> Result<(), Error> {
+        let header = match self {
+            Self::HwksKeySwitch => b"HWKS\x0e\x03",
+            Self::HwksPqShielded => b"HWKS\x0e\x05",
+            Self::Pczt => {
+                if body.starts_with(b"HWKS") {
+                    return Err(Error::UnsupportedRequest);
+                }
+                return validate_pczt(body);
+            }
+        };
+        if body.len() > MAX_HWKS_BYTES {
+            return Err(Error::ResourceLimit);
+        }
+        if !body.starts_with(header) {
+            return Err(Error::UnsupportedRequest);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct SigningRequest {
     pub request_id: RequestId,
     pub network: NetworkId,
     pub account_commitment: AccountCommitment,
-    pczt: Vec<u8>,
+    format: RequestFormat,
+    body: Vec<u8>,
     pub request_digest: RequestDigest,
 }
 
@@ -493,10 +541,10 @@ impl std::fmt::Debug for SigningRequest {
 
 impl Drop for SigningRequest {
     fn drop(&mut self) {
-        self.pczt.zeroize();
+        self.body.zeroize();
         #[cfg(test)]
         SIGNING_REQUEST_DROPS
-            .with(|count| count.set(count.get() + usize::from(self.pczt.is_empty())));
+            .with(|count| count.set(count.get() + usize::from(self.body.is_empty())));
     }
 }
 #[cfg(test)]
@@ -581,29 +629,60 @@ impl SigningRequest {
         account_commitment: AccountCommitment,
         pczt: Vec<u8>,
     ) -> Result<Self, Error> {
-        let mut pczt = Zeroizing::new(pczt);
-        validate_pczt(&pczt)?;
+        Self::with_format(
+            request_id,
+            network,
+            account_commitment,
+            RequestFormat::Pczt,
+            pczt,
+        )
+    }
+
+    pub fn with_format(
+        request_id: RequestId,
+        network: NetworkId,
+        account_commitment: AccountCommitment,
+        format: RequestFormat,
+        body: Vec<u8>,
+    ) -> Result<Self, Error> {
+        let mut body = Zeroizing::new(body);
+        format.validate(&body)?;
         let request_digest =
-            compute_request_digest(request_id, network, account_commitment, &pczt)?;
+            compute_body_digest(request_id, network, account_commitment, format, &body)?;
         Ok(Self {
             request_id,
             network,
             account_commitment,
-            pczt: std::mem::take(&mut *pczt),
+            format,
+            body: std::mem::take(&mut *body),
             request_digest,
         })
     }
 
+    pub fn format(&self) -> RequestFormat {
+        self.format
+    }
+    pub fn body(&self) -> &[u8] {
+        &self.body
+    }
+
+    /// For PCZT-only consumers, an empty slice is an invalid PCZT. Use
+    /// `body` and `format` for typed dispatch before invoking a signer.
     pub fn pczt(&self) -> &[u8] {
-        &self.pczt
+        if self.format == RequestFormat::Pczt {
+            &self.body
+        } else {
+            &[]
+        }
     }
 
     fn verify_digest(&self) -> Result<(), Error> {
-        let digest = compute_request_digest(
+        let digest = compute_body_digest(
             self.request_id,
             self.network,
             self.account_commitment,
-            self.pczt(),
+            self.format,
+            self.body(),
         )?;
         if digest != self.request_digest {
             return Err(Error::RequestDigestMismatch);
@@ -613,7 +692,11 @@ impl SigningRequest {
 
     /// Transfers the private payload; its caller becomes responsible for cleanup.
     pub fn into_pczt(mut self) -> Vec<u8> {
-        std::mem::take(&mut self.pczt)
+        if self.format == RequestFormat::Pczt {
+            std::mem::take(&mut self.body)
+        } else {
+            Vec::new()
+        }
     }
 }
 
@@ -732,7 +815,8 @@ impl SigningResponse {
         request: &SigningRequest,
         review_hash: ReviewHash,
     ) -> Result<(), Error> {
-        if self.request_id != request.request_id
+        if request.format != RequestFormat::Pczt
+            || self.request_id != request.request_id
             || self.account_commitment != request.account_commitment
             || self.request_digest != request.request_digest
         {
@@ -859,12 +943,33 @@ pub fn compute_request_digest(
     account_commitment: AccountCommitment,
     exact_pczt: &[u8],
 ) -> Result<RequestDigest, Error> {
-    validate_pczt(exact_pczt)?;
+    compute_body_digest(
+        request_id,
+        network,
+        account_commitment,
+        RequestFormat::Pczt,
+        exact_pczt,
+    )
+}
+
+/// Hash the typed preimage. Request construction also checks its wire header.
+pub fn compute_body_digest(
+    request_id: RequestId,
+    network: NetworkId,
+    account_commitment: AccountCommitment,
+    format: RequestFormat,
+    body: &[u8],
+) -> Result<RequestDigest, Error> {
+    validate_pczt(body)?;
+    if format != RequestFormat::Pczt && body.len() > MAX_HWKS_BYTES {
+        return Err(Error::ResourceLimit);
+    }
     let digest = protobuf::hash(hash_domains::REQUEST, MAX_PCZT_BYTES + 80, |w| {
         w.bytes(1, request_id.as_bytes())?;
         w.number(2, network as u32)?;
         w.bytes(3, account_commitment.as_bytes())?;
-        w.bytes(4, exact_pczt)
+        w.bytes(4, body)?;
+        w.number(5, format as u32)
     })?;
     Ok(RequestDigest(digest))
 }
@@ -921,7 +1026,8 @@ pub struct QrReassembler {
 struct BoundedQrReassembler {
     family: Option<MessageKind>,
     expected_family: Option<MessageKind>,
-    pending_bonsai: bool,
+    pending_pq: bool,
+    pending_format: RequestFormat,
 
     lifetime: ReassemblyLifetime,
     limits: QrAdmissionLimits,
@@ -1034,7 +1140,8 @@ impl BoundedQrReassembler {
         Self {
             family: None,
             expected_family: None,
-            pending_bonsai: false,
+            pending_pq: false,
+            pending_format: RequestFormat::Pczt,
 
             lifetime,
             limits,
@@ -1054,11 +1161,13 @@ impl BoundedQrReassembler {
         self
     }
     fn reset(&mut self) {
-        let pending_bonsai = self.pending_bonsai;
+        let pending_format = self.pending_format;
+        let pending_pq = self.pending_pq;
         let expected = self.expected_family;
         *self = Self::new(self.lifetime, self.initial_limits);
         self.expected_family = expected;
-        self.pending_bonsai = pending_bonsai;
+        self.pending_pq = pending_pq;
+        self.pending_format = pending_format;
     }
 
     fn receive<T>(
@@ -1094,7 +1203,7 @@ impl BoundedQrReassembler {
             return Err(Error::MixedSession);
         }
         if self.family.is_none() {
-            self.limits = if self.pending_bonsai {
+            self.limits = if self.pending_pq {
                 family.codec_limits()
             } else {
                 family.admission()

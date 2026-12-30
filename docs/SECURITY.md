@@ -142,4 +142,6 @@ Vault may warn when OS radio/network indicators are active, while treating Airpl
 
 ## Offline app and offline device
 
+Core includes the experimental Key Switch authorization prover for Testnet and Regtest. The app has no route to it. Mainnet remains blocked pending independent Hinoki review and verification that upstream clears witness advice containing `sk` and prover working memory on every exit.
+
 QR is the sole product data channel. No network sync, RPC, proving, broadcast, telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport is permitted. Production builds exclude test custody and E2E actors.

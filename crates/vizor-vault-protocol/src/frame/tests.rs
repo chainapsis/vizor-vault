@@ -409,3 +409,19 @@ fn direct_ingest_can_restart_after_each_post_restore_failure() {
         ));
     }
 }
+
+#[test]
+fn oversized_key_switch_rejects_coarse_incoming_shards_after_reset() {
+    let mut receiver = BoundedQrReassembler::new(ReassemblyLifetime::Timed, UNIFIED_TRANSPORT)
+        .with_family(MessageKind::RoundResponse);
+    receiver.pending_pq = true;
+    receiver.pending_format = RequestFormat::HwksKeySwitch;
+    // 130 x 442 even shards. This fits unified admission but exceeds 64 primary slots.
+    let frame = craft_frame(MessageKind::RoundResponse, 57_460, 0, 130, 0, &[0; 442]);
+    for _ in 0..2 {
+        assert!(matches!(
+            receiver.receive(&frame, Duration::ZERO, |_| Ok(())),
+            Err(Error::FragmentDataLimit(442))
+        ));
+    }
+}

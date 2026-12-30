@@ -1,4 +1,19 @@
-//! Bonsai Lite account disclosure. The switched key is for address checks only.
+//! Bonsai Lite account export and independent HWKS review/authorization.
+//!
+//! Mainnet stays blocked pending independent Hinoki audit. In Common b0631d3
+//! device.rs:204-224 wipes preimage bits, but prover advice containing sk and
+//! working memory still need verified erasure on completion, cancellation and
+//! failure. Upstream SpendingKey is Copy, so transient copies need review too.
+mod facts;
+mod policy;
+mod review_hash;
+mod upstream;
+
+pub use facts::{ExternalOutput, KeySwitchError, KeySwitchMode, Network, PaymentSummary, Summary};
+pub use policy::key_switch::{ApprovedKeySwitch, KeySwitchReview};
+pub use policy::pq_shielded::{ApprovedPqShieldedPayment, PaymentReview};
+pub use review_hash::ReviewedRequest;
+pub use upstream::{Account, MAX_REQUEST_BYTES, PaymentSignature, Proof};
 
 use bonsai_lite::{KeyMode, SigningKey};
 use orchard::{
@@ -16,6 +31,14 @@ use zip32::fingerprint::SeedFingerprint;
 
 use crate::{AccountContext, Error, network_params};
 
+fn signer(secrets: &mut DeviceSecrets) -> SigningKey {
+    SigningKey::from_seed(
+        KeyMode::Regular,
+        &mut secrets.bonsai_secret,
+        secrets.bonsai_public_seed,
+    )
+}
+
 /// Only the worker holding the Orchard spending key constructs this value.
 /// The spending key and the Bonsai signing key never leave that worker.
 pub struct PreparedShieldedKeys {
@@ -26,12 +49,7 @@ pub struct PreparedShieldedKeys {
 impl PreparedShieldedKeys {
     pub fn derive(sk: &SpendingKey) -> Self {
         let mut secrets = DeviceSecrets::derive(sk);
-        let public_key = SigningKey::from_seed(
-            KeyMode::Regular,
-            &mut secrets.bonsai_secret,
-            secrets.bonsai_public_seed,
-        )
-        .public_key();
+        let public_key = signer(&mut secrets).public_key();
         Self {
             orchard: Zeroizing::new(FullViewingKey::from(sk).to_bytes()),
             keys: Box::new(ShieldedPqKeys {
@@ -123,7 +141,7 @@ mod tests {
     use sha2::{Digest, Sha256};
     use zcash_protocol::consensus::NetworkConstants;
 
-    fn fixture(network: NetworkId, label: &str, seed: &[u8]) -> AccountExport {
+    pub(super) fn fixture(network: NetworkId, label: &str, seed: &[u8]) -> AccountExport {
         let mut export = crate::public_test_contexts::export(network, label);
         let params = network_params(network);
         let sk =
@@ -139,6 +157,26 @@ mod tests {
                 == orchard::hardware_wallet::TrapdoorSecret::from_spending_key(&sk).to_bytes()
         );
         export
+    }
+
+    #[test]
+    fn account_export_matches_hwks_and_rejects_wrong_seed() {
+        let seed = &[0x51; 64];
+        let mut export = fixture(NetworkId::Testnet, "address", seed);
+        let hwks = Account::derive(Network::Testnet, 0, seed).unwrap();
+        assert_eq!(
+            &export.shielded_pq_keys.as_ref().unwrap().public_key,
+            hwks.public_key()
+        );
+        let params = network_params(NetworkId::Testnet);
+        let sk =
+            SpendingKey::from_zip32_seed(seed, params.coin_type(), zip32::AccountId::ZERO).unwrap();
+        let transparent = AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO).unwrap();
+        assert!(
+            PreparedShieldedKeys::derive(&sk)
+                .bind(&[19; 64], &transparent, &mut export)
+                .is_err()
+        );
     }
 
     #[test]
