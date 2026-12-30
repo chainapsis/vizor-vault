@@ -84,22 +84,24 @@ class VaultPasswordController extends ChangeNotifier {
     if (!_recoveryWord || _disposed || _sealed || isEmpty || isComposing) {
       return [];
     }
-    final result = <int>[];
-    for (var i = 0; i < dictionary.length; i++) {
-      if (dictionary[i].startsWith(_value.text)) {
-        result.add(i);
-        if (result.length == 6) break;
+    // The BIP-39 dictionary is sorted. Matching entries form one range,
+    // with an exact match first if present. Never keep a prefix cache.
+    var low = 0;
+    var high = dictionary.length;
+    while (low < high) {
+      final middle = (low + high) >> 1;
+      if (dictionary[middle].compareTo(_value.text) < 0) {
+        low = middle + 1;
+      } else {
+        high = middle;
       }
     }
-    return result;
-  }
-
-  int? exactRecoveryWord(List<String> dictionary) {
-    if (!_recoveryWord || _disposed || _sealed || isEmpty || isComposing) {
-      return null;
+    final result = <int>[];
+    for (var i = low; i < dictionary.length && result.length < 5; i++) {
+      if (!dictionary[i].startsWith(_value.text)) break;
+      result.add(i);
     }
-    final index = dictionary.indexOf(_value.text);
-    return index < 0 ? null : index;
+    return result;
   }
 
   void replaceRecoveryPrefix(String value) {

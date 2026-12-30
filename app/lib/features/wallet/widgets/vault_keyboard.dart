@@ -430,14 +430,20 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     );
   }
 
-  Widget _buildBip39(BuildContext context, BoxConstraints box, double scale) {
-    final c = context.colors;
-    final h = VaultKeyboard.keyHeight(scale);
-    final availableWidth = math.max(0.0, box.maxWidth - 20);
-    final halfKeyInset = availableWidth / 20;
-    final submitText = widget.submitLabel ?? 'Next';
-    final submitActive = widget.submitHighlighted;
+  // Suggestions and submit state change independently of the letter rows.
+  // Callbacks read the current widget, never a previous keyboard client.
+  Widget? _letters;
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _letters = null;
+  }
+
+  Widget _buildLetters(BuildContext context, BoxConstraints box) {
+    final scale = MediaQuery.textScalerOf(context).scale(20) / 20;
+    final h = VaultKeyboard.keyHeight(scale);
+    final halfKeyInset = box.maxWidth / 20;
     Widget letterRow(int rowIndex) {
       final letters = VaultKeyboard._bip39Rows[rowIndex];
       final inset = rowIndex == 1 ? halfKeyInset : 0.0;
@@ -454,7 +460,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                 key(
                   'delete',
                   'Delete',
-                  widget.onDelete,
+                  () => widget.onDelete(),
                   icon: VaultIcons.keyboardDelete,
                   flex: 18,
                 ),
@@ -463,6 +469,15 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
         ),
       );
     }
+
+    return Column(children: [letterRow(0), letterRow(1), letterRow(2)]);
+  }
+
+  Widget _buildBip39(BuildContext context, BoxConstraints box, double scale) {
+    final c = context.colors;
+    final h = VaultKeyboard.keyHeight(scale);
+    final submitText = widget.submitLabel ?? 'Next';
+    final submitActive = widget.submitHighlighted;
 
     final actionRow = SizedBox(
       height: h + 4,
@@ -529,9 +544,9 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
               child: inset(
                 Column(
                   children: [
-                    letterRow(0),
-                    letterRow(1),
-                    letterRow(2),
+                    _letters ??= RepaintBoundary(
+                      child: LayoutBuilder(builder: _buildLetters),
+                    ),
                     actionRow,
                   ],
                 ),
@@ -892,23 +907,25 @@ class VaultKeyboardPanel extends StatelessWidget {
     builder: (context, _) => AnimatedBuilder(
       animation: presence.position,
       child: presence.open || presence.closing
-          ? TapRegion(
-              groupId: VaultKeyboardPresence.tapGroup,
-              child: Listener(
-                onPointerDown: (_) => presence.pointerDown(),
-                child: VaultKeyboard(
-                  key: ValueKey(presence.owner),
-                  mode: presence.mode,
-                  allowSpace: presence.allowSpace,
-                  onKey: presence.key,
-                  onDelete: presence.delete,
-                  onSystemKeyboard: presence.useSystemKeyboard,
-                  onDismiss: presence.canDismiss ? presence.dismiss : null,
-                  onSubmit: presence.submit,
-                  submitLabel: presence.submitLabel,
-                  submitHighlighted: presence.submitHighlighted,
-                  suggestions: presence.suggestions,
-                  onSuggestion: presence.chooseSuggestion,
+          ? RepaintBoundary(
+              child: TapRegion(
+                groupId: VaultKeyboardPresence.tapGroup,
+                child: Listener(
+                  onPointerDown: (_) => presence.pointerDown(),
+                  child: VaultKeyboard(
+                    key: ValueKey(presence.owner),
+                    mode: presence.mode,
+                    allowSpace: presence.allowSpace,
+                    onKey: presence.key,
+                    onDelete: presence.delete,
+                    onSystemKeyboard: presence.useSystemKeyboard,
+                    onDismiss: presence.canDismiss ? presence.dismiss : null,
+                    onSubmit: presence.submit,
+                    submitLabel: presence.submitLabel,
+                    submitHighlighted: presence.submitHighlighted,
+                    suggestions: presence.suggestions,
+                    onSuggestion: presence.chooseSuggestion,
+                  ),
                 ),
               ),
             )

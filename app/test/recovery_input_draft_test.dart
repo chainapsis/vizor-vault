@@ -39,6 +39,41 @@ void main() {
     );
   });
 
+  test(
+    'ordered prefix lookup preserves exact, unique and ambiguous matches',
+    () {
+      final draft = RecoveryInputDraft();
+      addTearDown(draft.dispose);
+      for (final prefix in [
+        'a',
+        'ab',
+        'abando',
+        'act',
+        'actr',
+        'z',
+        'zoo',
+        'zzzz',
+      ]) {
+        draft.prefix.replaceRecoveryPrefix(prefix);
+        final expected = [
+          for (final (index, word) in recoveryDictionary.indexed)
+            if (word.startsWith(prefix)) index,
+        ];
+        final matches = draft.matches;
+        expect(matches.suggestions, expected.take(5));
+        final exact = recoveryDictionary.indexOf(prefix);
+        expect(
+          matches.accepted,
+          exact >= 0
+              ? exact
+              : expected.length == 1
+              ? expected.single
+              : null,
+        );
+      }
+    },
+  );
+
   test('suggestions are bounded and ambiguous input cannot advance', () {
     final draft = RecoveryInputDraft();
     addTearDown(draft.dispose);
