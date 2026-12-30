@@ -78,6 +78,9 @@ void main() {
       (32, null),
       (33, null),
       (35, 'unreviewable_memo'),
+      (36, 'mainnet_blocked_pending_audit'),
+      (37, 'hybrid_not_supported'),
+      (38, 'fee_exceeds_minimum'),
       (34, null),
     ]) {
       test(

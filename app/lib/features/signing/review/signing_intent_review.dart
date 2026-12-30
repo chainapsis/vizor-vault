@@ -128,6 +128,10 @@ class SigningIntentReview extends StatelessWidget {
   );
   Widget _build(BuildContext context) {
     final round = roundReview;
+    final shielded = round?.shielded;
+    final changeLabel = shielded?.keySwitch == true
+        ? 'Moved to new keys'
+        : ScreenCopy.change;
     final network = round?.network ?? review!.network;
     final spends = <SpendReview>[
       ?review,
@@ -143,11 +147,13 @@ class SigningIntentReview extends StatelessWidget {
     ];
     // Rust's owned change outside the shown recipients and verified
     // intermediates. A shielded Sapling move already shows its owned outputs.
-    final internalChange = review != null
-        ? memberAmounts!.unlistedChangeZat
-        : round?.isPayment == true
-        ? round!.presentation.unlistedChangeZat
-        : 0;
+    final internalChange =
+        shielded?.returnedZat ??
+        (review != null
+            ? memberAmounts!.unlistedChangeZat
+            : round?.isPayment == true
+            ? round!.presentation.unlistedChangeZat
+            : 0);
     // Exclude only intermediates identified by the frozen native round. Final
     // owned destinations stay visible; dependencies remain in the details.
     if (outputs.isEmpty && round?.isPayment == true) {
@@ -163,6 +169,15 @@ class SigningIntentReview extends StatelessWidget {
       outputs.addAll(review!.internalOutputs);
     }
     final recipients = <_Recipient>[
+      if (shielded != null)
+        for (final output in shielded.recipients)
+          _Recipient(
+            address: output.address,
+            transparentAlias: null,
+            type: ScreenCopy.shieldedAddress,
+            amountZat: output.amountZat,
+            memo: output.memo,
+          ),
       for (final output in outputs)
         _Recipient(
           address: output.address,
@@ -172,7 +187,9 @@ class SigningIntentReview extends StatelessWidget {
           poolLabel: _poolLabel(output.pool),
           amountZat: output.amountZat,
           public: output.pool == SpendPool.transparent,
-          memo: output.memo,
+          memo: output.memo?.kind == ReviewMemoKind.arbitrary
+              ? ScreenCopy.memoDataDetails
+              : output.memo?.decodedText,
           owned:
               output.role == SpendOutputRole.ownedExternalPayment ||
               output.role == SpendOutputRole.ownedInternal,
@@ -182,17 +199,17 @@ class SigningIntentReview extends StatelessWidget {
     final cardRecipients =
         recipients.length > 1 ||
         (round?.isPayment == true && round!.members.length > 1);
-    final fee = round?.isPayment == true ? round!.feeZat : review!.feeZat;
+    final fee = round?.feeZat ?? review!.feeZat;
     final feeAboveStandard = (round?.isPayment == true
         ? round!.feeAboveStandard
-        : review!.feeAboveStandard);
+        : review?.feeAboveStandard ?? false);
     final changeIndexUnusual = (round?.isPayment == true
         ? round!.changeIndexUnusual
         : terminalChangeIndexUnusual ?? review?.changeIndexUnusual ?? false);
-    final debit = round?.isPayment == true
-        ? round!.totalLeavingZat
-        : review!.externalDebitZat;
-    final exposure = reviewExposure(spends, round: round);
+    final debit = round?.totalLeavingZat ?? review!.externalDebitZat;
+    final exposure = shielded == null
+        ? reviewExposure(spends, round: round)
+        : null;
     final internalOnly =
         ((round?.isPayment == true &&
             round!.members.every(
@@ -212,9 +229,11 @@ class SigningIntentReview extends StatelessWidget {
             (spends.length == 1 &&
                 spends.single.hasSaplingSpends &&
                 recipients.single.public)) &&
-        spends.length == 1;
+        (spends.length == 1 || shielded != null);
     final change = !singlePayment
         ? 0
+        : shielded != null
+        ? shielded.returnedZat
         : review != null
         ? memberAmounts!.changeZat
         : round!.members.single.amounts.changeZat;
@@ -249,8 +268,8 @@ class SigningIntentReview extends StatelessWidget {
             amountZat: amountZat,
             centered: true,
             verticalPadding: 24,
-            caption: round != null && round.members.length > 1
-                ? ScreenCopy.transactionCount(round.members.length)
+            caption: round != null && round.memberCount > 1
+                ? ScreenCopy.transactionCount(round.memberCount)
                 : null,
           ),
         ),
@@ -376,11 +395,7 @@ class SigningIntentReview extends StatelessWidget {
           sectionGap,
           Section(
             children: [
-              ReviewMessageRow(
-                value: recipient.memo?.kind == ReviewMemoKind.arbitrary
-                    ? ScreenCopy.memoDataDetails
-                    : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
-              ),
+              ReviewMessageRow(value: recipient.memo ?? ScreenCopy.intentNone),
               if ((round?.network ?? review!.network) == SpendNetwork.testnet)
                 const DetailRow(
                   label: ScreenCopy.networkLabel,
@@ -392,7 +407,7 @@ class SigningIntentReview extends StatelessWidget {
               ),
               ReviewFactWithWarning(
                 fact: DetailRow(
-                  label: ScreenCopy.change,
+                  label: changeLabel,
                   value: network.amount(change),
                 ),
                 warning: changeIndexUnusual
@@ -424,8 +439,8 @@ class SigningIntentReview extends StatelessWidget {
           action: action,
           amountZat: amountZat,
           centered: true,
-          caption: round != null && round.members.length > 1
-              ? ScreenCopy.transactionCount(round.members.length)
+          caption: round != null && round.memberCount > 1
+              ? ScreenCopy.transactionCount(round.memberCount)
               : null,
         ),
       ),
@@ -476,9 +491,7 @@ class SigningIntentReview extends StatelessWidget {
                 ),
               },
               message: ReviewMessageRow(
-                value: recipient.memo?.kind == ReviewMemoKind.arbitrary
-                    ? ScreenCopy.memoDataDetails
-                    : recipient.memo?.decodedText ?? ScreenCopy.intentNone,
+                value: recipient.memo ?? ScreenCopy.intentNone,
               ),
             ),
           ),
@@ -503,7 +516,7 @@ class SigningIntentReview extends StatelessWidget {
                 (spends.length == 1 && !internalOnly))
               ReviewFactWithWarning(
                 fact: DetailRow(
-                  label: ScreenCopy.change,
+                  label: changeLabel,
                   value: network.amount(internalChange),
                 ),
                 warning: changeIndexUnusual
@@ -564,7 +577,7 @@ class _Recipient {
   /// A post-quantum output named as this vault's; signing proves the key.
   final bool claimedOwn;
   final bool public, owned;
-  final ReviewMemo? memo;
+  final String? memo;
   final String? poolLabel;
   final SpendAddressKind? addressKind;
 }

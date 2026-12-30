@@ -238,9 +238,16 @@ final class IOSSigningRoundMetadata {
   }
 
   func matches(_ review: IOSSigningRoundReview) -> Bool {
-    !isClosed && identity.operationId == review.operationId && identity.requestDigest == review.requestDigest &&
-      identity.aggregateReviewHash == review.bindingHex && identity.itemCount == review.memberCount &&
-      identity.canonicalBytes == review.canonicalBytes && identity.frameCount == review.fragmentCount
+    guard !isClosed, identity.operationId == review.operationId, identity.requestDigest == review.requestDigest,
+          identity.aggregateReviewHash == review.bindingHex, identity.itemCount == review.memberCount else { return false }
+    // Only Key Switch projects an upper bound before the device creates its proof.
+    if review.review["purpose"] as? String == "key_switch",
+       let content = review.review["content"] as? [String: Any],
+       content["response_size_is_upper_bound"] as? Bool == true {
+      return identity.canonicalBytes > 0 && identity.canonicalBytes <= review.canonicalBytes &&
+        identity.frameCount > 0 && identity.frameCount <= review.fragmentCount && identity.coarserFrameCounts.isEmpty
+    }
+    return identity.canonicalBytes == review.canonicalBytes && identity.frameCount == review.fragmentCount
   }
 
   func close() { isClosed = true }

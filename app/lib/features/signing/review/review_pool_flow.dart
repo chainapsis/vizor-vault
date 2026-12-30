@@ -58,6 +58,36 @@ class ReviewPoolFlow extends StatefulWidget {
     this.round,
     this.memberCoinFunding,
   });
+
+  /// HWKS projects a single shielded flow without per-pool PCZT balances.
+  static Widget shielded(ShieldedRoundReview review, {bool compact = false}) {
+    final destination = compact ? 'Post-quantum' : 'Post-quantum shielded';
+    final source = review.keySwitch
+        ? (compact ? 'Legacy' : 'Legacy shielded')
+        : destination;
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(source),
+        const Icon(
+          VaultIcons.arrowForward,
+          size: 20,
+          semanticLabel: ScreenCopy.to,
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: Text(destination)),
+            const SizedBox(width: 6),
+            const PoolIcon(shielded: true),
+          ],
+        ),
+      ],
+    );
+  }
+
   final NativeSigningRoundReview? round;
   final CoinFunding? memberCoinFunding;
   final List<SpendReview> reviews;

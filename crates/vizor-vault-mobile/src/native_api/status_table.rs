@@ -186,16 +186,14 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | OrchardInflow
         | SaplingNewFunds
         | UnreviewableMemo
+        | MainnetBlockedPendingAudit
+        | HybridNotSupported
+        | FeeExceedsMinimum
         | ExpiryOutOfRange => Admission::Prefixed,
         OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
             Admission::PrefixedAndBare
         }
-        // HWKS policy refusals happen during scan, before credential entry.
-        MixedPurpose
-        | PqTransparentNotOwned
-        | MainnetBlockedPendingAudit
-        | HybridNotSupported
-        | FeeExceedsMinimum => Admission::Excluded,
+        MixedPurpose | PqTransparentNotOwned => Admission::Excluded,
         Ok | InvalidHandle | Pending | Expired | InvalidLease | Unavailable | Internal
         | ResponseLimit | ViewingUnavailable | ViewingStale | PassphraseMismatch
         | BackupMismatch | BackupExhausted => Admission::Excluded,

@@ -25,6 +25,20 @@ class SigningRoundReviewProjectionTest {
 
     private fun valid(value: Map<String, Any?>) = signingRoundReviewFacts(value) != null
 
+    @Test fun onlyKeySwitchAllowsShorterPrimaryOnlyResponses() {
+        val root = mapOf("operation_id" to "op", "request_digest" to "digest", "member_count" to 1,
+            "projected_response_geometry" to mapOf("canonical_bytes" to 131072, "fragment_count" to 149),
+            "content" to mapOf("response_size_is_upper_bound" to true))
+        val facts = checkNotNull(signingRoundReviewFacts(root + ("purpose" to "key_switch")))
+        val proof = RoundResponseMetadata("digest", "hash", 1, 55000, 63, emptyList<Int>(), 63)
+        assertTrue(facts.matches(proof))
+        assertFalse(facts.matches(proof.copy(canonicalBytes = 131073)))
+        assertFalse(facts.matches(proof.copy(frameCount = 150)))
+        assertFalse(facts.matches(proof.copy(coarserFrameCounts = listOf(126))))
+        assertFalse(facts.matches(proof.copy(requestDigest = "other")))
+        assertFalse(checkNotNull(signingRoundReviewFacts(root + ("purpose" to "pq_shielded"))).matches(proof))
+    }
+
     @Test fun coinRoundForwardsBothTexMembers() {
         val root = checkNotNull(System.getProperty("vault.independentAdapterContracts"))
         val raw = java.io.File(root, "coin-linked_tex.json").readText()

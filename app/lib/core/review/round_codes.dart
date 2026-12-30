@@ -4,5 +4,7 @@ part of 'native_signing_round_review.dart';
 NativeSigningRoundPurpose _roundPurpose(Object? value) => switch (value) {
   'payment' => NativeSigningRoundPurpose.payment,
   'voting_delegation' => NativeSigningRoundPurpose.votingDelegation,
+  'key_switch' => NativeSigningRoundPurpose.keySwitch,
+  'pq_shielded' => NativeSigningRoundPurpose.pqShielded,
   _ => throw const FormatException(),
 };

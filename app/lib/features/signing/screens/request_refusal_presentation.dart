@@ -118,6 +118,21 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.requestSizeRefusalDetail,
   ),
+  ControllerMessageCode.mainnetBlockedPendingAudit => _refusal(
+    ScreenCopy.mainnetBlockedPendingAuditTitle,
+    ResultTone.warn,
+    detail: ScreenCopy.mainnetBlockedPendingAuditDetail,
+  ),
+  ControllerMessageCode.hybridNotSupported => _refusal(
+    ScreenCopy.hybridNotSupportedTitle,
+    ResultTone.warn,
+    detail: ScreenCopy.hybridNotSupportedDetail,
+  ),
+  ControllerMessageCode.feeExceedsMinimum => _refusal(
+    ScreenCopy.feeExceedsMinimumTitle,
+    ResultTone.warn,
+    detail: ScreenCopy.feeExceedsMinimumDetail,
+  ),
   ControllerMessageCode.unreviewableMemo => _refusal(
     ScreenCopy.unreviewableMemoRefusal,
     ResultTone.warn,

@@ -30,6 +30,7 @@ pub(super) fn shape(
 /// Cannot be constructed or edited by the caller. Drop to cancel.
 pub struct KeySwitchReview {
     summary: Summary,
+    funded_notes: usize,
     first: [u8; 32],
     commitment: [u8; 64],
 }
@@ -44,6 +45,11 @@ impl std::fmt::Debug for KeySwitchReview {
 pub struct ApprovedKeySwitch(KeySwitchReview);
 
 impl KeySwitchReview {
+    /// Display count from the reconstructed inputs, excluding zero-value padding.
+    pub fn funded_notes(&self) -> usize {
+        self.funded_notes
+    }
+
     pub fn summary(&self) -> &Summary {
         &self.summary
     }
@@ -67,6 +73,7 @@ impl ApprovedKeySwitch {
 struct Totals {
     spent: BTreeSet<[u8; 32]>,
     inputs: u64,
+    funded_notes: usize,
     outputs: u64,
     moved: u64,
     external: Vec<ExternalOutput>,
@@ -114,6 +121,7 @@ impl Totals {
         if balance != i128::from(group.declared_balance) {
             return Err(Error::BalanceMismatch);
         }
+        self.funded_notes += group.inputs.iter().filter(|&&value| value > 0).count();
         self.inputs += incoming;
         self.outputs += outgoing;
         Ok(balance)
@@ -152,6 +160,7 @@ pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
     Ok(KeySwitchReview {
         first: f.splits.first().ok_or(Error::InvalidShape)?.0.nullifiers[0],
         commitment: f.commitment,
+        funded_notes: totals.funded_notes,
         summary: Summary {
             network: f.network,
             account: f.account,

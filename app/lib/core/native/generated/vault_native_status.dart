@@ -160,4 +160,7 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_sapling_new_funds',
   'vault_expiry_out_of_range',
   'vault_unreviewable_memo',
+  'vault_mainnet_blocked_pending_audit',
+  'vault_hybrid_not_supported',
+  'vault_fee_exceeds_minimum',
 };

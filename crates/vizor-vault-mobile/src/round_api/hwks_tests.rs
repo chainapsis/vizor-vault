@@ -134,6 +134,7 @@ fn hwks_round_review_authorization_and_display() {
                 content["moved_to_new_keys_zat"],
                 if body == SELF { 380_000 } else { 290_000 }
             );
+            assert_eq!(content["funded_notes"], 1);
             assert_eq!(content["fee_zat"], 120_000);
             assert_eq!(
                 snapshot.total_leaving_zat(),

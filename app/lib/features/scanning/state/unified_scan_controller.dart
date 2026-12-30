@@ -976,13 +976,13 @@ final class UnifiedScanController extends ChangeNotifier {
       ControllerMessageCode.unsupportedRequest,
     ),
     'mainnet_blocked_pending_audit' => const ControllerMessage(
-      ControllerMessageCode.unsupportedRequest,
+      ControllerMessageCode.mainnetBlockedPendingAudit,
     ),
     'hybrid_not_supported' => const ControllerMessage(
-      ControllerMessageCode.unsupportedRequest,
+      ControllerMessageCode.hybridNotSupported,
     ),
     'fee_exceeds_minimum' => const ControllerMessage(
-      ControllerMessageCode.unsupportedRequest,
+      ControllerMessageCode.feeExceedsMinimum,
     ),
     'unsupported_version' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequestVersion,
