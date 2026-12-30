@@ -100,12 +100,7 @@ pub(super) fn facts(account: &Account, request: Request) -> Result<Facts, Error>
             let output =
                 JoinSplitOutput::rebuild(&account.switched.to_ovk(scope), note, *memo.as_array())
                     .map_err(|_| Error::OutputMismatch)?;
-            if r.array()? != output.cmx().to_bytes() || r.array()? != output.ephemeral_key().0 {
-                return Err(Error::OutputMismatch);
-            }
-            let enc = r.take(output.enc_ciphertext().len())?;
-            let out = r.take(output.out_ciphertext().len())?;
-            let matches = enc == output.enc_ciphertext() && out == output.out_ciphertext();
+            let matches = check_ciphertext(&mut r, &output)?;
             outputs.push(output);
             Ok(Output {
                 value: note.value().inner(),
@@ -145,6 +140,18 @@ pub(super) fn facts(account: &Account, request: Request) -> Result<Facts, Error>
         rule_min_fee: rule.minimum_fee().ok_or(Error::InvalidShape)?.into_u64(),
         commitment,
         declared_commitment,
-        sighash: sighash::digest(&tx, &rebuilt, &commitment, &hashes)?,
+        sighash: sighash::digest(&tx, &rebuilt, Some(&commitment), &hashes)?,
     })
+}
+
+pub(super) fn check_ciphertext(
+    r: &mut Reader<'_>,
+    output: &JoinSplitOutput,
+) -> Result<bool, Error> {
+    if r.array()? != output.cmx().to_bytes() || r.array()? != output.ephemeral_key().0 {
+        return Err(Error::OutputMismatch);
+    }
+    let enc = r.take(output.enc_ciphertext().len())?;
+    let out = r.take(output.out_ciphertext().len())?;
+    Ok(enc == output.enc_ciphertext() && out == output.out_ciphertext())
 }

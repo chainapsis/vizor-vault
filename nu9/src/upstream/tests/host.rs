@@ -49,12 +49,17 @@ impl Host {
     }
 }
 
-fn prefix(out: &mut Vec<u8>, bytes: &[u8]) {
+pub(super) fn prefix(out: &mut Vec<u8>, bytes: &[u8]) {
     out.extend((bytes.len() as u32).to_le_bytes());
     out.extend(bytes);
 }
 
-fn inputs(out: &mut Vec<u8>, key: &FullViewingKey, version: NoteVersion, salt: u8) -> [Note; 10] {
+pub(super) fn inputs<const N: usize>(
+    out: &mut Vec<u8>,
+    key: &FullViewingKey,
+    version: NoteVersion,
+    salt: u8,
+) -> [Note; N] {
     std::array::from_fn(|i| {
         let rho = Rho::from_bytes(&[salt + i as u8; 32]).unwrap();
         let seed = RandomSeed::from_bytes([100 + salt + i as u8; 32], &rho).unwrap();
@@ -95,7 +100,7 @@ pub fn build(a: &Account, options: Options) -> Host {
     let mut hashes = vec![];
     for j in 0..count {
         notes.extend([10, 2]);
-        let spent = inputs(&mut notes, &a.legacy, NoteVersion::V3, 1 + 10 * j);
+        let spent = inputs::<10>(&mut notes, &a.legacy, NoteVersion::V3, 1 + 10 * j);
         let amount = if j == 0 {
             500_000 + released - fee
         } else {

@@ -6,25 +6,24 @@ use orchard::{
     keys::{FullViewingKey, SpendingKey},
 };
 use zeroize::Zeroizing;
-use zip32::AccountId;
+use zip32::{AccountId, fingerprint::SeedFingerprint};
 
 pub struct Account {
     pub(super) network: Network,
     pub(super) index: u32,
+    pub(super) fingerprint: Zeroizing<[u8; 32]>,
     sk: Zeroizing<[u8; 32]>,
     pub(super) legacy: FullViewingKey,
     pub(super) switched: FullViewingKey,
     pub(super) secret: TrapdoorSecret,
-    pub(super) public: [u8; 36],
+    pub(super) public: Zeroizing<[u8; 36]>,
 }
 
 impl Account {
     /// The caller owns the seed and must wipe it. Both test networks use coin type 1.
     pub fn derive(network: Network, index: u32, seed: &[u8]) -> Result<Self, Error> {
         key_switch::network(network)?;
-        if !(32..=252).contains(&seed.len()) {
-            return Err(Error::InvalidKey);
-        }
+        let fingerprint = SeedFingerprint::from_seed(seed).ok_or(Error::InvalidKey)?;
         let id = AccountId::try_from(index).map_err(|_| Error::InvalidKey)?;
         let sk = SpendingKey::from_zip32_seed(seed, 1, id).map_err(|_| Error::InvalidKey)?;
         let legacy = FullViewingKey::from(&sk);
@@ -33,11 +32,12 @@ impl Account {
         Ok(Self {
             network,
             index,
+            fingerprint: Zeroizing::new(fingerprint.to_bytes()),
             sk: Zeroizing::new(*sk.to_bytes()),
             legacy,
             switched,
             secret: TrapdoorSecret::from_spending_key(&sk),
-            public,
+            public: Zeroizing::new(public),
         })
     }
 
