@@ -8298,3 +8298,64 @@ final class AppFlowUITests: XCTestCase {
     return false
   }
 }
+
+#if IME_PROBE
+// RunnerAppE2E with OTHER_SWIFT_FLAGS="$(inherited) -DIME_PROBE" and
+// FLUTTER_TARGET set to the absolute path of app/test/ime_probe.dart.
+// Use a simulator with the Korean two-set software keyboard selected.
+@MainActor
+final class KoreanKeyboardTests: XCTestCase {
+  func testName() { exercise("Name fixture") }
+  func testPassphrase() { exercise("Passphrase fixture") }
+  func testSystemPreference() { exercise("System fixture") }
+
+  private func exercise(_ fixture: String) {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["--ime-probe", "--vault-app-e2e", "--vault-welcome-flow-e2e",
+                           "--vault-unified-scan-supplement"]
+    app.launch()
+    let entry = app.buttons[fixture]
+    XCTAssertTrue(entry.waitForExistence(timeout: 10))
+    entry.tap()
+    if fixture == "Passphrase fixture" {
+      let change = app.buttons["vault.credential.keyboard.system"]
+      XCTAssertTrue(change.waitForExistence(timeout: 8))
+      XCTAssertFalse(app.keyboards.firstMatch.exists)
+      change.tap()
+    } else if fixture == "Name fixture" {
+      XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 8))
+      app.textFields.firstMatch.tap()
+    }
+    typeGreeting(in: app)
+    if fixture == "Name fixture" {
+      XCTAssertTrue(app.textFields.firstMatch.value as? String == "안녕")
+    } else {
+      let confirm = app.buttons["vault.passphraseAccount.confirmation"]
+      XCTAssertTrue(confirm.exists && confirm.isHittable)
+      confirm.tap()
+      typeGreeting(in: app)
+      let unlock = app.buttons["vault.passphraseAccount.submit"]
+      XCTAssertTrue(unlock.exists && unlock.isEnabled)
+    }
+  }
+
+  private func typeGreeting(in app: XCUIApplication) {
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.waitForExistence(timeout: 6))
+    let walkthrough = app.buttons.matching(NSPredicate(format: "label IN %@", ["Continue", "계속"])).firstMatch
+    if !keyboard.keys["ㅇ"].isHittable && walkthrough.exists && walkthrough.isHittable {
+      walkthrough.tap()
+    }
+    // A text injection bypasses the keyboard's select/delete/insert sequence.
+    for letter in ["ㅇ", "ㅏ", "ㄴ", "ㄴ", "ㅕ", "ㅇ"] {
+      let key = keyboard.keys[letter]
+      XCTAssertTrue(key.exists && key.isHittable, "Select the Korean software keyboard")
+      key.tap()
+    }
+    let ok = DarwinSignal(test: self, name: "com.keplr.vizor.vault.ime.match", oneShot: true)
+    DarwinSignal.post("com.keplr.vizor.vault.ime.check")
+    wait(for: [ok.expectation], timeout: 3)
+  }
+}
+#endif

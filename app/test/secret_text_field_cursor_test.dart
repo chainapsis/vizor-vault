@@ -104,6 +104,45 @@ void main() {
       );
     });
 
+    if (platform == TargetPlatform.iOS) {
+      testWidgets(
+        'iOS passphrase allows an IME edit but no lasting selection',
+        (tester) async {
+          await mount(tester, platform, 'extra');
+          tester.testTextInput.enterText('안ㄴ');
+          await tester.pump();
+          final client = _client(tester);
+          final selected = _value(tester).copyWith(
+            selection: const TextSelection(baseOffset: 0, extentOffset: 2),
+          );
+          final before = _sent(tester);
+          client.updateEditingValue(selected);
+          expect(_sent(tester), before);
+          client.updateEditingValue(
+            const TextEditingValue(
+              selection: TextSelection.collapsed(offset: 0),
+            ),
+          );
+          tester.testTextInput.enterText('안');
+          tester.testTextInput.enterText('안녀');
+          await tester.pump();
+          expect(_value(tester).text, '안녀');
+          expect(_sent(tester), before);
+          client.updateEditingValue(
+            _value(tester).copyWith(selection: selected.selection),
+          );
+          await tester.pump();
+          expect(
+            _value(tester).selection,
+            const TextSelection.collapsed(offset: 2),
+          );
+          expect(_sent(tester), before + 1);
+          expect(find.text('••'), findsOneWidget);
+          expect(find.text('안녀'), findsNothing);
+        },
+      );
+    }
+
     for (final (label, steps, expected) in const [
       ('Korean', hangulSequence, '한글'),
       ('Japanese', japaneseSequence, '日本'),
@@ -123,7 +162,10 @@ void main() {
           expect(config['autocorrect'], isFalse);
           expect(config['enableSuggestions'], isFalse);
           expect(config['enableInlinePrediction'], isFalse);
-          expect(config['enableInteractiveSelection'], isFalse);
+          expect(
+            config['enableInteractiveSelection'],
+            platform == TargetPlatform.iOS,
+          );
           expect(config['enableIMEPersonalizedLearning'], isFalse);
           expect(config['autofill'], isNull);
           final bytes = controller.takeBytes();
