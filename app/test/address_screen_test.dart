@@ -955,6 +955,9 @@ void main() {
     testWidgets(
       'locked Home checks inline then handles $scenario without a storage recheck',
       (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
         final native = CustodyObservationNative();
         final signer = VaultController(native);
         final gate = Completer<AddressVerification>();

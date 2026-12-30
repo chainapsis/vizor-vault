@@ -941,6 +941,7 @@ final class NativeBridge {
         }
         self.schedulePrivacyInventoryObservation()
         self.resumeCustodyIfReady(SessionCall())
+        self.resumeCredentialPromptsIfSafe()
       }
   }
 

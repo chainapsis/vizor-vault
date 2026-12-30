@@ -67,9 +67,38 @@ final class IOSScreenshotShield {
 
   deinit {
     geometryObservers.forEach { notificationCenter.removeObserver($0) }
-    if isLayerAttached {
+  }
+
+  /// Disconnect only the scene's host. Keep secure entry enabled until the
+  /// next connection, and ignore any outstanding geometry callbacks.
+  func detach() {
+    precondition(Thread.isMainThread)
+    guard !geometryObservers.isEmpty else { return }
+    stopObserving()
+    detachLayer()
+    report(.pending("no_window"))
+  }
+
+  private func stopObserving() {
+    windowBoundsObservation?.invalidate()
+    windowBoundsObservation = nil
+    observedWindowLayer = nil
+    geometryObservers.forEach { notificationCenter.removeObserver($0) }
+    geometryObservers.removeAll()
+  }
+
+  private func detachLayer() {
+    guard isLayerAttached else { return }
+    // UIKit may already have moved the window to a new host.
+    if let canvas = canvasLayer, shieldedWindowLayer?.superlayer === canvas {
       Self.restoreLayerHierarchy(windowLayer: shieldedWindowLayer, secureLayer: secureField.layer)
+    } else {
+      secureField.layer.removeFromSuperlayer()
     }
+    isLayerAttached = false
+    shieldedWindow = nil
+    shieldedWindowLayer = nil
+    canvasLayer = nil
   }
 
   private func report(_ next: State) {
@@ -102,11 +131,14 @@ final class IOSScreenshotShield {
       guard let self else { return }
       // Retain the desired protection even before UIKit has a hosted window,
       // so activation can retry the attachment without another request.
-      self.secureField.isSecureTextEntry = enabled
       if !enabled {
+        self.stopObserving()
+        self.detachLayer()
+        self.secureField.isSecureTextEntry = false
         self.report(.disabled)
         return
       }
+      self.secureField.isSecureTextEntry = true
       self.installGeometryObservers()
       self.attachLayerIfNeeded()
       guard self.isLayerAttached else { return }
@@ -117,7 +149,7 @@ final class IOSScreenshotShield {
   /// Retries a pending attachment and re-pins geometry. Scene activation calls
   /// this directly so protection does not depend on notification ordering.
   func reassert() {
-    guard blankingEnabled else { return }
+    guard blankingEnabled, !geometryObservers.isEmpty else { return }
     attachLayerIfNeeded()
     reassertWindowGeometry()
   }
@@ -152,20 +184,11 @@ final class IOSScreenshotShield {
     // replaced — a UIScene can reconnect and hand us a fresh UIWindow. Without
     // this, `isLayerAttached` would latch to a dead window and silently stop
     // blanking.
-    if isLayerAttached {
-      if let attached = shieldedWindow, attached === window {
-        report(.applied)
-        return
-      }
-      Self.restoreLayerHierarchy(
-        windowLayer: shieldedWindowLayer,
-        secureLayer: secureField.layer
-      )
-      isLayerAttached = false
-      shieldedWindow = nil
-      shieldedWindowLayer = nil
-      canvasLayer = nil
+    if isConfirmedAttached(to: window) {
+      report(.applied)
+      return
     }
+    detachLayer()
 
     secureField.isUserInteractionEnabled = false
     secureField.translatesAutoresizingMaskIntoConstraints = false
@@ -263,7 +286,7 @@ final class IOSScreenshotShield {
       // Ignore the same-size frame writes made by reassertion itself. Observe
       // bounds directly so first layout and iPad resizing need no rotation.
       guard change.oldValue?.size != change.newValue?.size else { return }
-      Self.performOnMain { [weak self] in self?.reassert() }
+      DispatchQueue.main.async { [weak self] in self?.reassert() }
     }
   }
 
@@ -271,7 +294,7 @@ final class IOSScreenshotShield {
     guard geometryObservers.isEmpty else { return }
     let nc = notificationCenter
     let reassert: (Notification) -> Void = { [weak self] _ in
-      guard let self else { return }
+      guard let self, !self.geometryObservers.isEmpty else { return }
       // These observers deliver on the main queue. Re-graft synchronously so a
       // newly active window is protected before UIKit presents its first frame.
       self.attachLayerIfNeeded()

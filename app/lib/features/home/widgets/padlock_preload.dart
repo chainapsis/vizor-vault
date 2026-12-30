@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding, WidgetsBindingObserver;
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
 
@@ -49,7 +51,8 @@ final class _PreloadScene extends Scene {
     ui.Rect? region,
     double? pixelRatio,
   }) {
-    if (warming && (load.cancelled || PadlockPreload._resume != null)) {
+    if (!load.resumed ||
+        (warming && (load.cancelled || PadlockPreload._resume != null))) {
       skipped = true;
       return;
     }
@@ -59,17 +62,43 @@ final class _PreloadScene extends Scene {
 
 // A cancelled load may still be inside an async GPU call. Stop at the next
 // slice and let the scene owner dispose it before another load starts.
-final class _PadlockLoad {
+final class _PadlockLoad with WidgetsBindingObserver {
   Timer? timer;
   Future<LoadedPadlock>? loading;
   final _cancel = Completer<void>();
   bool get cancelled => _cancel.isCompleted;
 
-  Future<void> whenIdle() async {
-    while (!cancelled && PadlockPreload._resume != null) {
-      await Future.any([PadlockPreload._resume!.future, _cancel.future]);
+  bool get resumed =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+
+  Completer<void>? _foreground;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _foreground?.complete();
+      _foreground = null;
     }
-    if (cancelled) throw StateError('Padlock preload retired');
+  }
+
+  Future<void> whenIdle() async {
+    while (!cancelled) {
+      if (!resumed) {
+        final ready = _foreground = Completer<void>();
+        WidgetsBinding.instance.addObserver(this);
+        try {
+          await Future.any([ready.future, _cancel.future]);
+        } finally {
+          WidgetsBinding.instance.removeObserver(this);
+          _foreground = null;
+        }
+      } else if (PadlockPreload._resume case final pause?) {
+        await Future.any([pause.future, _cancel.future]);
+      } else {
+        return;
+      }
+    }
+    throw StateError('Padlock preload retired');
   }
 
   Future<LoadedPadlock> begin() {

@@ -812,6 +812,7 @@ void main() {
 
   for (final purpose in UnifiedScanPurpose.values) {
     testWidgets('Home tile dispatches ${purpose.name} purpose', (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       final rig = _Rig(selectionKind: 'address');
       if (purpose == UnifiedScanPurpose.address) {
         rig.account.onReceiveAddressReveal = () async =>
@@ -1831,6 +1832,9 @@ void main() {
     testWidgets(
       'expired address check stays in one pane and exits via ${systemBack ? 'Back' : 'Close'}',
       (tester) async {
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
         _useFold(tester);
         final native = CredentialOperationActor();
         final privacy = PrivacyCoverController(native, clearInput: () {});

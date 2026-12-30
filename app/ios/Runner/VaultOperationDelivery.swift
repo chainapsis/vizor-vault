@@ -21,8 +21,10 @@ extension IOSVaultCoordinator {
         retire(operation, failure: failure)
         return
       }
-      // Secret results publish only while the exact operation remains active.
-      guard resources.lifetime.commitIfActive(operation.ticket, { true }) == true else { return }
+      // Face ID may still cover the scene. Only successful results need to
+      // wait for activation. Failures can retire their exact owner now.
+      if case .success = result,
+         resources.lifetime.commitIfActive(operation.ticket, { true }) != true { return }
       switch result {
       case .failure(let failure):
         operation.diagnostics?.fail(failure.diagnosticReason)

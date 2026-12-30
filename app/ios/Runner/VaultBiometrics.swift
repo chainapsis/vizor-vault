@@ -493,6 +493,7 @@ final class IOSVaultBiometrics {
     guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
     var result: CFTypeRef?
     let status = copyItem(attributes as CFDictionary, &result)
+    if status == errSecAuthFailed { context.invalidate() }
     guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
     switch status {
     case errSecSuccess:
@@ -503,7 +504,7 @@ final class IOSVaultBiometrics {
     case errSecAuthFailed:
       // A final failed attempt can lock the sensor after the initial policy check.
       var failure: NSError?
-      _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &failure)
+      _ = authenticationContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &failure)
       guard current() else { return VAULT_CREDENTIAL_BIOMETRIC_CANCELLED }
       return Self.authenticationFailure(failure)
     case errSecUserCanceled, errSecInteractionNotAllowed:
@@ -540,6 +541,7 @@ final class IOSVaultBiometrics {
     attributes[kSecUseAuthenticationContext as String] = context
     var result: CFTypeRef?
     let status = copyItem(attributes as CFDictionary, &result)
+    if status == errSecAuthFailed { context.invalidate() }
     guard current() else { throw IOSVaultFailure.cancelled }
     if status == errSecSuccess {
       guard Self.protectedItemLength(result) == 32 else { throw IOSVaultFailure.storage }
@@ -547,7 +549,7 @@ final class IOSVaultBiometrics {
       // A failed match is not fallback authority. Only a confirmed OS lockout
       // may convert this failure into the explicit vault-credential path.
       policyError = nil
-      _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError)
+      _ = authenticationContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &policyError)
     }
     return try Self.removalStatus(status, policyError: policyError, current: current())
   }
@@ -654,7 +656,11 @@ final class IOSVaultBiometrics {
         evalError = err as NSError?
         semaphore.signal()
       }
-      semaphore.wait()
+      guard semaphore.wait(timeout: .now() + 60) == .success else {
+        watcher.finish()
+        context.invalidate()
+        return (VAULT_SETTINGS_BIOMETRIC_CANCELLED, nil)
+      }
       guard current() else { return (VAULT_SETTINGS_BIOMETRIC_CANCELLED, nil) }
       guard succeeded else { return (Self.settingsBiometricOutcome(evalError), nil) }
       guard let state = try? Self.validatedPolicyDomainState(context.evaluatedPolicyDomainState) else {
