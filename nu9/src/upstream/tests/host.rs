@@ -1,0 +1,221 @@
+//! Synthetic wallet side. Encode the private keystone.rs request format,
+//! but keep real random payloads for the independent Common sighash oracle.
+use super::Account;
+use orchard::{
+    Note, NoteVersion,
+    hardware_wallet::{JoinSplitNotes, KeyCommitment, KeyCommitmentExtra, OrchardRecoveryNotes},
+    keys::{FullViewingKey, SpendingKey},
+    note::{RandomSeed, Rho},
+    note_encryption::JoinSplitOutput,
+    value::NoteValue,
+};
+use std::num::NonZeroI64;
+use zcash_primitives::transaction::v7::{
+    BundleData, BundleId, Envelope, Header, ValuePoolDelta,
+    ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind, OrchardSpend},
+};
+use zcash_protocol::{
+    consensus::BranchId,
+    memo::MemoBytes,
+    value::{ZatBalance, Zatoshis},
+};
+use zip32::Scope;
+
+pub struct Host {
+    pub header: Header,
+    pub balances: Vec<ValuePoolDelta>,
+    pub effects: Vec<BundleData>,
+    pub auth: Vec<BundleData>,
+    pub notes: Vec<u8>,
+    pub commitment: KeyCommitment,
+    pub digest: [u8; 32],
+}
+
+impl Host {
+    pub fn bytes(&self) -> Vec<u8> {
+        let envelope = Envelope::new(
+            self.header,
+            self.balances.clone(),
+            self.effects.clone(),
+            self.auth.clone(),
+        )
+        .unwrap();
+        let mut tx = vec![];
+        envelope.write(&mut tx).unwrap();
+        let mut bytes = b"HWKS\x0e\x03".to_vec();
+        prefix(&mut bytes, &tx);
+        bytes.extend(&self.notes);
+        bytes
+    }
+}
+
+fn prefix(out: &mut Vec<u8>, bytes: &[u8]) {
+    out.extend((bytes.len() as u32).to_le_bytes());
+    out.extend(bytes);
+}
+
+fn inputs(out: &mut Vec<u8>, key: &FullViewingKey, version: NoteVersion, salt: u8) -> [Note; 10] {
+    std::array::from_fn(|i| {
+        let rho = Rho::from_bytes(&[salt + i as u8; 32]).unwrap();
+        let seed = RandomSeed::from_bytes([100 + salt + i as u8; 32], &rho).unwrap();
+        let to = key.address_at(0u32, Scope::External);
+        let value = NoteValue::from_raw(if i == 0 { 500_000 } else { 0 });
+        out.extend(to.to_raw_address_bytes());
+        out.extend(value.inner().to_le_bytes());
+        out.extend(rho.to_bytes());
+        out.extend(seed.as_bytes());
+        Note::from_parts(to, value, rho, seed, version).unwrap()
+    })
+}
+
+#[derive(Default)]
+pub struct Options {
+    pub extra_split: bool,
+    pub old: bool,
+    pub external: bool,
+    pub memo: Option<usize>,
+    pub overpay: bool,
+    pub hybrid: bool,
+}
+
+pub fn build(a: &Account, options: Options) -> Host {
+    let header = Header {
+        consensus_branch_id: BranchId::Nu9.into(),
+        expiry_height: 1000,
+    };
+    let count = 1 + u8::from(options.extra_split);
+    let fee = 120_000 + i64::from(options.overpay);
+    let released = if options.old { 500_000 } else { 0 };
+    let internal = a.switched.address_at(0u32, Scope::Internal);
+    let other = FullViewingKey::from(&SpendingKey::from_bytes([19; 32]).unwrap())
+        .address_at(0u32, Scope::External);
+    let mut notes = vec![count];
+    let mut iron = vec![count];
+    let mut encrypted = vec![];
+    let mut hashes = vec![];
+    for j in 0..count {
+        notes.extend([10, 2]);
+        let spent = inputs(&mut notes, &a.legacy, NoteVersion::V3, 1 + 10 * j);
+        let amount = if j == 0 {
+            500_000 + released - fee
+        } else {
+            500_000
+        };
+        let outputs = [
+            (
+                if options.external { other } else { internal },
+                NoteValue::from_raw(amount as u64),
+                [7 + j; 32],
+            ),
+            (other, NoteValue::ZERO, [9 + j; 32]),
+        ];
+        let js = JoinSplitNotes::new(&a.legacy, spent, outputs).unwrap();
+        iron.extend([10, 2]);
+        iron.extend(js.nullifiers().into_iter().flat_map(|nf| nf.to_bytes()));
+        iron.extend(js.value_balance().to_le_bytes());
+        let mut sealed = vec![];
+        let mut payloads = vec![];
+        for (i, note) in js.outputs().iter().enumerate() {
+            let memo = if options.memo == Some(i) {
+                MemoBytes::from_bytes(b"hidden").unwrap()
+            } else {
+                MemoBytes::empty()
+            };
+            notes.extend(note.recipient().to_raw_address_bytes());
+            notes.extend(note.value().inner().to_le_bytes());
+            notes.extend(note.rseed().as_bytes());
+            prefix(&mut notes, memo.as_slice());
+            prefix(&mut notes, &[]);
+            let scope = if note.recipient() == internal {
+                Scope::Internal
+            } else {
+                Scope::External
+            };
+            let ovk = a.switched.to_ovk(scope);
+            let (output, payload) = if options.hybrid && i == 0 {
+                super::hybrid::output(*note, memo.into_bytes(), &ovk)
+            } else {
+                JoinSplitOutput::encrypt(Some(&ovk), *note, memo.into_bytes(), &mut rand::rng())
+                    .unwrap()
+            };
+            iron.extend(output.cmx().to_bytes());
+            iron.extend(output.ephemeral_key().0);
+            iron.extend(output.enc_ciphertext());
+            iron.extend(output.out_ciphertext());
+            hashes.extend(transaction_wire::ironwood_opaque_payload_hash(
+                payload.as_bytes(),
+            ));
+            sealed.push(output);
+            payloads.push(payload);
+        }
+        let js = JoinSplit {
+            nullifiers: js.nullifiers().to_vec(),
+            value_balance: ZatBalance::from_i64(js.value_balance()).unwrap(),
+            outputs: sealed,
+        };
+        encrypted.push(EncryptedJoinSplit::new(js, payloads).unwrap());
+    }
+    let first = &encrypted[0].joinsplit().nullifiers[0];
+    let extra = KeyCommitmentExtra::for_key_switch(first);
+    let commitment = KeyCommitment::derive(&a.legacy, &extra, &a.secret.trapdoor(&extra));
+    iron.push(3);
+    iron.extend(commitment.to_bytes());
+    iron.extend(hashes);
+
+    let mut effects = vec![];
+    let mut auth = vec![];
+    let mut balances = vec![];
+    let mut orchard = vec![];
+    let mut delta = |bundle, value| {
+        if let Some(value) = NonZeroI64::new(value) {
+            balances.push(ValuePoolDelta { bundle, value });
+        }
+    };
+    notes.push(u8::from(options.old));
+    if options.old {
+        let bundle = BundleId::ORCHARD_KEY_SWITCH;
+        let old = inputs(&mut notes, &a.legacy, NoteVersion::V2, 21);
+        let spent = OrchardRecoveryNotes::new(&a.legacy, old).unwrap();
+        let mut data = vec![1];
+        data.extend(spent.nullifiers().into_iter().flat_map(|nf| nf.to_bytes()));
+        data.extend(spent.value_balance().to_le_bytes());
+        effects.push(BundleData { bundle, data });
+        auth.push(BundleData {
+            bundle,
+            data: vec![2; 32],
+        });
+        delta(bundle, released);
+        orchard.push(OrchardSpend {
+            nullifiers: spent.nullifiers(),
+            value_balance: Zatoshis::from_nonnegative_i64(released).unwrap(),
+        });
+    }
+    let bundle = BundleId::IRONWOOD_JOINSPLIT;
+    delta(bundle, fee - released);
+    delta(BundleId::FEE, -fee);
+    effects.push(BundleData { bundle, data: iron });
+    let mut data = vec![1; 32];
+    data.push(0);
+    auth.push(BundleData { bundle, data });
+    let kind = JoinSplitKind::KeySwitch {
+        commitment: commitment.to_bytes(),
+        orchard,
+    };
+    let digest = Effects::new(
+        header,
+        Zatoshis::from_nonnegative_i64(fee).unwrap(),
+        kind,
+        encrypted,
+    )
+    .unwrap()
+    .sighash();
+    Host {
+        header,
+        balances,
+        effects,
+        auth,
+        notes,
+        commitment,
+        digest,
+    }
+}
