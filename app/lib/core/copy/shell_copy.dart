@@ -2,17 +2,19 @@ import 'app_copy.dart';
 import 'app_messages.dart';
 import 'controller_copy.dart';
 import 'controller_messages.dart';
+import '../l10n/vault_l10n.dart';
+import 'biometric_policy_copy.dart';
 
 /// Product-shell labels and templates. Preserve spacing and punctuation here.
 abstract final class ShellCopy {
   static String biometricUnavailable(String name, {required bool android}) =>
       android
-      ? "Biometrics aren't available on this phone right now."
-      : "$name isn't available for Vizor Vault right now.";
+      ? l10n.biometricsArentAvailableOnThisPhone
+      : l10n.biometricUnavailable(biometricLabel(name));
 
-  static const profileImage = 'Profile image';
-  static const imageUnavailableTapToRetry =
-      'Image unavailable. Tap for options.';
+  static String get profileImage => l10n.profileImage;
+  static String get imageUnavailableTapToRetry =>
+      l10n.imageUnavailableTapToRetry;
 
   static const vizorVault = 'Vizor Vault';
   static String? homeNotice(ControllerMessage? scan, AppMessage? recovery) =>
@@ -22,52 +24,47 @@ abstract final class ShellCopy {
       ? AppCopy.message(recovery)
       : null;
 
-  static const settings = 'Settings';
-  static const notice = 'Notice';
-  static const storageFullTitle = 'Device storage is full';
-  static const storageFullBody =
-      'Don’t delete or reinstall the app, or clear its data.\n\n'
-      'Free up space on this device, then reopen Vizor Vault and check '
-      'what was saved before trying again.';
-  static const screenshotBlockedTitle = 'Screenshots are blocked';
-  static const screenshotBlockedBody =
-      'Vizor Vault hides this screen from screenshots.';
-  static const back = 'Back';
-  static const reviewRecoverySteps = 'Review recovery steps';
-  static const changePasscode = 'Change PIN or password';
-  static const walletRemoved = 'Vault removed';
-  static const closeVaultAndOpenAgain = 'Close Vizor Vault and open it again.';
-  static const cannotAddWallet = 'Can’t add a vault';
-  static const walletCapacityReached =
-      'This phone holds up to 5 vaults. Remove one first.';
-  static const checkAgain = 'Check again';
-  static const details = 'Details';
-  static const checkThisWallet = 'Check this vault';
-  static const checkThisWalletBeforeContinuing =
-      'Check this vault before continuing.';
-  static const checkWallet = 'Check wallet';
-  static const noWalletOnThisPhone = 'No vault on this phone';
-  static const createAWalletOrRestoreYourRecoveryWordsToStart =
-      'Create a wallet or restore from your secret passphrase to start signing.';
-  static const setUpAWallet = 'Set up a wallet';
-  static const on = 'On';
-  static const off = 'Off';
-  static const checkManually = 'Check manually';
-  static const openConnectionSettings = 'Open connection settings';
-  static const cellular = 'Cellular';
-  static const turnOnAirplaneModeBeforeSigning =
-      'Turn on Airplane Mode before signing.';
+  static String get settings => l10n.settings;
+  static String get notice => l10n.notice;
+  static String get storageFullTitle => l10n.storageFullTitle;
+  static String get storageFullBody => l10n.storageFullBody;
+  static String get screenshotBlockedTitle => l10n.screenshotBlockedTitle;
+  static String get screenshotBlockedBody => l10n.screenshotBlockedBody;
+  static String get back => l10n.back;
+  static String get reviewRecoverySteps => l10n.reviewRecoverySteps;
+  static String get changePasscode => l10n.changePasscode;
+  static String get walletRemoved => l10n.walletRemoved;
+  static String get closeVaultAndOpenAgain => l10n.closeVaultAndOpenAgain;
+  static String get cannotAddWallet => l10n.cannotAddWallet;
+  static String get walletCapacityReached => l10n.walletCapacityReached;
+  static String get checkAgain => l10n.checkAgain;
+  static String get details => l10n.details;
+  static String get checkThisWallet => l10n.checkThisWallet;
+  static String get checkThisWalletBeforeContinuing =>
+      l10n.checkThisWalletBeforeContinuing;
+  static String get checkWallet => l10n.checkWallet;
+  static String get noWalletOnThisPhone => l10n.noWalletOnThisPhone;
+  static String get createAWalletOrRestoreYourRecoveryWordsToStart =>
+      l10n.createAWalletOrRestoreYourRecoveryWordsToStart;
+  static String get setUpAWallet => l10n.setUpAWallet;
+  static String get on => l10n.onState;
+  static String get off => l10n.settingOff;
+  static String get checkManually => l10n.checkManually;
+  static String get openConnectionSettings => l10n.openConnectionSettings;
+  static String get cellular => l10n.cellular;
+  static String get turnOnAirplaneModeBeforeSigning =>
+      l10n.turnOnAirplaneModeBeforeSigning(l10nOs);
 
-  static const account = 'Account';
-  static const name = 'Name';
-  static const loading = 'Loading…';
-  static const couldnTLoadTapToRetry = 'Couldn’t load. Tap to retry.';
-  static const protection = 'Protection';
-  static const checkSettingAgain = 'Check setting again';
-  static const passphraseAccount = 'Passphrase account';
-  static const closePassphraseWallet = 'Unlock passphrase account';
-  static const unavailable = 'Unavailable';
-  static String supportCode(String code) => 'Code: $code';
+  static String get account => l10n.accountLabel;
+  static String get name => l10n.name;
+  static String get loading => l10n.loading;
+  static String get couldnTLoadTapToRetry => l10n.couldnTLoadTapToRetry;
+  static String get protection => l10n.protection;
+  static String get checkSettingAgain => l10n.checkSettingAgain;
+  static String get passphraseAccount => l10n.passphraseAccount;
+  static String get closePassphraseWallet => l10n.closePassphraseWallet;
+  static String get unavailable => l10n.unavailable;
+  static String supportCode(String code) => l10n.supportCodeValue(code);
   static String diagnostic(String phase, String reason) =>
-      'Diagnostic: $phase / $reason';
+      l10n.diagnostic(phase, reason);
 }

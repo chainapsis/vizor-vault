@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/theme.dart';
 import 'vault_icon.dart';
+import '../../l10n/vault_l10n.dart';
 
 /// Public pool signs from Vizor Wallet's approved vector geometry.
 class PoolIcon extends StatelessWidget {
@@ -50,7 +51,7 @@ class PoolBadge extends StatelessWidget {
       const SizedBox(width: 4),
       Flexible(
         child: Text(
-          label ?? (shielded ? 'Shielded' : 'Transparent'),
+          label ?? (shielded ? l10n.shieldedAddressKind : l10n.transparent),
           style: context.type.callout.copyWith(
             color: shielded
                 ? context.colors.inkSecondary

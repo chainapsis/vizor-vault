@@ -76,7 +76,7 @@ RequestRefusalPresentation? requestRefusalPresentation(
       final network when walletNetwork != null =>
         ScreenCopy.wrongNetworkRefusal(
           requestNetwork: network.name,
-          walletName: walletName ?? 'This vault',
+          walletName: walletName,
           walletNetwork: walletNetwork,
         ),
       _ => ScreenCopy.wrongNetworkCause,

@@ -11,6 +11,7 @@ import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Platform-specific instructions. This screen never leaves Vault or
 /// performs an update.
@@ -119,7 +120,7 @@ class _UpdateStep extends StatelessWidget {
     final type = context.type;
     return Semantics(
       container: true,
-      label: 'Step $number',
+      label: l10n.stepNumber(number),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         child: Row(

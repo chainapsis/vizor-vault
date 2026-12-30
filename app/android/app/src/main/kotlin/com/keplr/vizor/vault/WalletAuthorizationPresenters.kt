@@ -42,7 +42,7 @@ internal class AndroidWalletBiometricPresenter(private val activity: Activity) :
         completed: (AndroidVaultBiometrics.Outcome) -> Unit,
     ): AutoCloseable {
         val signal = AndroidVaultBiometrics.authenticate(
-            activity, binding, "Confirm the second step", completed)
+            activity, binding, R.string.native_biometric_second_step, completed)
         return AutoCloseable { signal?.cancel() }
     }
 }

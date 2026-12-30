@@ -1,12 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="native_phrase_expiry">This screen closes automatically.</string>
-    <string name="native_recovery_protecting_title">Protecting your vault</string>
-    <string name="native_recovery_time_remaining">Time remaining %1$d:%2$02d</string>
-    <string name="native_recovery_setup_phrase_notice">Never type these words into another phone or app.</string>
-    <string name="native_retirement_not_completed">Removal not completed. Nothing was removed. Try again or keep this vault.</string>
-    <string name="native_retirement_scope">Only this phone’s copy is removed. Any other copies are unchanged. Restoring a hidden vault also needs its exact extra word.</string>
+    <string name="native_phrase_expiry" translatable="false">This screen closes automatically.</string>
+    <string name="native_recovery_protecting_title" translatable="false">Protecting your vault</string>
+    <string name="native_recovery_time_remaining" translatable="false">Time remaining %1$d:%2$02d</string>
+    <string name="native_recovery_setup_phrase_notice" translatable="false">Never type these words into another phone or app.</string>
+    <string name="native_retirement_not_completed" translatable="false">Removal not completed. Nothing was removed. Try again or keep this vault.</string>
+    <string name="native_retirement_scope" translatable="false">Only this phone’s copy is removed. Any other copies are unchanged. Restoring a hidden vault also needs its exact extra word.</string>
 
-    <string name="native_wallet_set">Set a PIN</string>
-    <string name="native_wallet_confirm">Confirm PIN</string>
+    <string name="native_wallet_set" translatable="false">Set a PIN</string>
+    <string name="native_wallet_confirm" translatable="false">Confirm PIN</string>
+
+    <!-- The biometric prompt is Android's; these lines in it are ours. -->
+    <string name="native_biometric_title">Authenticate with Vizor Vault</string>
+    <string name="native_biometric_second_step">Confirm the second step</string>
+    <string name="native_biometric_turn_on">Confirm biometrics for this vault</string>
+    <string name="native_biometric_turn_off">Turn off biometrics for this vault</string>
+    <string name="native_biometric_cancel">Cancel</string>
 </resources>

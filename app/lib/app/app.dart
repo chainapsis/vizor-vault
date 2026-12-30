@@ -1,6 +1,7 @@
 import '../features/settings/state/pin_shuffle_controller.dart';
 import '../features/home/widgets/padlock_preload.dart';
 import '../features/settings/native/app_appearance_client.dart';
+import '../features/settings/native/app_language_client.dart';
 
 import 'dart:async';
 
@@ -47,6 +48,14 @@ import 'product_shell.dart';
 import '../features/scanning/widgets/qr_camera.dart';
 import '../core/design/widgets/scroll_affordance.dart';
 import 'vault_controller.dart';
+import '../core/l10n/vault_l10n.dart';
+import '../l10n/app_localizations.dart';
+
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show GlobalCupertinoLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
+
 import 'debug/fixture_network.dart';
 
 class VaultApp extends StatefulWidget {
@@ -71,6 +80,7 @@ class VaultApp extends StatefulWidget {
     this.connectionStateService,
     this.credentialClient,
     this.appearanceClient,
+    this.languageClient,
     this.screenshotBlockedEvents,
     this.coverMarkReady,
   });
@@ -96,6 +106,7 @@ class VaultApp extends StatefulWidget {
   final ConnectionStateClient? connectionStateService;
   final CredentialOperationClient? credentialClient;
   final AppAppearanceClient? appearanceClient;
+  final AppLanguageClient? languageClient;
 
   /// Defaults to the native iOS screenshot-shield event.
   final Stream<void>? screenshotBlockedEvents;
@@ -128,6 +139,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   late final AppController _appController = AppController(
     widget.controller,
     appearanceService: widget.appearanceClient,
+    languageService: widget.languageClient,
     connections: _connectionState,
     vaultService: widget.vaultService,
     credentialOperations: _credentials,
@@ -150,6 +162,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
   );
   late final Listenable _startupListenable = Listenable.merge([
     _appController.appearance,
+    _appController.language,
     _appController.pinShuffle,
   ]);
   late final Listenable _shellListenable = Listenable.merge([
@@ -223,6 +236,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
             .listen((_) => _showScreenshotBlocked());
     WidgetsBinding.instance.deferFirstFrame();
     _appController.addListener(_presentationChanged);
+    _appController.language.addListener(_languageChanged);
     if (kDebugMode) bindFixtureNetwork(_appController);
     WidgetsBinding.instance.addObserver(this);
     _connectionState.onLifecycle(
@@ -398,11 +412,27 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     _discardPinPreload?.call();
   }
 
+  AppLanguage _shownLanguage = vaultLanguage;
+
+  /// Most copy is read without a BuildContext, so an inherited locale would
+  /// miss it. Everything rebuilds where it stands: the open flow, focus and
+  /// typed input are kept, and nothing asks native to unlock or cancel.
+  void _languageChanged() {
+    if (_shownLanguage == vaultLanguage) return;
+    _shownLanguage = vaultLanguage;
+    rebuildForLanguage(context);
+  }
+
+  @override
+  void didChangeLocales(List<Locale>? locales) =>
+      _appController.language.deviceLanguagesChanged();
+
   void _presentationChanged() {
     _scheduleStorageNotice();
     _updatePinPreload();
     if (_holdingInitialFrame &&
         _appController.appearance.ready &&
+        _appController.language.ready &&
         _appController.pinShuffle.ready &&
         (_appController.initialPresentationReady ||
             _credentials.hasOpaquePresentation ||
@@ -450,6 +480,7 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     ++_presentationReadinessEpoch;
     unawaited(_storageFull.cancel());
     unawaited(_screenshotsBlocked?.cancel());
+    _appController.language.removeListener(_languageChanged);
     _appController.removeListener(_presentationChanged);
     _credentials.removeListener(_credentialChanged);
     _discardPinPreload?.call();
@@ -476,7 +507,9 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: _startupListenable,
       builder: (context, _) =>
-          !_appController.appearance.ready || !_appController.pinShuffle.ready
+          !_appController.appearance.ready ||
+              !_appController.language.ready ||
+              !_appController.pinShuffle.ready
           ? const SizedBox.shrink()
           : PinShuffleScope(
               controller: _appController.pinShuffle,
@@ -492,6 +525,14 @@ class _VaultAppState extends State<VaultApp> with WidgetsBindingObserver {
     theme: buildAppTheme(Brightness.light),
     darkTheme: buildAppTheme(Brightness.dark),
     themeMode: _appController.appearance.themeMode,
+    locale: vaultLanguage.locale,
+    supportedLocales: [for (final it in AppLanguage.values) it.locale],
+    localizationsDelegates: const [
+      AppLocalizations.delegate,
+      GlobalMaterialLocalizations.delegate,
+      GlobalCupertinoLocalizations.delegate,
+      GlobalWidgetsLocalizations.delegate,
+    ],
     scrollBehavior: const VaultScrollBehavior(),
     builder: (context, child) => ListenableBuilder(
       listenable: _shellListenable,

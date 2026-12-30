@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
+import '../../l10n/vault_l10n.dart';
 
 /// Callback-free field geometry after its input owner has been erased.
 class VaultRetiredSecretField extends StatelessWidget {
@@ -76,7 +77,7 @@ class VaultRetiredSecretField extends StatelessWidget {
           Semantics(
             button: true,
             enabled: false,
-            label: 'Show ${(semanticLabel ?? label).toLowerCase()}',
+            label: l10n.revealField((semanticLabel ?? label).toLowerCase()),
             excludeSemantics: true,
             child: SizedBox.square(
               dimension: 48,

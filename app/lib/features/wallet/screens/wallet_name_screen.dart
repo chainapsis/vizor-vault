@@ -22,6 +22,7 @@ import '../../../core/native/native_client.dart' show NativeFailure;
 import '../native/account_avatar_client.dart';
 import '../state/account_display_name_controller.dart';
 import 'account_avatar_picker.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Names the already committed wallet in the current native selection.
 class WalletNamePage extends StatefulWidget {
@@ -51,8 +52,9 @@ class _WalletNamePageState extends State<WalletNamePage> {
       ? widget.controller.accountAvatars.beginEdit()
       : null;
   bool _saving = false;
-  String? _nameError;
-  String? _error;
+  // Read on every build, so an error on screen follows a language change.
+  String Function()? _nameError;
+  String Function()? _error;
   bool _pictureChosen = false;
   bool get _valid => _name.text.trim().isNotEmpty;
   bool get _nameChanged => _name.text != _initialName;
@@ -144,20 +146,20 @@ class _WalletNamePageState extends State<WalletNamePage> {
       if (_current) {
         setState(() {
           if (writingPicture) {
-            _error = ScreenCopy.profileImageSaveFailed;
+            _error = () => ScreenCopy.profileImageSaveFailed;
             return;
           }
           _nameError = switch (error) {
             FormatException(message: AccountDisplayName.tooLongFormatError) =>
-              'This name is too long. Try a shorter name.',
+              () => l10n.thisNameIsTooLongTry,
             FormatException(message: AccountDisplayName.invalidFormatError) ||
             NativeFailure(
               code: 'invalid_account_display_name',
-            ) => 'Choose a different vault name.',
+            ) => () => l10n.chooseADifferentVaultName,
             _ => null,
           };
           if (_nameError == null) {
-            _error = 'Name or picture could not be saved.';
+            _error = () => l10n.nameOrPictureCouldNotBe;
           }
         });
       }
@@ -187,7 +189,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
       onBack: () {
         if (!_saving) Navigator.of(context).pop();
       },
-      title: 'Name and picture',
+      title: l10n.nameAndPicture,
       content: [
         TextFieldTapRegion(
           child: GestureDetector(
@@ -250,7 +252,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
                             focusedBorder: InputBorder.none,
                             filled: false,
                             contentPadding: EdgeInsets.zero,
-                            hintText: 'Vault name',
+                            hintText: l10n.vaultName,
                             hintStyle: nameStyle.copyWith(
                               color: c.onDarkCard.withValues(alpha: .6),
                             ),
@@ -266,7 +268,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
         ),
         const SizedBox(height: 12),
         if (_nameError case final message?)
-          Note(message, tone: NoteTone.warn)
+          Note(message(), tone: NoteTone.warn)
         else
           Center(
             child: BalancedText(
@@ -276,11 +278,11 @@ class _WalletNamePageState extends State<WalletNamePage> {
             ),
           ),
         const SizedBox(height: 32),
-        const SectionLabel('Picture'),
+        SectionLabel(l10n.picture),
         if (avatars.replacementRequired)
-          const Note(ScreenCopy.replaceUnavailableProfileMetadata)
+          Note(ScreenCopy.replaceUnavailableProfileMetadata)
         else if (!avatars.available && !avatars.loading)
-          const Note(ScreenCopy.profileImageReadFailed),
+          Note(ScreenCopy.profileImageReadFailed),
         DecoratedBox(
           decoration: ShapeDecoration(
             color: c.surface,
@@ -306,7 +308,7 @@ class _WalletNamePageState extends State<WalletNamePage> {
                         selected:
                             picture == _avatar &&
                             (avatars.available || _pictureChosen),
-                        semanticLabel: 'Picture ${i + 1}',
+                        semanticLabel: l10n.pictureNumber(i + 1),
                         scale: .92,
                         onPressed: _saving || !canPickPicture
                             ? null
@@ -356,14 +358,14 @@ class _WalletNamePageState extends State<WalletNamePage> {
         if (_error case final message?)
           Semantics(
             liveRegion: true,
-            child: Note(message, tone: NoteTone.warn),
+            child: Note(message(), tone: NoteTone.warn),
           ),
       ],
       actions: [
         VaultButton(
           label: !avatars.available && !avatars.replacementRequired
-              ? 'Try again'
-              : 'Save',
+              ? l10n.tryAgain
+              : l10n.save,
           identifier: VaultSemanticIds.settingsNameSave,
           onPressed: _saving || avatars.loading
               ? null

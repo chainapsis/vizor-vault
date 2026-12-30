@@ -8,6 +8,7 @@ import '../../core/copy/shell_copy.dart';
 import 'vault_problem.dart';
 import '../../core/design/widgets/task_components.dart';
 import '../../core/design/theme/theme.dart';
+import '../../core/l10n/vault_l10n.dart';
 
 /// Fixed support codes stay separate from the explanation and recovery steps.
 class VaultProblemDetails extends StatelessWidget {
@@ -56,9 +57,8 @@ class VaultProblemDetails extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (problem.requiresRestart)
-          const Text(ScreenCopy.walletAccessCheckLimit),
-        if (custody != null) _SupportFact('Support code', custody.code),
+        if (problem.requiresRestart) Text(ScreenCopy.walletAccessCheckLimit),
+        if (custody != null) _SupportFact(l10n.supportCode, custody.code),
         if (custodyDiagnostic != null && showCustodyDiagnostic) ...[
           Text(
             ShellCopy.diagnostic(
@@ -69,7 +69,7 @@ class VaultProblemDetails extends StatelessWidget {
           ..._statusDetails(custodyDiagnostic),
         ],
         if (entryCode != null && entryCode != custody?.code)
-          _SupportFact('Support code', entryCode),
+          _SupportFact(l10n.supportCode, entryCode),
         if (entryDiagnostic != null && showEntryDiagnostic) ...[
           Text(
             ScreenCopy.vaultInspectionDiagnostic(
@@ -89,7 +89,7 @@ class VaultProblemDetails extends StatelessWidget {
           ..._statusDetails(inventoryDiagnostic),
         ],
         if (code != null && !{custody?.code, entryCode}.contains(code.wireId))
-          _SupportFact('Support code', code.wireId),
+          _SupportFact(l10n.supportCode, code.wireId),
         if (retirementDiagnostic != null) ...[
           Text(ScreenCopy.removalPhase(retirementDiagnostic.phase)),
           if (retirementDiagnostic.osStatus case final status?)
@@ -161,11 +161,11 @@ class _VaultSupportEnvironmentDetailsState
 
   @override
   Widget build(BuildContext context) {
-    final network = kSignerNetwork == 'testnet' ? 'Testnet' : 'Mainnet';
+    final network = kSignerNetwork == 'testnet' ? l10n.testnet : l10n.mainnet;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (widget.asRows) _SupportFact('Network', network),
+        if (widget.asRows) _SupportFact(l10n.networkLabel, network),
         FutureBuilder<AppVersionMetadata?>(
           future: _version,
           builder: (context, snapshot) {
@@ -173,7 +173,7 @@ class _VaultSupportEnvironmentDetailsState
             if (value == null) return const SizedBox.shrink();
             final version = '${value.name} (${value.build})';
             return widget.asRows
-                ? _SupportFact('App version', version)
+                ? _SupportFact(l10n.appVersion, version)
                 : Text(ScreenCopy.supportVersion(version));
           },
         ),

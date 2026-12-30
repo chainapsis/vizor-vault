@@ -125,7 +125,7 @@ class _AccountScreenState extends State<AccountScreen> {
               key: ValueKey(('account-qr-preparing', _density)),
               frames: frames,
               isClosed: () => display.isClosed,
-              label: ScreenCopy.accountQr,
+              label: ScreenCopy.connectionQr,
               preparing: true,
               semanticsIdentifierForPosition: VaultSemanticIds.qrAccountFrame,
               maxSide: _preferredPlateSide,
@@ -150,7 +150,7 @@ class _AccountScreenState extends State<AccountScreen> {
               key: ValueKey(_density),
               frames: frames,
               isClosed: () => display.isClosed,
-              label: ScreenCopy.accountQr,
+              label: ScreenCopy.connectionQr,
               maxSide: _preferredPlateSide,
               quietZoneInPlate: true,
               platePadding: 16,
@@ -221,9 +221,9 @@ class _AccountScreenState extends State<AccountScreen> {
                       SizedBox(height: roomy ? 12 : 6),
                       Semantics(
                         liveRegion: true,
-                        child: const BadgeNote(
+                        child: BadgeNote(
                           mark: WarnMark(),
-                          text: ScreenCopy.accountQrAccessCaution,
+                          text: ScreenCopy.connectionQrAccessCaution,
                         ),
                       ),
                     ],

@@ -10,6 +10,8 @@ import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/privacy_event_client.dart';
 import '../../../core/wallet/signer_network_client.dart';
+import '../../../core/copy/biometric_policy_copy.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 enum VaultState { empty, locked, missing, inconsistent, corrupt, unavailable }
 
@@ -219,10 +221,10 @@ final class VaultUnlockSettings {
   final bool biometricEnabled;
   final bool biometricAvailable;
 
-  String get credentialLabel => usesPassword ? 'Password' : 'PIN';
+  String get credentialLabel => usesPassword ? l10n.password : l10n.pin;
 
   String get methodLabel => _credentialSteps(
-    credentialLabel,
+    usesPassword,
     biometricName,
     thenBiometrics: biometricEnabled,
   );
@@ -247,20 +249,27 @@ final class VaultSigningSettings {
   final bool biometricAvailable;
   final VaultSigningPolicy policy;
 
-  String get credentialLabel => usesPassword ? 'Password' : 'PIN';
+  String get credentialLabel => usesPassword ? l10n.password : l10n.pin;
 
   String get policyLabel => _credentialSteps(
-    credentialLabel,
+    usesPassword,
     biometricName,
     thenBiometrics: policy == VaultSigningPolicy.credentialThenBiometrics,
   );
 }
 
 String _credentialSteps(
-  String credential,
-  String biometric, {
+  bool usesPassword,
+  String biometricName, {
   required bool thenBiometrics,
-}) => thenBiometrics ? '$credential, then $biometric' : credential;
+}) => thenBiometrics
+    ? credentialStepsLabel(
+        usesPassword: usesPassword,
+        biometricName: biometricName,
+      )
+    : usesPassword
+    ? l10n.password
+    : l10n.pin;
 
 abstract interface class VaultClient implements SessionStateEventClient {
   Future<void> verifyNetwork();

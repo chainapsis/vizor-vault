@@ -199,6 +199,26 @@ final class IOSVaultPresentationStore {
     return bytes[1] == 1
   }
 
+  func appLanguage(writing choice: AppLanguageChoice? = nil) throws -> AppLanguageChoice {
+    let url = directory.appendingPathComponent("app-language.v1")
+    if let choice {
+      try write(url, bytes: Data([1, choice.storedValue]))
+    }
+    var info = stat()
+    if lstat(directory.path, &info) != 0 {
+      if errno == ENOENT && choice == nil { return .system }
+      throw IOSPresentationFailure.storage
+    }
+    try validateDirectory()
+    guard let bytes = try read(url, maximum: 2) else {
+      if choice == nil { return .system }
+      throw IOSPresentationFailure.storage
+    }
+    guard bytes.count == 2, bytes[0] == 1,
+          let stored = AppLanguageChoice(storedValue: bytes[1]) else { throw IOSPresentationFailure.storage }
+    return stored
+  }
+
   static func forApp() -> IOSVaultPresentationStore {
     let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
     return IOSVaultPresentationStore(directory: IOSVaultNamespace.directory(

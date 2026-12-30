@@ -10,21 +10,21 @@ import '../wallet/signer_network_client.dart';
 import '../../features/wallet/native/vault_client.dart';
 import '../../app/storage/vault_problem.dart';
 import 'screen_copy.dart';
+import '../l10n/vault_l10n.dart';
 
 /// User-visible copy derived from typed Dart models.
 ///
 /// Models retain validation, wire values, and diagnostic codes. This catalog
 /// turns their typed presentation state into text at the UI boundary.
 abstract final class ModelCopy {
-  static const passcodeScreenCaptureActive =
-      "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.";
-  static const passcodeScreenshotTaken =
-      'The PIN or password screen closed because a screenshot was taken. Delete the screenshot, then try again.';
+  static String get passcodeScreenCaptureActive =>
+      l10n.passcodeScreenCaptureActive;
+  static String get passcodeScreenshotTaken => l10n.passcodeScreenshotTaken;
 
   static String accountAvatarLabel(AccountAvatar avatar) =>
-      'Profile ${avatar.id}';
+      l10n.profileAvatar(avatar.id);
 
-  static const account0 = 'Account 0';
+  static String get account0 => l10n.account0;
 
   static String accountLabel(AccountDisplayName name) =>
       name.customLabel ?? account0;
@@ -34,31 +34,31 @@ abstract final class ModelCopy {
 
   static String capabilityProfileName(String id) => switch (id) {
     'android-strongbox' => 'Android StrongBox',
-    'android-tee' => 'Android trusted environment',
-    'ios-keychain-device-passcode' => 'iOS device-only Keychain',
-    _ => 'Unknown protection profile',
+    'android-tee' => l10n.androidTrustedEnvironment,
+    'ios-keychain-device-passcode' => l10n.iosDeviceOnlyKeychain,
+    _ => l10n.unknownProtectionProfile,
   };
 
   static String capabilityStatus(CapabilityStatus status) => switch (status) {
-    CapabilityStatus.available => 'Available',
-    CapabilityStatus.unsupported => 'Unavailable',
-    CapabilityStatus.unverified => 'Unverified',
-    CapabilityStatus.malformed => 'Invalid observation',
+    CapabilityStatus.available => l10n.available,
+    CapabilityStatus.unsupported => l10n.unavailable,
+    CapabilityStatus.unverified => l10n.unverified,
+    CapabilityStatus.malformed => l10n.invalidObservation,
   };
 
   static String capabilityPlatform(CapabilityPlatform platform) =>
       switch (platform) {
         CapabilityPlatform.android => 'Android',
         CapabilityPlatform.ios => 'iOS',
-        CapabilityPlatform.unknown => 'Unknown platform',
+        CapabilityPlatform.unknown => l10n.unknownPlatform,
       };
 
   static String capabilityNotice(CapabilityAssessmentNotice notice) =>
       switch (notice) {
         CapabilityAssessmentNotice.invalidObservation =>
-          'The native capability observation was missing or invalid.',
+          l10n.theNativeCapabilityObservationWasMissing,
         CapabilityAssessmentNotice.inspectionUnavailable =>
-          'Native capability inspection is unavailable.',
+          l10n.nativeCapabilityInspectionIsUnavailable,
       };
 
   static String? connectionPath(ConnectionObservation observation) {
@@ -66,13 +66,13 @@ abstract final class ModelCopy {
       return null;
     }
     if (observation.networkStatus == NetworkConnectionStatus.notDetected) {
-      return 'No Wi-Fi, cellular or wired connection detected.';
+      return l10n.noWiFiCellularOrWired;
     }
-    const messages = {
-      ConnectionInterface.wifi: 'Wi-Fi connection detected.',
-      ConnectionInterface.cellular: 'Cellular connection detected.',
-      ConnectionInterface.wired: 'Wired connection detected.',
-      ConnectionInterface.other: 'Network connection detected.',
+    final messages = {
+      ConnectionInterface.wifi: l10n.wiFiConnectionDetected,
+      ConnectionInterface.cellular: l10n.cellularConnectionDetected,
+      ConnectionInterface.wired: l10n.wiredConnectionDetected,
+      ConnectionInterface.other: l10n.networkConnectionDetected,
     };
     if (observation.interfaces.isEmpty) {
       return messages[ConnectionInterface.other];
@@ -80,7 +80,7 @@ abstract final class ModelCopy {
     return messages.entries
         .where((entry) => observation.interfaces.contains(entry.key))
         .map((entry) => entry.value)
-        .join(' ');
+        .join(vaultLanguage.sentenceGap);
   }
 
   static String? connectionWarning(ConnectionObservation observation) {
@@ -92,39 +92,39 @@ abstract final class ModelCopy {
       if (causes.contains(ConnectionWarningCause.networkDetected))
         connectionPath(observation)!,
       if (causes.contains(ConnectionWarningCause.airplaneModeOff))
-        'Airplane Mode is off.',
-      if (causes.contains(ConnectionWarningCause.wifiOn)) 'Wi-Fi is on.',
+        l10n.airplaneModeIsOff(l10nOs),
+      if (causes.contains(ConnectionWarningCause.wifiOn)) l10n.wiFiIsOn,
       if (causes.contains(ConnectionWarningCause.bluetoothOn))
-        'Bluetooth is on.',
+        l10n.bluetoothIsOn,
       if (causes.contains(ConnectionWarningCause.locationServicesOn))
-        'Location Services is on.',
+        l10n.locationServicesIsOn,
       if (causes.contains(ConnectionWarningCause.usbDebuggingOn))
-        'USB debugging is on.',
+        l10n.usbDebuggingIsOn,
       if (causes.contains(ConnectionWarningCause.settingsUnknown))
-        'Some connection settings could not be checked.',
-    ].join(' ');
+        l10n.someConnectionSettingsCouldNotBe,
+    ].join(vaultLanguage.sentenceGap);
   }
 
   static String recoveryProfile(RecoveryProfile profile) => switch (profile) {
     RecoveryProfile.androidStrongBox => 'StrongBox',
-    RecoveryProfile.androidTee => 'Trusted environment',
-    RecoveryProfile.iosKeychain => 'Device-only Keychain',
+    RecoveryProfile.androidTee => l10n.trustedEnvironment,
+    RecoveryProfile.iosKeychain => l10n.deviceOnlyKeychain,
   };
 
   static String reviewMemo(ReviewMemoKind kind, String? decodedText) =>
       switch (kind) {
-        ReviewMemoKind.empty => 'Empty memo',
+        ReviewMemoKind.empty => l10n.emptyMemo,
         ReviewMemoKind.text => decodedText!,
-        ReviewMemoKind.arbitrary => 'Binary memo',
+        ReviewMemoKind.arbitrary => l10n.binaryMemo,
       };
 
   static String signerNetworkLabel(RuntimeNetworkState state) =>
-      state.network == 1 ? 'Zcash mainnet' : 'Zcash testnet';
+      state.network == 1 ? l10n.zcashMainnet : l10n.zcashTestnet;
 
   static String vaultProblemTitle(
     VaultProblem problem,
   ) => switch (problem.kind) {
-    VaultProblemKind.networkMismatch => 'Signing network mismatch',
+    VaultProblemKind.networkMismatch => l10n.signingNetworkMismatch,
     VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
       ScreenCopy.screenRecordingOrMirroringIsOn,
     VaultProblemKind.unavailable when problem.isPasscodeScreenshotRefusal =>
@@ -132,53 +132,51 @@ abstract final class ModelCopy {
     VaultProblemKind.unavailable when problem.isPasscodeInactiveRefusal =>
       ScreenCopy.enterWalletPasscode,
     VaultProblemKind.unavailable when problem.isEntryExpired =>
-      'Unlock timed out',
+      l10n.unlockTimedOut,
     VaultProblemKind.unavailable when problem.isEntryCancelled =>
       ScreenCopy.enterWalletPasscode,
-    VaultProblemKind.unavailable => 'Storage could not be checked',
-    VaultProblemKind.missing => 'Protected storage is missing',
-    VaultProblemKind.corrupt => "Your wallet data didn't pass its check",
+    VaultProblemKind.unavailable => l10n.storageCouldNotBeChecked,
+    VaultProblemKind.missing => l10n.protectedStorageIsMissing,
+    VaultProblemKind.corrupt => l10n.yourWalletDataDidntPassIts,
     VaultProblemKind.inconsistent
         when problem.inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'Wallet data from a previous installation remains',
-    VaultProblemKind.inconsistent => 'Wallet records do not match',
-    VaultProblemKind.profileChanged => 'Wallet protection changed',
-    VaultProblemKind.setupUnverified => 'Vault setup could not be confirmed',
-    VaultProblemKind.cleanupUncertain => 'This step could not be closed safely',
+      l10n.walletDataFromAPreviousInstallation,
+    VaultProblemKind.inconsistent => l10n.walletRecordsDoNotMatch,
+    VaultProblemKind.profileChanged => l10n.walletProtectionChanged,
+    VaultProblemKind.setupUnverified => l10n.vaultSetupUnconfirmedTitle,
+    VaultProblemKind.cleanupUncertain => l10n.thisStepCouldNotBeClosedSafely,
   };
 
   static String vaultProblemDescription(
     VaultProblem problem,
   ) => switch (problem.kind) {
-    VaultProblemKind.networkMismatch =>
-      'The selected network could not be verified. Close and reopen the app.',
+    VaultProblemKind.networkMismatch => l10n.theSelectedNetworkCouldNotBe,
     VaultProblemKind.unavailable when problem.isPasscodeCaptureRefusal =>
       passcodeScreenCaptureActive,
     VaultProblemKind.unavailable when problem.isPasscodeScreenshotRefusal =>
       passcodeScreenshotTaken,
     VaultProblemKind.unavailable when problem.isEntryExpired =>
-      'Enter your PIN or password again to unlock this vault.',
+      l10n.enterYourPinOrPasswordAgain,
     VaultProblemKind.unavailable when problem.requiresRestart =>
-      'Close this app completely, then reopen it to check your wallet.',
+      l10n.closeThisAppCompletelyThenReopen,
     VaultProblemKind.unavailable when problem.isEntryCancelled =>
-      'Unlock was cancelled. Try again to open a vault.',
+      l10n.unlockWasCancelledTryAgainTo,
     VaultProblemKind.unavailable
         when problem.isPasscodeInactiveRefusal ||
             problem.inspectionCode == VaultInspectionCode.channelInactive ||
             problem.inspectionCode == VaultInspectionCode.channelBusy =>
-      'Return to this app and check wallet access again.',
-    VaultProblemKind.unavailable =>
-      'Vizor Vault couldn’t verify your wallet data. Keep the app installed.',
-    VaultProblemKind.missing => 'Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.',
-    VaultProblemKind.corrupt =>
-      'Keep your secret passphrase before continuing.',
+      l10n.returnToThisAppAndCheck,
+    VaultProblemKind.unavailable => l10n.vizorVaultCouldntVerifyYourWallet,
+    VaultProblemKind.missing => l10n.yourWalletDataCouldNotBe,
+    VaultProblemKind.corrupt => l10n.keepYourSecretPassphraseBeforeContinuing,
     VaultProblemKind.inconsistent
         when problem.inspectionCode == VaultInspectionCode.iosMarkerMissing =>
-      'This phone still has wallet data from a previous installation. If you have your secret passphrase, remove the wallet from this phone and start again.',
-    VaultProblemKind.inconsistent => 'Your wallet data didn’t pass its check. Keep your secret passphrase before continuing.',
-    VaultProblemKind.profileChanged => 'This phone’s protection changed. Keep your secret passphrase and review recovery steps before using this vault.',
-    VaultProblemKind.setupUnverified => 'The app could not confirm your wallet after setup. Keep your secret passphrase and check again.',
-    VaultProblemKind.cleanupUncertain => 'Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.',
+      l10n.thisPhoneStillHasWalletData,
+    VaultProblemKind.inconsistent =>
+      l10n.yourWalletDataDidntPassItsCheckKeepYour,
+    VaultProblemKind.profileChanged => l10n.thisPhonesProtectionChangedKeepYour,
+    VaultProblemKind.setupUnverified => l10n.theAppCouldNotConfirmYour,
+    VaultProblemKind.cleanupUncertain => l10n.closeAndReopenThisAppBefore,
   };
 }
 

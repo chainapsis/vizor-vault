@@ -95,10 +95,7 @@ void main() {
               scenario:
                   'update-refusal-${ios ? "ios" : "android"}-${inline ? "inline" : "page"}',
               viewport: viewport,
-              primaryControls: const [
-                ScreenCopy.howToUpdate,
-                ScreenCopy.backToHome,
-              ],
+              primaryControls: [ScreenCopy.howToUpdate, ScreenCopy.backToHome],
             );
             await tester.tap(find.text(ScreenCopy.howToUpdate));
             expect(updates, 1);

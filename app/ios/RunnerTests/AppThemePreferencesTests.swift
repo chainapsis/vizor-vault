@@ -26,6 +26,50 @@ final class AppThemePreferencesTests: XCTestCase {
     XCTAssertEqual(try store.readAppTheme(), .dark)
   }
 
+  func testDeviceLanguagesResolveLikeFlutter() throws {
+    struct Case: Decodable { let preferred: [String]; let language: String }
+    let fixture = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .appendingPathComponent("fixtures/app/language-resolution.json")
+    let cases = try JSONDecoder().decode([Case].self, from: Data(contentsOf: fixture))
+    XCTAssertFalse(cases.isEmpty)
+    for item in cases {
+      XCTAssertEqual(AppLanguage.resolve(item.preferred).rawValue, item.language, "\(item.preferred)")
+    }
+  }
+
+  func testLanguagePersistsBesideOtherPreferencesAndRefusesUnknownValues() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: path); AppLanguageChoice.current = .system }
+    let store = IOSVaultPresentationStore(directory: path)
+    XCTAssertEqual(try store.appLanguage(), .system)
+    let messenger = ThemeTestMessenger()
+    let preference = AppThemePreferences { store }
+    preference.bind(messenger: messenger)
+    XCTAssertEqual(messenger.call("appLanguageWrite", arguments: ["version": 1, "language": "zh-Hant"])?.first, 1)
+    XCTAssertEqual(messenger.call("appLanguageWrite", arguments: ["version": 1])?.first, 1)
+    XCTAssertEqual(messenger.call("appLanguageRead", arguments: ["version": 1, "language": "ko"])?.first, 1)
+    XCTAssertEqual(messenger.call("appLanguageWrite", arguments: ["version": 1, "language": "zh-Hans"])?.first, 0)
+    try store.writeAppTheme(.dark)
+    XCTAssertEqual(try IOSVaultPresentationStore(directory: path).appLanguage(), .simplifiedChinese)
+    XCTAssertEqual(try store.readAppTheme(), .dark)
+    try Data([1, 9]).write(to: path.appendingPathComponent("app-language.v1"))
+    XCTAssertThrowsError(try store.appLanguage())
+  }
+
+  func testNativeCopyFollowsTheAppsLanguageNotTheDevices() {
+    defer { AppLanguageChoice.current = .system }
+    AppLanguageChoice.current = .korean
+    XCTAssertEqual(IOSNativeCopy.screenHiddenTitle, "화면을 숨겼어요")
+    XCTAssertEqual(IOSNativeCopy.biometricEnableNamed("Biometrics"), "이 금고에서 생체 인식 기능을 켜려면 인증해 주세요")
+    AppLanguageChoice.current = .simplifiedChinese
+    XCTAssertEqual(IOSNativeCopy.screenHiddenTitle, "屏幕已隐藏")
+    XCTAssertEqual(IOSNativeCopy.biometricEnableNamed("Face ID"), "请验证身份，以便为此保险库开启面容 ID")
+    AppLanguageChoice.current = .english
+    XCTAssertEqual(IOSNativeCopy.biometricReason, "Confirm this Vizor Vault action")
+    XCTAssertEqual(IOSNativeCopy.biometricEnableNamed("Face ID"), "Enable Face ID for this wallet")
+  }
+
   func testFirstWindowUsesTheStoredThemeBeforeTheChannelRead() throws {
     let path = FileManager.default.temporaryDirectory.appendingPathComponent("theme-\(UUID().uuidString)")
     defer { try? FileManager.default.removeItem(at: path) }

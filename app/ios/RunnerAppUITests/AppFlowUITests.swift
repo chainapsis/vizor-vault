@@ -258,6 +258,9 @@ final class AppFlowUITests: XCTestCase {
   }
 
   private var app: XCUIApplication!
+  // These tests find controls by their English text, and a new simulator takes
+  // its language from the Mac.
+  private let inEnglish = ["-AppleLanguages", "(en)"]
   private var selectedPINPromptCount = 0
   private var flowMotionEventIndex = 0
   private var nativeProducerLaunchAuthorized = false
@@ -835,7 +838,7 @@ final class AppFlowUITests: XCTestCase {
     // Password helpers below type through the actual system keyboard. Since the
     // Vault password keyboard became the fresh-install default, run as an
     // installation that explicitly turned it off; host tests cover the default.
-    app.launchArguments = ["--vault-app-e2e", "--vault-system-password-keyboard-e2e"]
+    app.launchArguments = inEnglish + ["--vault-app-e2e", "--vault-system-password-keyboard-e2e"]
     if name.contains("testWalletJourney") {
       app.launchArguments.append("--wallet-journey")
       if name.contains("PasswordChange") || name.contains("QuizExposure") || name.contains("SetupWordsExposure") {
@@ -2127,7 +2130,7 @@ final class AppFlowUITests: XCTestCase {
       throw NSError(domain: "IOSSigningFaultSelection", code: 2)
     }
     app.terminate()
-    app.launchArguments = ["--vault-app-e2e", "--vault-ios-signing-fault-e2e", scenario]
+    app.launchArguments = inEnglish + ["--vault-app-e2e", "--vault-ios-signing-fault-e2e", scenario]
     app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_RUN_ID"] = runId
     app.launchEnvironment["VAULT_IOS_SIGNING_FAULT_NONCE"] = signingFaultNonce(baseNonce, scenario)
     launchOnFixtureNetwork()
@@ -3495,7 +3498,7 @@ final class AppFlowUITests: XCTestCase {
     for (index, profile) in Self.nativeProducerProfiles.enumerated() {
       if index > 0 {
         app.terminate()
-        app.launchArguments = ["--vault-app-e2e", "--vault-native-producer-profile", profile]
+        app.launchArguments = inEnglish + ["--vault-app-e2e", "--vault-native-producer-profile", profile]
         launchOnFixtureNetwork()
       }
       var actions: [[String: Any]] = []
@@ -4534,7 +4537,7 @@ final class AppFlowUITests: XCTestCase {
     waitForNamedHome()
 
     app.terminate()
-    app.launchArguments = [
+    app.launchArguments = inEnglish + [
       "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
     ]
     launchOnFixtureNetwork()
@@ -4566,7 +4569,7 @@ final class AppFlowUITests: XCTestCase {
     restoreFixture()
 
     app.terminate()
-    app.launchArguments = [
+    app.launchArguments = inEnglish + [
       "--vault-app-e2e", "--vault-presentation-preferences-e2e",
       "--vault-presentation-resume", "--vault-cold-entry-e2e",
     ]
@@ -4618,7 +4621,7 @@ final class AppFlowUITests: XCTestCase {
 
     // Reopen the same current-format public record, without restoring again.
     app.terminate()
-    app.launchArguments = [
+    app.launchArguments = inEnglish + [
       "--vault-app-e2e", "--vault-presentation-preferences-e2e",
       "--vault-presentation-resume", "--vault-cold-entry-e2e",
     ]
@@ -5805,7 +5808,7 @@ final class AppFlowUITests: XCTestCase {
     if !includeExpandedSigning {
       basicRecoveryCheckpoint("initialRestore")
       app.terminate()
-      app.launchArguments = [
+      app.launchArguments = inEnglish + [
         "--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-basic-recovery-e2e",
         "--vault-presentation-preferences-e2e", "--vault-presentation-resume",
       ]
@@ -6712,7 +6715,7 @@ final class AppFlowUITests: XCTestCase {
     let createdQrFrames = captureCreationModeAccount("created", credential: .pin("123456"))
 
     app.terminate()
-    app.launchArguments = ["--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-unified-scan-supplement", "--vault-create-mode-e2e", "--vault-create-mode-resume"]
+    app.launchArguments = inEnglish + ["--vault-app-e2e", "--vault-welcome-flow-e2e", "--vault-unified-scan-supplement", "--vault-create-mode-e2e", "--vault-create-mode-resume"]
     launchOnFixtureNetwork()
     authenticate("Allow")
     waitForLockedHome()

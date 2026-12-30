@@ -20,6 +20,7 @@ import 'review_details_components.dart' show ReviewSigningAccountValue;
 import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
 import 'review_decision_facts.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Read-only groups over the same immutable round and bound detail callback.
 class RoundDetailsScreen extends StatelessWidget {
@@ -103,7 +104,7 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
           ),
           sectionGap,
-          const Note(ScreenCopy.snapshotFromWallet),
+          Note(ScreenCopy.snapshotFromWallet),
           sectionGap,
           Section(
             label: ScreenCopy.delegationRecipient,
@@ -122,10 +123,12 @@ class RoundDetailsScreen extends StatelessWidget {
         ] else ...[
           if (route != null) ...[route, sectionGap],
           Section(
-            label: 'Pools',
+            label: l10n.pools,
             footer: route == null
                 ? null
-                : 'Transfer output ${round.intermediates.single.actionIndex + 1} funds the payment.',
+                : l10n.transferFundsPayment(
+                    round.intermediates.single.actionIndex + 1,
+                  ),
             children: [
               Padding(
                 padding: const EdgeInsets.all(16),
@@ -153,13 +156,13 @@ class RoundDetailsScreen extends StatelessWidget {
                       value: round.network.amount(round.externalOutgoingZat),
                     ),
                   DetailRow(
-                    label: 'Total fees',
+                    label: l10n.totalFees,
                     value: round.network.amount(round.feeZat),
                   ),
                   VaultIdentifiedSemantics(
                     identifier: VaultSemanticIds.reviewTotalDebit,
                     child: DetailRow(
-                      label: 'Total leaving',
+                      label: l10n.totalLeaving,
                       value: round.network.amount(round.totalLeavingZat),
                       emphasis: true,
                     ),
@@ -174,7 +177,7 @@ class RoundDetailsScreen extends StatelessWidget {
                   round.members.length,
                 ),
                 footer: !compact || index == round.members.length - 1
-                    ? '${ScreenCopy.offlineChainLimit}${(compact ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? ' ${ScreenCopy.scheduleDetail}' : ''}'
+                    ? '${ScreenCopy.offlineChainLimit}${(compact ? spends.any((spend) => spend.scope is DependentSpendScope) : member.review.review.scope is DependentSpendScope) ? '${vaultLanguage.sentenceGap}${ScreenCopy.scheduleDetail}' : ''}'
                     : null,
                 children: [
                   ...reviewOutputRows(
@@ -190,7 +193,7 @@ class RoundDetailsScreen extends StatelessWidget {
                         round.isIntermediateOutput(member.ordinal, output),
                   ),
                   DetailRow(
-                    label: 'Tx fee',
+                    label: l10n.txFee,
                     value: round.network.amount(member.review.review.feeZat),
                   ),
                   ...reviewNonstandardInputRows(member.review.review),
@@ -209,7 +212,7 @@ class RoundDetailsScreen extends StatelessWidget {
             ],
             if (round.intermediates.isNotEmpty) ...[
               Section(
-                label: 'Spent from an earlier transaction',
+                label: l10n.spentFromAnEarlierTransaction,
                 children: [
                   for (final link in round.intermediates)
                     DetailRow(
@@ -229,7 +232,7 @@ class RoundDetailsScreen extends StatelessWidget {
       ],
       actions: [
         VaultButton.secondary(
-          label: fromBatchSummary ? 'Back to summary' : 'Back to review',
+          label: fromBatchSummary ? l10n.backToSummary : l10n.backToReview,
           onPressed: onBack,
         ),
       ],

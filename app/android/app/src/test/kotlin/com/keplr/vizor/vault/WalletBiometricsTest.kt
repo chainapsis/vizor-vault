@@ -130,7 +130,7 @@ class WalletBiometricsTest {
                 val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding").apply {
                     init(javax.crypto.Cipher.ENCRYPT_MODE, javax.crypto.spec.SecretKeySpec(ByteArray(32), "AES"))
                 }
-                prompt.invoke(AndroidVaultBiometrics, activity, cipher, "Public fixture", observer, completed)
+                prompt.invoke(AndroidVaultBiometrics, activity, cipher, R.string.native_biometric_turn_on, observer, completed)
                 org.robolectric.shadows.ShadowBiometricPrompt.authenticateCurrentSessionWithError(code, "Public fixture")
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 assertEquals(AndroidVaultBiometrics.Outcome.LOCKED_OUT, result)
@@ -173,7 +173,7 @@ class WalletBiometricsTest {
                 assertTrue(AndroidVaultBiometrics.isConfigured(activity, walletId))
                 var outcome: AndroidVaultBiometrics.Outcome? = null
 
-                assertNull(AndroidVaultBiometrics.authenticate(activity, binding, "Synthetic test") { outcome = it })
+                assertNull(AndroidVaultBiometrics.authenticate(activity, binding, R.string.native_biometric_second_step) { outcome = it })
 
                 assertEquals(AndroidVaultBiometrics.Outcome.STORAGE, outcome)
                 assertTrue(Files.readAllBytes(path).contentEquals(record))
@@ -181,7 +181,7 @@ class WalletBiometricsTest {
             Files.delete(path)
             Files.createDirectory(path)
             var outcome: AndroidVaultBiometrics.Outcome? = null
-            assertNull(AndroidVaultBiometrics.authenticate(activity, binding, "Synthetic test") { outcome = it })
+            assertNull(AndroidVaultBiometrics.authenticate(activity, binding, R.string.native_biometric_second_step) { outcome = it })
             assertEquals(AndroidVaultBiometrics.Outcome.STORAGE, outcome)
             assertTrue(Files.isDirectory(path))
         } finally {
@@ -194,7 +194,7 @@ class WalletBiometricsTest {
         val binding = WalletCredentialBinding(WalletCredentialMethod.PASSWORD, walletId.copyOf())
         try {
             var outcome: AndroidVaultBiometrics.Outcome? = null
-            assertNull(AndroidVaultBiometrics.authenticate(activity, binding, "Synthetic test") { outcome = it })
+            assertNull(AndroidVaultBiometrics.authenticate(activity, binding, R.string.native_biometric_second_step) { outcome = it })
             assertEquals(AndroidVaultBiometrics.Outcome.NOT_CONFIGURED, outcome)
         } finally { binding.close() }
     }

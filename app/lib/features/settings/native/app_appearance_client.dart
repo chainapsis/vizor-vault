@@ -1,14 +1,18 @@
 import 'package:flutter/services.dart';
 
 import '../../../core/native/native_client.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 enum AppAppearance {
-  system('System'),
-  light('Light'),
-  dark('Dark');
+  system,
+  light,
+  dark;
 
-  const AppAppearance(this.label);
-  final String label;
+  String get label => switch (this) {
+    system => l10n.system,
+    light => l10n.light,
+    dark => l10n.dark,
+  };
 }
 
 abstract interface class AppAppearanceClient {
@@ -50,7 +54,7 @@ final class PlatformAppAppearanceClient implements AppAppearanceClient {
   }
 }
 
-/// The four public installation preferences share a single native read.
+/// The five public installation preferences share a single native read.
 /// Custody inspection and policy settings keep their own admission protocols.
 final class PublicBootstrap {
   PublicBootstrap(Duration timeout) : _reply = _read().timeout(timeout);
@@ -69,6 +73,7 @@ final class PublicBootstrap {
             'pinShuffle',
             'setupComplete',
             'vaultKeyboard',
+            'language',
           }.contains,
         )) {
       throw const FormatException('Invalid public preferences');
@@ -77,6 +82,9 @@ final class PublicBootstrap {
   }
 
   Future<bool> flag(String name) async => (await _reply)[name] as bool;
+  Future<AppLanguageChoice> language() async =>
+      AppLanguageChoice.parse((await _reply)['language']) ??
+      (throw const FormatException('Invalid public preferences'));
   Future<AppAppearance> theme() async =>
       AppAppearance.values.byName((await _reply)['theme'] as String);
 }

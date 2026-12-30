@@ -97,6 +97,12 @@ Rust owns auto-lock deadlines, passphrase-account closure, managed Lock and reti
 
 Vault keyboard (`vaultKeyboardRead` / `vaultKeyboardWrite`) and PIN keypad shuffle (`pinShuffleRead` / `pinShuffleWrite` / `pinShuffleSetupRead` / `pinShuffleSetupComplete`) are non-secret, app-wide presentation preferences routed over `com.keplr.vizor.vault/app_appearance`. They control only the credential-entry input surface and never alter custody, attempt budgets, or validation semantics, and store no wallet, credential, or secret data.
 
+## App language
+
+Flutter messages live in `app/lib/l10n/` (`app_en.arb` is the template; Korean is edited in `source/app_ko.arb` and built by `scripts/generate-korean-arb.py`) and are read through `l10n` in `app/lib/core/l10n/vault_l10n.dart`. The copy modules in `app/lib/core/copy/` choose a message from typed state. The language follows the device's own order of preference until someone picks one (`appLanguageRead` / `appLanguageWrite` over `com.keplr.vizor.vault/app_appearance`); an unsupported device language, and Traditional Chinese, show English. A change rebuilds the tree in place, so the open flow, focus and typed input stay and native is not asked to unlock or cancel.
+
+The biometric prompt and the iOS capture notice are drawn natively from `Localizable.xcstrings` and `res/values*/strings.xml` in the same stored language. The operating system alone chooses the language of its permission dialogs and of its own words around a biometric prompt. `scripts/check-localization.py` compares the catalogs, native copy and locale declarations, and rejects display text written into Dart. Test cases for resolving a language are shared by the three implementations in `fixtures/app/language-resolution.json`.
+
 ## App appearance
 
 Flutter and the native hosts support `system`, `light` and `dark` through `ThemeMode`, iOS `overrideUserInterfaceStyle` and Android `AppAppearance`. The `com.keplr.vizor.vault/app_appearance` methods `appAppearanceRead`, `appAppearanceWrite` and `bootstrapPublicState` use Rust appearance tickets (`vault_appearance_begin` / `vault_appearance_finish`). The iOS launch screen uses system appearance. The first window waits up to 50 ms (`launchReadBudget`) for the stored preference and falls back to `system` pending the channel read.

@@ -11,6 +11,7 @@ import '../../../core/wallet/wallet_display_lookup_client.dart';
 import '../native/account_avatar_client.dart';
 import 'account_avatar_controller.dart';
 import 'account_display_name_controller.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Native observations supplied by the application, never display authority.
 final class WalletDisplayInputs {
@@ -529,7 +530,7 @@ final class WalletDisplayOwner extends ChangeNotifier {
               !accountAvatars.available &&
               !accountAvatars.loading
           ? ShellCopy.imageUnavailableTapToRetry
-          : 'Name and picture',
+          : l10n.nameAndPicture,
       avatar: hasPassphraseWallet ? homeAvatar : accountAvatar,
       nameIsNotice:
           unavailable &&

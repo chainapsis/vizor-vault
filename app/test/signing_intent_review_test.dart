@@ -683,7 +683,7 @@ void main() {
         formatReviewZecAmount(round.shieldedValueIncreaseZat),
       );
       expect(
-        find.textContaining(ScreenCopy.transparentAmounts),
+        find.textContaining('Transparent addresses and amounts'),
         findsOneWidget,
       );
       final label = find.text(ScreenCopy.transactionCount(count));

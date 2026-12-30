@@ -30,10 +30,10 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
       return switch (observation.networkStatus) {
         NetworkConnectionStatus.detected =>
           _checks > 0
-              ? 'Network still detected.'
-              : 'This phone is connected to a network',
-        NetworkConnectionStatus.notDetected => 'No network detected.',
-        NetworkConnectionStatus.unknown => 'Check settings manually',
+              ? l10n.networkStillDetected
+              : l10n.thisPhoneIsConnectedToA,
+        NetworkConnectionStatus.notDetected => l10n.noNetworkDetected,
+        NetworkConnectionStatus.unknown => l10n.checkSettingsManually,
       };
     }
     final noNetworkIndication =
@@ -43,8 +43,8 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             observation.wifi == ConnectionSetting.off ||
             observation.networkStatus == NetworkConnectionStatus.notDetected);
     return noNetworkIndication
-        ? "This phone isn't fully offline"
-        : "This phone is connected to a network";
+        ? l10n.thisPhoneIsntFullyOffline
+        : l10n.thisPhoneIsConnectedToA;
   }
 
   @override
@@ -85,7 +85,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                       child: Semantics(
                         liveRegion: true,
                         child: BalancedText(
-                          'This phone is still not offline.',
+                          l10n.thisPhoneIsStillNotOffline,
                           textAlign: TextAlign.center,
                           style: context.type.callout.copyWith(
                             color: c.warnInk,
@@ -287,7 +287,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 style: type.title2.copyWith(color: colors.ink),
               ),
               BalancedText(
-                "Vault couldn’t verify this phone’s network connection.",
+                l10n.vaultCouldntVerifyThisPhonesNetwork,
                 textAlign: TextAlign.center,
                 style: secondary,
               ),
@@ -300,22 +300,22 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
           children: [
             step(
               VaultIcons.airplane,
-              'Control Center',
-              'Turn on Airplane Mode.',
+              l10n.controlCenter,
+              l10n.turnOnAirplaneMode,
             ),
             step(
               VaultIcons.settings,
-              'Settings',
-              'Turn off Wi-Fi and Bluetooth.',
+              l10n.settings,
+              l10n.turnOffWiFiAndBluetooth,
             ),
           ],
         ),
         const SizedBox(height: 12),
         BalancedText(
           switch (location) {
-            ConnectionSetting.off => 'Location Services is off.',
-            ConnectionSetting.on => 'Location Services is on. For extra privacy, turn it off in Settings › Privacy & Security.',
-            ConnectionSetting.unknown => 'For extra privacy, turn off Location Services in Settings › Privacy & Security.',
+            ConnectionSetting.off => l10n.locationServicesIsOff,
+            ConnectionSetting.on => l10n.locationServicesIsOnForExtra,
+            ConnectionSetting.unknown => l10n.forExtraPrivacyTurnOffLocation,
           },
           style: secondary,
           textAlign: TextAlign.center,
@@ -431,7 +431,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                   );
                   final painter = TextPainter(
                     text: TextSpan(
-                      text: 'This phone is connected to a network',
+                      text: l10n.thisPhoneIsConnectedToA,
                       style: DefaultTextStyle.of(context).style.merge(style),
                     ),
                     textDirection: Directionality.of(context),

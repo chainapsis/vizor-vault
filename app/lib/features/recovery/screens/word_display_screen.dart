@@ -16,6 +16,7 @@ import '../../setup/state/setup_flow_controller.dart';
 import '../../setup/screens/setup_backup_screens.dart';
 import '../state/word_display_controller.dart';
 import '../widgets/word_display_surface.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Renders a read-only display without word semantics or outgoing snapshots.
 class WordDisplayScreen extends StatelessWidget {
@@ -168,7 +169,7 @@ class _SetupWordDisplayScreenState extends State<SetupWordDisplayScreen>
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          'Your secret passphrase is shown again.',
+          l10n.yourSecretPassphraseIsShownAgain,
           Directionality.of(context),
         ),
       );

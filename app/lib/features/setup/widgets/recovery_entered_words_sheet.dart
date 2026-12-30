@@ -6,6 +6,7 @@ import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/edge_fade.dart';
 import '../../../core/design/widgets/pressable.dart';
 import '../state/recovery_input_draft.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class RecoveryEnteredWordsSheet extends StatefulWidget {
   const RecoveryEnteredWordsSheet({
@@ -86,7 +87,7 @@ class _RecoveryEnteredWordsSheetState extends State<RecoveryEnteredWordsSheet> {
               children: [
                 Pressable(
                   identifier: 'vault.recovery.input.closeEntered',
-                  semanticLabel: 'Close entered words',
+                  semanticLabel: l10n.closeEnteredWords,
                   onPressed: widget.onClose,
                   child: SizedBox(
                     height: 48,
@@ -104,7 +105,7 @@ class _RecoveryEnteredWordsSheetState extends State<RecoveryEnteredWordsSheet> {
                   ),
                 ),
                 BalancedText(
-                  'Entered words',
+                  l10n.enteredWords,
                   textAlign: TextAlign.center,
                   style: context.type.title2.copyWith(
                     color: context.colors.ink,
@@ -112,7 +113,7 @@ class _RecoveryEnteredWordsSheetState extends State<RecoveryEnteredWordsSheet> {
                 ),
                 const SizedBox(height: 4),
                 BalancedText(
-                  '${widget.draft.count} of 24 words entered',
+                  l10n.wordsEntered(widget.draft.count),
                   textAlign: TextAlign.center,
                   style: context.type.callout.copyWith(
                     color: context.colors.inkSecondary,
@@ -163,7 +164,7 @@ class _RecoveryEnteredWordsSheetState extends State<RecoveryEnteredWordsSheet> {
     return Pressable(
       scale: .98,
       identifier: 'vault.recovery.input.entered.$position',
-      semanticLabel: 'Recovery word ${position + 1}',
+      semanticLabel: l10n.recoveryWordNumber(position + 1),
       onPressed: word != null ? () => widget.onEdit(position) : null,
       builder: (context, pressed) => SizedBox(
         height: 48,

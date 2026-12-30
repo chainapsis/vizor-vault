@@ -4,6 +4,7 @@ import '../../../app/app_controller.dart';
 import '../../../app/storage/vault_problem.dart';
 import '../../../app/storage/vault_problem_details.dart';
 import '../../../core/copy/screen_copy.dart';
+import '../../../core/l10n/vault_l10n.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
@@ -26,7 +27,7 @@ class RecoveryGuide extends StatelessWidget {
   Widget build(BuildContext context) {
     final exposure = controller.recoveryTopic == RecoveryTopic.phraseExposure;
     final steps = exposure
-        ? const [
+        ? [
             (ScreenCopy.freshWalletStep, ScreenCopy.freshWalletStepDetail),
             (
               ScreenCopy.connectFreshAccountStep,
@@ -38,7 +39,7 @@ class RecoveryGuide extends StatelessWidget {
               ScreenCopy.retireOldSignerStepDetail,
             ),
           ]
-        : const [
+        : [
             (
               ScreenCopy.keepRecoveryBackupStep,
               ScreenCopy.keepRecoveryBackupStepDetail,
@@ -72,7 +73,7 @@ class RecoveryGuide extends StatelessWidget {
         content: [
           if (controller.guideProblem?.kind ==
               VaultProblemKind.cleanupUncertain)
-            const Note.caution(ScreenCopy.reopenBeforeProtectedAction),
+            Note.caution(ScreenCopy.reopenBeforeProtectedAction),
           GroupCard(
             children: [
               for (final (index, step) in steps.indexed)
@@ -85,7 +86,7 @@ class RecoveryGuide extends StatelessWidget {
             ],
           ),
           const SizedBox(height: VaultSpace.md),
-          const BadgeNote(
+          BadgeNote(
             icon: VaultIcons.lock,
             text: ScreenCopy.keepRecoveryWordsOffline,
           ),
@@ -150,7 +151,8 @@ class _RecoveryStep extends StatelessWidget {
         .clamp(26.0, 36.0);
     return Semantics(
       container: true,
-      label: '${ScreenCopy.numberedStep(number, title)}. $detail',
+      label:
+          '${ScreenCopy.numberedStep(number, title)}${vaultLanguage.sentenceEnd}$detail',
       excludeSemantics: true,
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 52),

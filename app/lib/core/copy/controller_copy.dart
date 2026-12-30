@@ -2,6 +2,7 @@ import 'controller_messages.dart';
 import 'biometric_policy_copy.dart';
 import '../native/biometric_policy_change.dart';
 import 'screen_copy.dart';
+import '../l10n/vault_l10n.dart';
 
 String controllerMessageText(
   ControllerMessage message,
@@ -16,54 +17,53 @@ String controllerMessageText(
     biometricPolicyChangeText(BiometricPolicyChange.fingerprint),
   ControllerMessageCode.biometricPolicyChangedBiometrics =>
     biometricPolicyChangeText(BiometricPolicyChange.biometrics),
-  ControllerMessageCode.addressCheckClosed =>
-    'Address check closed. Start a new scan when you are ready.',
+  ControllerMessageCode.addressCheckClosed => l10n.addressCheckClosedStartANew,
   ControllerMessageCode.addressCheckExpired =>
-    'Address check expired. Scan it again to start a new check.',
-  ControllerMessageCode.addressCleanupUnconfirmed => 'Private address cleanup could not be confirmed. Close and reopen the app before continuing.',
-  ControllerMessageCode.addressScanUnreadable =>
-    'The address scan could not be read safely. Start a new check.',
-  ControllerMessageCode.addressNetworkOrFormatMismatch => 'This address may use a different network or unsupported format. Check the network in Vizor Wallet, then scan another receiving address.',
-  ControllerMessageCode.addressCheckFailed =>
-    'The address could not be checked. Retry while this app is active.',
+    l10n.addressCheckExpiredScanItAgain,
+  ControllerMessageCode.addressCleanupUnconfirmed =>
+    l10n.privateAddressCleanupCouldNotBe,
+  ControllerMessageCode.addressScanUnreadable => l10n.theAddressScanCouldNotBe,
+  ControllerMessageCode.addressNetworkOrFormatMismatch =>
+    l10n.thisAddressMayUseADifferent,
+  ControllerMessageCode.addressCheckFailed => l10n.theAddressCouldNotBeChecked,
   ControllerMessageCode.cameraPermissionRequired =>
-    'Camera permission is required. Allow it in settings and retry.',
+    l10n.cameraPermissionIsRequiredAllowIt,
   ControllerMessageCode.cameraAccessReturnAndRetry =>
-    'Camera access is unavailable. Return to this app and retry.',
-  ControllerMessageCode.protectedVaultAccessFailed => 'Protected vault access failed. Review recovery steps before another protected action.',
-  ControllerMessageCode.requestClosed =>
-    'Request closed. Start a new scan when you are ready.',
+    l10n.cameraAccessIsUnavailableReturnTo,
+  ControllerMessageCode.protectedVaultAccessFailed =>
+    l10n.protectedVaultAccessFailedReviewRecovery,
+  ControllerMessageCode.requestClosed => l10n.requestClosedStartANewScan,
   ControllerMessageCode.requestCaptureActive =>
     ScreenCopy.screenRecordingOrMirroringIsOn,
-  ControllerMessageCode.approvalTimedOut =>
-    'Approval timed out. Slide to sign again.',
-  ControllerMessageCode.requestExpired =>
-    'Request expired. Scan it again to start a new review.',
-  ControllerMessageCode.requestCleanupUnconfirmed => 'Private request cleanup could not be confirmed. Close and reopen the app before continuing.',
-  ControllerMessageCode.requestOpenFailed => 'The request could not be opened. Keep your secret passphrase and retry while active.',
+  ControllerMessageCode.approvalTimedOut => l10n.approvalTimedOutSlideToSign,
+  ControllerMessageCode.requestExpired => l10n.requestExpiredScanItAgainTo,
+  ControllerMessageCode.requestCleanupUnconfirmed =>
+    l10n.privateRequestCleanupCouldNotBe,
+  ControllerMessageCode.requestOpenFailed => l10n.theRequestCouldNotBeOpened,
   ControllerMessageCode.qrRequestRejected =>
-    'QR request rejected or camera unavailable. Start a new scan.',
-  ControllerMessageCode.reviewChanged =>
-    'Review changed. Scan the request again.',
-  ControllerMessageCode.signingStopped =>
-    'Signing stopped. Scan a new request when you are ready.',
-  ControllerMessageCode.signedResponseUnavailableForNewRequest => 'Signed response unavailable. Check Vizor Wallet before starting a new request.',
+    l10n.qrRequestRejectedOrCameraUnavailable,
+  ControllerMessageCode.reviewChanged => l10n.reviewChangedScanTheRequestAgain,
+  ControllerMessageCode.signingStopped => l10n.signingStoppedScanANewRequest,
+  ControllerMessageCode.signedResponseUnavailableForNewRequest =>
+    l10n.signedResponseUnavailableCheckVizorWallet,
   ControllerMessageCode.sharedCleanupUnconfirmed =>
-    'Vizor Vault could not finish closing this step. Close and reopen the app.',
-  ControllerMessageCode.walletAccessFailed => 'Could not open your vault on this phone. Review recovery steps before trying again.',
+    l10n.vizorVaultCouldNotFinishClosingThisStepClose,
+  ControllerMessageCode.walletAccessFailed => l10n.couldNotOpenYourVaultOn,
   ControllerMessageCode.signingNetworkUnverified =>
-    'The signing network could not be verified.',
-  ControllerMessageCode.requestMalformed => "This request couldn't be read. Scan it again. If it still cannot be read, create a new request in Vizor Wallet.",
-  ControllerMessageCode.requestAccountMismatch => "This request doesn't match this vault. Check that Vizor Wallet is connected to this account, then create the request again.",
+    l10n.theSigningNetworkCouldNotBe,
+  ControllerMessageCode.requestMalformed => l10n.thisRequestCouldntBeReadScan,
+  ControllerMessageCode.requestAccountMismatch =>
+    l10n.thisRequestDoesntMatchThisVault,
   ControllerMessageCode.requestMixedPurpose =>
     ScreenCopy.requestVerificationFailed,
-  ControllerMessageCode.requestSigningFailed => "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
-  ControllerMessageCode.postQuantumNotOwned =>
-    'Nothing was signed. Create a new request in Vizor Wallet.',
-  ControllerMessageCode.requestResourceLimit => 'This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.',
-  ControllerMessageCode.unsupportedRequest =>
-    "Vizor Vault can’t read this signing request. ${ScreenCopy.prepareNewRequest}",
-  ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in Vizor Wallet.",
+  ControllerMessageCode.requestSigningFailed =>
+    l10n.thisRequestCouldntBeSignedReturn,
+  ControllerMessageCode.postQuantumNotOwned => l10n.nothingWasSignedCreateANew,
+  ControllerMessageCode.requestResourceLimit =>
+    l10n.thisRequestExceedsTheSupportedLimits,
+  ControllerMessageCode.unsupportedRequest => l10n.unsupportedSigningRequest,
+  ControllerMessageCode.unsupportedRequestVersion =>
+    l10n.thisSigningRequestUsesAFormat,
   ControllerMessageCode.unreviewableMemo =>
     ScreenCopy.unreviewableMemoRefusalDetail,
   ControllerMessageCode.externalSaplingRecipient =>
@@ -78,72 +78,72 @@ String controllerMessageText(
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>
-    'Camera access is unavailable. Try scanning again.',
+    l10n.cameraAccessIsUnavailableTryScanning,
   ControllerMessageCode.unconfirmedSigningResponse =>
-    'Check Vizor Wallet before signing this transaction again.',
+    l10n.checkVizorWalletBeforeSigningThis,
   ControllerMessageCode.unconfirmedVotingSignature =>
-    'Check Vizor Wallet before requesting another voting signature.',
+    l10n.checkVizorWalletBeforeRequestingAnother,
   ControllerMessageCode.requestVerificationRetry =>
-    'The request could not be verified. Try scanning again.',
+    l10n.theRequestCouldNotBeVerified,
   ControllerMessageCode.requestVerificationRescan =>
-    'The request could not be verified. Scan it again.',
-  ControllerMessageCode.signingNotApproved =>
-    'Signing was not approved. Scan a new request when you are ready.',
+    l10n.theRequestCouldNotBeVerifiedScanItAgain,
+  ControllerMessageCode.signingNotApproved => l10n.signingWasNotApprovedScanA,
   ControllerMessageCode.requestNotApproved =>
-    'This request was not approved. Scan a new request when you are ready.',
-  ControllerMessageCode.requestStopped =>
-    'This request was stopped. Start a new scan when you are ready.',
+    l10n.thisRequestWasNotApprovedScan,
+  ControllerMessageCode.requestStopped => l10n.thisRequestWasStoppedStartA,
   ControllerMessageCode.signedResponseUnavailable =>
-    'Signed response unavailable. Check Vizor Wallet before signing again.',
-  ControllerMessageCode.responseHidden => 'The response QR was closed. Check Vizor Wallet before signing this request again.',
+    l10n.signedResponseUnavailableCheckVizorWalletBeforeSigningAgain,
+  ControllerMessageCode.responseHidden => l10n.theResponseQrWasClosedCheck,
   ControllerMessageCode.unifiedScanGuidance =>
-    'Show a signing request or receiving address from Vizor Wallet.',
+    l10n.showASigningRequestOrReceiving,
   ControllerMessageCode.unifiedScanSigningRequest =>
-    'This is a signing request. Use Scan request on Home.',
-  ControllerMessageCode.roundContinuationUnavailable => "This signing session has ended. Cancel the request in Vizor Wallet, then start again.",
-  ControllerMessageCode.unifiedScanPaymentLink => "Payment links can't be checked here. Show the plain address QR in Vizor Wallet.",
-  ControllerMessageCode.unifiedScanUnsupported =>
-    "This QR isn't a request or address from Vizor Wallet.",
+    l10n.thisIsASigningRequestUse,
+  ControllerMessageCode.roundContinuationUnavailable =>
+    l10n.thisSigningSessionHasEndedCancel,
+  ControllerMessageCode.unifiedScanPaymentLink =>
+    l10n.paymentLinksCantBeCheckedHere,
+  ControllerMessageCode.unifiedScanUnsupported => l10n.thisQrIsntARequestOr,
   ControllerMessageCode.unifiedScanCleanupUnconfirmed =>
-    'Vizor Vault could not finish closing this scan. Close and reopen the app.',
-  ControllerMessageCode.unifiedScanExpired =>
-    'This scan expired. Start a new scan when you are ready.',
+    l10n.vizorVaultCouldNotFinishClosing,
+  ControllerMessageCode.unifiedScanExpired => l10n.thisScanExpiredStartANew,
   ControllerMessageCode.unifiedScanNetworkMismatch =>
     ScreenCopy.wrongNetworkCause,
-  ControllerMessageCode.unifiedScanFailed =>
-    'The scan could not be completed. Start a new scan and try again.',
+  ControllerMessageCode.unifiedScanFailed => l10n.theScanCouldNotBeCompleted,
   ControllerMessageCode.cameraResourceBusy =>
-    'The camera is unavailable because another scan is active.',
+    l10n.theCameraIsUnavailableBecauseAnother,
   ControllerMessageCode.cameraResultUnreadable =>
-    'The camera result could not be read safely.',
+    l10n.theCameraResultCouldNotBe,
   ControllerMessageCode.unifiedScanUnsafeFailure =>
-    'The scan could not be completed safely. Try again.',
-  ControllerMessageCode.addressMalformed => "Couldn't read this address. Show the full address QR in Vizor Wallet and scan it again.",
-  ControllerMessageCode.addressTooLong => 'This address is too long to check. Use a shorter address from Vizor Wallet, then scan it again.',
+    l10n.theScanCouldNotBeCompletedSafelyTryAgain,
+  ControllerMessageCode.addressMalformed => l10n.couldntReadThisAddressShowThe,
+  ControllerMessageCode.addressTooLong => l10n.thisAddressIsTooLongTo,
   ControllerMessageCode.addressTooLongWrongNetwork =>
-    'This address is for ${_networkText(message.network)} and is too long to check. '
-        'Use a shorter receiving address from Vizor Wallet on this vault’s network.',
-  ControllerMessageCode.addressTooLongUnsupportedNetwork => "This address uses a network Vault doesn't support and is too long to check. Show a shorter address for the current network in Vizor Wallet.",
-  ControllerMessageCode.scannerResourceBusy => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
-  ControllerMessageCode.scanStopped => 'The scan stopped before it could finish. Start a new scan when you are ready.',
-  ControllerMessageCode.scanNotApproved =>
-    'The scan was not approved. Start a new scan when you are ready.',
-  ControllerMessageCode.scanStorageUnavailable => 'The scan could not access secure storage. Close and reopen the app, then try again.',
+    l10n.addressTooLongWrongNetwork(_networkText(message.network)),
+  ControllerMessageCode.addressTooLongUnsupportedNetwork =>
+    l10n.thisAddressUsesANetworkVault,
+  ControllerMessageCode.scannerResourceBusy =>
+    l10n.theScannerIsUnavailableBecauseAnother,
+  ControllerMessageCode.scanStopped => l10n.theScanStoppedBeforeItCould,
+  ControllerMessageCode.scanNotApproved => l10n.theScanWasNotApprovedStart,
+  ControllerMessageCode.scanStorageUnavailable =>
+    l10n.theScanCouldNotAccessSecure,
   ControllerMessageCode.experimentalSettingUnchecked =>
-    'This setting could not be checked. Try again.',
+    l10n.thisSettingCouldNotBeChecked,
   ControllerMessageCode.experimentalSettingSaveFailed =>
-    'This setting could not be changed. Check it again.',
+    l10n.thisSettingCouldNotBeChanged,
   ControllerMessageCode.oneTimeAddressVerificationDisabled =>
     ScreenCopy.oneTimeOffRefusalDetail,
-  ControllerMessageCode.connectionCleared => 'You can continue.',
+  ControllerMessageCode.connectionCleared => l10n.youCanContinue,
   ControllerMessageCode.connectionClearedWithLocation =>
-    'Ready to scan.\nConsider turning off Location Services.',
-  ControllerMessageCode.connectionSettingsOpenFailed => 'Connection settings could not be opened. Open system settings manually and check again.',
-  ControllerMessageCode.applicationSettingsOpenFailed => "App settings could not be opened. Open this app's settings manually, then retry.",
+    l10n.readyToScanConsiderTurningOff,
+  ControllerMessageCode.connectionSettingsOpenFailed =>
+    l10n.connectionSettingsCouldNotBeOpened,
+  ControllerMessageCode.applicationSettingsOpenFailed =>
+    l10n.appSettingsCouldNotBeOpened,
 };
 
 String _networkText(ControllerNetworkLabel? network) => switch (network) {
-  ControllerNetworkLabel.mainnet => 'Mainnet',
-  ControllerNetworkLabel.testnet => 'Testnet',
-  _ => 'this network',
+  ControllerNetworkLabel.mainnet => l10n.mainnet,
+  ControllerNetworkLabel.testnet => l10n.testnet,
+  _ => l10n.thisNetwork,
 };

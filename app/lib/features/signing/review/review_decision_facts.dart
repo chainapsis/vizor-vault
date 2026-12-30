@@ -13,6 +13,7 @@ import 'review_details_components.dart'
     show ReviewInputAddressBadge, ReviewInputAddressKind;
 import 'review_presentation.dart'
     show memoDirectionalText, compactReviewAddress;
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Decision facts are plain rows over the frozen native review, not a second
 /// technical rendering of that review or a source of approval authority.
@@ -32,13 +33,13 @@ List<Widget> reviewOutputRows(
         output.memo?.kind == ReviewMemoKind.arbitrary)
       DetailRow(
         label: isIntermediate?.call(output) == true
-            ? 'To a later transaction'
+            ? l10n.toALaterTransaction
             : output.role == SpendOutputRole.claimedOwnPayment
             ? ScreenCopy.toOwnAddress
             : output.role.paysRecipient
-            ? 'To ${compactReviewAddress(output.address)}'
+            ? l10n.toAddress(compactReviewAddress(output.address))
             : move || output.role == SpendOutputRole.ownedExternalPayment
-            ? 'To this vault'
+            ? l10n.toThisVault
             : ScreenCopy.change,
         value: review.network.amount(output.amountZat),
         // The post-quantum type travels with the output into details, where
@@ -76,14 +77,14 @@ List<Widget> reviewOutputRows(
     DetailRow(
       label: ScreenCopy.zeroValueShieldedOutput,
       value: '${output.count} · ${reviewPoolName(output.pool)}',
-      below: const Text(ScreenCopy.opaqueZeroOutputDetail),
+      below: Text(ScreenCopy.opaqueZeroOutputDetail),
     ),
 ];
 
 List<Widget> reviewScheduleRows(SpendReview review) => [
   if (review.scope case final DependentSpendScope scope) ...[
     DetailRow(
-      label: 'Stage and part',
+      label: l10n.stageAndPart,
       value: ScreenCopy.stageAndPart(scope.stageIndex + 1, scope.partIndex + 1),
     ),
     DetailRow(
@@ -112,7 +113,7 @@ List<Widget> reviewNonstandardInputRows(SpendReview review) => [
                   kind: ReviewInputAddressKind.oneTime,
                 ),
               )
-            : const Text('Refund address'),
+            : Text(l10n.refundAddress),
       ),
   for (final input in review.quantumSafeInputs)
     DetailRow(

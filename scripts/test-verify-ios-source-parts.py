@@ -775,11 +775,12 @@ class IOSSourcePartVerifierTests(unittest.TestCase):
             r"String controllerMessageText\(\s*ControllerMessage message,?\s*\)"
             r"\s*=>\s*switch\s*\(message\.code\)",
         )
-        self.assertRegex(
-            catalog,
-            r"ControllerMessageCode\.requestResourceLimit\s*=>\s*'"
-            + re.escape(message) + r"'",
+        key = re.search(
+            r"ControllerMessageCode\.requestResourceLimit\s*=>\s*l10n\.(\w+)\s*,", catalog,
         )
+        self.assertIsNotNone(key)
+        english = json.loads((ROOT / "app/lib/l10n/app_en.arb").read_text())
+        self.assertEqual(english[key[1]], message)
         ui_message = "Return to Vizor Wallet to prepare a new request."
         self.assertTrue(message.endswith(ui_message))
         self.assertIn(

@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # operation authority rather than the deleted UIKit renderer's geometry.
 MINIMUM_SUITE_PASSES = {
     "AppPrivacyCoverTests": 9,
-    "AppThemePreferencesTests": 16,
+    "AppThemePreferencesTests": 19,
     "CameraHostDeviceTests": 8,
     "ConnectionPathMonitorTests": 14,
     "HomePresentationEffectsTests": 3,
@@ -295,6 +295,9 @@ PREFERENCE_CHANNEL_TESTS = [
     "AppThemePreferencesTests/testColdReadPastTheBudgetCannotRepaintTheSystemFallback()",
     "AppThemePreferencesTests/testCorruptStorageIsReportedWhileANewWindowUsesSystem()",
     "AppThemePreferencesTests/testDedicatedChannelValidatesOnlyThePublicEnum()",
+    "AppThemePreferencesTests/testDeviceLanguagesResolveLikeFlutter()",
+    "AppThemePreferencesTests/testLanguagePersistsBesideOtherPreferencesAndRefusesUnknownValues()",
+    "AppThemePreferencesTests/testNativeCopyFollowsTheAppsLanguageNotTheDevices()",
     "AppThemePreferencesTests/testDelayedCommitLeavesMainResponsiveAndRetiredOwnerCannotRepaint()",
     "AppThemePreferencesTests/testFailedStorageWriteDoesNotChangeRegisteredWindows()",
     "AppThemePreferencesTests/testFailedWriteAfterRenameReconcilesTheCommittedValueBeforeReplying()",

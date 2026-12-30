@@ -31,6 +31,7 @@ import '../../../core/qr/widgets/qr_frame_player.dart';
 import '../../../core/qr/widgets/qr_presentation_surface.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'receive_address_switch.dart';
 part 'receive_address_layout.dart';
@@ -314,7 +315,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                       kAlwaysDismissedAnimation,
                     )
                   else if (controller.accountBusy && !showRetry)
-                    const Center(child: Text('Preparing address…')),
+                    Center(child: Text(l10n.preparingAddress)),
                   if (display != null || _concealedSize != null) ...[
                     const SizedBox(height: 8),
                     // Only the shielded address rotates. The row leaves with its

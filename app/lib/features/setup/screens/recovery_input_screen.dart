@@ -38,6 +38,7 @@ import '../state/setup_flow_controller.dart';
 import '../widgets/recovery_word_stack.dart';
 import '../widgets/setup_commit_action.dart';
 import '../widgets/recovery_entered_words_sheet.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Transient recovery input under the app-wide privacy cover. No words return
 /// from native, and the final submission leaves only constant public paint.
@@ -233,7 +234,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           onDelete: _deleteRecoveryKey,
           onSystemKeyboard: _useSystemKeyboard,
           onSubmit: _acceptWord,
-          submitLabel: _draft.count == 23 ? 'Done' : 'Next',
+          submitLabel: _draft.count == 23 ? l10n.done : l10n.next,
           submitHighlighted: _draft.canAcceptTypedWord,
           suggestions: _draft.suggestions,
           onSuggestion: _chooseSuggestion,
@@ -417,7 +418,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       }
       if (_resumeAnnouncementPending) {
         _resumeAnnouncementPending = false;
-        _announce('Continue entering your secret passphrase.');
+        _announce(l10n.continueEnteringYourSecretPassphrase);
       }
     });
   }
@@ -509,7 +510,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     if (_draft.acceptTypedWord()) {
       _wordAccepted();
     } else {
-      _announce('Choose a matching word or keep typing.');
+      _announce(l10n.chooseAMatchingWordOrKeep);
       if (!VaultMotion.reduced(context)) setState(() => _shake++);
     }
   }
@@ -518,8 +519,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     Haptics.tick();
     _announce(
       _draft.complete
-          ? 'Word 24 accepted. All 24 words entered.'
-          : 'Word ${_draft.count} accepted.',
+          ? l10n.word24AcceptedAll24Words
+          : l10n.wordAccepted(_draft.count),
     );
     if (_draft.complete) _focus.unfocus();
   }
@@ -603,7 +604,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           _invalidWords = true;
           _binding = null;
         });
-        _announce("These words don't form a valid secret passphrase.");
+        _announce(l10n.theseWordsDontFormAValid);
       }
       // Accepted input waits on the setup owner's existing terminal exchange.
     } on NativeFailure catch (failure) {
@@ -724,8 +725,8 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
         }
         final result = ResultScaffold(
           hero: const ResultBadge(tone: ResultTone.warn),
-          title: "These words don't work",
-          detail: 'A word may be wrong or out of order. Enter all 24 again.',
+          title: l10n.theseWordsDontWork,
+          detail: l10n.aWordMayBeWrongOr,
           announceTitle: false,
           progress: SetupStage.backup.at(1),
           showBack: widget.onBack != null,
@@ -734,7 +735,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
           actions: [
             VaultButton(
               identifier: 'vault.recovery.input.restart',
-              label: 'Start over',
+              label: l10n.startOver,
               onPressed: _current && !_concealed ? _restart : null,
             ),
           ],
@@ -762,7 +763,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
       final reduced = VaultMotion.reduced(context);
       final next = VaultButton(
         identifier: 'vault.recovery.input.continue',
-        label: 'Continue',
+        label: l10n.continueAction,
         // Exact/unique input is accepted by the keyboard or its candidate.
         // Native's empty/invalid Continue remains disabled.
         onPressed: null,
@@ -788,7 +789,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                         Semantics(
                           header: true,
                           child: BalancedText(
-                            'Enter your secret passphrase',
+                            l10n.enterYourSecretPassphrase,
                             textAlign: TextAlign.center,
                             style: context.type.title.copyWith(
                               color: context.colors.ink,
@@ -798,7 +799,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                         if (!compact) ...[
                           const SizedBox(height: 10),
                           BalancedText(
-                            'Enter your 24 words in order.',
+                            l10n.enterYour24WordsInOrder,
                             textAlign: TextAlign.center,
                             style: context.type.body.copyWith(
                               color: context.colors.inkSecondary,
@@ -841,8 +842,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                     child: Semantics(
                                       container: true,
                                       explicitChildNodes: true,
-                                      label:
-                                          'Word ${complete ? 24 : count + 1} of 24',
+                                      label: l10n.wordOf24(
+                                        complete ? 24 : count + 1,
+                                      ),
                                       child: RecoveryWordStack(
                                         key: ObjectKey(_draft),
                                         position: complete ? 24 : count + 1,
@@ -862,7 +864,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                                     : null,
                                                 child: VaultSecretTextField(
                                                   key: ValueKey(_draft.prefix),
-                                                  label: 'Word ${count + 1}',
+                                                  label: l10n.wordNumber(
+                                                    count + 1,
+                                                  ),
                                                   recoveryPosition: count + 1,
                                                   showPasswordSuggestions:
                                                       false,
@@ -872,7 +876,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                                       useVaultKeyboard,
                                                   identifier: 'vault.recovery.input.word',
                                                   semanticLabel:
-                                                      'Recovery word input',
+                                                      l10n.recoveryWordInput,
                                                   controller: _draft.prefix,
                                                   focusNode: _focus,
                                                   enabled:
@@ -908,14 +912,14 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                         ? null
                                         : live && _draft.invalidPrefix
                                         ? Text(
-                                            'Choose a matching word or keep typing.',
+                                            l10n.chooseAMatchingWordOrKeep,
                                             style: context.type.body.copyWith(
                                               color: context.colors.danger,
                                             ),
                                           )
                                         : complete
                                         ? Text(
-                                            'All 24 words entered.',
+                                            l10n.all24WordsEntered,
                                             style: context.type.body.copyWith(
                                               color: context.colors.ok,
                                               fontWeight: FontWeight.w600,
@@ -935,7 +939,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                   child: live && count > 0
                                       ? Pressable(
                                           identifier: 'vault.recovery.input.viewEntered',
-                                          semanticLabel: 'View entered words',
+                                          semanticLabel: l10n.viewEnteredWords,
                                           onPressed: enabled
                                               ? () => unawaited(_showEntered())
                                               : null,
@@ -945,7 +949,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                               vertical: 10,
                                             ),
                                             child: Text(
-                                              'View entered',
+                                              l10n.viewEntered,
                                               style: context.type.body.copyWith(
                                                 color: context.colors.ink,
                                                 fontWeight: FontWeight.w600,
@@ -999,7 +1003,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                             Semantics(
                               identifier:
                                   'vault.recovery.input.suggestion.$slot',
-                              label: 'Word suggestion ${slot + 1}',
+                              label: l10n.wordSuggestion(slot + 1),
                               button: true,
                               enabled: true,
                               onTap: () => _chooseSuggestion(slot, index),
@@ -1072,7 +1076,7 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
                                     : VaultMotion.quick,
                                 child: Pressable(
                                   identifier: 'vault.recovery.input.previous',
-                                  semanticLabel: 'Previous word',
+                                  semanticLabel: l10n.previousWord,
                                   onPressed: enabled && count > 0
                                       ? () {
                                           _draft.previous();

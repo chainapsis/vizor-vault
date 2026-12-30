@@ -11,6 +11,7 @@ import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../setup/model/recovery_dictionary.dart';
 import 'vault_keyboard_presence.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Owns only UI presentation state (page, one-shot Shift). Stores zero typed
 /// characters; forwards every key, delete, or submit directly to the active
@@ -179,8 +180,8 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
       fontWeight: FontWeight.w500,
     );
     final label = widget.mode == VaultKeyboardMode.bip39Word
-        ? 'Use system keyboard for this entry. Clears the current word.'
-        : 'Use system keyboard for this entry. Clears what you typed.';
+        ? l10n.useSystemKeyboardForThisEntry
+        : l10n.useSystemKeyboardForThisEntryClearsWhatYou;
     return Pressable(
       identifier: '${VaultSemanticIds.vaultKeyboard}.system',
       semanticLabel: label,
@@ -203,7 +204,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                     Icon(VaultIcons.keyboard, size: 16, color: c.ink),
                     const SizedBox(width: 4),
                     Text(
-                      'System',
+                      l10n.systemKeyboardShort,
                       maxLines: 1,
                       style: style.copyWith(color: c.ink),
                     ),
@@ -219,7 +220,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                   Icon(VaultIcons.keyboard, size: 16, color: c.ink),
                   const SizedBox(width: 4),
                   Text(
-                    'System keyboard',
+                    l10n.systemKeyboard,
                     maxLines: 1,
                     style: style.copyWith(color: c.ink),
                   ),
@@ -233,7 +234,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     final c = context.colors;
     return Pressable(
       identifier: '${VaultSemanticIds.vaultKeyboard}.dismiss',
-      semanticLabel: 'Hide keyboard',
+      semanticLabel: l10n.hideKeyboard,
       onPressed: widget.onDismiss,
       scale: 1,
       child: SizedBox(
@@ -274,7 +275,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                   // The panel already announces its name.
                   child: ExcludeSemantics(
                     child: Text(
-                      'Vault keyboard',
+                      l10n.vaultKeyboard,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: style.copyWith(color: c.inkSecondary),
@@ -314,7 +315,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                       if (slot > 0) const SizedBox(width: 8),
                       Semantics(
                         identifier: 'vault.recovery.input.suggestion.$slot',
-                        label: 'Word suggestion ${slot + 1}',
+                        label: l10n.wordSuggestion(slot + 1),
                         button: true,
                         enabled: true,
                         onTap: () => widget.onSuggestion?.call(slot, index),
@@ -373,40 +374,42 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     );
   }
 
-  static const _names = <int, String>{
-    32: 'Space',
-    33: 'Exclamation mark',
-    34: 'Double quote',
-    35: 'Number sign',
-    36: 'Dollar sign',
-    37: 'Percent',
-    38: 'Ampersand',
-    39: 'Apostrophe',
-    40: 'Left parenthesis',
-    41: 'Right parenthesis',
-    42: 'Asterisk',
-    43: 'Plus',
-    44: 'Comma',
-    45: 'Hyphen',
-    46: 'Period',
-    47: 'Slash',
-    58: 'Colon',
-    59: 'Semicolon',
-    60: 'Less than',
-    61: 'Equals',
-    62: 'Greater than',
-    63: 'Question mark',
-    64: 'At sign',
-    91: 'Left bracket',
-    92: 'Backslash',
-    93: 'Right bracket',
-    94: 'Caret',
-    95: 'Underscore',
-    96: 'Backtick',
-    123: 'Left brace',
-    124: 'Vertical bar',
-    125: 'Right brace',
-    126: 'Tilde',
+  /// Read on every build, so a language change reaches the spoken names.
+  static String? _symbolName(int code) => switch (code) {
+    32 => l10n.space,
+    33 => l10n.exclamationMark,
+    34 => l10n.doubleQuote,
+    35 => l10n.numberSign,
+    36 => l10n.dollarSign,
+    37 => l10n.percent,
+    38 => l10n.ampersand,
+    39 => l10n.apostrophe,
+    40 => l10n.leftParenthesis,
+    41 => l10n.rightParenthesis,
+    42 => l10n.asterisk,
+    43 => l10n.plus,
+    44 => l10n.comma,
+    45 => l10n.hyphen,
+    46 => l10n.period,
+    47 => l10n.slash,
+    58 => l10n.colon,
+    59 => l10n.semicolon,
+    60 => l10n.lessThan,
+    61 => l10n.equals,
+    62 => l10n.greaterThan,
+    63 => l10n.questionMark,
+    64 => l10n.atSign,
+    91 => l10n.leftBracket,
+    92 => l10n.backslash,
+    93 => l10n.rightBracket,
+    94 => l10n.caret,
+    95 => l10n.underscore,
+    96 => l10n.backtick,
+    123 => l10n.leftBrace,
+    124 => l10n.verticalBar,
+    125 => l10n.rightBrace,
+    126 => l10n.tilde,
+    _ => null,
   };
 
   Widget character(int code, {int flex = 1}) {
@@ -414,10 +417,10 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     final upper = code >= 65 && code <= 90;
     final lower = code >= 97 && code <= 122;
     final label = upper
-        ? 'Capital $text'
+        ? l10n.capitalLetter(text)
         : lower
-        ? 'Lowercase $text'
-        : _names[code] ?? text;
+        ? l10n.lowercaseLetter(text)
+        : _symbolName(code) ?? text;
     return key(
       'key.$code',
       label,
@@ -435,7 +438,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     final h = VaultKeyboard.keyHeight(scale);
     final availableWidth = math.max(0.0, box.maxWidth - 20);
     final halfKeyInset = availableWidth / 20;
-    final submitText = widget.submitLabel ?? 'Next';
+    final submitText = widget.submitLabel ?? l10n.next;
     final submitActive = widget.submitHighlighted;
 
     Widget letterRow(int rowIndex) {
@@ -453,7 +456,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
               if (rowIndex == 2)
                 key(
                   'delete',
-                  'Delete',
+                  l10n.delete,
                   widget.onDelete,
                   icon: VaultIcons.keyboardDelete,
                   flex: 18,
@@ -484,7 +487,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                         child: Text(
-                          'a–z only · BIP-39',
+                          l10n.aZOnlyBip39,
                           maxLines: 1,
                           style: context.type.caption.copyWith(
                             color: c.inkSecondary,
@@ -557,7 +560,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     final leading = page == 0
         ? key(
             'shift',
-            'Shift',
+            l10n.shift,
             () => setState(() => shift = !shift),
             icon: VaultIcons.keyboardShift,
             selected: shift,
@@ -565,14 +568,14 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
           )
         : key(
             'return',
-            'Return to letters',
+            l10n.returnToLetters,
             () => select(0),
             icon: VaultIcons.keyboard,
             fixed: enlarged,
           );
     final delete = key(
       'delete',
-      'Delete',
+      l10n.delete,
       widget.onDelete,
       icon: VaultIcons.keyboardDelete,
       fixed: enlarged,
@@ -612,10 +615,10 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (enlarged) leading,
-          for (final (i, label, title) in const [
-            (0, 'Letters', 'ABC'),
-            (1, 'Numbers and symbols', '123'),
-            (2, 'More symbols', '#+='),
+          for (final (i, label, title) in [
+            (0, l10n.letters, 'ABC'),
+            (1, l10n.numbersAndSymbols, '123'),
+            (2, l10n.moreSymbols, '#+='),
           ])
             key(
               'page.$i',
@@ -627,7 +630,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
           if (widget.allowSpace)
             key(
               'key.32',
-              'Space',
+              l10n.space,
               () {
                 if (shift) setState(() => shift = false);
                 widget.onKey(0x20);
@@ -692,7 +695,7 @@ class _VaultKeyboardState extends State<VaultKeyboard> {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: 'Vault keyboard',
+      label: l10n.vaultKeyboard,
       child: Material(
         color: context.colors.surfaceSunken,
         child: LayoutBuilder(

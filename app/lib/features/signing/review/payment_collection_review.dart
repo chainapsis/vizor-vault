@@ -28,6 +28,7 @@ import 'signing_intent_review.dart'
     show SigningIntentReview, ReviewMessageRow, reviewExpiryWarning;
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 enum CollectionReviewKind {
   payments,
@@ -59,7 +60,7 @@ enum CollectionReviewKind {
   }
 
   String title(NativeSigningRoundReview round) => this == transactions
-      ? 'Review ${round.members.length} transactions'
+      ? l10n.reviewTransactionCount(round.members.length)
       : ScreenCopy.reviewPayment;
 }
 
@@ -103,7 +104,7 @@ class PaymentCollectionReview extends StatelessWidget {
     final destination = destinations.length == 1
         ? compactReviewAddress(destinations.single.address)
         : move
-        ? '${destinations.length} owned outputs'
+        ? l10n.ownedOutputs(destinations.length)
         : ScreenCopy.recipients(destinations.length);
     final fee = formatReviewZecAmount(spend.feeZat);
     final pools = destinations.map((o) => o.pool).toSet();
@@ -112,11 +113,15 @@ class PaymentCollectionReview extends StatelessWidget {
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
       title: move
-          ? 'Transaction ${index + 1} · To this vault'
-          : 'Transaction ${index + 1}',
+          ? l10n.transactionToThisVault(index + 1)
+          : l10n.transactionNumber(index + 1),
       subtitle: alsoOwned
-          ? 'Fee $fee · $destination · ${payments.length - external.length} to this vault'
-          : 'Fee $fee · $destination',
+          ? l10n.feeDestinationOwned(
+              fee,
+              destination,
+              payments.length - external.length,
+            )
+          : l10n.feeDestination(fee, destination),
       trailing: round.network.amount(amount),
       trailingBelow: pools.isEmpty
           ? null
@@ -129,11 +134,11 @@ class PaymentCollectionReview extends StatelessWidget {
                     )
                   : transparent
                   ? ScreenCopy.mixed
-                  : 'Shielded',
+                  : l10n.shieldedAddressKind,
             ),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
-          title: 'Transaction ${index + 1} of ${round.members.length}',
+          title: l10n.transactionOf(index + 1, round.members.length),
           onBack: back,
           content: [
             SigningIntentReview(
@@ -172,10 +177,10 @@ class PaymentCollectionReview extends StatelessWidget {
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
       title: owned
-          ? 'To this vault'
+          ? l10n.toThisVault
           : claimedOwn
           ? ScreenCopy.toOwnAddress
-          : 'Recipient ${index + 1}',
+          : l10n.recipientNumber(index + 1),
       subtitle: compactReviewAddress(output.address),
       trailingBelow: postQuantum
           ? const ReviewInputAddressBadge(
@@ -188,8 +193,9 @@ class PaymentCollectionReview extends StatelessWidget {
       trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
-          title:
-              '${owned || claimedOwn ? 'Payment' : 'Recipient'} ${index + 1} of $count',
+          title: owned || claimedOwn
+              ? l10n.paymentOf(index + 1, count)
+              : l10n.recipientOf(index + 1, count),
           onBack: back,
           content: [
             AmountHero(
@@ -217,7 +223,7 @@ class PaymentCollectionReview extends StatelessWidget {
             ),
             if (claimedOwn) ...[
               sectionGap,
-              const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
+              Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
             ],
             sectionGap,
             Section(
@@ -283,12 +289,12 @@ class PaymentCollectionReview extends StatelessWidget {
               amountZat: round.presentation.headlineZat,
               centered: true,
               caption: hasSelfPayment && round.hasExternalPayment
-                  ? 'To other recipients'
+                  ? l10n.toOtherRecipients
                   : batch
-                  ? 'in ${members.length} separate transactions'
+                  ? l10n.inSeparateTransactions(members.length)
                   : hasSelfPayment
-                  ? '${outputs.length} payments'
-                  : 'to ${outputs.length} recipients',
+                  ? l10n.paymentCount(outputs.length)
+                  : l10n.toRecipientsCaption(outputs.length),
             ),
           ),
         ],
@@ -304,13 +310,13 @@ class PaymentCollectionReview extends StatelessWidget {
         Section(
           children: [
             if (round.network == SpendNetwork.testnet)
-              const DetailRow(
+              DetailRow(
                 label: ScreenCopy.networkLabel,
                 value: ScreenCopy.zcashTestnet,
               ),
             ReviewFactWithWarning(
               fact: DetailRow(
-                label: batch ? 'Total fees' : 'Tx fee',
+                label: batch ? l10n.totalFees : l10n.txFee,
                 value: round.network.amount(round.feeZat),
               ),
               warning: round.feeAboveStandard
@@ -336,7 +342,7 @@ class PaymentCollectionReview extends StatelessWidget {
               fact: VaultIdentifiedSemantics(
                 identifier: VaultSemanticIds.reviewTotalDebit,
                 child: DetailRow(
-                  label: 'Total leaving',
+                  label: l10n.totalLeaving,
                   value: round.network.amount(round.totalLeavingZat),
                   emphasis: true,
                 ),
@@ -347,16 +353,13 @@ class PaymentCollectionReview extends StatelessWidget {
             ),
           ],
         ),
-        if (batch) ...[
-          sectionGap,
-          const Note('Sent separately. One can succeed while the other fails.'),
-        ],
+        if (batch) ...[sectionGap, Note(l10n.sentSeparatelyOneCanSucceedWhile)],
         // Signing proves only the post-quantum outputs claimed as this vault's.
         if (outputs.any(
           (output) => output.role == SpendOutputRole.claimedOwnPayment,
         )) ...[
           sectionGap,
-          const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
+          Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
         ],
       ],
       details: ReviewDetailsEntry.transaction(onPressed: openDetails),
@@ -389,7 +392,7 @@ class _PaymentCollectionItem extends StatelessWidget {
     headingGap: 8,
     content: content,
     actions: [
-      VaultButton.secondary(label: 'Back to summary', onPressed: onBack),
+      VaultButton.secondary(label: l10n.backToSummary, onPressed: onBack),
     ],
   );
 }

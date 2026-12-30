@@ -62,7 +62,10 @@ final class AppThemePreferences {
   private func launchTheme() -> AppTheme? {
     var stored: AppTheme?
     let read = DispatchWorkItem(qos: .userInteractive, flags: .enforceQoS) { [makeStore] in
-      stored = try? makeStore().readAppTheme()
+      let store = makeStore()
+      stored = try? store.readAppTheme()
+      // The capture notice can be drawn before Flutter asks for anything.
+      if let language = try? store.appLanguage() { AppLanguageChoice.current = language }
     }
     storage.async(execute: read)
     guard read.wait(timeout: .now() + Self.launchReadBudget) == .success else {
@@ -103,6 +106,10 @@ final class AppThemePreferences {
     methods.setMethodCallHandler { [weak self, weak methods] call, result in
       guard let self, let methods, self.channel === methods else {
         result(AppThemePreferences.unavailable()); return
+      }
+      if call.method == "appLanguageRead" || call.method == "appLanguageWrite" {
+        self.languagePreference(call, channel: methods, result: result)
+        return
       }
       let marker = call.method == "pinShuffleSetupRead" || call.method == "pinShuffleSetupComplete"
       if marker || call.method == "pinShuffleRead" || call.method == "pinShuffleWrite" {
@@ -179,6 +186,31 @@ final class AppThemePreferences {
     }
   }
 
+  private func languagePreference(_ call: FlutterMethodCall, channel methods: FlutterMethodChannel,
+                                  result: @escaping FlutterResult) {
+    let write = call.method == "appLanguageWrite"
+    let map = call.arguments as? [String: Any]
+    let choice = (map?["language"] as? String).flatMap(AppLanguageChoice.init(rawValue:))
+    guard let map, Set(map.keys) == (write ? ["version", "language"] : ["version"]),
+          let version = map["version"] as? NSNumber,
+          CFGetTypeID(version) != CFBooleanGetTypeID(), !CFNumberIsFloatType(version),
+          version.int64Value == 1, !write || choice != nil
+    else {
+      result(FlutterError(code: "invalid_argument", message: "Invalid language request.", details: nil))
+      return
+    }
+    storage.async { [weak self, weak methods, makeStore] in
+      let observed = try? makeStore().appLanguage(writing: choice)
+      if let observed { AppLanguageChoice.current = observed }
+      DispatchQueue.main.async { [weak self, weak methods] in
+        guard let self, let methods, self.channel === methods, let observed else {
+          result(AppThemePreferences.unavailable()); return
+        }
+        result(["version": 1, "language": observed.rawValue])
+      }
+    }
+  }
+
   private func perform(_ theme: AppTheme?, channel methods: FlutterMethodChannel, bootstrap: Bool,
                        result: @escaping FlutterResult) {
     let ticket = vault_appearance_begin(IOSMonotonicClock.milliseconds())
@@ -193,6 +225,8 @@ final class AppThemePreferences {
       let shuffle = bootstrap ? try? store.pinShuffle(writing: nil, setupMarker: false) : nil
       let marker = bootstrap ? try? store.pinShuffle(writing: nil, setupMarker: true) : nil
       let keyboard = bootstrap ? try? store.vaultKeyboard(writing: nil) : nil
+      let language = bootstrap ? try? store.appLanguage() : nil
+      if let language { AppLanguageChoice.current = language }
       let workStatus = outcome.succeeded ? VAULT_APPEARANCE_WORK_OK : VAULT_APPEARANCE_WORK_FAILED
       let themeValue = outcome.observed.map { UInt32($0.storedValue) } ?? UInt32.max
       DispatchQueue.main.async { [weak self, weak methods] in
@@ -217,6 +251,7 @@ final class AppThemePreferences {
         if let shuffle { reply["pinShuffle"] = shuffle }
         if let marker { reply["setupComplete"] = marker }
         if let keyboard { reply["vaultKeyboard"] = keyboard }
+        if let language { reply["language"] = language.rawValue }
         result(reply)
       }
     }

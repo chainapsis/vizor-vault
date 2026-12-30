@@ -22,9 +22,12 @@ import '../../setup/native/recovery_client.dart';
 import '../../setup/state/setup_flow_controller.dart';
 import '../state/quiz_display_controller.dart';
 import 'word_display_screen.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
-String quizTries(int remaining) =>
-    remaining == 1 ? '1 wrong pick left' : '$remaining wrong picks left';
+String quizTries(int remaining) => l10n.quizTries(remaining, '$remaining');
+
+/// Stands where a [Roll] goes, so each language puts the number in its place.
+const _rollSlot = '\uFFFC';
 
 class QuizDisplayScreen extends StatefulWidget {
   const QuizDisplayScreen({
@@ -210,32 +213,35 @@ class _QuizHeading extends StatelessWidget {
     )..layout();
     final numberWidth = measure.width;
     measure.dispose();
+    final [before, after] = l10n.selectWordNumber(_rollSlot).split(_rollSlot);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Semantics(
           key: const ValueKey('vault.quizDisplay.heading'),
           header: true,
-          label: 'Select word $round',
+          label: l10n.selectWordNumber('$round'),
           excludeSemantics: true,
           child: Wrap(
             alignment: WrapAlignment.center,
             crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
+            // Korean writes its counter against the number.
+            spacing: before.endsWith(' ') ? 8 : 0,
             children: [
-              Text('Select word', style: style),
+              if (before.isNotEmpty) Text(before.trim(), style: style),
               SizedBox(
                 width: numberWidth,
                 child: Center(
                   child: Roll(value: round, style: style),
                 ),
               ),
+              if (after.isNotEmpty) Text(after.trim(), style: style),
             ],
           ),
         ),
         const SizedBox(height: 10),
         Text(
-          'Find it on your paper.\nAfter 3 wrong picks, the check restarts.',
+          l10n.findItOnYourPaperAfter,
           textAlign: TextAlign.center,
           style: context.type.body.copyWith(color: context.colors.inkSecondary),
         ),
@@ -250,33 +256,40 @@ class _QuizTries extends StatelessWidget {
   final bool alert;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    key: const ValueKey('vault.quizDisplay.tries'),
-    label: quizTries(remaining),
-    excludeSemantics: true,
-    child: Center(
-      child: AnimatedDefaultTextStyle(
-        duration: VaultMotion.reduced(context)
-            ? Duration.zero
-            : alert
-            ? VaultMotion.press
-            : VaultMotion.entrance,
-        curve: VaultMotion.easeOut,
-        style: context.type.headline.copyWith(
-          color: alert ? context.colors.danger : context.colors.inkSecondary,
-          fontFeatures: const [FontFeature.tabularFigures()],
-        ),
-        child: Wrap(
-          alignment: WrapAlignment.center,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            Roll(value: remaining),
-            Text(remaining == 1 ? ' wrong pick left' : ' wrong picks left'),
-          ],
+  Widget build(BuildContext context) {
+    final [before, after] = l10n
+        .quizTries(remaining, _rollSlot)
+        .split(_rollSlot);
+    return Semantics(
+      key: const ValueKey('vault.quizDisplay.tries'),
+      label: quizTries(remaining),
+      excludeSemantics: true,
+      child: Center(
+        child: AnimatedDefaultTextStyle(
+          duration: VaultMotion.reduced(context)
+              ? Duration.zero
+              : alert
+              ? VaultMotion.press
+              : VaultMotion.entrance,
+          curve: VaultMotion.easeOut,
+          style: context.type.headline.copyWith(
+            color: alert ? context.colors.danger : context.colors.inkSecondary,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              // A trailing space has no width of its own at the end of a line.
+              if (before.isNotEmpty) Text(before.replaceAll(' ', '\u00a0')),
+              Roll(value: remaining),
+              if (after.isNotEmpty) Text(after),
+            ],
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _QuizOption extends StatefulWidget {
@@ -321,7 +334,7 @@ class _QuizOptionState extends State<_QuizOption> {
         : correct
         ? colors.ok
         : colors.ink;
-    final label = words == null ? null : 'Option ${position + 1}';
+    final label = words == null ? null : l10n.optionNumber(position + 1);
     return Semantics(
       identifier: words == null
           ? null
@@ -330,7 +343,7 @@ class _QuizOptionState extends State<_QuizOption> {
       button: words != null && !unavailable,
       enabled: unavailable ? false : null,
       sortKey: OrdinalSortKey(position.toDouble()),
-      label: unavailable ? '$label, unavailable' : label,
+      label: unavailable ? l10n.labelUnavailable(label ?? '') : label,
       onTap: choose,
       excludeSemantics: true,
       child: FocusableActionDetector(
@@ -540,7 +553,10 @@ class _SetupQuizDisplayScreenState extends State<SetupQuizDisplayScreen>
       unawaited(
         SemanticsService.sendAnnouncement(
           View.of(context),
-          'Select word ${frame.round}. ${quizTries(frame.triesLeft!)}.',
+          l10n.resumedQuizAnnouncement(
+            l10n.selectWordNumber('${frame.round}'),
+            quizTries(frame.triesLeft!),
+          ),
           Directionality.of(context),
         ),
       );

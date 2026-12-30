@@ -310,7 +310,7 @@ class _QrCameraState extends State<QrCamera>
           onPlatformViewCreated: _created,
         );
       default:
-        return const Center(child: Text(ScreenCopy.cameraRequiresMobile));
+        return Center(child: Text(ScreenCopy.cameraRequiresMobile));
     }
   }
 }

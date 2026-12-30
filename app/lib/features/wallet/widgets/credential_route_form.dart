@@ -33,6 +33,7 @@ import 'credential_heading_layout.dart';
 import 'pin_entry_widgets.dart';
 import 'credential_pin_layout.dart';
 import 'credential_scroll_controller.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'credential_method_motion.dart';
 
@@ -498,43 +499,52 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     return switch (frame.purpose) {
       CredentialPurpose.unlock => 'Vizor Vault',
       CredentialPurpose.current =>
-        'Enter your current ${password ? 'password' : 'PIN'}',
-      CredentialPurpose.set => password ? 'Set a password' : 'Set a PIN',
+        password ? l10n.enterCurrentPassword : l10n.enterCurrentPin,
+      CredentialPurpose.set => password ? l10n.setAPassword : l10n.setAPin,
       CredentialPurpose.confirm =>
-        password ? 'Confirm password' : 'Confirm PIN',
+        password ? l10n.confirmPassword : l10n.confirmPin,
       CredentialPurpose.delete =>
-        'Enter this vault’s ${password ? 'password' : 'PIN'}',
+        password ? l10n.enterThisVaultsPassword : l10n.enterThisVaultsPin,
       CredentialPurpose.authorize =>
-        'Enter your ${password ? 'password' : 'PIN'}',
+        password ? l10n.enterYourPassword : l10n.enterYourPin,
     };
   }
 
-  String get _vaultName {
+  String? get _vaultName {
     final vault = frame.vault;
-    if (vault == null) return 'this vault';
-    return vault.name.isEmpty ? 'this vault' : vault.name;
+    if (vault == null) return null;
+    return vault.name.isEmpty ? null : vault.name;
   }
 
   String? get _detail => switch (frame.purpose) {
     CredentialPurpose.set =>
       frame.method == CredentialMethod.pin
-          ? 'Enter 6 digits for this vault.'
+          ? l10n.enter6DigitsForThisVault
           : null,
     CredentialPurpose.confirm =>
       frame.method == CredentialMethod.pin
-          ? 'Enter the same 6 digits again.'
-          : 'Enter the same password again.',
+          ? l10n.enterTheSame6DigitsAgain
+          : l10n.enterTheSamePasswordAgain,
     CredentialPurpose.current =>
       Theme.of(context).platform == TargetPlatform.android
-          ? "To change this vault's unlock method."
-          : 'To change how this vault unlocks.',
+          ? l10n.toChangeThisVaultsUnlockMethod
+          : l10n.toChangeHowThisVaultUnlocks,
     CredentialPurpose.unlock => _UnlockInstruction.text(
       frame.method == CredentialMethod.password,
     ),
-    CredentialPurpose.delete => 'This removes $_vaultName from this phone.',
+    CredentialPurpose.delete => switch (_vaultName) {
+      null => l10n.removesThisVault,
+      final name => l10n.removesVault(name),
+    },
     CredentialPurpose.authorize => switch (frame.flow) {
-      CredentialFlow.account => 'To show the account QR for $_vaultName.',
-      CredentialFlow.networkSwitch => 'To turn on Testnet for $_vaultName.',
+      CredentialFlow.account => switch (_vaultName) {
+        null => l10n.showAccountQrForThisVault,
+        final name => l10n.showAccountQrFor(name),
+      },
+      CredentialFlow.networkSwitch => switch (_vaultName) {
+        null => l10n.turnOnTestnetForThisVault,
+        final name => l10n.turnOnTestnetFor(name),
+      },
       _ => null,
     },
   };
@@ -546,23 +556,27 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     return switch (feedback) {
       CredentialFeedback.none => null,
       CredentialFeedback.biometricCancelled =>
-        'Authentication was cancelled. Try again.',
-      CredentialFeedback.faceIDUnavailable => 'Face ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
-      CredentialFeedback.touchIDUnavailable => 'Touch ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
-      CredentialFeedback.biometricsUnavailable => 'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
-      CredentialFeedback.biometricsLockedOut => 'Biometrics are locked for now. Unlock your device with its passcode, then try again.',
+        l10n.authenticationWasCancelledTryAgain,
+      CredentialFeedback.faceIDUnavailable =>
+        l10n.faceIdIsUnavailableCheckAccess,
+      CredentialFeedback.touchIDUnavailable =>
+        l10n.touchIdIsUnavailableCheckAccess,
+      CredentialFeedback.biometricsUnavailable =>
+        l10n.biometricsAreUnavailableCheckAccessFor,
+      CredentialFeedback.biometricsLockedOut =>
+        l10n.biometricsAreLockedForNowUnlock(l10nOs),
       CredentialFeedback.mismatch =>
         password
-            ? 'That password didn’t open a vault.'
-            : 'That PIN didn’t open a vault.',
+            ? l10n.thatPasswordDidntOpenAVault
+            : l10n.thatPinDidntOpenAVault,
       CredentialFeedback.confirmationMismatch =>
         password
-            ? 'Passwords didn’t match. Try again.'
-            : 'PINs didn’t match. Try again.',
+            ? l10n.passwordsDidntMatchTryAgain
+            : l10n.pinsDidntMatchTryAgain,
       CredentialFeedback.duplicate =>
         password
-            ? 'Another vault uses this password. Choose a different password.'
-            : 'Another vault uses this PIN. Choose a different PIN.',
+            ? l10n.anotherVaultUsesThisPasswordChoose
+            : l10n.anotherVaultUsesThisPinChoose,
       CredentialFeedback.delayed => _delayCopy,
     };
   }
@@ -570,7 +584,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
   String? get _delayCopy {
     if (_remainingMs == 0) return null;
     final seconds = (_remainingMs / 1000).ceil();
-    return 'Try again in ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
+    return l10n.tryAgainIn(
+      '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+    );
   }
 
   Widget _heading(
@@ -599,9 +615,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final signing = frame.signing;
     if (signing != null) {
       final headline = switch (signing.kind) {
-        CredentialSigningKind.amount => 'To sign ${signing.display}',
-        CredentialSigningKind.vote => 'To sign the vote',
-        CredentialSigningKind.request => 'To sign this request',
+        CredentialSigningKind.amount => l10n.toSignAmount(signing.display!),
+        CredentialSigningKind.vote => l10n.toSignTheVote,
+        CredentialSigningKind.request => l10n.toSignThisRequest,
       };
       return Column(
         mainAxisSize: MainAxisSize.min,
@@ -703,13 +719,13 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final submitted = _checking && _submittedPasswordLength > 0;
     final rules = _password.rules;
     return [
-      (label: '8–64 characters', satisfied: submitted || rules.length),
+      (label: l10n.passwordLengthRule, satisfied: submitted || rules.length),
       (
-        label: 'English letters, numbers and symbols',
+        label: l10n.englishLettersNumbersAndSymbols,
         satisfied: submitted || (rules.letter && rules.digit && rules.symbol),
       ),
       (
-        label: 'Both entries match',
+        label: l10n.bothEntriesMatch,
         satisfied: submitted || _password.matches(_confirmation),
       ),
     ];
@@ -735,8 +751,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                   const SizedBox(width: 10),
                   Expanded(
                     child: Semantics(
-                      label:
-                          '${rule.label}, ${rule.satisfied ? 'met' : 'not met'}',
+                      label: rule.satisfied
+                          ? l10n.ruleMet(rule.label)
+                          : l10n.ruleNotMet(rule.label),
                       excludeSemantics: true,
                       child: Text(
                         rule.label,
@@ -792,8 +809,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       final text = TextPainter(
         text: TextSpan(
           text: action == CredentialAction.switchToPassword
-              ? 'Use a password'
-              : 'Use a 6-digit PIN',
+              ? l10n.useAPassword
+              : l10n.useA6DigitPin,
           style: style,
         ),
         textDirection: Directionality.of(context),
@@ -906,7 +923,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     final button = math.max(
       54.0,
       text(
-            frame.purpose == CredentialPurpose.unlock ? 'Unlock' : 'Continue',
+            frame.purpose == CredentialPurpose.unlock
+                ? l10n.unlock
+                : l10n.continueAction,
             context.type.headline,
             width - 44 - (apple && !hasSwitch ? 64 : 0),
           ) +
@@ -924,9 +943,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         KeyboardInsetScope.shownInsetOf(context) -
         dock;
     final label = math.max(
-      text('Password', context.type.footnote, width - 72),
+      text(l10n.password, context.type.footnote, width - 72),
       frame.combinedPassword
-          ? text('Enter it again', context.type.footnote, width - 72)
+          ? text(l10n.enterItAgain, context.type.footnote, width - 72)
           : 0.0,
     );
     final field = math.max(
@@ -942,9 +961,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
     var heading = text(_prompt, context.type.title);
     if (signing != null) {
       final headline = switch (signing.kind) {
-        CredentialSigningKind.amount => 'To sign ${signing.display}',
-        CredentialSigningKind.vote => 'To sign the vote',
-        CredentialSigningKind.request => 'To sign this request',
+        CredentialSigningKind.amount => l10n.toSignAmount(signing.display!),
+        CredentialSigningKind.vote => l10n.toSignTheVote,
+        CredentialSigningKind.request => l10n.toSignThisRequest,
       };
       // Reserve instruction feedback as well as the ordinary public instruction.
       heading = CredentialFeedback.values.fold<double>(
@@ -1462,7 +1481,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                 key: confirmationError ? null : _shake,
                 child: VaultSecretTextField(
                   key: _primaryField,
-                  label: 'Password',
+                  label: l10n.password,
                   controller: _password,
                   useVaultKeyboard: _builtIn == true,
                   showKeyboardDismissAction: _builtIn != true,
@@ -1494,8 +1513,8 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
                   key: confirmationError ? _shake : null,
                   child: VaultSecretTextField(
                     key: _confirmationField,
-                    label: 'Enter it again',
-                    semanticLabel: 'Confirm password',
+                    label: l10n.enterItAgain,
+                    semanticLabel: l10n.confirmPassword,
                     controller: _confirmation,
                     useVaultKeyboard: _builtIn == true,
                     showKeyboardDismissAction: _builtIn != true,
@@ -1513,7 +1532,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         ] else ...[
           VaultRetiredSecretField(
             key: _primaryField,
-            label: 'Password',
+            label: l10n.password,
             obscuredLength: _submittedPasswordLength,
             error: passwordError,
           ),
@@ -1521,9 +1540,9 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
             const SizedBox(height: 10),
             VaultRetiredSecretField(
               key: _confirmationField,
-              label: 'Enter it again',
+              label: l10n.enterItAgain,
               obscuredLength: _submittedConfirmationLength,
-              semanticLabel: 'Confirm password',
+              semanticLabel: l10n.confirmPassword,
               error: confirmationError,
             ),
           ],
@@ -1543,14 +1562,14 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
               key: _submit,
               identifier: VaultSemanticIds.credentialSubmit,
               label: nextField
-                  ? 'Next'
+                  ? l10n.next
                   : _checking
                   ? frame.purpose == CredentialPurpose.unlock
-                        ? 'Unlocking…'
-                        : 'Checking…'
+                        ? l10n.unlocking
+                        : l10n.homeCheckingConnection
                   : frame.purpose == CredentialPurpose.unlock
-                  ? 'Unlock'
-                  : 'Continue',
+                  ? l10n.unlock
+                  : l10n.continueAction,
               onPressed: nextField && _passwordReady(_password)
                   ? () {
                       if (_enabled) _confirmationFocus.requestFocus();

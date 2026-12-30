@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../theme/theme.dart';
 import 'vault_components.dart' show VaultFactRow;
+import '../../l10n/vault_l10n.dart';
 
 /// Current display metadata, also captured by modal routes. Never an admission.
 class VaultIdentityScope extends InheritedTheme {
@@ -38,7 +39,7 @@ class VaultShortId extends StatelessWidget {
   final String value;
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'Vault ID ${value.replaceAll(' ', '').split('').join(' ')}',
+    label: l10n.vaultIdSpoken(value.replaceAll(' ', '').split('').join(' ')),
     excludeSemantics: true,
     child: Text(
       value,

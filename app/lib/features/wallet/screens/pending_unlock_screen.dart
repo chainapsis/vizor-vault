@@ -9,6 +9,7 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../widgets/credential_heading_layout.dart';
 import '../widgets/credential_pin_layout.dart';
 import '../widgets/pin_entry_widgets.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Empty public paint while explicit Lock drains and native admits entry.
 /// No editor, secret buffer, focus or credential operation exists here.
@@ -54,7 +55,7 @@ class _PendingUnlockScreenState extends State<PendingUnlockScreen> {
                     CredentialTitle('Vizor Vault', availableWidth: width),
                     const SizedBox(height: 10),
                     Text(
-                      "Enter a vault's PIN",
+                      l10n.enterAVaultsPin,
                       textAlign: TextAlign.center,
                       style: context.type.body.copyWith(
                         color: context.colors.inkSecondary,
@@ -92,7 +93,7 @@ class _PendingUnlockScreenState extends State<PendingUnlockScreen> {
                             const SizedBox(width: 4),
                             Flexible(
                               child: Text(
-                                'Use a password',
+                                l10n.useAPassword,
                                 textAlign: TextAlign.center,
                                 style: context.type.caption.copyWith(
                                   fontSize: 14,
@@ -111,7 +112,7 @@ class _PendingUnlockScreenState extends State<PendingUnlockScreen> {
                 switchExtent: (context, width) {
                   final text = TextPainter(
                     text: TextSpan(
-                      text: 'Use a password',
+                      text: l10n.useAPassword,
                       style: context.type.caption.copyWith(
                         fontSize: 14,
                         height: 16 / 14,

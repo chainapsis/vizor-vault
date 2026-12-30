@@ -144,7 +144,9 @@ void main() {
         final back = find.byType(BackChevron);
         final dock = find.text(voting ? 'Back to review' : 'Back to summary');
         final note = find.textContaining(
-          voting ? ScreenCopy.snapshotFromWallet : ScreenCopy.crossPoolAmounts,
+          voting
+              ? ScreenCopy.snapshotFromWallet
+              : 'Amounts moving between pools',
         );
         final address = find.byType(AddressBlock).last;
         final scroll = find.byType(Scrollable);
@@ -223,7 +225,7 @@ void main() {
         expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('3,428,194'), findsNWidgets(2));
         expect(
-          find.textContaining(ScreenCopy.crossPoolAmounts),
+          find.textContaining('Amounts moving between pools'),
           findsOneWidget,
         );
         expect(

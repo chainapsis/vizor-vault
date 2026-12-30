@@ -11,6 +11,8 @@ import 'warn_mark.dart';
 import 'balanced_text.dart';
 import '../motion/swap.dart';
 import '../theme/vault_icons.dart';
+import '../../l10n/vault_l10n.dart';
+import '../../l10n/layout_words.dart';
 
 /// Small label above a grouped card.
 class SectionLabel extends StatelessWidget {
@@ -163,7 +165,8 @@ class StatusRow extends StatelessWidget {
   final bool currentUi;
   final bool reservePendingValue;
 
-  String? get _value => state == CheckState.pending ? 'Checking…' : value;
+  String? get _value =>
+      state == CheckState.pending ? l10n.homeCheckingConnection : value;
 
   Widget _glyph({bool currentUi = false}) =>
       StatusGlyph(state, currentUi: currentUi);
@@ -205,7 +208,7 @@ class StatusRow extends StatelessWidget {
 
           double widestWord(String text, TextStyle style) {
             var widest = 0.0;
-            for (final word in text.split(RegExp(r'\s+'))) {
+            for (final word in layoutWords(text)) {
               final width = textWidth(word, style);
               if (width > widest) widest = width;
             }
@@ -214,7 +217,7 @@ class StatusRow extends StatelessWidget {
 
           final pendingWidth = reservePendingValue
               ? textWidth(
-                  'Checking…',
+                  l10n.homeCheckingConnection,
                   valueStyle,
                 ).clamp(0.0, constraints.maxWidth * .46)
               : 0.0;

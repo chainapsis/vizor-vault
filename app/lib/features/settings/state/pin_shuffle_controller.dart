@@ -5,6 +5,9 @@ import 'package:flutter/widgets.dart';
 
 import '../native/app_appearance_client.dart';
 import 'app_appearance_controller.dart';
+import '../../../core/l10n/vault_l10n.dart';
+
+enum _PinShuffleFailure { read, save }
 
 /// Installation-wide, public presentation preference. Never holds a keypad.
 final class PinShuffleController extends ChangeNotifier {
@@ -34,7 +37,14 @@ final class PinShuffleController extends ChangeNotifier {
   bool busy = false;
   bool _reading = false;
   bool get reading => _reading;
-  String? error;
+  _PinShuffleFailure? _failure;
+
+  /// Read while building, so it follows a language change.
+  String? get error => switch (_failure) {
+    _PinShuffleFailure.read => PinShuffleCopy.readError,
+    _PinShuffleFailure.save => PinShuffleCopy.saveError,
+    null => null,
+  };
   bool _disposed = false;
 
   // In memory only. Reject a repeat of the entire last permutation.
@@ -121,23 +131,23 @@ final class PinShuffleController extends ChangeNotifier {
       }
       if (_disposed) return false;
       _confirmed = observed;
-      error = value == null || value == observed
+      _failure = value == null || value == observed
           ? null
-          : PinShuffleCopy.saveError;
+          : _PinShuffleFailure.save;
     } catch (_) {
       // A lost write and failed readback leave the committed setting unknown.
       if (value != null) _confirmed = null;
       _fallbackAvailable = value == null && _confirmed == null;
-      error = value == null
-          ? PinShuffleCopy.readError
-          : PinShuffleCopy.saveError;
+      _failure = value == null
+          ? _PinShuffleFailure.read
+          : _PinShuffleFailure.save;
     } finally {
       ready = true;
       _reading = false;
       busy = false;
       if (!_disposed) notifyListeners();
     }
-    return !_disposed && error == null;
+    return !_disposed && _failure == null;
   }
 
   @override
@@ -148,12 +158,11 @@ final class PinShuffleController extends ChangeNotifier {
 }
 
 abstract final class PinShuffleCopy {
-  static const title = 'Shuffle PIN keypad';
-  static const scope = 'For all vaults on this device.';
-  static const detail =
-      'Digits move before each PIN entry. Applies to all vaults on this device.';
-  static const readError = 'Couldn’t load the PIN keypad setting.';
-  static const saveError = 'Couldn’t save the PIN keypad setting. Try again.';
+  static String get title => l10n.shufflePinKeypad;
+  static String get scope => l10n.forAllVaultsOnThisDevice;
+  static String get detail => l10n.digitsMoveBeforeEachPinEntry;
+  static String get readError => l10n.couldntLoadThePinKeypadSetting;
+  static String get saveError => l10n.couldntSaveThePinKeypadSetting;
 }
 
 class PinShuffleScope extends InheritedNotifier<PinShuffleController> {

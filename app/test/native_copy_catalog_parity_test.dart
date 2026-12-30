@@ -14,7 +14,7 @@ void main() {
     for (final key in keys) {
       final value =
           ios['strings'][key]['localizations']['en']['stringUnit']['value'];
-      final match = RegExp('<string name="$key">([^<]+)</string>')
+      final match = RegExp('<string name="$key"[^>]*>([^<]+)</string>')
           .firstMatch(android);
       expect(match, isNotNull, reason: key);
       expect(value, match!.group(1), reason: key);

@@ -52,6 +52,7 @@ import '../../../core/design/widgets/task_components.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/balanced_text.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 part 'response_qr_content.dart';
 part 'request_status_presentation.dart';
@@ -138,7 +139,7 @@ class ResponseExitSurface extends StatelessWidget {
         children: [
           Scaffold(
             appBar: vaultAppBar(context, title: const SizedBox.shrink()),
-            bottomNavigationBar: const Dock(
+            bottomNavigationBar: Dock(
               children: [VaultButton(label: ScreenCopy.done, onPressed: null)],
             ),
           ),
@@ -216,10 +217,10 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         round,
         moveZat: round.presentation.headlineZat,
         kindLabel: kind == SpecialRequestKind.shielding
-            ? 'Shielding'
+            ? l10n.shielding
             : kind == SpecialRequestKind.saplingConsolidation
             ? ScreenCopy.move
-            : 'Migration',
+            : l10n.migration,
       );
     }
     return _openBoundReviewPage(
@@ -530,7 +531,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           context,
           leadingWidth: 68,
           leadingPadding: const EdgeInsets.symmetric(horizontal: 10),
-          title: const Text(ScreenCopy.scanRequest),
+          title: Text(ScreenCopy.scanRequest),
           trailing: VaultCloseButton(
             padding: const EdgeInsets.only(right: 16),
             label: controller.phase == RequestPhase.scanning
@@ -646,9 +647,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     builder: (context, _) {
       final controller = widget.controller;
       if (controller.covered) {
-        return const Scaffold(
-          body: Center(child: Text(ScreenCopy.requestHidden)),
-        );
+        return Scaffold(body: Center(child: Text(ScreenCopy.requestHidden)));
       }
       final frozen = controller.review;
       final roundReady = frozen is SharedRoundReviewReady ? frozen : null;
@@ -723,7 +722,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
           : ScreenCopy.sendAmountVerb(approvalAmount, unit: unit);
       final pendingDescription = votingRound != null
           ? ScreenCopy.approvingAmount(
-              ScreenCopy.votingPower.toLowerCase(),
+              ScreenCopy.votingPowerVerb,
               approvalAmount,
               unit: unit,
             )
@@ -859,7 +858,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                         const responseMaxSide = 327.0;
                         Widget? responseHeading;
                         if (showingResponse) {
-                          const responseLabel = ScreenCopy.signed;
+                          final responseLabel = ScreenCopy.signed;
                           final labelStyle = context.type.headline.copyWith(
                             fontWeight: MediaQuery.boldTextOf(context)
                                 ? FontWeight.bold

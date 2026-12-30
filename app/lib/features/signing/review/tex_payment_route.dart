@@ -12,6 +12,7 @@ import '../../../core/design/widgets/review_parts.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/review/native_signing_round_review.dart';
 import '../../../core/review/spend_review.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// A single verified TEX payment. Funds in transit are not another debit.
 class TexPaymentRoute extends StatelessWidget {
@@ -93,7 +94,7 @@ class TexPaymentRoute extends StatelessWidget {
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewTotalDebit,
             child: DetailRow(
-              label: 'Total leaving',
+              label: l10n.totalLeaving,
               value: network.amount(totalLeavingZat),
               emphasis: true,
               verticalPadding: 12,
@@ -197,7 +198,7 @@ class TexPaymentRoute extends StatelessWidget {
           VaultGlyph.wallet,
           [
             _RouteAmount(
-              label: 'Vault funds',
+              label: l10n.vaultFunds,
               amount: network.amount(vaultFundsZat),
             ),
           ],
@@ -213,13 +214,14 @@ class TexPaymentRoute extends StatelessWidget {
             const SizedBox(height: 4),
             _addressBadge(
               context,
-              narrow ? 'Transparent\n(yours)' : 'Transparent · yours',
+              narrow ? l10n.transparentYoursStacked : l10n.transparentYours,
             ),
             const SizedBox(height: 4),
             AddressBlock(
               temporaryAddress,
-              semanticsLabel:
-                  'Transparent, yours, ${ScreenCopy.fullAddress(temporaryAddress)}',
+              semanticsLabel: l10n.transparentYoursAddress(
+                ScreenCopy.fullAddress(temporaryAddress),
+              ),
             ),
           ],
           fee: (ScreenCopy.texPaymentFee, paymentFeeZat),

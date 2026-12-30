@@ -54,6 +54,11 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/motion/vault_motion.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
+import '../../../core/copy/biometric_policy_copy.dart';
+import '../../../core/l10n/layout_words.dart';
+import '../../../core/design/widgets/vault_icon.dart';
+import 'language_picker.dart';
 
 part 'settings_sheets.dart';
 part 'unlock_input_options.dart';
@@ -96,6 +101,7 @@ typedef _ProfileSummary = ({
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _themeFocus = FocusNode();
+  final _languageFocus = FocusNode();
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
   Object? _networkFailureContext;
@@ -206,6 +212,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _themeFocus.dispose();
+    _languageFocus.dispose();
     controller.removeListener(_loadUnlockSettingsWhenAvailable);
     _connectionWarning?.retire();
     super.dispose();
@@ -469,13 +476,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final unknown = confirmed == null && !reading;
     final String? status;
     if (reading) {
-      status = 'Checking setting…';
+      status = l10n.checkingSetting;
     } else if (unknown) {
-      status = 'Couldn’t confirm. Using Vault for now.';
+      status = l10n.couldntConfirmUsingVaultForNow;
     } else if (failed) {
       status = value
-          ? 'Couldn’t turn off the Vault keyboard.'
-          : 'Couldn’t turn on the Vault keyboard.';
+          ? l10n.couldntTurnOffTheVaultKeyboard
+          : l10n.couldntTurnOnTheVaultKeyboard;
     } else {
       status = null;
     }
@@ -497,7 +504,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       if (unknown)
         _Row(
           icon: VaultIcons.rotate,
-          title: 'Check again',
+          title: l10n.checkAgain,
           chevron: false,
           onPressed: controller.busy || keyboard.busy
               ? null
@@ -555,7 +562,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'settings-scroll',
             controller.walletPresentationEpoch,
           )),
-          title: 'Settings',
+          title: l10n.settings,
           handlesSystemBack: false,
           animateContent: false,
           backFenced:
@@ -603,11 +610,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             gap,
             _Section(
-              label: 'Vault',
+              label: l10n.walletLabel,
               children: [
                 _Row(
                   icon: VaultIcons.qrCode,
-                  title: 'Connect Vizor Wallet',
+                  title: l10n.connectVizorWallet,
                   identifier: VaultSemanticIds.settingsConnectWallet,
                   onDisabledPressed: explainConnection,
                   disabledReason: connectionBlocked
@@ -636,11 +643,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _PreferenceNotice(text: AppCopy.message(message)),
                 _Row(
                   icon: VaultIcons.add,
-                  title: 'Add another vault',
-                  value: count == null ? null : '$count of 5',
+                  title: l10n.addAnotherVault,
+                  value: count == null ? null : l10n.vaultCountOfFive(count),
                   identifier: VaultSemanticIds.settingsAddWallet,
                   disabledReason: count != null && count >= 5
-                      ? '5 of 5 vaults'
+                      ? l10n.fiveOfFiveVaults
                       : null,
                   onPressed:
                       controller.canManageWallet && (count == null || count < 5)
@@ -649,7 +656,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 _Row(
                   icon: VaultIcons.lock,
-                  title: 'Lock Vizor Vault',
+                  title: l10n.lockVault,
                   identifier: VaultSemanticIds.settingsLockWallet,
                   chevron: false,
                   onPressed: controller.canManageWallet
@@ -660,7 +667,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             gap,
             _Section(
-              label: 'Security',
+              label: l10n.security,
               children: [
                 _Row(
                   valueIdentity: ValueKey((
@@ -672,7 +679,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     false => VaultIcons.pin,
                     null => VaultIcons.lock,
                   },
-                  title: 'Unlock method',
+                  title: l10n.unlockMethod,
                   value: hidden
                       ? null
                       : _currentUnlockSettings?.credentialLabel ??
@@ -694,7 +701,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _metadataGeneration,
                   )),
                   icon: VaultIcons.sign,
-                  title: 'Ask before signing',
+                  title: l10n.askBeforeSigning,
                   identifier: VaultSemanticIds.settingsSigning,
                   keepTitleOnOneLine: true,
                   onPressed: hidden
@@ -709,7 +716,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _metadataGeneration,
                   )),
                   icon: VaultIcons.history,
-                  title: 'Security log',
+                  title: l10n.securityLog,
                   identifier: VaultSemanticIds.settingsSecurityLog,
                   onPressed: controller.canReadSecurityLog
                       ? () => unawaited(_openSecurityLog())
@@ -717,12 +724,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 _Row(
                   icon: VaultIcons.airplane,
-                  title: 'Offline check',
+                  title: l10n.offlineCheck,
                   value: activeConnections
-                      ? 'Online'
+                      ? l10n.online
                       : offlineChecked
-                      ? 'Offline'
-                      : 'Check manually',
+                      ? l10n.offline
+                      : l10n.checkManually,
                   pressedValueColor: c.ink,
                   valueWeight: activeConnections || offlineChecked
                       ? FontWeight.w600
@@ -746,13 +753,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ),
                 _Row(
                   icon: VaultIcons.lock,
-                  title: 'Auto-lock',
+                  title: l10n.autoLock,
                   value: switch (controller.autoLock.delay) {
                     final delay? => _autoLockLabel(delay),
                     null =>
                       controller.autoLock.busy
                           ? ShellCopy.loading
-                          : 'Check setting',
+                          : l10n.checkSetting,
                   },
                   identifier: VaultSemanticIds.settingsAutoLock,
                   onPressed: controller.busy || controller.autoLock.busy
@@ -765,31 +772,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
             gap,
             _Section(
-              label: 'Display',
+              label: l10n.display,
               children: [
                 _Row(
                   icon: VaultIcons.contrast,
-                  title: 'Theme',
+                  title: l10n.theme,
                   focusNode: _themeFocus,
                   keepFocusWhenDisabled: true,
                   value:
                       controller.appearance.confirmedSelection?.label ??
-                      'Check setting',
+                      l10n.checkSetting,
                   identifier: VaultSemanticIds.settingsTheme,
                   onPressed: controller.appearance.busy
                       ? null
                       : () => unawaited(_showTheme()),
                 ),
+                _Row(
+                  glyph: VaultGlyph.language,
+                  title: l10n.language,
+                  focusNode: _languageFocus,
+                  keepFocusWhenDisabled: true,
+                  value: switch (controller.language.confirmedSelection) {
+                    final choice? => languageChoiceLabel(choice),
+                    null => l10n.checkSetting,
+                  },
+                  identifier: VaultSemanticIds.settingsLanguage,
+                  onPressed: controller.language.busy
+                      ? null
+                      : () => unawaited(_showLanguage()),
+                ),
               ],
             ),
             gap,
             _Section(
-              label: 'Experimental',
+              label: l10n.experimental,
               children: [
                 _BoolRow(
                   icon: VaultIcons.experimental,
                   iconColor: c.warnInk,
-                  title: 'Testnet',
+                  title: l10n.testnet,
                   identifier: VaultSemanticIds.settingsTestnet,
                   value: kSignerNetwork == 'testnet',
                   available: controller.hasViewingContext,
@@ -804,14 +825,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (_networkFailureContext ==
                         controller.walletDisplayContextToken ||
                     controller.networkSwitchFailed)
-                  const _PreferenceNotice(
-                    text: 'The network could not be changed. Try again.',
-                  ),
+                  _PreferenceNotice(text: l10n.theNetworkCouldNotBeChanged),
               ],
             ),
             gap,
             _Section(
-              label: 'About',
+              label: l10n.about,
               children: [
                 FutureBuilder<AppVersionMetadata?>(
                   future: _version,
@@ -825,7 +844,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         _metadataGeneration,
                       )),
                       icon: VaultIcons.info,
-                      title: 'About & update guide',
+                      title: l10n.aboutAndUpdateGuide,
                       value: version == null ? null : 'v${version.name}',
                       identifier: VaultSemanticIds.settingsOfflineUpdate,
                       onPressed: controller.canManageWallet
@@ -841,7 +860,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 _Row(
                   icon: VaultIcons.delete,
-                  title: 'Remove this vault',
+                  title: l10n.removeThisVault,
                   iconColor: c.danger,
                   titleColor: c.danger,
                   pressedTitleColor: c.dangerGlint,
@@ -858,7 +877,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             Center(
               child: Pressable(
                 identifier: VaultSemanticIds.settingsPrivacyPolicy,
-                semanticLabel: 'Privacy Policy',
+                semanticLabel: l10n.privacyPolicy,
                 onPressed: controller.busy ? null : _showPrivacyPolicy,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 48),
@@ -867,7 +886,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: Center(
                       widthFactor: 1,
                       child: Text(
-                        'Privacy Policy',
+                        l10n.privacyPolicy,
                         textAlign: TextAlign.center,
                         style: context.type.footnote.copyWith(
                           color: c.inkSecondary,

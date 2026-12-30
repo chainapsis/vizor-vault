@@ -349,7 +349,7 @@ void main() {
       expect(find.text('Stays in'), owned ? findsOneWidget : findsNothing);
       expect(find.byType(PayeeCard), owned ? findsNothing : findsOneWidget);
       expect(
-        find.textContaining(ScreenCopy.publicRecipients(1)),
+        find.textContaining('The recipient’s address and amount'),
         findsOneWidget,
       );
       if (owned) {

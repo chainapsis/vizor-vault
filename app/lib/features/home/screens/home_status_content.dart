@@ -15,6 +15,7 @@ import '../../../core/design/motion/swap.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../widgets/home_shortcut_cards.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// The current Home surface while a Vault-only status or notice is shown.
 /// Native admission, privacy and closing remain owned by the caller.
@@ -126,7 +127,7 @@ class HomeStatusContent extends StatelessWidget {
                                         child: Pressable(
                                           identifier:
                                               VaultSemanticIds.settingsEntry,
-                                          semanticLabel: 'Settings',
+                                          semanticLabel: l10n.settings,
                                           scale: .92,
                                           onPressed: onSettings,
                                           builder: (context, pressed) =>
@@ -203,8 +204,8 @@ class HomeStatusContent extends StatelessWidget {
                                     children: [
                                       VaultButton(
                                         label: scanBusy
-                                            ? 'Preparing scanner…'
-                                            : 'Scan request',
+                                            ? l10n.preparingScanner
+                                            : l10n.scanRequest,
                                         identifier:
                                             VaultSemanticIds.actionScanRequest,
                                         onPressed: onScan,
@@ -227,7 +228,7 @@ class HomeStatusContent extends StatelessWidget {
                                 Expanded(
                                   child: HomeStatusShortcutCard(
                                     icon: VaultIcons.qrCode,
-                                    label: 'Connect Vizor Wallet',
+                                    label: l10n.connectVizorWallet,
                                     identifier:
                                         VaultSemanticIds.homeConnectWallet,
                                     onPressed: onConnect,
@@ -237,7 +238,7 @@ class HomeStatusContent extends StatelessWidget {
                                 Expanded(
                                   child: HomeStatusShortcutCard(
                                     icon: VaultIcons.download,
-                                    label: 'My address',
+                                    label: l10n.myAddress,
                                     identifier:
                                         VaultSemanticIds.homeShowMyAddress,
                                     onPressed: onAddress,

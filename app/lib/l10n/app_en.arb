@@ -1,0 +1,2070 @@
+{
+  "@@locale": "en",
+  "walletUnavailable": "Vault unavailable",
+  "nativeCapabilityInspectionIsUnavailable": "Native capability inspection is unavailable.",
+  "thisAddressTimedOutCloseAnd": "This address timed out. Close and open My address again.",
+  "connectionQrExpiredChooseAQr": "Account QR expired. Choose a QR again.",
+  "vaultSetupCompletedKeepYourSecret": "Vault setup completed. Keep your secret passphrase safe.",
+  "couldntOpenAppSettingsOpenThis": "Couldn't open app settings. Open this app's settings manually.",
+  "vaultSetupCouldNotBeConfirmed": "Vault setup could not be confirmed. Keep your secret passphrase and check this vault before continuing.",
+  "theVaultOnThisPhoneIs": "The vault on this phone is no longer available. Keep your secret passphrase before choosing a recovery option.",
+  "thisPhonesWalletProtectionHasChanged": "This phone’s wallet protection has changed. Keep your secret passphrase and check this vault before continuing.",
+  "openingTimedOutEnterYourPassphrase": "Opening timed out. Enter your passphrase again to start over.",
+  "thisOptionCantBeUsedIn": "This option can't be used in the current vault.",
+  "openingWithAPassphraseIsUnavailable": "Opening with a passphrase is unavailable on this phone.",
+  "theWalletCouldNotBeChanged": "The wallet could not be changed. Close and reopen the app before continuing.",
+  "theWalletCouldNotBeChangedTryAgain": "The wallet could not be changed. Try again.",
+  "vaultUnlockCredentialChanged": "Vault unlock credential changed.",
+  "couldntChangeTheVaultPinOr": "Couldn’t change the vault PIN or password. Try again.",
+  "couldntChangeSigningConfirmationTryAgain": "Couldn’t change signing confirmation. Try again.",
+  "thisChangeTimedOutTryAgain": "This change timed out. Try again.",
+  "turnOffScreenRecordingOrMirroring": "Turn off screen recording or mirroring and try again.",
+  "aScreenshotInterruptedThisChangeTry": "A screenshot interrupted this change. Try again in private.",
+  "checkYourInputAndTryAgain": "Check your input and try again.",
+  "couldntChangeBiometricsTryAgain": "Couldn't change biometrics. Try again.",
+  "couldntChangeFaceIdTryAgain": "Couldn't change Face ID. Try again.",
+  "couldntChangeTouchIdTryAgain": "Couldn't change Touch ID. Try again.",
+  "setupTimeRanOutStartAgain": "Setup time ran out. Start again in a private space.",
+  "thisSetupStepCouldNotBe": "This setup step could not be closed safely. Close and reopen the app before trying again.",
+  "vaultSetupDidNotFinishCheck": "Vault setup did not finish. Check this vault before trying again.",
+  "vaultSetupDidNotFinishStart": "Vault setup did not finish. Start again when you’re ready.",
+  "vaultSetupStoppedWhenVizorVault": "Vault setup stopped when Vizor Vault left the screen. Nothing was saved. Start setup again.",
+  "yourSecretPassphraseWasHiddenBecause": "Your secret passphrase was hidden because screen recording or mirroring is active. Turn it off, then try again.",
+  "setupStoppedBecauseAScreenshotWas": "Setup stopped because a screenshot was taken. Nothing was saved. Delete the screenshot from Photos and Recently Deleted, then start setup again.",
+  "setupStoppedBecauseAScreenshotWasTakenNothingWas": "Setup stopped because a screenshot was taken. Nothing was saved, so that secret passphrase won't be used. Delete the screenshot, then start setup again.",
+  "aScreenshotMayContainYourSecret": "A screenshot may contain your secret passphrase. Delete it from Photos and Recently Deleted, then review secret passphrase exposure.",
+  "thisStepCouldNotBeClosed": "This step could not be closed safely. Close and reopen the app before continuing.",
+  "theAccountQrCouldNotBe": "The account QR could not be displayed. Try showing it again.",
+  "accountDetailsCouldNotBeShown": "Account details could not be shown. Keep your secret passphrase and check this vault before trying again.",
+  "theAccountCouldNotBeRevealed": "The account could not be revealed. Try again while this app is active.",
+  "removalCancelledThisVaultIsStill": "Removal cancelled. This vault is still on this phone.",
+  "vaultRemovalCouldNotBeConfirmed": "Vault removal could not be confirmed. Check this vault before trying again.",
+  "thisRemovalStepCouldNotBe": "This removal step could not be closed safely. Keep your secret passphrase and close and reopen the app before continuing.",
+  "vaultRemovedFromThisPhoneAny": "Vault removed from this phone. Any other copies are unchanged.",
+  "notUnlockedYouCanTryAgain": "Not unlocked. You can try again.",
+  "vizorVaultCouldNotFinishClosing": "Vizor Vault could not finish closing this scan. Close and reopen the app.",
+  "vizorVaultCouldNotFinishClosingThisStepClose": "Vizor Vault could not finish closing this step. Close and reopen the app.",
+  "theRemainingRequestsWereCancelledWhen": "The remaining requests were cancelled when Vizor Vault left the screen. Check Vizor Wallet before continuing.",
+  "privateAddressCleanupCouldNotBe": "Private address cleanup could not be confirmed. Close and reopen the app before continuing.",
+  "addressCheckClosedStartANew": "Address check closed. Start a new scan when you are ready.",
+  "addressCheckExpiredScanItAgain": "Address check expired. Scan it again to start a new check.",
+  "theAddressScanCouldNotBe": "The address scan could not be read safely. Start a new check.",
+  "thisAddressMayUseADifferent": "This address may use a different network or unsupported format. Check the network in Vizor Wallet, then scan another receiving address.",
+  "theAddressCouldNotBeChecked": "The address could not be checked. Retry while this app is active.",
+  "cameraPermissionIsRequiredAllowIt": "Camera permission is required. Allow it in settings and retry.",
+  "cameraAccessIsUnavailableReturnTo": "Camera access is unavailable. Return to this app and retry.",
+  "protectedVaultAccessFailedReviewRecovery": "Protected vault access failed. Review recovery steps before another protected action.",
+  "requestClosedStartANewScan": "Request closed. Start a new scan when you are ready.",
+  "approvalTimedOutSlideToSign": "Approval timed out. Slide to sign again.",
+  "requestExpiredScanItAgainTo": "Request expired. Scan it again to start a new review.",
+  "privateRequestCleanupCouldNotBe": "Private request cleanup could not be confirmed. Close and reopen the app before continuing.",
+  "theRequestCouldNotBeOpened": "The request could not be opened. Keep your secret passphrase and retry while active.",
+  "qrRequestRejectedOrCameraUnavailable": "QR request rejected or camera unavailable. Start a new scan.",
+  "reviewChangedScanTheRequestAgain": "Review changed. Scan the request again.",
+  "signingStoppedScanANewRequest": "Signing stopped. Scan a new request when you are ready.",
+  "signedResponseUnavailableCheckVizorWallet": "Signed response unavailable. Check Vizor Wallet before starting a new request.",
+  "couldNotOpenYourVaultOn": "Could not open your vault on this phone. Review recovery steps before trying again.",
+  "theSigningNetworkCouldNotBe": "The signing network could not be verified.",
+  "thisRequestCouldntBeReadScan": "This request couldn't be read. Scan it again. If it still cannot be read, create a new request in Vizor Wallet.",
+  "thisRequestDoesntMatchThisVault": "This request doesn't match this vault. Check that Vizor Wallet is connected to this account, then create the request again.",
+  "thisRequestCouldntBeSignedReturn": "This request couldn't be signed. Return to Vizor Wallet to prepare a new request.",
+  "nothingWasSignedCreateANew": "Nothing was signed. Create a new request in Vizor Wallet.",
+  "thisRequestExceedsTheSupportedLimits": "This request exceeds the supported limits. Return to Vizor Wallet to prepare a new request.",
+  "thisSigningRequestUsesAFormat": "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in Vizor Wallet.",
+  "cameraAccessIsUnavailableTryScanning": "Camera access is unavailable. Try scanning again.",
+  "checkVizorWalletBeforeSigningThis": "Check Vizor Wallet before signing this transaction again.",
+  "checkVizorWalletBeforeRequestingAnother": "Check Vizor Wallet before requesting another voting signature.",
+  "theRequestCouldNotBeVerified": "The request could not be verified. Try scanning again.",
+  "theRequestCouldNotBeVerifiedScanItAgain": "The request could not be verified. Scan it again.",
+  "signingWasNotApprovedScanA": "Signing was not approved. Scan a new request when you are ready.",
+  "thisRequestWasNotApprovedScan": "This request was not approved. Scan a new request when you are ready.",
+  "thisRequestWasStoppedStartA": "This request was stopped. Start a new scan when you are ready.",
+  "signedResponseUnavailableCheckVizorWalletBeforeSigningAgain": "Signed response unavailable. Check Vizor Wallet before signing again.",
+  "theResponseQrWasClosedCheck": "The response QR was closed. Check Vizor Wallet before signing this request again.",
+  "showASigningRequestOrReceiving": "Show a signing request or receiving address from Vizor Wallet.",
+  "thisIsASigningRequestUse": "This is a signing request. Use Scan request on Home.",
+  "thisSigningSessionHasEndedCancel": "This signing session has ended. Cancel the request in Vizor Wallet, then start again.",
+  "paymentLinksCantBeCheckedHere": "Payment links can't be checked here. Show the plain address QR in Vizor Wallet.",
+  "thisQrIsntARequestOr": "This QR isn't a request or address from Vizor Wallet.",
+  "thisScanExpiredStartANew": "This scan expired. Start a new scan when you are ready.",
+  "theScanCouldNotBeCompleted": "The scan could not be completed. Start a new scan and try again.",
+  "theCameraIsUnavailableBecauseAnother": "The camera is unavailable because another scan is active.",
+  "theCameraResultCouldNotBe": "The camera result could not be read safely.",
+  "theScanCouldNotBeCompletedSafelyTryAgain": "The scan could not be completed safely. Try again.",
+  "couldntReadThisAddressShowThe": "Couldn't read this address. Show the full address QR in Vizor Wallet and scan it again.",
+  "thisAddressIsTooLongTo": "This address is too long to check. Use a shorter address from Vizor Wallet, then scan it again.",
+  "thisAddressUsesANetworkVault": "This address uses a network Vault doesn't support and is too long to check. Show a shorter address for the current network in Vizor Wallet.",
+  "theScannerIsUnavailableBecauseAnother": "The scanner is unavailable because another scan is active. Close the other scan, then try again.",
+  "theScanStoppedBeforeItCould": "The scan stopped before it could finish. Start a new scan when you are ready.",
+  "theScanWasNotApprovedStart": "The scan was not approved. Start a new scan when you are ready.",
+  "theScanCouldNotAccessSecure": "The scan could not access secure storage. Close and reopen the app, then try again.",
+  "thisSettingCouldNotBeChecked": "This setting could not be checked. Try again.",
+  "thisSettingCouldNotBeChanged": "This setting could not be changed. Check it again.",
+  "youCanContinue": "You can continue.",
+  "readyToScanConsiderTurningOff": "Ready to scan.\nConsider turning off Location Services.",
+  "connectionSettingsCouldNotBeOpened": "Connection settings could not be opened. Open system settings manually and check again.",
+  "appSettingsCouldNotBeOpened": "App settings could not be opened. Open this app's settings manually, then retry.",
+  "mainnet": "Mainnet",
+  "testnet": "Testnet",
+  "thisNetwork": "this network",
+  "passcodeScreenCaptureActive": "The PIN or password screen didn’t open because screen recording or mirroring is active. Turn it off, then try again.",
+  "passcodeScreenshotTaken": "The PIN or password screen closed because a screenshot was taken. Delete the screenshot, then try again.",
+  "account0": "Account 0",
+  "androidTrustedEnvironment": "Android trusted environment",
+  "iosDeviceOnlyKeychain": "iOS device-only Keychain",
+  "unknownProtectionProfile": "Unknown protection profile",
+  "available": "Available",
+  "unavailable": "Unavailable",
+  "unverified": "Unverified",
+  "invalidObservation": "Invalid observation",
+  "unknownPlatform": "Unknown platform",
+  "theNativeCapabilityObservationWasMissing": "The native capability observation was missing or invalid.",
+  "noWiFiCellularOrWired": "No Wi-Fi, cellular or wired connection detected.",
+  "wiFiConnectionDetected": "Wi-Fi connection detected.",
+  "cellularConnectionDetected": "Cellular connection detected.",
+  "wiredConnectionDetected": "Wired connection detected.",
+  "networkConnectionDetected": "Network connection detected.",
+  "airplaneModeIsOff": "Airplane Mode is off.",
+  "@airplaneModeIsOff": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "wiFiIsOn": "Wi-Fi is on.",
+  "bluetoothIsOn": "Bluetooth is on.",
+  "locationServicesIsOn": "Location Services is on.",
+  "usbDebuggingIsOn": "USB debugging is on.",
+  "someConnectionSettingsCouldNotBe": "Some connection settings could not be checked.",
+  "trustedEnvironment": "Trusted environment",
+  "deviceOnlyKeychain": "Device-only Keychain",
+  "emptyMemo": "Empty memo",
+  "binaryMemo": "Binary memo",
+  "zcashMainnet": "Zcash mainnet",
+  "zcashTestnet": "Zcash testnet",
+  "signingNetworkMismatch": "Signing network mismatch",
+  "unlockTimedOut": "Unlock timed out",
+  "storageCouldNotBeChecked": "Storage could not be checked",
+  "protectedStorageIsMissing": "Protected storage is missing",
+  "yourWalletDataDidntPassIts": "Your wallet data didn't pass its check",
+  "walletDataFromAPreviousInstallation": "Wallet data from a previous installation remains",
+  "walletRecordsDoNotMatch": "Wallet records do not match",
+  "walletProtectionChanged": "Wallet protection changed",
+  "vaultSetupUnconfirmedTitle": "Vault setup could not be confirmed",
+  "thisStepCouldNotBeClosedSafely": "This step could not be closed safely",
+  "theSelectedNetworkCouldNotBe": "The selected network could not be verified. Close and reopen the app.",
+  "enterYourPinOrPasswordAgain": "Enter your PIN or password again to unlock this vault.",
+  "closeThisAppCompletelyThenReopen": "Close this app completely, then reopen it to check your wallet.",
+  "unlockWasCancelledTryAgainTo": "Unlock was cancelled. Try again to open a vault.",
+  "returnToThisAppAndCheck": "Return to this app and check wallet access again.",
+  "vizorVaultCouldntVerifyYourWallet": "Vizor Vault couldn’t verify your wallet data. Keep the app installed.",
+  "yourWalletDataCouldNotBe": "Your wallet data could not be found. Keep your secret passphrase and review recovery steps before making changes.",
+  "keepYourSecretPassphraseBeforeContinuing": "Keep your secret passphrase before continuing.",
+  "thisPhoneStillHasWalletData": "This phone still has wallet data from a previous installation. If you have your secret passphrase, remove the wallet from this phone and start again.",
+  "yourWalletDataDidntPassItsCheckKeepYour": "Your wallet data didn’t pass its check. Keep your secret passphrase before continuing.",
+  "thisPhonesProtectionChangedKeepYour": "This phone’s protection changed. Keep your secret passphrase and review recovery steps before using this vault.",
+  "theAppCouldNotConfirmYour": "The app could not confirm your wallet after setup. Keep your secret passphrase and check again.",
+  "closeAndReopenThisAppBefore": "Close and reopen this app before another protected action. If this keeps happening, review recovery on another offline phone.",
+  "showFullscreen": "Show full screen",
+  "scanNotWorking": "Scan not working?",
+  "offlineSignerForVizorWallet": "Offline transaction signer for Vizor Wallet",
+  "showMyAddress": "Show my address",
+  "myAddress": "My address",
+  "addressQr": "Address QR",
+  "rotateAddress": "Rotate address",
+  "checkAnAddress": "Check an address",
+  "shieldedAddressKind": "Shielded",
+  "postQuantumAddressKind": "Post-quantum",
+  "postQuantumKeys": "Shielded + post-quantum keys",
+  "postQuantumPublic": "Post-quantum payments are public on chain.",
+  "showQr": "Show QR",
+  "shieldedOnly": "Shielded only",
+  "addKeysLater": "You can add post-quantum keys later.",
+  "chooseAccountQr": "Choose what to include in the QR. Tap Show QR, then confirm.",
+  "carriesPostQuantumKeys": "Post-quantum keys",
+  "networkLabel": "Network",
+  "postQuantumAddress": "Post-quantum address",
+  "moveToPostQuantumFunds": "Move to post-quantum funds",
+  "withdrawFromPostQuantumFunds": "Withdraw from post-quantum funds",
+  "sendFromPostQuantumFunds": "Send from post-quantum funds",
+  "sendFromTransparentFunds": "Send from transparent funds",
+  "sendFromMixedFunds": "Send from mixed funds",
+  "withdrawFromMixedFunds": "Withdraw from mixed funds",
+  "mixed": "Mixed",
+  "paymentToOwnAddress": "Payment to your own address",
+  "toOwnAddress": "To your own address",
+  "postQuantumOwnPaymentCheckedAtSigning": "Vault checks that payments to your own post-quantum addresses use your keys when you sign.",
+  "postQuantumAddressNotOwnedTitle": "Post-quantum address doesn't match",
+  "postQuantumFundsMoveInNote": "Post-quantum funds are public. Moving them out costs a higher fee.",
+  "postQuantumFundsShieldNote": "This move is public. Once shielded, your funds stay private.",
+  "postQuantumFundsMoveOutNote": "This move is public, and so is your transparent balance.",
+  "postQuantumFundsPaymentNote": "Your recipient and amount are public.",
+  "shieldedYours": "Shielded · yours",
+  "transparentYours": "Transparent · yours",
+  "settingOff": "Off",
+  "openControlCenterAdvice": "Open Control Center and turn on Airplane Mode.",
+  "bluetooth": "Bluetooth",
+  "wifi": "Wi-Fi",
+  "airplaneMode": "Airplane Mode",
+  "@airplaneMode": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "homeTurnOnAirplaneMode": "Turn on Airplane Mode",
+  "@homeTurnOnAirplaneMode": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "homeTurnOffLocationServices": "Turn off Location Services",
+  "homeCheckingConnection": "Checking…",
+  "networkConnection": "Network connection",
+  "connectedToNetwork": "Connected to a network",
+  "online": "Online",
+  "ignored": "Ignored",
+  "locationSettingsAdvice": "Location Services is in Settings › Privacy & Security.",
+  "ignoreAndProceed": "Ignore until Vizor Vault closes",
+  "locationServices": "Location Services",
+  "checkAgain": "Check again",
+  "vaultQrCode": "Scan with Vizor Wallet",
+  "walletLabel": "Vault",
+  "connectionQrAccessCaution": "Anyone who scans this can see this vault's activity.",
+  "walletNameVisibility": "Shown on this phone and in the account QR you show Vizor Wallet.",
+  "later": "Later",
+  "vizorShowsAndSends": "Vizor Wallet shows and sends",
+  "thisPhoneHoldsKeys": "Vizor Vault holds the keys",
+  "linkedByQrOnly": "Linked by QR codes only",
+  "turnOffWifi": "Turn off Wi-Fi",
+  "turnOffBluetooth": "Turn off Bluetooth",
+  "retryWalletPasscode": "Unlock vault",
+  "enterWalletPasscode": "Enter this vault’s PIN or password",
+  "offlineUpdate": "Update Vizor Vault",
+  "iosAppStore": "iOS · App Store",
+  "thisPhoneGoesOnlineOnlyFor": "This phone goes online only for the update.",
+  "checkYourBackup": "Check your backup",
+  "makeSureYour24WordSecret": "Make sure your 24-word secret passphrase backup is safe.",
+  "updateFromTheAppStore": "Update from the App Store",
+  "connectForAMomentAndUpdate": "Connect for a moment and update Vizor Vault.",
+  "goOfflineAgain": "Go offline again",
+  "turnAirplaneModeBackOnTurn": "Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.",
+  "@turnAirplaneModeBackOnTurn": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "thisVersionCannotCheckThisRequest": "This version cannot check this request format. Check the App Store for a newer version.",
+  "androidGooglePlay": "Android · Google Play",
+  "updateFromGooglePlay": "Update from Google Play",
+  "thisVersionCannotCheckThisRequestFormatCheckGoogle": "This version cannot check this request format. Check Google Play for a newer version.",
+  "androidOfflineApk": "Android · Offline APK",
+  "thisPhoneStaysOfflineTheWhole": "This phone stays offline the whole time.",
+  "downloadOnAnotherDevice": "Download on another device",
+  "getTheNewVizorVaultApk": "Get the new Vizor Vault APK from the official release.",
+  "copyTheApk": "Copy the APK",
+  "putItOnAUsbDrive": "Put it on a USB drive or microSD card.",
+  "installItOnThisPhone": "Install it on this phone",
+  "installTheApkWhileThisPhone": "Install the APK while this phone is offline.",
+  "thisVersionCannotCheckThisRequestFormatInstallThe": "This version cannot check this request format. Install the new APK from the official release.",
+  "delegationRecipientLabel": "Delegation recipient",
+  "accountLabel": "Account",
+  "youSend": "You send",
+  "youShield": "You shield",
+  "youMove": "You move",
+  "youDelegate": "You delegate",
+  "scanKeepCameraGuidance": "Keep the camera on Vizor Wallet's QR until it finishes.",
+  "wrongNetworkCause": "This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.",
+  "scanResponse": "Show to Vizor Wallet",
+  "saplingResponseWarning": "Scan only with your Vizor Wallet. Anyone who scans this can see this vault's Sapling activity.",
+  "responseInstruction": "Screen stays awake. Scan this with Vizor Wallet to finish this request.",
+  "intentNone": "None",
+  "privateIntent": "Your recipient and amount stay private.",
+  "verifiedThisAccount": "Verified as this account",
+  "votingRoundLabel": "Voting round",
+  "memoDataDetails": "Data · see transaction details",
+  "saplingAddress": "Sapling address",
+  "replaceUnavailableProfileMetadata": "Your profile image could not be loaded. Choose a new image and save, or close and try again later.",
+  "profileImageReadFailed": "Your profile image could not be loaded. Try again, or close this sheet to continue.",
+  "accountNameTitle": "Account name",
+  "profileImage": "Profile image",
+  "profileImageSaveFailed": "Profile image could not be saved. Try again.",
+  "back": "Back",
+  "cancel": "Cancel",
+  "close": "Close",
+  "continueAction": "Continue",
+  "details": "Details",
+  "wordsExposed": "Words exposed",
+  "removeThisVault": "Remove this vault",
+  "detailsForSupport": "Details for support",
+  "settings": "Settings",
+  "connectionQr": "Account QR",
+  "addressHidden": "Address hidden",
+  "checkReceiveAddress": "Check receive address",
+  "closeAddressCheck": "Close address check",
+  "checkingAddress": "Checking address…",
+  "verifyingReceiveAddress": "Checking this address…",
+  "addressCheckUnavailable": "Address check unavailable",
+  "scanAddressAgain": "Return home and scan the address again.",
+  "scanReceiveAddressInVizor": "Scan an address",
+  "addressQrOnly": "Open Receive in Vizor Wallet.",
+  "addressResultType": "Type",
+  "changeAddress": "This is a change address",
+  "checkReceivingAddress": "Check this receiving address",
+  "addressNotFromVault": "Not an address from this Vizor Vault",
+  "doNotReceiveAtForeignAddress": "Don't use it to receive into this wallet.",
+  "addressNotConfirmed": "Address not confirmed",
+  "addressPartlyChecked": "Address only partly checked",
+  "addressDoesNotFullyMatch": "Address doesn't fully match",
+  "addressTypeUnsupported": "Address type not supported",
+  "differentNetwork": "Different network",
+  "networkUnsupported": "Network not supported",
+  "addressOwnedMixedBody": "It includes a change address. Show a receiving address from Vizor Wallet instead.",
+  "useReceivingAddressInstead": "Show a receiving address from Vizor Wallet instead.",
+  "addressInconclusiveWithUnsupportedBody": "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in Vizor Wallet before using it.",
+  "addressInconclusiveBody": "This phone couldn't confirm the public option. Check the account in Vizor Wallet, or use a shielded receiving address.",
+  "addressPartialBody": "This phone can't check every receiving option. Confirm the full address and account in Vizor Wallet before using it.",
+  "addressUnsupportedBody": "This phone can't check this address. Use a supported receiving address from Vizor Wallet.",
+  "addressRegtestBody": "This address is for Regtest, which Vault can't check. Show an address for the current network in Vizor Wallet.",
+  "wrongAddressNetworkBody": "This address uses a different network. Use a receiving address for this vault’s network.",
+  "matchesThisAccount": "Matches this account",
+  "changeAddressComponent": "Change address",
+  "notConfirmed": "Not confirmed",
+  "notChecked": "Not checked",
+  "otherOptionsNotChecked": "Other options — Not checked",
+  "unifiedAddress": "Unified address",
+  "shieldedAddress": "Shielded address",
+  "noTransparentMemo": "None (transparent)",
+  "checkedAddress": "Checked address",
+  "screenRecordingOrMirroringIsOn": "Screen recording or mirroring is on",
+  "screenshotTaken": "Screenshot taken",
+  "addressCannotBeShown": "Address can’t be shown",
+  "recoveryWords": "Secret passphrase",
+  "viewingStopped": "Viewing stopped",
+  "securityLogCouldNotBeLoaded": "Security log couldn’t be loaded",
+  "retryWhileAppActive": "Try again while this app is active.",
+  "recovery": "Recovery",
+  "reopenBeforeProtectedAction": "Close and reopen this app before another protected action.",
+  "retryCloseCheck": "Try again. If it still fails,\nclose and reopen the app.",
+  "checkingAgain": "Checking again",
+  "waitBeforeContinuing": "Please wait before continuing.",
+  "reopenApp": "Close and reopen the app",
+  "closeCheckStillFailed": "The check still couldn’t finish safely.\nReopen Vizor Vault before continuing.",
+  "restoredWordsRemainExposed": "Do not reuse exposed recovery words.",
+  "keepUntilRestoredVerified": "Recover access on another offline phone.",
+  "keepRecoveryWordsOffline": "Keep recovery words offline",
+  "reviewPhoneProblem": "Phone problem",
+  "recoveryWordsMayBeExposed": "Secret passphrase may be exposed",
+  "danger": "Danger",
+  "removeWalletFromPhone": "Remove vault from this phone",
+  "backToWalletCheck": "Back to wallet check",
+  "freshWalletStep": "Create a new wallet",
+  "freshWalletStepDetail": "Generate new words offline.",
+  "connectFreshAccountStep": "Connect to Vizor Wallet",
+  "connectFreshAccountStepDetail": "Scan the new QR and check the address on the offline phone.",
+  "moveFundsStep": "Move your funds",
+  "moveFundsStepDetail": "Send to the new address and approve with the old wallet.",
+  "retireOldSignerStep": "Confirm the transfer",
+  "retireOldSignerStepDetail": "Remove the old wallet only after the funds arrive.",
+  "keepRecoveryBackupStep": "Keep this phone intact",
+  "keepRecoveryBackupStepDetail": "Don’t erase app data or reinstall Vizor Vault.",
+  "restoreOfflineStep": "Restore on another phone",
+  "restoreOfflineStepDetail": "Use your recovery words offline.",
+  "verifyRecoveryStep": "Verify the restored wallet",
+  "verifyRecoveryStepDetail": "Match the account and address before retiring this phone.",
+  "removingWallet": "Removing vault…",
+  "checkWalletRemoval": "Check vault removal",
+  "removeThisWallet": "Remove this vault?",
+  "removeWallet": "Remove vault",
+  "confirmRecoveryWordsFirst": "Make sure you have your secret passphrase first.",
+  "exposedWordsMoveFunds": "Words may be exposed? Move your funds first",
+  "removalNeedsAttention": "Removal needs attention",
+  "checkRemovalAgain": "Check removal again",
+  "slideToRemove": "Slide to remove",
+  "keepWallet": "Keep vault",
+  "scanRequest": "Scan request",
+  "enlargeQr": "Show QR full screen",
+  "closeFullscreenQr": "Close full-screen QR",
+  "preparingQr": "Preparing QR…",
+  "pause": "Pause",
+  "play": "Play",
+  "pauseQr": "Pause QR",
+  "playQr": "Play QR",
+  "next": "Next",
+  "nextFrame": "Next frame",
+  "flashlight": "Flashlight",
+  "scanFlashlightHint": "Tap for light",
+  "scanFlashlightHintOn": "Tap to turn off",
+  "qrCameraPreview": "QR scanner camera preview",
+  "qrCameraHint": "Keep the full QR code inside the camera frame.",
+  "cameraRequiresMobile": "Camera requires Android or iOS.",
+  "scanHidden": "Scan hidden",
+  "openingRequest": "Opening this request…",
+  "walletReady": "Wallet ready",
+  "slideToSign": "Slide to sign",
+  "cancelRequest": "Cancel request",
+  "slideApprovalHint": "Drag the arrow to the end. Assistive technology can activate directly.",
+  "expiresAtBlock": "Expires at block",
+  "expiry": "Expiry",
+  "noExpiry": "No expiry",
+  "ironwood": "Ironwood",
+  "transparent": "Transparent",
+  "sapling": "Sapling",
+  "orchard": "Orchard",
+  "signingWith": "Signing with",
+  "shield": "Shield",
+  "send": "Send",
+  "shieldingTransaction": "Shielding transaction",
+  "shieldedOutput": "Shielded output",
+  "move": "Move",
+  "staysInWallet": "Stays in your wallet",
+  "movedWithinWallet": "Moved within your wallet",
+  "shieldedRecipient": "Shielded recipient",
+  "transparentAmountsDetail": "Transparent addresses and their amounts are public on the blockchain.",
+  "shieldedRecipientPublicSourceDetail": "The recipient is shielded. The source address and amount are public.",
+  "shieldedRecipientPublicOwnOutputDetail": "The recipient is shielded. The source and your own output addresses and amounts are public.",
+  "recipient": "Recipient",
+  "texAddress": "TEX address",
+  "sameRecipient": "Same recipient in transparent format",
+  "texPaymentNote": "Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.",
+  "temporaryAddress": "Temporary address",
+  "paymentRoute": "Payment route",
+  "combinedFee": "Combined fee",
+  "texFundingFee": "Transfer fee",
+  "texPaymentFee": "Payment fee",
+  "shieldedPayment": "Shielded payment",
+  "toRecipient": "To recipient",
+  "networkFee": "Network fee",
+  "feeAboveStandardWarning": "Higher than the usual network fee",
+  "changeIndexUnusualWarning": "Change returns to an address a wallet restore may not find.",
+  "backToYou": "Back to you",
+  "transactionDetails": "Transaction details",
+  "transactionDetailsContents": "Pools, inputs, outputs, expiry",
+  "rawMemoBytes": "Raw memo bytes",
+  "amount": "Amount",
+  "linkedSequence": "This request is part of a linked transaction sequence.",
+  "toRecipients": "To recipients",
+  "scheduledAtBlock": "Scheduled at block",
+  "targetBlock": "Target block",
+  "offlineChainLimit": "This offline signer cannot check the current chain height or whether inputs remain unspent.",
+  "requestDigest": "Request digest",
+  "effectHash": "Effect hash",
+  "delegateAction": "Delegate",
+  "votingAuthority": "Voting authority",
+  "noFundsSent": "No funds are sent",
+  "round": "Round",
+  "delegationDetails": "Delegation details",
+  "amountBeforeRounding": "Amount before rounding",
+  "snapshotHeight": "Snapshot height",
+  "snapshotFromWallet": "Round name and snapshot are from Vizor Wallet.",
+  "scheduleDetail": "The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.",
+  "oneTimeAddress": "One-time address",
+  "transparentAddress": "Transparent address",
+  "funding": "Funding",
+  "inputs": "Inputs",
+  "outputs": "Outputs",
+  "net": "Net",
+  "keep": "Keep",
+  "checkingRequest": "Checking request",
+  "allowCameraAccess": "Allow camera access to scan.",
+  "pointCameraAtRequest": "Point your camera at the request",
+  "receivingRequestLabel": "Receiving request",
+  "openSettings": "Open Settings",
+  "scanNewRequest": "Scan new request",
+  "tryAgain": "Try again",
+  "closeRequest": "Close request",
+  "requestHidden": "Request hidden",
+  "closingTakingLonger": "Closing is taking longer than expected. If this screen does not change, close and reopen the app.",
+  "thisAccount": "This account",
+  "delegateVotingPower": "Delegate voting power",
+  "reviewShielding": "Review shielding",
+  "reviewTransactions": "Review transactions",
+  "reviewTransfer": "Review transfer",
+  "reviewInternalMove": "Review internal move",
+  "reviewPayment": "Review payment",
+  "reviewMigration": "Review migration",
+  "signedResponseQr": "Signed response QR",
+  "signed": "Signed",
+  "signingRequest": "Signing request",
+  "votingPower": "Voting power",
+  "toLabel": "To",
+  "done": "Done",
+  "cancelScan": "Cancel scan",
+  "requestScanGuidance": "Show the request QR in Vizor Wallet, then scan it here.",
+  "retryUnreadableRequest": "Scan the request again. If it still cannot be read, create a new request in Vizor Wallet.",
+  "requestMalformed": "Request couldn't be read",
+  "requestAccountMismatch": "Request doesn't match this vault",
+  "requestSigningFailed": "Couldn't sign this request",
+  "checkRequestAccount": "Check that Vizor Wallet is connected to this account, then create the request again.",
+  "prepareNewRequest": "Return to Vizor Wallet to prepare a new request.",
+  "checkWalletBeforeSigning": "Check Vizor Wallet before signing again.",
+  "paymentCannotBeSigned": "This payment can't be signed here",
+  "scanARequest": "Scan a request",
+  "signedResponseUnavailable": "Signed response unavailable",
+  "reviewExpired": "Review expired",
+  "reviewExpiredDetail": "Scan the request again to start a new review.",
+  "wrongNetwork": "Wrong network",
+  "cameraAccessNeeded": "Camera access needed",
+  "allowCameraToScan": "Allow the camera to scan",
+  "cameraSettingsGuidance": "Vault only reads QR codes from Vizor Wallet. Turn on Camera for Vizor Vault in Settings.",
+  "backToHomeAfterScan": "Back to home",
+  "restartVault": "Restart Vizor Vault",
+  "walletAccessUnavailable": "Wallet access unavailable",
+  "requestExceedsLimits": "Request exceeds supported limits",
+  "expiryTooEarly": "Expiry height is too early",
+  "expiryOutOfRange": "Expiry height is out of range",
+  "requestVerificationFailed": "Couldn't verify this request",
+  "requestNotApproved": "Request not approved",
+  "signingNotApproved": "Signing not approved",
+  "signingStopped": "Signing stopped",
+  "requestCancelled": "Request cancelled",
+  "requestClosed": "Request closed",
+  "requestUnavailable": "Request unavailable",
+  "nothingWasSigned": "Nothing was signed.",
+  "thisRequestWasNotSigned": "This request wasn't signed.",
+  "otherWalletRefusal": "This vault can't sign this request.",
+  "otherWalletRefusalDetail": "Check the account in Vizor Wallet.",
+  "lockVault": "Lock Vizor Vault",
+  "howToUpdate": "How to update",
+  "updateRequestRefusal": "Check for a Vizor Vault update",
+  "oneTimeOffRefusal": "Can’t sign this request",
+  "oneTimeOffRefusalDetail": "One-time address signing is currently unavailable.",
+  "unreadableQrRefusal": "Vault can’t read this QR",
+  "unreadableQrRefusalDetail": "Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.",
+  "unreviewableMemoRefusal": "Vault can’t review a hidden memo",
+  "unreviewableMemoRefusalDetail": "Vault won’t sign a request with a hidden memo. Return to Vizor Wallet to prepare a new request.",
+  "requestSizeRefusal": "This request is too large to sign at once",
+  "requestSizeRefusalDetail": "In Vizor Wallet, send a smaller amount or split it into separate requests.",
+  "externalSaplingRecipientRefusal": "Vault can't send Sapling funds to a Sapling address",
+  "externalSaplingRecipientRefusalDetail": "Sapling funds can go to an Ironwood or transparent address, or stay in this vault.",
+  "orchardInflowRefusal": "This request would add funds to Orchard",
+  "orchardInflowRefusalDetail": "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.",
+  "saplingNewFundsRefusal": "Vault doesn't add new Sapling funds",
+  "saplingNewFundsRefusalDetail": "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.",
+  "upgradeExpiryRefusal": "This request expires too early",
+  "unsupportedRequestRefusal": "This request isn't supported",
+  "roundContinuationRefusal": "Signing can't continue here",
+  "expiryOutOfRangeRefusal": "This request has no valid expiry height",
+  "expiryOutOfRangeRefusalDetail": "Its expiry height is missing or higher than the network accepts. Start a new request on Vizor Wallet.",
+  "scanAgain": "Scan again",
+  "verifyingRequestAnnouncement": "Verifying the request before review.",
+  "reviewReadyAnnouncement": "Request ready for review. Check the request details before signing.",
+  "signedResponseAnnouncement": "Signed response ready. Scan it with Vizor Wallet.",
+  "fee": "Fee",
+  "change": "Change",
+  "zeroValueShieldedOutput": "Zero-value shielded output",
+  "opaqueZeroOutputDetail": "This phone could not read its address and memo.",
+  "memo": "Memo",
+  "requestClosedNextStep": "Start a new scan when you are ready.",
+  "requestVerificationRetryNextStep": "Try scanning again.",
+  "signingStoppedNextStep": "Scan a new request when you are ready.",
+  "walletAccessCheckLimit": "Checking wallet access does not show your secret passphrase or sign a transaction.",
+  "biometricsArentAvailableOnThisPhone": "Biometrics aren't available on this phone right now.",
+  "imageUnavailableTapToRetry": "Image unavailable. Tap for options.",
+  "notice": "Notice",
+  "storageFullTitle": "Device storage is full",
+  "storageFullBody": "Don’t delete or reinstall the app, or clear its data.\n\nFree up space on this device, then reopen Vizor Vault and check what was saved before trying again.",
+  "screenshotBlockedTitle": "Screenshots are blocked",
+  "screenshotBlockedBody": "Vizor Vault hides this screen from screenshots.",
+  "reviewRecoverySteps": "Review recovery steps",
+  "changePasscode": "Change PIN or password",
+  "walletRemoved": "Vault removed",
+  "closeVaultAndOpenAgain": "Close Vizor Vault and open it again.",
+  "cannotAddWallet": "Can’t add a vault",
+  "walletCapacityReached": "This phone holds up to 5 vaults. Remove one first.",
+  "checkThisWallet": "Check this vault",
+  "checkThisWalletBeforeContinuing": "Check this vault before continuing.",
+  "checkWallet": "Check wallet",
+  "noWalletOnThisPhone": "No vault on this phone",
+  "createAWalletOrRestoreYourRecoveryWordsToStart": "Create a wallet or restore from your secret passphrase to start signing.",
+  "setUpAWallet": "Set up a wallet",
+  "onState": "On",
+  "checkManually": "Check manually",
+  "openConnectionSettings": "Open connection settings",
+  "cellular": "Cellular",
+  "turnOnAirplaneModeBeforeSigning": "Turn on Airplane Mode before signing.",
+  "@turnOnAirplaneModeBeforeSigning": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "name": "Name",
+  "loading": "Loading…",
+  "couldnTLoadTapToRetry": "Couldn’t load. Tap to retry.",
+  "protection": "Protection",
+  "checkSettingAgain": "Check setting again",
+  "passphraseAccount": "Passphrase account",
+  "closePassphraseWallet": "Unlock passphrase account",
+  "discardWhatYouEntered": "Discard what you entered?",
+  "discardThisSetup": "Discard this setup?",
+  "keepGoing": "Keep going",
+  "youllNeedToEnterYourWords": "You'll need to enter your words again. Your written backup is still good.",
+  "the24WordsYouWereShown": "The 24 words you were shown won't open a vault. You'll get new ones next time.",
+  "discard": "Discard",
+  "discardSetup": "Discard setup",
+  "supportCode": "Support code",
+  "appVersion": "App version",
+  "releaseToConfirm": "Release to confirm",
+  "prepare": "Prepare",
+  "lock": "Lock",
+  "backUp": "Back up",
+  "previousFrame": "Previous frame",
+  "vizorWallet2ndPhone": "Vizor Wallet · 2nd phone",
+  "goToImportAccountConnectVizor": "Go to Import account › Connect Vizor Vault.",
+  "vizorVaultThisPhone": "Vizor Vault · This phone",
+  "scanTheQr": "Scan the QR.",
+  "vizorWalletWillSeeThisVaults": "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+  "connectVizorWallet": "Connect Vizor Wallet",
+  "preparingAddress": "Preparing address…",
+  "networkStillDetected": "Network still detected.",
+  "thisPhoneIsConnectedToA": "This phone is connected to a network",
+  "noNetworkDetected": "No network detected.",
+  "checkSettingsManually": "Check settings manually",
+  "thisPhoneIsntFullyOffline": "This phone isn't fully offline",
+  "thisPhoneIsStillNotOffline": "This phone is still not offline.",
+  "vaultCouldntVerifyThisPhonesNetwork": "Vault couldn’t verify this phone’s network connection.",
+  "controlCenter": "Control Center",
+  "turnOnAirplaneMode": "Turn on Airplane Mode.",
+  "turnOffWiFiAndBluetooth": "Turn off Wi-Fi and Bluetooth.",
+  "locationServicesIsOff": "Location Services is off.",
+  "locationServicesIsOnForExtra": "Location Services is on. For extra privacy, turn it off in Settings › Privacy & Security.",
+  "forExtraPrivacyTurnOffLocation": "For extra privacy, turn off Location Services in Settings › Privacy & Security.",
+  "setAPhonePasscode": "Set a phone passcode",
+  "@setAPhonePasscode": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "phonePasscode": "Phone passcode",
+  "@phonePasscode": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "checkNetworkConnection": "Check network connection",
+  "updateTheSystem": "Update the system",
+  "havePenAndPaper": "Have pen and paper",
+  "vizorVaultChecks": "Vizor Vault checks",
+  "youConfirm": "You confirm",
+  "detected": "Detected",
+  "notDetected": "Not detected",
+  "slideUpToUnlockVizorVault": "Slide up\nto unlock Vizor Vault",
+  "slideUpToUnlockUnbroken": "Slide up\nto unlock Vizor Vault",
+  "unlockVizorVault": "Unlock Vizor Vault",
+  "theLockCouldNotBeDrawn": "The lock could not be drawn.",
+  "preparingScanner": "Preparing scanner…",
+  "findItOnYourPaperAfter": "Find it on your paper.\nAfter 3 wrong picks, the check restarts.",
+  "yourSecretPassphraseIsShownAgain": "Your secret passphrase is shown again.",
+  "vizorVaultCanNeverShowThese": "Vizor Vault can never show these words again after setup.",
+  "yourRecoveryWords": "Your recovery words",
+  "showWords": "Show words",
+  "iWroteThemDown": "I wrote them down",
+  "accessibilityReadsWordPositionsOnlyNever": "Accessibility reads word positions only, never the words.",
+  "writeAll24WordsOnPaper": "Write all 24 words on paper, in order.",
+  "system": "System",
+  "light": "Light",
+  "dark": "Dark",
+  "vaultCreated": "Vault created",
+  "vaultRestored": "Vault restored",
+  "signedRequest": "Signed request",
+  "networkDetected": "Network detected",
+  "onlineWarningIgnored": "Online warning ignored",
+  "securitySettingsChanged": "Security settings changed",
+  "recoveryPhraseViewed": "Recovery phrase viewed",
+  "wrongPinOrPasswordEntered": "Wrong PIN or password entered",
+  "immediately": "Immediately",
+  "after30Seconds": "After 30 seconds",
+  "after1Minute": "After 1 minute",
+  "autoLock": "Auto-lock",
+  "chooseWhenThisVaultLocksAfter": "Choose when this vault locks after you leave the app.",
+  "selected": "Selected",
+  "lockingThisPhoneAlwaysLocksVizor": "Locking this phone always locks Vizor Vault immediately. Secret input clears as soon as you leave the app.",
+  "couldntReadAutoLockCheckThe": "Couldn’t read Auto-lock. Check the setting again.",
+  "couldntConfirmTheChangeCheckThe": "Couldn’t confirm the change. Check the setting again.",
+  "thisPhoneIsNotOffline": "This phone is not offline",
+  "notConnected": "Not connected",
+  "connectionSettingsChecked": "Connection settings checked",
+  "checkThisPhone": "Check this phone",
+  "checkTheItemsBelowOnThis": "Check the items below on this phone.",
+  "securityLog": "Security log",
+  "localEventsOnlyNoAmountsOr": "Local events only. No amounts or addresses stored.",
+  "loadingEvents": "Loading events…",
+  "noEventsYet": "No events yet.",
+  "recentEventsForThisVault": "Recent events for this vault.",
+  "today": "Today",
+  "yesterday": "Yesterday",
+  "checkingSetting": "Checking setting…",
+  "couldntConfirmUsingVaultForNow": "Couldn’t confirm. Using Vault for now.",
+  "couldntTurnOffTheVaultKeyboard": "Couldn’t turn off the Vault keyboard.",
+  "couldntTurnOnTheVaultKeyboard": "Couldn’t turn on the Vault keyboard.",
+  "addAnotherVault": "Add another vault",
+  "security": "Security",
+  "unlockMethod": "Unlock method",
+  "askBeforeSigning": "Ask before signing",
+  "offlineCheck": "Offline check",
+  "offline": "Offline",
+  "checkSetting": "Check setting",
+  "display": "Display",
+  "theme": "Theme",
+  "experimental": "Experimental",
+  "theNetworkCouldNotBeChanged": "The network could not be changed. Try again.",
+  "about": "About",
+  "aboutAndUpdateGuide": "About & update guide",
+  "privacyPolicy": "Privacy Policy",
+  "scanWithAnotherDeviceToRead": "Scan with another device to read the privacy policy.",
+  "privacyPolicyQrCode": "Privacy policy QR code",
+  "notAvailableInThisVault": "Not available in this vault",
+  "thisPassphraseAccountWillLockYou": "This passphrase account will lock. You can unlock it again anytime.",
+  "returnAction": "Return",
+  "appliesToThisAppOnThis": "Applies to this app on this device.",
+  "onThisDevice": "On this device",
+  "couldntConfirmShufflingForNow": "Couldn’t confirm. Shuffling for now.",
+  "couldntTurnOffPinShuffle": "Couldn’t turn off PIN shuffle.",
+  "couldntTurnOnPinShuffle": "Couldn’t turn on PIN shuffle.",
+  "shuffleDigitsForEachPinEntry": "Shuffle digits for each PIN entry in all vaults.",
+  "thisVault": "This vault",
+  "changePassword": "Change password",
+  "changePin": "Change PIN",
+  "extraSecurity": "Extra security",
+  "anExtraCheckAfterYourPin": "An extra check after your PIN or password.",
+  "vizorVaultAsksForThisEvery": "Vizor Vault asks for this every time it signs.",
+  "bothChecksEveryTime": "Both checks, every time.",
+  "turnOnInUnlockMethod": "Turn on in Unlock method",
+  "theSameCheckProtectsYourAccount": "The same check protects your account QR.",
+  "save": "Save",
+  "shufflePinKeypad": "Shuffle PIN keypad",
+  "forAllVaultsOnThisDevice": "For all vaults on this device.",
+  "digitsMoveBeforeEachPinEntry": "Digits move before each PIN entry. Applies to all vaults on this device.",
+  "couldntLoadThePinKeypadSetting": "Couldn’t load the PIN keypad setting.",
+  "couldntSaveThePinKeypadSetting": "Couldn’t save the PIN keypad setting. Try again.",
+  "vaultKeyboard": "Vault keyboard",
+  "passwordsPassphrasesAndRecoveryPhrases": "Passwords, passphrases, and recovery phrases",
+  "addMoreVaults": "Add more vaults",
+  "connectUpTo5Vaults": "Connect up to 5 vaults",
+  "eachVaultCanConnectToA": "Each vault can connect to a Vizor Wallet of its own.",
+  "aUniquePinOrPassword": "A unique PIN or password",
+  "enterAVaultsPinOrPassword": "Enter a vault’s PIN or password to open that vault.",
+  "twoPhonesOneWallet": "Two phones,\none wallet",
+  "onYour2ndPhoneVizorWallet": "On your 2nd phone, Vizor Wallet sees your balance and sends transactions.",
+  "onThisPhoneVizorVaultKeeps": "On this phone, Vizor Vault keeps your secret passphrase and signs. Vizor Wallet can't spend without it.",
+  "thisPhoneStaysOfflineNothingPasses": "This phone stays offline. Nothing passes between the two except QR codes.",
+  "continueEnteringYourSecretPassphrase": "Continue entering your secret passphrase.",
+  "chooseAMatchingWordOrKeep": "Choose a matching word or keep typing.",
+  "word24AcceptedAll24Words": "Word 24 accepted. All 24 words entered.",
+  "theseWordsDontFormAValid": "These words don't form a valid secret passphrase.",
+  "theseWordsDontWork": "These words don't work",
+  "aWordMayBeWrongOr": "A word may be wrong or out of order. Enter all 24 again.",
+  "startOver": "Start over",
+  "enterYourSecretPassphrase": "Enter your secret passphrase",
+  "enterYour24WordsInOrder": "Enter your 24 words in order.",
+  "recoveryWordInput": "Recovery word input",
+  "all24WordsEntered": "All 24 words entered.",
+  "viewEnteredWords": "View entered words",
+  "viewEntered": "View entered",
+  "previousWord": "Previous word",
+  "checkYourPaper": "Check your paper",
+  "threeChoicesWereWrongVizorVault": "Three choices were wrong. Vizor Vault shows your 24 words again and restarts from word 1.",
+  "showMyWords": "Show my words",
+  "backupConfirmed": "Backup confirmed",
+  "protectYourVaultOnThisDevice": "Protect your vault on this device to finish setup. Keep your written backup somewhere safe.",
+  "howDoYouWantToUnlock": "How do you want to unlock Vizor Vault?",
+  "sixDigitPin": "6-digit PIN",
+  "fastToEnter1PinPer": "Fast to enter · 1 PIN per vault",
+  "password": "Password",
+  "lettersNumbersAndSymbols": "Letters, numbers and symbols.",
+  "setUpAStrongFingerprintOr": "Set up a strong fingerprint or face on this phone first.",
+  "biometricsAreTemporarilyLocked": "Biometrics are temporarily locked.",
+  "couldntLoadThePinKeypadSettingTryAgain": "Couldn’t load the PIN keypad setting. Try again",
+  "youCanTurnThisOnLater": "You can turn this on later in Settings › Unlock method.",
+  "prepareThisPhone": "Prepare this phone",
+  "vizorVaultKeepsYourKeysOn": "Vizor Vault keeps your keys on a phone that stays offline.",
+  "screenshotsAreOffInVizorVault": "Screenshots are off in Vizor Vault.",
+  "checkingThisPhone": "Checking this phone…",
+  "protectionCouldNotBeConfirmed": "Protection could not be confirmed",
+  "turnOffActiveConnectionsFirst": "Turn off active connections first",
+  "thisPhoneIsReadyForVizor": "This phone is ready for Vizor Vault",
+  "setAPasscodeInSettingsBefore": "Set a passcode in Settings before this phone holds your keys.",
+  "@setAPasscodeInSettingsBefore": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "swipeDownFromTheTopRight": "Swipe down from the top-right corner to turn on Airplane mode and turn off Bluetooth. Location Services is in Settings › Privacy & Security.",
+  "swipeDownFromTheTopOf": "Swipe down from the top of the screen to turn on Airplane mode and turn off Bluetooth and Location.",
+  "continueAnyway": "Continue anyway",
+  "setupNeedsAttention": "Setup needs attention",
+  "setUpNewVault": "Set up new vault",
+  "restoreFromSecretPassphrase": "Restore from secret passphrase",
+  "setupIsStillClosingIfThis": "Setup is still closing. If this stays, close and reopen the app.",
+  "closeEnteredWords": "Close entered words",
+  "enteredWords": "Entered words",
+  "saveVault": "Save vault",
+  "protectingYourVault": "Protecting your vault",
+  "saving": "Saving…",
+  "restoring": "Restoring…",
+  "airplaneModeFact": "Airplane mode",
+  "@airplaneModeFact": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "active": "Active",
+  "airplaneOff": "Airplane off",
+  "@airplaneOff": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "disconnectFromAllNetworks": "Disconnect from all networks",
+  "networkAndBluetooth": "Network & Bluetooth",
+  "turnOffLocationServicesAndBluetooth": "Turn off Location Services & Bluetooth",
+  "youConfirmed": "You confirmed",
+  "turnOnAirplaneModeTask": "Turn on Airplane mode",
+  "@turnOnAirplaneModeTask": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "phonePasscodeIsSet": "Phone passcode is set",
+  "@phonePasscodeIsSet": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "networkConnectionChecked": "Network connection checked",
+  "airplaneModeIsOn": "Airplane mode is on",
+  "@airplaneModeIsOn": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "wiFiIsOff": "Wi-Fi is off",
+  "bluetoothIsOff": "Bluetooth is off",
+  "locationServicesOffFact": "Location Services is off",
+  "systemIsUpToDate": "System is up to date",
+  "penAndPaperAreReady": "Pen and paper are ready",
+  "toThisVault": "To this vault",
+  "toOtherRecipients": "To other recipients",
+  "totalFees": "Total fees",
+  "txFee": "Tx fee",
+  "totalLeaving": "Total leaving",
+  "sentSeparatelyOneCanSucceedWhile": "Sent separately. One can succeed while the other fails.",
+  "backToSummary": "Back to summary",
+  "pools": "Pools",
+  "staysShielded": "Stays shielded",
+  "shielding": "Shielding",
+  "shieldedValueIncrease": "Shielded value increase",
+  "backToReview": "Back to review",
+  "toALaterTransaction": "To a later transaction",
+  "stageAndPart": "Stage and part",
+  "refundAddress": "Refund address",
+  "fromLabel": "From",
+  "spentFromAnEarlierTransaction": "Spent from an earlier transaction",
+  "moves": "Moves",
+  "staysIn": "Stays in",
+  "signVote": "Sign vote",
+  "shieldFunds": "Shield funds",
+  "moveToIronwood": "Move to Ironwood",
+  "moveSaplingFunds": "Move Sapling funds",
+  "votingKeyFromVizorWallet": "Voting key from Vizor Wallet",
+  "vaultFunds": "Vault funds",
+  "transparentYoursStacked": "Transparent\n(yours)",
+  "migration": "Migration",
+  "passphrase": "Passphrase",
+  "confirmPassphrase": "Confirm passphrase",
+  "thisPassphraseIsTooLongEnter": "This passphrase is too long. Enter a shorter one.",
+  "theEntriesDoNotMatchEnter": "The entries do not match. Enter the passphrase again.",
+  "thisPassphraseCannotBeUsedEnter": "This passphrase cannot be used. Enter it again.",
+  "notSavedOnThisPhoneSpaces": "Not saved on this phone. Spaces and letter case matter—a typo opens a different empty account.",
+  "leavingTheAppOrOpeningSystem": "Leaving the app or opening system controls locks this account and returns you to your main account. Auto-lock applies, capped at 15 seconds.",
+  "thePassphraseHasASpaceAt": "The passphrase has a space at the start or end, or two spaces in a row. Spaces are part of the passphrase.",
+  "unlocking": "Unlocking…",
+  "unlock": "Unlock",
+  "enterAVaultsPin": "Enter a vault's PIN",
+  "useAPassword": "Use a password",
+  "thisNameIsTooLongTry": "This name is too long. Try a shorter name.",
+  "chooseADifferentVaultName": "Choose a different vault name.",
+  "nameOrPictureCouldNotBe": "Name or picture could not be saved.",
+  "nameAndPicture": "Name and picture",
+  "vaultName": "Vault name",
+  "picture": "Picture",
+  "toSign": "To sign",
+  "setAPassword": "Set a password",
+  "setAPin": "Set a PIN",
+  "confirmPassword": "Confirm password",
+  "confirmPin": "Confirm PIN",
+  "enter6DigitsForThisVault": "Enter 6 digits for this vault.",
+  "enterTheSame6DigitsAgain": "Enter the same 6 digits again.",
+  "enterTheSamePasswordAgain": "Enter the same password again.",
+  "toChangeThisVaultsUnlockMethod": "To change this vault's unlock method.",
+  "toChangeHowThisVaultUnlocks": "To change how this vault unlocks.",
+  "enterAVaultsPassword": "Enter a vault's password",
+  "authenticationWasCancelledTryAgain": "Authentication was cancelled. Try again.",
+  "faceIdIsUnavailableCheckAccess": "Face ID is unavailable. Check access for Vizor Vault in Settings, then try again.",
+  "touchIdIsUnavailableCheckAccess": "Touch ID is unavailable. Check access for Vizor Vault in Settings, then try again.",
+  "biometricsAreUnavailableCheckAccessFor": "Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.",
+  "biometricsAreLockedForNowUnlock": "Biometrics are locked for now. Unlock your device with its passcode, then try again.",
+  "@biometricsAreLockedForNowUnlock": {
+    "placeholders": {
+      "os": {
+        "type": "String"
+      }
+    }
+  },
+  "thatPasswordDidntOpenAVault": "That password didn’t open a vault.",
+  "thatPinDidntOpenAVault": "That PIN didn’t open a vault.",
+  "passwordsDidntMatchTryAgain": "Passwords didn’t match. Try again.",
+  "pinsDidntMatchTryAgain": "PINs didn’t match. Try again.",
+  "anotherVaultUsesThisPasswordChoose": "Another vault uses this password. Choose a different password.",
+  "anotherVaultUsesThisPinChoose": "Another vault uses this PIN. Choose a different PIN.",
+  "toSignTheVote": "To sign the vote",
+  "toSignThisRequest": "To sign this request",
+  "useA6DigitPin": "Use a 6-digit PIN",
+  "passwordLengthRule": "8–64 characters",
+  "englishLettersNumbersAndSymbols": "English letters, numbers and symbols",
+  "bothEntriesMatch": "Both entries match",
+  "enterItAgain": "Enter it again",
+  "pinKeypadDigitsShuffled": "PIN keypad, digits shuffled.",
+  "keypadShuffleIsUnavailableUsingThe": "Keypad shuffle is unavailable. Using the standard layout.",
+  "delete": "Delete",
+  "useSystemKeyboardForThisEntry": "Use system keyboard for this entry. Clears the current word.",
+  "useSystemKeyboardForThisEntryClearsWhatYou": "Use system keyboard for this entry. Clears what you typed.",
+  "systemKeyboard": "System keyboard",
+  "systemKeyboardShort": "System",
+  "hideKeyboard": "Hide keyboard",
+  "space": "Space",
+  "exclamationMark": "Exclamation mark",
+  "doubleQuote": "Double quote",
+  "numberSign": "Number sign",
+  "dollarSign": "Dollar sign",
+  "percent": "Percent",
+  "ampersand": "Ampersand",
+  "apostrophe": "Apostrophe",
+  "leftParenthesis": "Left parenthesis",
+  "rightParenthesis": "Right parenthesis",
+  "asterisk": "Asterisk",
+  "plus": "Plus",
+  "comma": "Comma",
+  "hyphen": "Hyphen",
+  "period": "Period",
+  "slash": "Slash",
+  "colon": "Colon",
+  "semicolon": "Semicolon",
+  "lessThan": "Less than",
+  "equals": "Equals",
+  "greaterThan": "Greater than",
+  "questionMark": "Question mark",
+  "atSign": "At sign",
+  "leftBracket": "Left bracket",
+  "backslash": "Backslash",
+  "rightBracket": "Right bracket",
+  "caret": "Caret",
+  "underscore": "Underscore",
+  "backtick": "Backtick",
+  "leftBrace": "Left brace",
+  "verticalBar": "Vertical bar",
+  "rightBrace": "Right brace",
+  "tilde": "Tilde",
+  "aZOnlyBip39": "a–z only · BIP-39",
+  "shift": "Shift",
+  "returnToLetters": "Return to letters",
+  "letters": "Letters",
+  "numbersAndSymbols": "Numbers and symbols",
+  "moreSymbols": "More symbols",
+  "biometricPolicyChanged": "{name} changed on this phone. You can turn it on again in Settings › Unlock method.",
+  "@biometricPolicyChanged": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "unsupportedSigningRequest": "Vizor Vault can’t read this signing request. Return to Vizor Wallet to prepare a new request.",
+  "addressTooLongWrongNetwork": "This address is for {network} and is too long to check. Use a shorter receiving address from Vizor Wallet on this vault’s network.",
+  "@addressTooLongWrongNetwork": {
+    "placeholders": {
+      "network": {
+        "type": "String"
+      }
+    }
+  },
+  "profileAvatar": "Profile {id}",
+  "@profileAvatar": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "shieldedReceiveWallet": "{name} · shielded",
+  "@shieldedReceiveWallet": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "postQuantumReceiveWallet": "{name} · transparent",
+  "@postQuantumReceiveWallet": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "approvingAction": "Approving {action}: {amount}",
+  "@approvingAction": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "approvingPayment": "{count, plural, =1{Approving {amount} to the address above} other{Approving {amount} to {count} recipients}}",
+  "@approvingPayment": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "approvingTransactions": "{count, plural, other{Approving {count} transactions}}",
+  "@approvingTransactions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "votingPowerVerb": "voting power",
+  "shieldVerb": "shield",
+  "moveFundsVerb": "move funds",
+  "sendAmountVerb": "send {amount}",
+  "@sendAmountVerb": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "protectAmountVerb": "protect {amount}",
+  "@protectAmountVerb": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "moveAmountVerb": "move {amount}",
+  "@moveAmountVerb": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "delegateAmountVerb": "delegate {amount}",
+  "@delegateAmountVerb": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "slideTo": "Slide to {action}",
+  "@slideTo": {
+    "placeholders": {
+      "action": {
+        "type": "String"
+      }
+    }
+  },
+  "crossPoolDisclosure": "Amounts moving between pools are public.",
+  "transparentDisclosure": "{moves, select, yes{{count, plural, =0{Transparent addresses and amounts, along with amounts moving between pools, are public.} =1{Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public.} other{Transparent addresses and amounts for this vault and {count} recipients, along with amounts moving between pools, are public.}}} other{{count, plural, =0{Transparent addresses and amounts are public.} =1{Transparent addresses and amounts for this vault and 1 recipient are public.} other{Transparent addresses and amounts for this vault and {count} recipients are public.}}}}",
+  "@transparentDisclosure": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "moves": {
+        "type": "String"
+      }
+    }
+  },
+  "recipientDisclosure": "{moves, select, yes{{count, plural, =1{{scope, select, some{The address and amount for 1 recipient, along with amounts moving between pools, are public.} other{The recipient’s address and amount, along with amounts moving between pools, are public.}}} other{The addresses and amounts for {count} recipients, along with amounts moving between pools, are public.}}} other{{count, plural, =1{{scope, select, some{The address and amount for 1 recipient are public.} other{The recipient’s address and amount are public.}}} other{The addresses and amounts for {count} recipients are public.}}}}",
+  "@recipientDisclosure": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "scope": {
+        "type": "String"
+      },
+      "moves": {
+        "type": "String"
+      }
+    }
+  },
+  "onlineIgnored": "Online · Ignored",
+  "intentTo": "To · {type}",
+  "@intentTo": {
+    "placeholders": {
+      "type": {
+        "type": "String"
+      }
+    }
+  },
+  "intentMemo": "Memo {index}",
+  "@intentMemo": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "toRecipientCount": "{count, plural, other{To {count} recipients}}",
+  "@toRecipientCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "accountNumber": "Account {number}",
+  "@accountNumber": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "addressShieldedOwnershipUnconfirmedBody": "This phone couldn't confirm that this shielded address belongs to {account}. This check doesn't verify one-time addresses. If you expected an address from {account}, check the account selected in Vizor Wallet.",
+  "@addressShieldedOwnershipUnconfirmedBody": {
+    "placeholders": {
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "addressMixedMismatchBody": "Part of this address isn't from {account}. Check the account in Vizor Wallet before using it.",
+  "@addressMixedMismatchBody": {
+    "placeholders": {
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "shieldedOption": "Shielded option — {state}",
+  "@shieldedOption": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "publicOption": "Public option — {state}",
+  "@publicOption": {
+    "placeholders": {
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "removeWalletDescription": "This removes {name} from this phone. Keep its secret passphrase to restore it.",
+  "@removeWalletDescription": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "qrFrameSemantics": "{label} frame {index} of {count}. Scan with Vizor Wallet.",
+  "@qrFrameSemantics": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "qrPart": "Part {index} of {count}",
+  "@qrPart": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "batchNoExpiry": "{count, plural, =1{1 transaction has no expiry} other{{count} transactions have no expiry}}",
+  "@batchNoExpiry": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "recipientsCount": "{count, plural, other{{count} recipients}}",
+  "@recipientsCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "transactionCount": "{count, plural, other{{count} transactions}}",
+  "@transactionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fullAddress": "Full address, {address}",
+  "@fullAddress": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "addressBelongsTo": "This address belongs to {account}",
+  "@addressBelongsTo": {
+    "placeholders": {
+      "account": {
+        "type": "String"
+      }
+    }
+  },
+  "fromTransaction": "From transaction {index}",
+  "@fromTransaction": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "outputOrdinal": "Output {index}",
+  "@outputOrdinal": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "inputOrdinal": "Input {index}",
+  "@inputOrdinal": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "delegationRecipientSemantics": "Delegation recipient, {address}",
+  "@delegationRecipientSemantics": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "stageAndPartValue": "Stage {stage} · Part {part}",
+  "@stageAndPartValue": {
+    "placeholders": {
+      "stage": {
+        "type": "int"
+      },
+      "part": {
+        "type": "int"
+      }
+    }
+  },
+  "receivingRequest": "Receiving request · {percent}%",
+  "@receivingRequest": {
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "responseBoundary": "Response boundary: {value}",
+  "@responseBoundary": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "signingPhase": "Signing phase: {value}",
+  "@signingPhase": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "failureReason": "Failure reason: {value}",
+  "@failureReason": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "keychainStatus": "Keychain OSStatus: {value}",
+  "@keychainStatus": {
+    "placeholders": {
+      "value": {
+        "type": "int"
+      }
+    }
+  },
+  "nativeStatus": "Native status: {value}",
+  "@nativeStatus": {
+    "placeholders": {
+      "value": {
+        "type": "int"
+      }
+    }
+  },
+  "keystoreStatus": "Keystore status: {value}",
+  "@keystoreStatus": {
+    "placeholders": {
+      "value": {
+        "type": "int"
+      }
+    }
+  },
+  "wrongNetworkRefusal": "This request is for Zcash {requestNetwork}. {walletName} is on Zcash {walletNetwork}.",
+  "@wrongNetworkRefusal": {
+    "placeholders": {
+      "requestNetwork": {
+        "type": "String"
+      },
+      "walletName": {
+        "type": "String"
+      },
+      "walletNetwork": {
+        "type": "String"
+      }
+    }
+  },
+  "wrongNetworkRefusalThisVault": "This request is for Zcash {requestNetwork}. This vault is on Zcash {walletNetwork}.",
+  "@wrongNetworkRefusalThisVault": {
+    "placeholders": {
+      "requestNetwork": {
+        "type": "String"
+      },
+      "walletNetwork": {
+        "type": "String"
+      }
+    }
+  },
+  "mainnetWord": "mainnet",
+  "testnetWord": "testnet",
+  "upgradeExpiryRefusalDetail": "This request expires before the required Zcash network upgrade starts. Return to Vizor Wallet to prepare a new request.",
+  "transactionOf": "Transaction {index} of {count}",
+  "@transactionOf": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultInspectionDiagnostic": "Vault inspection diagnostic: {phase} / {reason}",
+  "@vaultInspectionDiagnostic": {
+    "placeholders": {
+      "phase": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "storageInspectionDiagnostic": "Storage inspection diagnostic: {phase} / {reason}",
+  "@storageInspectionDiagnostic": {
+    "placeholders": {
+      "phase": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "supportCodeValue": "Code: {value}",
+  "@supportCodeValue": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "supportVersion": "Version: {value}",
+  "@supportVersion": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "supportNetwork": "Network: {value}",
+  "@supportNetwork": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "removalPhase": "Removal phase: {value}",
+  "@removalPhase": {
+    "placeholders": {
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "biometricUnavailable": "{name} isn't available for Vizor Vault right now.",
+  "@biometricUnavailable": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "diagnostic": "Diagnostic: {phase} / {reason}",
+  "@diagnostic": {
+    "placeholders": {
+      "phase": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
+  "revealField": "Show {label}",
+  "@revealField": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "concealField": "Hide {label}",
+  "@concealField": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "wordPlaceholder": "word {index}",
+  "@wordPlaceholder": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "stepOf": "Step {index} of {count}",
+  "@stepOf": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "stepOfNamed": "Step {index} of {count}: {label}",
+  "@stepOfNamed": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "stepOfThree": "Step {index} of 3.",
+  "@stepOfThree": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "stepNumber": "Step {index}",
+  "@stepNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultIdSpoken": "Vault ID {id}",
+  "@vaultIdSpoken": {
+    "placeholders": {
+      "id": {
+        "type": "String"
+      }
+    }
+  },
+  "opensSettings": "{label}, {value}, opens settings",
+  "@opensSettings": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "labelValue": "{label}, {value}",
+  "@labelValue": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "value": {
+        "type": "String"
+      }
+    }
+  },
+  "quizTries": "{count, plural, =1{{shown} wrong pick left} other{{shown} wrong picks left}}",
+  "@quizTries": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "shown": {
+        "type": "String"
+      }
+    }
+  },
+  "selectWordNumber": "Select word {number}",
+  "@selectWordNumber": {
+    "placeholders": {
+      "number": {
+        "type": "String"
+      }
+    }
+  },
+  "resumedQuizAnnouncement": "{heading}. {tries}.",
+  "@resumedQuizAnnouncement": {
+    "placeholders": {
+      "heading": {
+        "type": "String"
+      },
+      "tries": {
+        "type": "String"
+      }
+    }
+  },
+  "optionNumber": "Option {index}",
+  "@optionNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "labelUnavailable": "{label}, unavailable",
+  "@labelUnavailable": {
+    "placeholders": {
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "wordNumber": "Word {index}",
+  "@wordNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "wordOf24": "Word {index} of 24",
+  "@wordOf24": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "wordAccepted": "Word {index} accepted.",
+  "@wordAccepted": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "wordSuggestion": "Word suggestion {index}",
+  "@wordSuggestion": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "recoveryWordNumber": "Recovery word {index}",
+  "@recoveryWordNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "wordsEntered": "{count, plural, other{{count} of 24 words entered}}",
+  "@wordsEntered": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "repeatedTimes": "{count, plural, other{ · {count} times}}",
+  "@repeatedTimes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "repeatedTimesCapped": " · 255+ times",
+  "logDate": "{month, select, m1{Jan} m2{Feb} m3{Mar} m4{Apr} m5{May} m6{Jun} m7{Jul} m8{Aug} m9{Sep} m10{Oct} m11{Nov} other{Dec}} {day}",
+  "@logDate": {
+    "placeholders": {
+      "month": {
+        "type": "String"
+      },
+      "day": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultCountOfFive": "{count, plural, other{{count} of 5}}",
+  "@vaultCountOfFive": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fiveOfFiveVaults": "5 of 5 vaults",
+  "returnToVault": "Return to {name}?",
+  "@returnToVault": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "returnToBaseVault": "Return to Vault?",
+  "signingDefaultDetail": "Default. Works without {name}.",
+  "@signingDefaultDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "pinThenBiometric": "PIN, then {name}",
+  "@pinThenBiometric": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "passwordThenBiometric": "Password, then {name}",
+  "@passwordThenBiometric": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "biometricOffForVault": "{name} is off for this vault.",
+  "@biometricOffForVault": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "wrongPinDelaysOnly": "Wrong PIN adds wait time only. Vizor Vault never erases itself.",
+  "wrongPasswordDelaysOnly": "Wrong password adds wait time only. Vizor Vault never erases itself.",
+  "biometricNotSetUp": "{name} isn't set up on this device.",
+  "@biometricNotSetUp": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "biometricLocked": "{name} is temporarily locked.",
+  "@biometricLocked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "useBiometricAfterCredential": "Use {name} after the PIN or password",
+  "@useBiometricAfterCredential": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "reviewTransactionCount": "{count, plural, other{Review {count} transactions}}",
+  "@reviewTransactionCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "ownedOutputs": "{count, plural, other{{count} owned outputs}}",
+  "@ownedOutputs": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "transactionToThisVault": "Transaction {index} · To this vault",
+  "@transactionToThisVault": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "transactionNumber": "Transaction {index}",
+  "@transactionNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "feeDestinationOwned": "{count, plural, other{Fee {fee} · {destination} · {count} to this vault}}",
+  "@feeDestinationOwned": {
+    "placeholders": {
+      "fee": {
+        "type": "String"
+      },
+      "destination": {
+        "type": "String"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "feeDestination": "Fee {fee} · {destination}",
+  "@feeDestination": {
+    "placeholders": {
+      "fee": {
+        "type": "String"
+      },
+      "destination": {
+        "type": "String"
+      }
+    }
+  },
+  "recipientNumber": "Recipient {index}",
+  "@recipientNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "recipientOf": "Recipient {index} of {count}",
+  "@recipientOf": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "paymentOf": "Payment {index} of {count}",
+  "@paymentOf": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "inSeparateTransactions": "{count, plural, other{in {count} separate transactions}}",
+  "@inSeparateTransactions": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toRecipientsCaption": "{count, plural, other{to {count} recipients}}",
+  "@toRecipientsCaption": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "paymentCount": "{count, plural, other{{count} payments}}",
+  "@paymentCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "inputsFrom": "Inputs · {source}",
+  "@inputsFrom": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "noteCount": "{count, plural, =1{{count} note · {pool}} other{{count} notes · {pool}}}",
+  "@noteCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "pool": {
+        "type": "String"
+      }
+    }
+  },
+  "toAddress": "To {address}",
+  "@toAddress": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "poolsSemantics": "{direction} pools, {label}. Show pool amounts",
+  "@poolsSemantics": {
+    "placeholders": {
+      "direction": {
+        "type": "String"
+      },
+      "label": {
+        "type": "String"
+      }
+    }
+  },
+  "transferFundsPayment": "Transfer output {index} funds the payment.",
+  "@transferFundsPayment": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "notesInOneTransaction": "{count, plural, =1{1 note in one transaction} other{{count} notes in one transaction}}",
+  "@notesInOneTransaction": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "fromVault": "From {name}",
+  "@fromVault": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "transparentYoursAddress": "Transparent, yours, {address}",
+  "@transparentYoursAddress": {
+    "placeholders": {
+      "address": {
+        "type": "String"
+      }
+    }
+  },
+  "flowFromTo": "{from} to {to}",
+  "@flowFromTo": {
+    "placeholders": {
+      "from": {
+        "type": "String"
+      },
+      "to": {
+        "type": "String"
+      }
+    }
+  },
+  "pictureNumber": "Picture {index}",
+  "@pictureNumber": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      }
+    }
+  },
+  "enterCurrentPin": "Enter your current PIN",
+  "enterCurrentPassword": "Enter your current password",
+  "enterThisVaultsPin": "Enter this vault’s PIN",
+  "enterThisVaultsPassword": "Enter this vault’s password",
+  "enterYourPin": "Enter your PIN",
+  "enterYourPassword": "Enter your password",
+  "removesVault": "This removes {name} from this phone.",
+  "@removesVault": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "removesThisVault": "This removes this vault from this phone.",
+  "showAccountQrFor": "To show the account QR for {name}.",
+  "@showAccountQrFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "showAccountQrForThisVault": "To show the account QR for this vault.",
+  "turnOnTestnetFor": "To turn on Testnet for {name}.",
+  "@turnOnTestnetFor": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "turnOnTestnetForThisVault": "To turn on Testnet for this vault.",
+  "tryAgainIn": "Try again in {time}",
+  "@tryAgainIn": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "toSignAmount": "To sign {amount}",
+  "@toSignAmount": {
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "ruleMet": "{rule}, met",
+  "@ruleMet": {
+    "placeholders": {
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "ruleNotMet": "{rule}, not met",
+  "@ruleNotMet": {
+    "placeholders": {
+      "rule": {
+        "type": "String"
+      }
+    }
+  },
+  "digitsEntered": "{count, plural, other{{count} of 6 digits entered}}",
+  "@digitsEntered": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "capitalLetter": "Capital {letter}",
+  "@capitalLetter": {
+    "placeholders": {
+      "letter": {
+        "type": "String"
+      }
+    }
+  },
+  "lowercaseLetter": "Lowercase {letter}",
+  "@lowercaseLetter": {
+    "placeholders": {
+      "letter": {
+        "type": "String"
+      }
+    }
+  },
+  "fingerprint": "Fingerprint",
+  "biometrics": "Biometrics",
+  "faceId": "Face ID",
+  "touchId": "Touch ID",
+  "opticId": "Optic ID",
+  "pin": "PIN",
+  "language": "Language",
+  "languageSystem": "Device language",
+  "languageScope": "Applies to all vaults on this device."
+}

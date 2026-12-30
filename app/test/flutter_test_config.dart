@@ -60,6 +60,9 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
       if (call.method == 'appAppearanceRead') {
         return {'version': 1, 'theme': 'system'};
       }
+      if (call.method == 'appLanguageRead') {
+        return {'version': 1, 'language': 'system'};
+      }
       if (call.method == 'bootstrapPublicState') {
         return {
           'version': 1,
@@ -67,6 +70,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
           'pinShuffle': false,
           'setupComplete': false,
           'vaultKeyboard': false,
+          'language': 'system',
         };
       }
       if (call.method == 'vaultKeyboardRead') {

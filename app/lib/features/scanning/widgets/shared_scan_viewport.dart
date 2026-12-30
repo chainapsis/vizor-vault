@@ -16,7 +16,7 @@ class SharedScanViewport extends StatelessWidget {
     this.maxSide = double.infinity,
     this.maxHeight = double.infinity,
     this.compactHeight = false,
-    this.title = ScreenCopy.scanRequest,
+    this._title,
     this.closeControl,
     this.torch,
     this.torchEnabled = false,
@@ -27,7 +27,9 @@ class SharedScanViewport extends StatelessWidget {
     this.connectionStatus,
   });
   final Widget camera;
-  final String message, title;
+  final String message;
+  final String? _title;
+  String get title => _title ?? ScreenCopy.scanRequest;
   final String? contextLabel;
   final double? progress;
   final ({int received, int expected})? fragmentCounts;

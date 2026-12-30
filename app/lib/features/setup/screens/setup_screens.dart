@@ -29,6 +29,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class SetupPreparationScreen extends StatelessWidget {
   const SetupPreparationScreen({
@@ -316,9 +317,8 @@ class _PreparationState extends State<_Preparation>
         if (checking) _returnToPreparation();
         return StepScaffold(
           progress: SetupStage.prepare.at(.5),
-          title: 'Prepare this phone',
-          subtitle:
-              'Vizor Vault keeps your keys on a phone that stays offline.',
+          title: l10n.prepareThisPhone,
+          subtitle: l10n.vizorVaultKeepsYourKeysOn,
           onBack: () => unawaited(controller.goBack()),
           handlesSystemBack: false,
           content: [
@@ -333,15 +333,15 @@ class _PreparationState extends State<_Preparation>
             ).sections,
             if (!ios) ...[
               const SizedBox(height: 24),
-              const Note(
-                'Screenshots are off in Vizor Vault.',
+              Note(
+                l10n.screenshotsAreOffInVizorVault,
                 icon: VaultIcons.screenshotOff,
               ),
             ],
           ],
           actions: [
             VaultButton(
-              label: 'Check this phone',
+              label: l10n.checkThisPhone,
               identifier: VaultSemanticIds.setupCheckProtection,
               onPressed: controller.busy || !confirmed
                   ? null
@@ -357,12 +357,12 @@ class _PreparationState extends State<_Preparation>
 
       final done = _done;
       final result = !done
-          ? 'Checking this phone…'
+          ? l10n.checkingThisPhone
           : !ready
-          ? 'Protection could not be confirmed'
+          ? l10n.protectionCouldNotBeConfirmed
           : attention
-          ? 'Turn off active connections first'
-          : 'This phone is ready for Vizor Vault';
+          ? l10n.turnOffActiveConnectionsFirst
+          : l10n.thisPhoneIsReadyForVizor;
       final (check, recheck) = (
         ready && !attention && confirmed,
         done && (!ready || attention),
@@ -425,7 +425,7 @@ class _PreparationState extends State<_Preparation>
                 onPressed: controller.canOpenRecoveryGuide
                     ? controller.reviewRecoveryWordExposure
                     : null,
-                child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+                child: Text(ScreenCopy.recoveryWordsMayBeExposed),
               ),
             const SizedBox(height: 24),
           ],
@@ -449,12 +449,12 @@ class _PreparationState extends State<_Preparation>
                     padding: const EdgeInsets.only(top: 24),
                     child: Note(
                       !ready
-                          ? 'Protection could not be confirmed'
+                          ? l10n.protectionCouldNotBeConfirmed
                           : _lock == ScreenLockAdvice.notSet
-                          ? 'Set a passcode in Settings before this phone holds your keys.'
+                          ? l10n.setAPasscodeInSettingsBefore(l10nOs)
                           : ios
-                          ? 'Swipe down from the top-right corner to turn on Airplane mode and turn off Bluetooth. Location Services is in Settings › Privacy & Security.'
-                          : 'Swipe down from the top of the screen to turn on Airplane mode and turn off Bluetooth and Location.',
+                          ? l10n.swipeDownFromTheTopRight
+                          : l10n.swipeDownFromTheTopOf,
                       tone: NoteTone.warn,
                     ),
                   )
@@ -464,13 +464,13 @@ class _PreparationState extends State<_Preparation>
         actions: [
           if (recheck)
             VaultButton(
-              label: 'Check again',
+              label: l10n.checkAgain,
               identifier: VaultSemanticIds.actionRetry,
               onPressed: controller.busy ? null : _rerun,
             ),
           if (recheck)
             VaultTextAction(
-              label: 'Continue anyway',
+              label: l10n.continueAnyway,
               identifier: controller.setupMode == RecoveryMode.restore
                   ? VaultSemanticIds.setupRestore
                   : VaultSemanticIds.setupCreate,
@@ -478,7 +478,7 @@ class _PreparationState extends State<_Preparation>
             )
           else
             VaultButton(
-              label: 'Continue',
+              label: l10n.continueAction,
               identifier: controller.setupMode == RecoveryMode.restore
                   ? VaultSemanticIds.setupRestore
                   : VaultSemanticIds.setupCreate,
@@ -495,7 +495,7 @@ class _PreparationState extends State<_Preparation>
     onBack: () => unawaited(controller.goBack()),
     handlesSystemBack: false,
     hero: const ResultBadge(tone: ResultTone.warn),
-    title: 'Protection could not be confirmed',
+    title: l10n.protectionCouldNotBeConfirmed,
     detail: '',
     supplement: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -507,7 +507,7 @@ class _PreparationState extends State<_Preparation>
               onPressed: controller.canOpenRecoveryGuide
                   ? controller.reviewRecoveryWordExposure
                   : null,
-              child: const Text(ScreenCopy.recoveryWordsMayBeExposed),
+              child: Text(ScreenCopy.recoveryWordsMayBeExposed),
             ),
           const SizedBox(height: 24),
         ],
@@ -522,7 +522,7 @@ class _PreparationState extends State<_Preparation>
     ),
     actions: [
       VaultTextAction(
-        label: 'Check again',
+        label: l10n.checkAgain,
         identifier: VaultSemanticIds.actionRetry,
         onPressed: controller.busy ? null : _rerun,
       ),

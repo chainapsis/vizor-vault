@@ -12,6 +12,7 @@ import '../../../core/design/widgets/vault_result.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../native/security_log_client.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 /// Only the exact, still-open vault can render these private local events. The
 /// passphrase-account vault shows its in-memory log on the same screen as the standard vault.
@@ -122,16 +123,16 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
         container: true,
         child: StepScaffold(
           onBack: () => Navigator.of(context).pop(),
-          navigationTitle: 'Security log',
+          navigationTitle: l10n.securityLog,
           content: [
-            const Note('Local events only. No amounts or addresses stored.'),
+            Note(l10n.localEventsOnlyNoAmountsOr),
             const SizedBox(height: 28),
             if (_events == null)
-              Text('Loading events…', style: context.type.body)
+              Text(l10n.loadingEvents, style: context.type.body)
             else if (_events!.isEmpty)
               Center(
                 child: Text(
-                  'No events yet.',
+                  l10n.noEventsYet,
                   style: context.type.body.copyWith(
                     color: context.colors.inkSecondary,
                   ),
@@ -146,7 +147,7 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
             ],
             const SizedBox(height: 24),
             Text(
-              'Recent events for this vault.',
+              l10n.recentEventsForThisVault,
               style: context.type.footnote.copyWith(
                 color: context.colors.inkSecondary,
               ),
@@ -188,7 +189,7 @@ class SecurityLogFailure extends StatelessWidget {
       child: VaultResult(
         variant: VaultResultVariant.retry,
         title: ScreenCopy.securityLogCouldNotBeLoaded,
-        detail: 'Local events only. No amounts or addresses stored.',
+        detail: l10n.localEventsOnlyNoAmountsOr,
         onClose: onClose,
         primaryAction: VaultResultAction(
           label: ScreenCopy.tryAgain,
@@ -226,32 +227,18 @@ class SecurityLogEntry extends StatelessWidget {
   static String countSuffix(int count) => count <= 1
       ? ''
       : count >= 255
-      ? ' · 255+ times'
-      : ' · $count times';
+      ? l10n.repeatedTimesCapped
+      : l10n.repeatedTimes(count);
 
   String _when() {
     final local = event.date, now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(local.year, local.month, local.day);
-    const months = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
     final prefix = day == today
-        ? 'Today'
+        ? l10n.today
         : day == today.subtract(const Duration(days: 1))
-        ? 'Yesterday'
-        : '${months[local.month - 1]} ${local.day}';
+        ? l10n.yesterday
+        : l10n.logDate('m${local.month}', local.day);
     return '$prefix${countSuffix(event.count)}';
   }
 

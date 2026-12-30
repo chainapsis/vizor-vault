@@ -1,12 +1,9 @@
 part of 'signing_intent_review.dart';
 
 class ReviewMessageRow extends StatelessWidget {
-  const ReviewMessageRow({
-    super.key,
-    required this.value,
-    this.label = ScreenCopy.memo,
-  });
-  final String label;
+  const ReviewMessageRow({super.key, required this.value, this._label});
+  final String? _label;
+  String get label => _label ?? ScreenCopy.memo;
   final String value;
 
   @override
@@ -35,11 +32,12 @@ Widget reviewMemoDisclosure({
   required String text,
   required TextStyle style,
   required Widget shortContent,
-  String label = ScreenCopy.memo,
+  String? label,
   bool summaryRow = false,
   EdgeInsetsGeometry disclosurePadding = EdgeInsets.zero,
 }) => LayoutBuilder(
   builder: (context, bounds) {
+    final heading = label ?? ScreenCopy.memo;
     if (text == ScreenCopy.intentNone || text == ScreenCopy.memoDataDetails) {
       return shortContent;
     }
@@ -59,12 +57,12 @@ Widget reviewMemoDisclosure({
     painter.dispose();
     if (!long) return shortContent;
     final title = Text(
-      label,
+      heading,
       style: style.copyWith(color: context.colors.inkSecondary),
     );
     // Indexed batch labels can fill the disclosure width by themselves.
     // Stack only the disclosure so the two-line memo threshold is unchanged.
-    final stackPreview = stacked || (summaryRow && label != ScreenCopy.memo);
+    final stackPreview = stacked || (summaryRow && heading != ScreenCopy.memo);
     final preview = Text(
       visibleText,
       style: style,

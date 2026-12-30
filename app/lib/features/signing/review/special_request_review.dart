@@ -19,6 +19,7 @@ import 'review_pool_flow.dart';
 import 'owned_move_presentation.dart';
 import 'signing_intent_review.dart'
     show reviewMoveMemoRows, reviewExpiryWarning;
+import '../../../core/l10n/vault_l10n.dart';
 
 enum SpecialRequestKind {
   vote,
@@ -28,10 +29,10 @@ enum SpecialRequestKind {
   saplingConsolidation;
 
   String get title => switch (this) {
-    vote => 'Sign vote',
-    shielding => 'Shield funds',
-    migration || saplingToIronwood => 'Move to Ironwood',
-    saplingConsolidation => 'Move Sapling funds',
+    vote => l10n.signVote,
+    shielding => l10n.shieldFunds,
+    migration || saplingToIronwood => l10n.moveToIronwood,
+    saplingConsolidation => l10n.moveSaplingFunds,
   };
 
   bool get isSaplingMove =>
@@ -112,7 +113,7 @@ class SpecialRequestReview extends StatelessWidget {
           Section(
             children: [
               DetailRow(
-                label: 'Voting key from Vizor Wallet',
+                label: l10n.votingKeyFromVizorWallet,
                 below: AddressBlock(
                   vote.hotkeyAddress,
                   semanticsLabel: ScreenCopy.delegationRecipientSemantics(
@@ -123,13 +124,13 @@ class SpecialRequestReview extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          const Note(ScreenCopy.noFundsSent, tone: NoteTone.ok),
+          Note(ScreenCopy.noFundsSent, tone: NoteTone.ok),
           sectionGap,
           Section(
             footer: ScreenCopy.snapshotFromWallet,
             children: [
               DetailRow(
-                label: 'Account',
+                label: l10n.accountLabel,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 valueContent: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -148,8 +149,8 @@ class SpecialRequestReview extends StatelessWidget {
                 ),
               ),
               if (round.network == SpendNetwork.testnet)
-                const DetailRow(
-                  label: 'Network',
+                DetailRow(
+                  label: l10n.networkLabel,
                   value: ScreenCopy.zcashTestnet,
                 ),
               DetailRow(
@@ -184,14 +185,14 @@ class SpecialRequestReview extends StatelessWidget {
               .length;
     final caption = switch (notes) {
       null => null,
-      1 => '1 note in one transaction',
-      _ => '$notes notes in one transaction',
+      1 => l10n.notesInOneTransaction(1),
+      _ => l10n.notesInOneTransaction(notes),
     };
     final amount = round.presentation.headlineZat;
     final spends = round.members.map((m) => m.review.review).toList();
     final compact = reviewProvesOwnedDestinations(spends);
     final stays = DetailRow(
-      label: 'Stays in',
+      label: l10n.staysIn,
       crossAxisAlignment: WrapCrossAlignment.center,
       valueContent: VaultIdentityValue(
         inheritNameStyle: true,
@@ -201,7 +202,7 @@ class SpecialRequestReview extends StatelessWidget {
     final facts = <Widget>[
       ReviewFactWithWarning(
         fact: DetailRow(
-          label: 'Moves',
+          label: l10n.moves,
           mergeSemantics: false,
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
@@ -213,14 +214,14 @@ class SpecialRequestReview extends StatelessWidget {
       ),
       if (compact) stays,
       if (round.network == SpendNetwork.testnet)
-        const DetailRow(
+        DetailRow(
           label: ScreenCopy.networkLabel,
           value: ScreenCopy.zcashTestnet,
         ),
       ...reviewMoveMemoRows(spends),
       ReviewFactWithWarning(
         fact: DetailRow(
-          label: 'Tx fee',
+          label: l10n.txFee,
           value: round.network.amount(round.feeZat),
         ),
         warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
@@ -231,7 +232,7 @@ class SpecialRequestReview extends StatelessWidget {
       VaultIdentifiedSemantics(
         identifier: VaultSemanticIds.reviewTotalDebit,
         child: DetailRow(
-          label: 'Total leaving',
+          label: l10n.totalLeaving,
           value: round.network.amount(round.totalLeavingZat),
           emphasis: true,
         ),
@@ -245,7 +246,7 @@ class SpecialRequestReview extends StatelessWidget {
           excludeSemantics: true,
           label: [
             '${shielding ? ScreenCopy.youShield : ScreenCopy.youMove} ${formatReviewZecAmount(amount)} $unit',
-            'From $walletName',
+            l10n.fromVault(walletName),
             if (round.network == SpendNetwork.testnet)
               ' · ${ScreenCopy.zcashTestnet}',
             ?caption,

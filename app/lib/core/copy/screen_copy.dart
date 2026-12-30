@@ -1,5 +1,6 @@
 import '../review/review_format.dart' show reviewAmountUnit;
 import '../distribution/android_distribution.dart';
+import '../l10n/vault_l10n.dart';
 
 typedef VaultUpdateCopy = ({
   String source,
@@ -13,103 +14,99 @@ typedef VaultUpdateCopy = ({
 /// Keep protocol identifiers, diagnostic codes, asset paths, and internal
 /// bindings at their point of use; this catalog owns display copy only.
 abstract final class ScreenCopy {
-  static const showFullscreen = 'Show full screen';
-  static const scanNotWorking = 'Scan not working?';
+  static String get showFullscreen => l10n.showFullscreen;
+  static String get scanNotWorking => l10n.scanNotWorking;
   // Approved Figma-first display copy; existing semantic action IDs stay stable.
-  static const offlineSignerForVizorWallet =
-      'Offline transaction signer for Vizor Wallet';
-  static const showMyAddress = 'Show my address';
-  static const myAddress = 'My address';
-  static const addressQr = 'Address QR';
-  static const rotateAddress = 'Rotate address';
-  static const checkAnAddress = 'Check an address';
-  static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
+  static String get offlineSignerForVizorWallet =>
+      l10n.offlineSignerForVizorWallet;
+  static String get showMyAddress => l10n.showMyAddress;
+  static String get myAddress => l10n.myAddress;
+  static String get addressQr => l10n.addressQr;
+  static String get rotateAddress => l10n.rotateAddress;
+  static String get checkAnAddress => l10n.checkAnAddress;
+  static String shieldedReceiveWallet(String wallet) =>
+      l10n.shieldedReceiveWallet(wallet);
   static String postQuantumReceiveWallet(String wallet) =>
-      '$wallet · transparent';
-  static const shieldedAddressKind = 'Shielded';
-  static const postQuantumAddressKind = 'Post-quantum';
-  static const postQuantumKeys = 'Shielded + post-quantum keys';
-  static const postQuantumPublic = 'Post-quantum payments are public on chain.';
-  static const showQr = 'Show QR';
-  static const shieldedOnly = 'Shielded only';
-  static const addKeysLater = 'You can add post-quantum keys later.';
-  static const chooseAccountQr =
-      'Choose what to include in the QR. Tap Show QR, then confirm.';
-  static const carriesShielded = 'Shielded';
-  static const carriesPostQuantumKeys = 'Post-quantum keys';
-  static const networkLabel = 'Network';
-  static const postQuantumAddress = 'Post-quantum address';
-  static const moveToPostQuantumFunds = 'Move to post-quantum funds';
-  static const withdrawFromPostQuantumFunds =
-      'Withdraw from post-quantum funds';
-  static const sendFromPostQuantumFunds = 'Send from post-quantum funds';
-  static const sendFromTransparentFunds = 'Send from transparent funds';
-  static const sendFromMixedFunds = 'Send from mixed funds';
-  static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
-  static const mixed = 'Mixed';
-  static const paymentToOwnAddress = 'Payment to your own address';
-  static const toOwnAddress = 'To your own address';
-  static const postQuantumOwnPaymentCheckedAtSigning =
-      'Vault checks that payments to your own post-quantum addresses use your keys when you sign.';
-  static const postQuantumAddressNotOwnedTitle =
-      "Post-quantum address doesn't match";
-  static const postQuantumFundsMoveInNote =
-      'Post-quantum funds are public. Moving them out costs a higher fee.';
-  static const postQuantumFundsShieldNote =
-      'This move is public. Once shielded, your funds stay private.';
-  static const postQuantumFundsMoveOutNote =
-      'This move is public, and so is your transparent balance.';
-  static const postQuantumFundsPaymentNote =
-      'Your recipient and amount are public.';
-  static const shieldedYours = 'Shielded · yours';
-  static const transparentYours = 'Transparent · yours';
-  static const openControlCenterAdvice =
-      'Open Control Center and turn on Airplane Mode.';
-  static const bluetooth = 'Bluetooth';
-  static const wifi = 'Wi-Fi';
-  static const airplaneMode = 'Airplane Mode';
-  static const homeTurnOnAirplaneMode = 'Turn on Airplane Mode';
-  static const homeTurnOffLocationServices = 'Turn off Location Services';
-  static const homeCheckingConnection = 'Checking…';
-  static const networkConnection = 'Network connection';
-  static const connectedToNetwork = 'Connected to a network';
-  static const online = 'Online';
-  static const ignored = 'Ignored';
-  static const onlineIgnored = '$online · $ignored';
-  static const locationSettingsAdvice =
-      'Location Services is in Settings › Privacy & Security.';
-  static const ignoreAndProceed = 'Ignore until Vizor Vault closes';
-  static const locationServices = 'Location Services';
-  static const checkAgain = 'Check again';
-  static const vaultQrCode = 'Scan with Vizor Wallet';
-  static const walletLabel = 'Vault';
-  static const accountQrAccessCaution =
-      "Anyone who scans this can see this vault's activity.";
-  static const walletNameVisibility =
-      'Shown on this phone and in the account QR you show Vizor Wallet.';
-  static const later = 'Later';
-  static const vizorShowsAndSends = 'Vizor Wallet shows and sends';
-  static const thisPhoneHoldsKeys = 'Vizor Vault holds the keys';
-  static const linkedByQrOnly = 'Linked by QR codes only';
-  static const turnOffWifi = 'Turn off Wi-Fi';
-  static const turnOffBluetooth = 'Turn off Bluetooth';
+      l10n.postQuantumReceiveWallet(wallet);
+  static String get shieldedAddressKind => l10n.shieldedAddressKind;
+  static String get postQuantumAddressKind => l10n.postQuantumAddressKind;
+  static String get postQuantumKeys => l10n.postQuantumKeys;
+  static String get postQuantumPublic => l10n.postQuantumPublic;
+  static String get showQr => l10n.showQr;
+  static String get shieldedOnly => l10n.shieldedOnly;
+  static String get addKeysLater => l10n.addKeysLater;
+  static String get chooseAccountQr => l10n.chooseAccountQr;
+  static String get carriesShielded => l10n.shieldedAddressKind;
+  static String get carriesPostQuantumKeys => l10n.carriesPostQuantumKeys;
+  static String get networkLabel => l10n.networkLabel;
+  static String get postQuantumAddress => l10n.postQuantumAddress;
+  static String get moveToPostQuantumFunds => l10n.moveToPostQuantumFunds;
+  static String get withdrawFromPostQuantumFunds =>
+      l10n.withdrawFromPostQuantumFunds;
+  static String get sendFromPostQuantumFunds => l10n.sendFromPostQuantumFunds;
+  static String get sendFromTransparentFunds => l10n.sendFromTransparentFunds;
+  static String get sendFromMixedFunds => l10n.sendFromMixedFunds;
+  static String get withdrawFromMixedFunds => l10n.withdrawFromMixedFunds;
+  static String get mixed => l10n.mixed;
+  static String get paymentToOwnAddress => l10n.paymentToOwnAddress;
+  static String get toOwnAddress => l10n.toOwnAddress;
+  static String get postQuantumOwnPaymentCheckedAtSigning =>
+      l10n.postQuantumOwnPaymentCheckedAtSigning;
+  static String get postQuantumAddressNotOwnedTitle =>
+      l10n.postQuantumAddressNotOwnedTitle;
+  static String get postQuantumFundsMoveInNote =>
+      l10n.postQuantumFundsMoveInNote;
+  static String get postQuantumFundsShieldNote =>
+      l10n.postQuantumFundsShieldNote;
+  static String get postQuantumFundsMoveOutNote =>
+      l10n.postQuantumFundsMoveOutNote;
+  static String get postQuantumFundsPaymentNote =>
+      l10n.postQuantumFundsPaymentNote;
+  static String get shieldedYours => l10n.shieldedYours;
+  static String get transparentYours => l10n.transparentYours;
+  static String get openControlCenterAdvice => l10n.openControlCenterAdvice;
+  static String get bluetooth => l10n.bluetooth;
+  static String get wifi => l10n.wifi;
+  static String get airplaneMode => l10n.airplaneMode(l10nOs);
+  static String get homeTurnOnAirplaneMode =>
+      l10n.homeTurnOnAirplaneMode(l10nOs);
+  static String get homeTurnOffLocationServices =>
+      l10n.homeTurnOffLocationServices;
+  static String get homeCheckingConnection => l10n.homeCheckingConnection;
+  static String get networkConnection => l10n.networkConnection;
+  static String get connectedToNetwork => l10n.connectedToNetwork;
+  static String get online => l10n.online;
+  static String get ignored => l10n.ignored;
+  static String get onlineIgnored => l10n.onlineIgnored;
+  static String get locationSettingsAdvice => l10n.locationSettingsAdvice;
+  static String get ignoreAndProceed => l10n.ignoreAndProceed;
+  static String get locationServices => l10n.locationServices;
+  static String get checkAgain => l10n.checkAgain;
+  static String get vaultQrCode => l10n.vaultQrCode;
+  static String get walletLabel => l10n.walletLabel;
+  static String get connectionQrAccessCaution => l10n.connectionQrAccessCaution;
+  static String get walletNameVisibility => l10n.walletNameVisibility;
+  static String get later => l10n.later;
+  static String get vizorShowsAndSends => l10n.vizorShowsAndSends;
+  static String get thisPhoneHoldsKeys => l10n.thisPhoneHoldsKeys;
+  static String get linkedByQrOnly => l10n.linkedByQrOnly;
+  static String get turnOffWifi => l10n.turnOffWifi;
+  static String get turnOffBluetooth => l10n.turnOffBluetooth;
   static String get amountUnit => reviewAmountUnit;
   static String amountWithUnit(String amount, {String? unit}) =>
       '$amount ${unit ?? amountUnit}';
   static String approvingAmount(String action, String amount, {String? unit}) =>
-      'Approving $action: ${amountWithUnit(amount, unit: unit)}';
+      l10n.approvingAction(action, amountWithUnit(amount, unit: unit));
   static String approvingPayment(
     String amount,
     int recipients, {
     String? unit,
-  }) => recipients == 1
-      ? 'Approving ${amountWithUnit(amount, unit: unit)} to the address above'
-      : 'Approving ${amountWithUnit(amount, unit: unit)} to $recipients recipients';
+  }) => l10n.approvingPayment(recipients, amountWithUnit(amount, unit: unit));
   static String approvingTransactions(int count) =>
-      'Approving $count transactions';
-  static const retryWalletPasscode = 'Unlock vault';
-  static const enterWalletPasscode = 'Enter this vault’s PIN or password';
-  static const offlineUpdate = 'Update Vizor Vault';
+      l10n.approvingTransactions(count);
+  static String get retryWalletPasscode => l10n.retryWalletPasscode;
+  static String get enterWalletPasscode => l10n.enterWalletPasscode;
+  static String get offlineUpdate => l10n.offlineUpdate;
 
   /// The refusal screen and the update guide read the same entry, so they name
   /// the same source within one build.
@@ -122,583 +119,523 @@ abstract final class ScreenCopy {
           AndroidDistribution.googlePlay => googlePlayUpdate,
           AndroidDistribution.apk => apkUpdate,
         };
-  static const VaultUpdateCopy appStoreUpdate = (
-    source: 'iOS · App Store',
-    summary: 'This phone goes online only for the update.',
+  static VaultUpdateCopy get appStoreUpdate => (
+    source: l10n.iosAppStore,
+    summary: l10n.thisPhoneGoesOnlineOnlyFor,
     steps: [
+      (title: l10n.checkYourBackup, detail: l10n.makeSureYour24WordSecret),
       (
-        title: 'Check your backup',
-        detail: 'Make sure your 24-word secret passphrase backup is safe.',
+        title: l10n.updateFromTheAppStore,
+        detail: l10n.connectForAMomentAndUpdate,
       ),
       (
-        title: 'Update from the App Store',
-        detail: 'Connect for a moment and update Vizor Vault.',
-      ),
-      (
-        title: 'Go offline again',
-        detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
+        title: l10n.goOfflineAgain,
+        detail: l10n.turnAirplaneModeBackOnTurn(l10nOs),
       ),
     ],
-    refusalDetail: 'This version cannot check this request format. Check the App Store for a newer version.',
+    refusalDetail: l10n.thisVersionCannotCheckThisRequest,
   );
-  static const VaultUpdateCopy googlePlayUpdate = (
-    source: 'Android · Google Play',
-    summary: 'This phone goes online only for the update.',
+  static VaultUpdateCopy get googlePlayUpdate => (
+    source: l10n.androidGooglePlay,
+    summary: l10n.thisPhoneGoesOnlineOnlyFor,
     steps: [
+      (title: l10n.checkYourBackup, detail: l10n.makeSureYour24WordSecret),
       (
-        title: 'Check your backup',
-        detail: 'Make sure your 24-word secret passphrase backup is safe.',
+        title: l10n.updateFromGooglePlay,
+        detail: l10n.connectForAMomentAndUpdate,
       ),
       (
-        title: 'Update from Google Play',
-        detail: 'Connect for a moment and update Vizor Vault.',
-      ),
-      (
-        title: 'Go offline again',
-        detail: 'Turn Airplane Mode back on. Turn Wi-Fi, Bluetooth and Location Services off before signing.',
+        title: l10n.goOfflineAgain,
+        detail: l10n.turnAirplaneModeBackOnTurn(l10nOs),
       ),
     ],
-    refusalDetail: 'This version cannot check this request format. Check Google Play for a newer version.',
+    refusalDetail: l10n.thisVersionCannotCheckThisRequestFormatCheckGoogle,
   );
-  static const VaultUpdateCopy apkUpdate = (
-    source: 'Android · Offline APK',
-    summary: 'This phone stays offline the whole time.',
+  static VaultUpdateCopy get apkUpdate => (
+    source: l10n.androidOfflineApk,
+    summary: l10n.thisPhoneStaysOfflineTheWhole,
     steps: [
+      (title: l10n.checkYourBackup, detail: l10n.makeSureYour24WordSecret),
       (
-        title: 'Check your backup',
-        detail: 'Make sure your 24-word secret passphrase backup is safe.',
+        title: l10n.downloadOnAnotherDevice,
+        detail: l10n.getTheNewVizorVaultApk,
       ),
+      (title: l10n.copyTheApk, detail: l10n.putItOnAUsbDrive),
       (
-        title: 'Download on another device',
-        detail: 'Get the new Vizor Vault APK from the official release.',
-      ),
-      (title: 'Copy the APK', detail: 'Put it on a USB drive or microSD card.'),
-      (
-        title: 'Install it on this phone',
-        detail: 'Install the APK while this phone is offline.',
+        title: l10n.installItOnThisPhone,
+        detail: l10n.installTheApkWhileThisPhone,
       ),
     ],
-    refusalDetail: 'This version cannot check this request format. Install the new APK from the official release.',
+    refusalDetail: l10n.thisVersionCannotCheckThisRequestFormatInstallThe,
   );
-  static const delegationRecipientLabel = 'Delegation recipient';
-  static const accountLabel = 'Account';
+  static String get delegationRecipientLabel => l10n.delegationRecipientLabel;
+  static String get accountLabel => l10n.accountLabel;
   // Approved shared signing presentation.
-  static const youSend = 'You send',
-      youShield = 'You shield',
-      youMove = 'You move',
-      youDelegate = 'You delegate';
-  static const scanKeepCameraGuidance =
-      "Keep the camera on Vizor Wallet's QR until it finishes.";
-  static const wrongNetworkCause =
-      'This request uses a different network. Use the same network as this vault in Vizor Wallet, then scan again.';
-  static const scanResponse = 'Show to Vizor Wallet';
-  static const saplingResponseWarning =
-      "Scan only with your Vizor Wallet. Anyone who scans this can see this vault's Sapling activity.";
-  static const responseInstruction =
-      'Screen stays awake. Scan this with Vizor Wallet to finish this request.';
-  static const intentNone = 'None';
-  static const fromPrefix = 'From ';
-  static const transparentAmounts = 'Transparent addresses and amounts';
-  static const crossPoolAmounts = 'Amounts moving between pools';
-  static const crossPoolDisclosure = '$crossPoolAmounts are public.';
-  static String publicRecipients(int count, {bool multipleRecipients = false}) {
-    if (count == 1) {
-      return multipleRecipients
-          ? 'The address and amount for 1 recipient'
-          : 'The recipient’s address and amount';
-    }
-    return 'The addresses and amounts for $count recipients';
-  }
+  static String get youSend => l10n.youSend;
+  static String get youShield => l10n.youShield;
+  static String get youMove => l10n.youMove;
+  static String get youDelegate => l10n.youDelegate;
+  static String get scanKeepCameraGuidance => l10n.scanKeepCameraGuidance;
+  static String get wrongNetworkCause => l10n.wrongNetworkCause;
+  static String get scanResponse => l10n.scanResponse;
+  static String get saplingResponseWarning => l10n.saplingResponseWarning;
+  static String get responseInstruction => l10n.responseInstruction;
+  static String get intentNone => l10n.intentNone;
 
+  /// What a transaction makes public. Each combination is one whole sentence:
+  /// Korean and Chinese cannot be assembled from the English parts.
   static String? reviewDisclosure({
     required int publicCount,
     required bool multipleRecipients,
     required bool transparentFunds,
     required bool movesBetweenPools,
   }) {
-    final addresses = switch ((transparentFunds, publicCount)) {
-      (true, 0) => transparentAmounts,
-      (true, 1) => '$transparentAmounts for this vault and 1 recipient',
-      (true, _) =>
-        '$transparentAmounts for this vault and $publicCount recipients',
-      (false, 0) => null,
-      (false, _) => publicRecipients(
-        publicCount,
-        multipleRecipients: multipleRecipients,
-      ),
-    };
-    if (addresses == null) {
-      return movesBetweenPools ? crossPoolDisclosure : null;
+    final moves = movesBetweenPools ? 'yes' : 'no';
+    if (transparentFunds) return l10n.transparentDisclosure(publicCount, moves);
+    if (publicCount == 0) {
+      return movesBetweenPools ? l10n.crossPoolDisclosure : null;
     }
-    return movesBetweenPools
-        ? '$addresses, along with ${crossPoolAmounts.toLowerCase()}, are public.'
-        : '$addresses are public.';
+    return l10n.recipientDisclosure(
+      publicCount,
+      multipleRecipients ? 'some' : 'only',
+      moves,
+    );
   }
 
-  static const privateIntent = 'Your recipient and amount stay private.';
-  static const verifiedThisAccount = 'Verified as this account';
-  static const votingRoundLabel = 'Voting round';
-  static const memoDataDetails = 'Data · see transaction details';
-  static const saplingAddress = 'Sapling address';
-  static String intentTo(String type) => 'To · $type';
-  static String intentMemo(int index) => 'Memo $index';
-  static String toRecipientCount(int count) => 'To $count recipients';
+  static String get privateIntent => l10n.privateIntent;
+  static String get verifiedThisAccount => l10n.verifiedThisAccount;
+  static String get votingRoundLabel => l10n.votingRoundLabel;
+  static String get memoDataDetails => l10n.memoDataDetails;
+  static String get saplingAddress => l10n.saplingAddress;
+  static String intentTo(String type) => l10n.intentTo(type);
+  static String intentMemo(int index) => l10n.intentMemo(index);
+  static String toRecipientCount(int count) => l10n.toRecipientCount(count);
 
-  static const replaceUnavailableProfileMetadata =
-      'Your profile image could not be loaded. Choose a new image and save, or close and try again later.';
-  static const profileImageReadFailed =
-      'Your profile image could not be loaded. Try again, or close this sheet to continue.';
+  static String get replaceUnavailableProfileMetadata =>
+      l10n.replaceUnavailableProfileMetadata;
+  static String get profileImageReadFailed => l10n.profileImageReadFailed;
   // Theme and local profile presentation.
-  static const accountNameTitle = 'Account name';
-  static const profileImage = 'Profile image';
-  static const profileImageSaveFailed =
-      'Profile image could not be saved. Try again.';
+  static String get accountNameTitle => l10n.accountNameTitle;
+  static String get profileImage => l10n.profileImage;
+  static String get profileImageSaveFailed => l10n.profileImageSaveFailed;
 
   // Common actions and labels.
-  static const back = 'Back';
-  static const cancel = 'Cancel';
-  static const close = 'Close';
-  static const continueAction = 'Continue';
-  static const details = 'Details';
-  static const wordsExposed = 'Words exposed';
-  static const removeThisVault = 'Remove this vault';
-  static const detailsForSupport = 'Details for support';
-  static const settings = 'Settings';
+  static String get back => l10n.back;
+  static String get cancel => l10n.cancel;
+  static String get close => l10n.close;
+  static String get continueAction => l10n.continueAction;
+  static String get details => l10n.details;
+  static String get wordsExposed => l10n.wordsExposed;
+  static String get removeThisVault => l10n.removeThisVault;
+  static String get detailsForSupport => l10n.detailsForSupport;
+  static String get settings => l10n.settings;
 
   // Account naming.
   static String accountNumberNonBreaking(String number) =>
-      'Account\u00a0$number';
+      l10n.accountNumber(number).replaceAll(' ', '\u00a0');
 
   // Account connection.
-  static const accountQr = 'Account QR';
+  static String get connectionQr => l10n.connectionQr;
 
   // Receive-address verification.
-  static const addressHidden = 'Address hidden';
-  static const checkReceiveAddress = 'Check receive address';
-  static const closeAddressCheck = 'Close address check';
-  static const checkingAddress = 'Checking address…';
-  static const verifyingReceiveAddress = 'Checking this address…';
-  static const addressCheckUnavailable = 'Address check unavailable';
-  static const scanAddressAgain = 'Return home and scan the address again.';
-  static const scanReceiveAddressInVizor = 'Scan an address';
-  static const addressQrOnly = 'Open Receive in Vizor Wallet.';
-  static const addressResultType = 'Type';
-  static const addressResultShielded = 'Shielded';
-  static const addressResultWallet = 'Vault';
-  static const changeAddress = 'This is a change address';
-  static const checkReceivingAddress = 'Check this receiving address';
-  static const addressNotFromVault = 'Not an address from this Vizor Vault';
-  static const doNotReceiveAtForeignAddress =
-      "Don't use it to receive into this wallet.";
-  static const addressNotConfirmed = 'Address not confirmed';
+  static String get addressHidden => l10n.addressHidden;
+  static String get checkReceiveAddress => l10n.checkReceiveAddress;
+  static String get closeAddressCheck => l10n.closeAddressCheck;
+  static String get checkingAddress => l10n.checkingAddress;
+  static String get verifyingReceiveAddress => l10n.verifyingReceiveAddress;
+  static String get addressCheckUnavailable => l10n.addressCheckUnavailable;
+  static String get scanAddressAgain => l10n.scanAddressAgain;
+  static String get scanReceiveAddressInVizor => l10n.scanReceiveAddressInVizor;
+  static String get addressQrOnly => l10n.addressQrOnly;
+  static String get addressResultType => l10n.addressResultType;
+  static String get addressResultShielded => l10n.shieldedAddressKind;
+  static String get addressResultWallet => l10n.walletLabel;
+  static String get changeAddress => l10n.changeAddress;
+  static String get checkReceivingAddress => l10n.checkReceivingAddress;
+  static String get addressNotFromVault => l10n.addressNotFromVault;
+  static String get doNotReceiveAtForeignAddress =>
+      l10n.doNotReceiveAtForeignAddress;
+  static String get addressNotConfirmed => l10n.addressNotConfirmed;
   static String addressShieldedOwnershipUnconfirmedBody(String account) =>
-      "This phone couldn't confirm that this shielded address belongs to $account. This check doesn't verify one-time addresses. If you expected an address from $account, check the account selected in Vizor Wallet.";
-  static const addressPartlyChecked = 'Address only partly checked';
-  static const addressDoesNotFullyMatch = "Address doesn't fully match";
-  static const addressTypeUnsupported = 'Address type not supported';
-  static const differentNetwork = 'Different network';
-  static const networkUnsupported = 'Network not supported';
-  static const addressOwnedMixedBody =
-      'It includes a change address. Show a receiving address from Vizor Wallet instead.';
-  static const useReceivingAddressInstead =
-      'Show a receiving address from Vizor Wallet instead.';
-  static const addressInconclusiveWithUnsupportedBody =
-      "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in Vizor Wallet before using it.";
-  static const addressInconclusiveBody =
-      "This phone couldn't confirm the public option. Check the account in Vizor Wallet, or use a shielded receiving address.";
-  static const addressPartialBody =
-      "This phone can't check every receiving option. Confirm the full address and account in Vizor Wallet before using it.";
-  static const addressUnsupportedBody =
-      "This phone can't check this address. Use a supported receiving address from Vizor Wallet.";
-  static const addressRegtestBody =
-      "This address is for Regtest, which Vault can't check. Show an address for the current network in Vizor Wallet.";
+      l10n.addressShieldedOwnershipUnconfirmedBody(account);
+  static String get addressPartlyChecked => l10n.addressPartlyChecked;
+  static String get addressDoesNotFullyMatch => l10n.addressDoesNotFullyMatch;
+  static String get addressTypeUnsupported => l10n.addressTypeUnsupported;
+  static String get differentNetwork => l10n.differentNetwork;
+  static String get networkUnsupported => l10n.networkUnsupported;
+  static String get addressOwnedMixedBody => l10n.addressOwnedMixedBody;
+  static String get useReceivingAddressInstead =>
+      l10n.useReceivingAddressInstead;
+  static String get addressInconclusiveWithUnsupportedBody =>
+      l10n.addressInconclusiveWithUnsupportedBody;
+  static String get addressInconclusiveBody => l10n.addressInconclusiveBody;
+  static String get addressPartialBody => l10n.addressPartialBody;
+  static String get addressUnsupportedBody => l10n.addressUnsupportedBody;
+  static String get addressRegtestBody => l10n.addressRegtestBody;
   static String addressMixedMismatchBody(String account) =>
-      "Part of this address isn't from $account. Check the account in Vizor Wallet before using it.";
-  static const wrongAddressNetworkBody =
-      'This address uses a different network. Use a receiving address for this vault’s network.';
-  static const matchesThisAccount = 'Matches this account';
-  static const changeAddressComponent = 'Change address';
-  static const notConfirmed = 'Not confirmed';
-  static const notChecked = 'Not checked';
-  static String shieldedOption(String state) => 'Shielded option — $state';
-  static String publicOption(String state) => 'Public option — $state';
-  static const otherOptionsNotChecked = 'Other options — Not checked';
-  static const unifiedAddress = 'Unified address';
-  static const shieldedAddress = 'Shielded address';
-  static const noTransparentMemo = 'None (transparent)';
-  static const checkedAddress = 'Checked address';
+      l10n.addressMixedMismatchBody(account);
+  static String get wrongAddressNetworkBody => l10n.wrongAddressNetworkBody;
+  static String get matchesThisAccount => l10n.matchesThisAccount;
+  static String get changeAddressComponent => l10n.changeAddressComponent;
+  static String get notConfirmed => l10n.notConfirmed;
+  static String get notChecked => l10n.notChecked;
+  static String shieldedOption(String state) => l10n.shieldedOption(state);
+  static String publicOption(String state) => l10n.publicOption(state);
+  static String get otherOptionsNotChecked => l10n.otherOptionsNotChecked;
+  static String get unifiedAddress => l10n.unifiedAddress;
+  static String get shieldedAddress => l10n.shieldedAddress;
+  static String get noTransparentMemo => l10n.noTransparentMemo;
+  static String get checkedAddress => l10n.checkedAddress;
 
   // Storage and address outcome family.
-  static const screenRecordingOrMirroringIsOn =
-      'Screen recording or mirroring is on';
-  static const screenshotTaken = 'Screenshot taken';
-  static const addressCannotBeShown = 'Address can’t be shown';
+  static String get screenRecordingOrMirroringIsOn =>
+      l10n.screenRecordingOrMirroringIsOn;
+  static String get screenshotTaken => l10n.screenshotTaken;
+  static String get addressCannotBeShown => l10n.addressCannotBeShown;
 
   // Recovery-word viewing and recovery guidance.
-  static const recoveryWords = 'Secret passphrase';
-  static const viewingStopped = 'Viewing stopped';
-  static const securityLogCouldNotBeLoaded = 'Security log couldn’t be loaded';
-  static const retryWhileAppActive = 'Try again while this app is active.';
-  static const recovery = 'Recovery';
-  static const reopenBeforeProtectedAction =
-      'Close and reopen this app before another protected action.';
-  static const closeCheckFailed = 'This step could not be closed safely';
-  static const retryCloseCheck =
-      'Try again. If it still fails,\nclose and reopen the app.';
-  static const checkingAgain = 'Checking again';
-  static const waitBeforeContinuing = 'Please wait before continuing.';
-  static const checkingAgainAction = 'Checking…';
-  static const reopenApp = 'Close and reopen the app';
-  static const closeCheckStillFailed =
-      'The check still couldn’t finish safely.\nReopen Vizor Vault before continuing.';
-  static const restoredWordsRemainExposed =
-      'Do not reuse exposed recovery words.';
-  static const keepUntilRestoredVerified =
-      'Recover access on another offline phone.';
+  static String get recoveryWords => l10n.recoveryWords;
+  static String get viewingStopped => l10n.viewingStopped;
+  static String get securityLogCouldNotBeLoaded =>
+      l10n.securityLogCouldNotBeLoaded;
+  static String get retryWhileAppActive => l10n.retryWhileAppActive;
+  static String get recovery => l10n.recovery;
+  static String get reopenBeforeProtectedAction =>
+      l10n.reopenBeforeProtectedAction;
+  static String get closeCheckFailed => l10n.thisStepCouldNotBeClosedSafely;
+  static String get retryCloseCheck => l10n.retryCloseCheck;
+  static String get checkingAgain => l10n.checkingAgain;
+  static String get waitBeforeContinuing => l10n.waitBeforeContinuing;
+  static String get checkingAgainAction => l10n.homeCheckingConnection;
+  static String get reopenApp => l10n.reopenApp;
+  static String get closeCheckStillFailed => l10n.closeCheckStillFailed;
+  static String get restoredWordsRemainExposed =>
+      l10n.restoredWordsRemainExposed;
+  static String get keepUntilRestoredVerified => l10n.keepUntilRestoredVerified;
   static String numberedStep(int number, String title) => '$number. $title';
-  static const keepRecoveryWordsOffline = 'Keep recovery words offline';
-  static const reviewPhoneProblem = 'Phone problem';
-  static const recoveryWordsMayBeExposed = 'Secret passphrase may be exposed';
-  static const danger = 'Danger';
-  static const removeWalletFromPhone = 'Remove vault from this phone';
-  static const backToWalletCheck = 'Back to wallet check';
-  static const freshWalletStep = 'Create a new wallet';
-  static const freshWalletStepDetail = 'Generate new words offline.';
-  static const connectFreshAccountStep = 'Connect to Vizor Wallet';
-  static const connectFreshAccountStepDetail =
-      'Scan the new QR and check the address on the offline phone.';
-  static const moveFundsStep = 'Move your funds';
-  static const moveFundsStepDetail =
-      'Send to the new address and approve with the old wallet.';
-  static const retireOldSignerStep = 'Confirm the transfer';
-  static const retireOldSignerStepDetail =
-      'Remove the old wallet only after the funds arrive.';
-  static const keepRecoveryBackupStep = 'Keep this phone intact';
-  static const keepRecoveryBackupStepDetail =
-      'Don’t erase app data or reinstall Vizor Vault.';
-  static const restoreOfflineStep = 'Restore on another phone';
-  static const restoreOfflineStepDetail = 'Use your recovery words offline.';
-  static const verifyRecoveryStep = 'Verify the restored wallet';
-  static const verifyRecoveryStepDetail =
-      'Match the account and address before retiring this phone.';
+  static String get keepRecoveryWordsOffline => l10n.keepRecoveryWordsOffline;
+  static String get reviewPhoneProblem => l10n.reviewPhoneProblem;
+  static String get recoveryWordsMayBeExposed => l10n.recoveryWordsMayBeExposed;
+  static String get danger => l10n.danger;
+  static String get removeWalletFromPhone => l10n.removeWalletFromPhone;
+  static String get backToWalletCheck => l10n.backToWalletCheck;
+  static String get freshWalletStep => l10n.freshWalletStep;
+  static String get freshWalletStepDetail => l10n.freshWalletStepDetail;
+  static String get connectFreshAccountStep => l10n.connectFreshAccountStep;
+  static String get connectFreshAccountStepDetail =>
+      l10n.connectFreshAccountStepDetail;
+  static String get moveFundsStep => l10n.moveFundsStep;
+  static String get moveFundsStepDetail => l10n.moveFundsStepDetail;
+  static String get retireOldSignerStep => l10n.retireOldSignerStep;
+  static String get retireOldSignerStepDetail => l10n.retireOldSignerStepDetail;
+  static String get keepRecoveryBackupStep => l10n.keepRecoveryBackupStep;
+  static String get keepRecoveryBackupStepDetail =>
+      l10n.keepRecoveryBackupStepDetail;
+  static String get restoreOfflineStep => l10n.restoreOfflineStep;
+  static String get restoreOfflineStepDetail => l10n.restoreOfflineStepDetail;
+  static String get verifyRecoveryStep => l10n.verifyRecoveryStep;
+  static String get verifyRecoveryStepDetail => l10n.verifyRecoveryStepDetail;
 
   // Wallet retirement.
-  static const removingWallet = 'Removing vault…';
-  static const checkWalletRemoval = 'Check vault removal';
-  static const removeThisWallet = 'Remove this vault?';
-  static const removalUnconfirmed =
-      'Vault removal could not be confirmed. Check this vault before trying again.';
+  static String get removingWallet => l10n.removingWallet;
+  static String get checkWalletRemoval => l10n.checkWalletRemoval;
+  static String get removeThisWallet => l10n.removeThisWallet;
+  static String get removalUnconfirmed => l10n.vaultRemovalCouldNotBeConfirmed;
   static String removeWalletDescription(String account) =>
-      'This removes $account from this phone. Keep its secret passphrase to restore it.';
-  static const removeWallet = 'Remove vault';
-  static const confirmRecoveryWordsFirst =
-      'Make sure you have your secret passphrase first.';
-  static const exposedWordsMoveFunds =
-      'Words may be exposed? Move your funds first';
-  static const removalNeedsAttention = 'Removal needs attention';
-  static const checkRemovalAgain = 'Check removal again';
-  static const slideToRemove = 'Slide to remove';
-  static const keepWallet = 'Keep vault';
+      l10n.removeWalletDescription(account);
+  static String get removeWallet => l10n.removeWallet;
+  static String get confirmRecoveryWordsFirst => l10n.confirmRecoveryWordsFirst;
+  static String get exposedWordsMoveFunds => l10n.exposedWordsMoveFunds;
+  static String get removalNeedsAttention => l10n.removalNeedsAttention;
+  static String get checkRemovalAgain => l10n.checkRemovalAgain;
+  static String get slideToRemove => l10n.slideToRemove;
+  static String get keepWallet => l10n.keepWallet;
 
   // Shared scanning.
-  static const scanRequest = 'Scan request';
+  static String get scanRequest => l10n.scanRequest;
   static String scanSemantics(String context, String message) =>
-      '$context. $message';
+      '$context${vaultLanguage.sentenceEnd}$message';
 
   // QR presentation and scanning.
-  static const enlargeQr = 'Show QR full screen';
-  static const closeFullscreenQr = 'Close full-screen QR';
-  static const preparingQr = 'Preparing QR…';
+  static String get enlargeQr => l10n.enlargeQr;
+  static String get closeFullscreenQr => l10n.closeFullscreenQr;
+  static String get preparingQr => l10n.preparingQr;
   static String qrFrameSemantics(String label, int index, int count) =>
-      '$label frame $index of $count. Scan with Vizor Wallet.';
-  static String qrPart(int index, int count) => 'Part $index of $count';
-  static const pause = 'Pause';
-  static const play = 'Play';
-  static const pauseQr = 'Pause QR';
-  static const playQr = 'Play QR';
-  static const next = 'Next';
-  static const nextFrame = 'Next frame';
-  static const flashlight = 'Flashlight';
-  static const scanFlashlightHint = 'Tap for light';
-  static const scanFlashlightHintOn = 'Tap to turn off';
-  static const qrCameraPreview = 'QR scanner camera preview';
-  static const qrCameraHint = 'Keep the full QR code inside the camera frame.';
-  static const cameraRequiresMobile = 'Camera requires Android or iOS.';
-  static const scanHidden = 'Scan hidden';
-  static const openingRequest = 'Opening this request…';
+      l10n.qrFrameSemantics(label, index, count);
+  static String qrPart(int index, int count) => l10n.qrPart(index, count);
+  static String get pause => l10n.pause;
+  static String get play => l10n.play;
+  static String get pauseQr => l10n.pauseQr;
+  static String get playQr => l10n.playQr;
+  static String get next => l10n.next;
+  static String get nextFrame => l10n.nextFrame;
+  static String get flashlight => l10n.flashlight;
+  static String get scanFlashlightHint => l10n.scanFlashlightHint;
+  static String get scanFlashlightHintOn => l10n.scanFlashlightHintOn;
+  static String get qrCameraPreview => l10n.qrCameraPreview;
+  static String get qrCameraHint => l10n.qrCameraHint;
+  static String get cameraRequiresMobile => l10n.cameraRequiresMobile;
+  static String get scanHidden => l10n.scanHidden;
+  static String get openingRequest => l10n.openingRequest;
 
   // Welcome and global presentation.
-  static const walletReady = 'Wallet ready';
+  static String get walletReady => l10n.walletReady;
   static const productName = 'Vizor Vault';
 
   // Approval controls.
-  static const slideToSign = 'Slide to sign';
-  static const cancelRequest = 'Cancel request';
-  static const slideApprovalHint =
-      'Drag the arrow to the end. Assistive technology can activate directly.';
+  static String get slideToSign => l10n.slideToSign;
+  static String get cancelRequest => l10n.cancelRequest;
+  static String get slideApprovalHint => l10n.slideApprovalHint;
 
   // Transaction review labels.
-  static const expiresAtBlock = 'Expires at block';
-  static const expiry = 'Expiry';
-  static const noExpiry = 'No expiry';
-  static String batchNoExpiry(int count) => count == 1
-      ? '1 transaction has no expiry'
-      : '$count transactions have no expiry';
+  static String get expiresAtBlock => l10n.expiresAtBlock;
+  static String get expiry => l10n.expiry;
+  static String get noExpiry => l10n.noExpiry;
+  static String batchNoExpiry(int count) => l10n.batchNoExpiry(count);
   static String expiryLabel(int height) =>
       height == 0 ? expiry : expiresAtBlock;
-  static const ironwood = 'Ironwood';
-  static const transparent = 'Transparent';
-  static const sapling = 'Sapling';
-  static const orchard = 'Orchard';
-  static const signingWith = 'Signing with';
-  static const zcashMainnet = 'Zcash mainnet';
-  static const zcashTestnet = 'Zcash testnet';
-  static const shield = 'Shield';
-  static const send = 'Send';
-  static const shieldingTransaction = 'Shielding transaction';
-  static const shieldedOutput = 'Shielded output';
-  static const move = 'Move';
-  static const staysInWallet = 'Stays in your wallet';
-  static const movedWithinWallet = 'Moved within your wallet';
-  static const shieldedRecipient = 'Shielded recipient';
-  static const transparentAmountsDetail =
-      'Transparent addresses and their amounts are public on the blockchain.';
-  static const shieldedRecipientPublicSourceDetail =
-      'The recipient is shielded. The source address and amount are public.';
-  static const shieldedRecipientPublicOwnOutputDetail =
-      'The recipient is shielded. The source and your own output addresses and amounts are public.';
-  static const recipient = 'Recipient';
-  static String recipients(int count) => '$count recipients';
-  static const texAddress = 'TEX address';
-  static const sameRecipient = 'Same recipient in transparent format';
-  static const texPaymentNote =
-      'Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.';
-  static const temporaryAddress = 'Temporary address';
-  static const paymentRoute = 'Payment route';
-  static const combinedFee = 'Combined fee';
-  static const texFundingFee = 'Transfer fee';
-  static const texPaymentFee = 'Payment fee';
-  static const shieldedPayment = 'Shielded payment';
-  static const toRecipient = 'To recipient';
-  static const networkFee = 'Network fee';
-  static const feeAboveStandardWarning = 'Higher than the usual network fee';
-  static const changeIndexUnusualWarning =
-      'Change returns to an address a wallet restore may not find.';
-  static const backToYou = 'Back to you';
-  static const transactionDetails = 'Transaction details';
-  static const transactionDetailsContents = 'Pools, inputs, outputs, expiry';
+  static String get ironwood => l10n.ironwood;
+  static String get transparent => l10n.transparent;
+  static String get sapling => l10n.sapling;
+  static String get orchard => l10n.orchard;
+  static String get signingWith => l10n.signingWith;
+  static String get zcashMainnet => l10n.zcashMainnet;
+  static String get zcashTestnet => l10n.zcashTestnet;
+  static String get shield => l10n.shield;
+  static String get send => l10n.send;
+  static String get shieldingTransaction => l10n.shieldingTransaction;
+  static String get shieldedOutput => l10n.shieldedOutput;
+  static String get move => l10n.move;
+  static String get staysInWallet => l10n.staysInWallet;
+  static String get movedWithinWallet => l10n.movedWithinWallet;
+  static String get shieldedRecipient => l10n.shieldedRecipient;
+  static String get transparentAmountsDetail => l10n.transparentAmountsDetail;
+  static String get shieldedRecipientPublicSourceDetail =>
+      l10n.shieldedRecipientPublicSourceDetail;
+  static String get shieldedRecipientPublicOwnOutputDetail =>
+      l10n.shieldedRecipientPublicOwnOutputDetail;
+  static String get recipient => l10n.recipient;
+  static String recipients(int count) => l10n.recipientsCount(count);
+  static String get texAddress => l10n.texAddress;
+  static String get sameRecipient => l10n.sameRecipient;
+  static String get texPaymentNote => l10n.texPaymentNote;
+  static String get temporaryAddress => l10n.temporaryAddress;
+  static String get paymentRoute => l10n.paymentRoute;
+  static String get combinedFee => l10n.combinedFee;
+  static String get texFundingFee => l10n.texFundingFee;
+  static String get texPaymentFee => l10n.texPaymentFee;
+  static String get shieldedPayment => l10n.shieldedPayment;
+  static String get toRecipient => l10n.toRecipient;
+  static String get networkFee => l10n.networkFee;
+  static String get feeAboveStandardWarning => l10n.feeAboveStandardWarning;
+  static String get changeIndexUnusualWarning => l10n.changeIndexUnusualWarning;
+  static String get backToYou => l10n.backToYou;
+  static String get transactionDetails => l10n.transactionDetails;
+  static String get transactionDetailsContents =>
+      l10n.transactionDetailsContents;
   static String amountSemantics(String label, String amount) =>
-      '$label, $amount';
-  static String fullAddress(String address) => 'Full address, $address';
-  static const rawMemoBytes = 'Raw memo bytes';
-  static const amount = 'Amount';
-  static String transactionCount(int count) => '$count transactions';
-  static const linkedSequence =
-      'This request is part of a linked transaction sequence.';
-  static const toRecipients = 'To recipients';
+      l10n.labelValue(label, amount);
+  static String fullAddress(String address) => l10n.fullAddress(address);
+  static String get rawMemoBytes => l10n.rawMemoBytes;
+  static String get amount => l10n.amount;
+  static String transactionCount(int count) => l10n.transactionCount(count);
+  static String get linkedSequence => l10n.linkedSequence;
+  static String get toRecipients => l10n.toRecipients;
   static String addressBelongsTo(String account) =>
-      'This address belongs to $account';
-  static const scheduledAtBlock = 'Scheduled at block';
-  static const targetBlock = 'Target block';
-  static const offlineChainLimit =
-      'This offline signer cannot check the current chain height or whether inputs remain unspent.';
-  static const requestDigest = 'Request digest';
-  static const effectHash = 'Effect hash';
-  static String fromTransaction(int index) => 'From transaction $index';
-  static String outputOrdinal(int index) => 'Output $index';
-  static const delegate = 'Delegate';
-  static const votingAuthority = 'Voting authority';
-  static const noFundsSent = 'No funds are sent';
-  static const round = 'Round';
-  static const delegationRecipient = 'Delegation recipient';
+      l10n.addressBelongsTo(account);
+  static String get scheduledAtBlock => l10n.scheduledAtBlock;
+  static String get targetBlock => l10n.targetBlock;
+  static String get offlineChainLimit => l10n.offlineChainLimit;
+  static String get requestDigest => l10n.requestDigest;
+  static String get effectHash => l10n.effectHash;
+  static String fromTransaction(int index) => l10n.fromTransaction(index);
+  static String outputOrdinal(int index) => l10n.outputOrdinal(index);
+  static String get delegate => l10n.delegateAction;
+  static String get votingAuthority => l10n.votingAuthority;
+  static String get noFundsSent => l10n.noFundsSent;
+  static String get round => l10n.round;
+  static String get delegationRecipient => l10n.delegationRecipientLabel;
   static String delegationRecipientSemantics(String address) =>
-      'Delegation recipient, $address';
-  static const delegationDetails = 'Delegation details';
-  static const amountBeforeRounding = 'Amount before rounding';
-  static const snapshotHeight = 'Snapshot height';
-  static const snapshotFromWallet =
-      'Round name and snapshot are from Vizor Wallet.';
+      l10n.delegationRecipientSemantics(address);
+  static String get delegationDetails => l10n.delegationDetails;
+  static String get amountBeforeRounding => l10n.amountBeforeRounding;
+  static String get snapshotHeight => l10n.snapshotHeight;
+  static String get snapshotFromWallet => l10n.snapshotFromWallet;
   static String stageAndPart(int stage, int part) =>
-      'Stage $stage · Part $part';
-  static const scheduleDetail =
-      'The schedule is separate from the time available to review. Returning the response does not broadcast or complete the operation.';
-  static const oneTimeAddress = 'One-time address';
-  static const transparentAddress = 'Transparent address';
-  static const funding = 'Funding';
-  static const inputs = 'Inputs';
-  static const outputs = 'Outputs';
-  static const net = 'Net';
-  static String inputOrdinal(int index) => 'Input $index';
-  static const keep = 'Keep';
+      l10n.stageAndPartValue(stage, part);
+  static String get scheduleDetail => l10n.scheduleDetail;
+  static String get oneTimeAddress => l10n.oneTimeAddress;
+  static String get transparentAddress => l10n.transparentAddress;
+  static String get funding => l10n.funding;
+  static String get inputs => l10n.inputs;
+  static String get outputs => l10n.outputs;
+  static String get net => l10n.net;
+  static String inputOrdinal(int index) => l10n.inputOrdinal(index);
+  static String get keep => l10n.keep;
 
   // Shared signing request flow.
-  static const checkingRequest = 'Checking request';
-  static const allowCameraAccess = 'Allow camera access to scan.';
-  static const pointCameraAtRequest = 'Point your camera at the request';
-  static const receivingRequestLabel = 'Receiving request';
-  static String receivingRequest(int percent) =>
-      'Receiving request · $percent%';
-  static const openSettings = 'Open Settings';
-  static const scanNewRequest = 'Scan new request';
-  static const tryAgain = 'Try again';
-  static const closeRequest = 'Close request';
-  static const requestHidden = 'Request hidden';
-  static const closingTakingLonger =
-      'Closing is taking longer than expected. If this screen does not change, close and reopen the app.';
-  static const shieldVerb = 'shield';
-  static const moveFundsVerb = 'move funds';
+  static String get checkingRequest => l10n.checkingRequest;
+  static String get allowCameraAccess => l10n.allowCameraAccess;
+  static String get pointCameraAtRequest => l10n.pointCameraAtRequest;
+  static String get receivingRequestLabel => l10n.receivingRequestLabel;
+  static String receivingRequest(int percent) => l10n.receivingRequest(percent);
+  static String get openSettings => l10n.openSettings;
+  static String get scanNewRequest => l10n.scanNewRequest;
+  static String get tryAgain => l10n.tryAgain;
+  static String get closeRequest => l10n.closeRequest;
+  static String get requestHidden => l10n.requestHidden;
+  static String get closingTakingLonger => l10n.closingTakingLonger;
+  static String get votingPowerVerb => l10n.votingPowerVerb;
+  static String get shieldVerb => l10n.shieldVerb;
+  static String get moveFundsVerb => l10n.moveFundsVerb;
   static String sendAmountVerb(String amount, {String? unit}) =>
-      'send ${amountWithUnit(amount, unit: unit)}';
+      l10n.sendAmountVerb(amountWithUnit(amount, unit: unit));
   static String protectAmountVerb(String amount, {String? unit}) =>
-      'protect ${amountWithUnit(amount, unit: unit)}';
+      l10n.protectAmountVerb(amountWithUnit(amount, unit: unit));
   static String moveAmountVerb(String amount, {String? unit}) =>
-      'move ${amountWithUnit(amount, unit: unit)}';
+      l10n.moveAmountVerb(amountWithUnit(amount, unit: unit));
   static String delegateAmountVerb(String amount, {String? unit}) =>
-      'delegate ${amountWithUnit(amount, unit: unit)}';
-  static const thisAccount = 'This account';
-  static const delegateVotingPower = 'Delegate voting power';
-  static const reviewShielding = 'Review shielding';
-  static const reviewTransactions = 'Review transactions';
-  static const reviewTransfer = 'Review transfer';
-  static const reviewInternalMove = 'Review internal move';
-  static const reviewPayment = 'Review payment';
-  static const reviewMigration = 'Review migration';
-  static const signedResponseQr = 'Signed response QR';
-  static const signed = 'Signed';
-  static const signingRequest = 'Signing request';
-  static const votingPower = 'Voting power';
-  static const to = 'To';
-  static const done = 'Done';
-  static String slideTo(String action) => 'Slide to $action';
-  static String capitalizedAction(String action) =>
-      '${action[0].toUpperCase()}${action.substring(1)}';
-  static const cancelScan = 'Cancel scan';
-  static const requestScanGuidance =
-      'Show the request QR in Vizor Wallet, then scan it here.';
-  static const retryUnreadableRequest =
-      'Scan the request again. If it still cannot be read, create a new request in Vizor Wallet.';
-  static const requestMalformed = "Request couldn't be read";
-  static const requestAccountMismatch = "Request doesn't match this vault";
-  static const requestSigningFailed = "Couldn't sign this request";
-  static const checkRequestAccount =
-      'Check that Vizor Wallet is connected to this account, then create the request again.';
-  static const prepareNewRequest =
-      'Return to Vizor Wallet to prepare a new request.';
-  static const checkWalletBeforeSigning =
-      'Check Vizor Wallet before signing again.';
+      l10n.delegateAmountVerb(amountWithUnit(amount, unit: unit));
+  static String get thisAccount => l10n.thisAccount;
+  static String get delegateVotingPower => l10n.delegateVotingPower;
+  static String get reviewShielding => l10n.reviewShielding;
+  static String get reviewTransactions => l10n.reviewTransactions;
+  static String get reviewTransfer => l10n.reviewTransfer;
+  static String get reviewInternalMove => l10n.reviewInternalMove;
+  static String get reviewPayment => l10n.reviewPayment;
+  static String get reviewMigration => l10n.reviewMigration;
+  static String get signedResponseQr => l10n.signedResponseQr;
+  static String get signed => l10n.signed;
+  static String get signingRequest => l10n.signingRequest;
+  static String get votingPower => l10n.votingPower;
+  static String get to => l10n.toLabel;
+  static String get done => l10n.done;
+  static String slideTo(String action) => l10n.slideTo(action);
+  static String get cancelScan => l10n.cancelScan;
+  static String get requestScanGuidance => l10n.requestScanGuidance;
+  static String get retryUnreadableRequest => l10n.retryUnreadableRequest;
+  static String get requestMalformed => l10n.requestMalformed;
+  static String get requestAccountMismatch => l10n.requestAccountMismatch;
+  static String get requestSigningFailed => l10n.requestSigningFailed;
+  static String get checkRequestAccount => l10n.checkRequestAccount;
+  static String get prepareNewRequest => l10n.prepareNewRequest;
+  static String get checkWalletBeforeSigning => l10n.checkWalletBeforeSigning;
   static String responseBoundary(String boundary) =>
-      'Response boundary: $boundary';
+      l10n.responseBoundary(boundary);
   static String failureCode(String code) => supportCode(code);
-  static String signingPhase(String phase) => 'Signing phase: $phase';
-  static String failureReason(String reason) => 'Failure reason: $reason';
-  static String keychainStatus(int status) => 'Keychain OSStatus: $status';
-  static String nativeStatus(int status) => 'Native status: $status';
-  static String keystoreStatus(int status) => 'Keystore status: $status';
-  static const paymentCannotBeSigned = "This payment can't be signed here";
-  static const scanARequest = 'Scan a request';
-  static const signedResponseUnavailable = 'Signed response unavailable';
-  static const reviewExpired = 'Review expired';
-  static const reviewExpiredDetail =
-      'Scan the request again to start a new review.';
-  static const wrongNetwork = 'Wrong network';
-  static const cameraAccessNeeded = 'Camera access needed';
-  static const allowCameraToScan = 'Allow the camera to scan';
-  static const cameraSettingsGuidance =
-      'Vault only reads QR codes from Vizor Wallet. Turn on Camera for Vizor Vault in Settings.';
-  static const backToHomeAfterScan = 'Back to home';
-  static const restartVault = 'Restart Vizor Vault';
-  static const walletAccessUnavailable = 'Wallet access unavailable';
-  static const requestExceedsLimits = 'Request exceeds supported limits';
-  static const expiryTooEarly = 'Expiry height is too early';
-  static const expiryOutOfRange = 'Expiry height is out of range';
-  static const requestVerificationFailed = "Couldn't verify this request";
-  static const requestNotApproved = 'Request not approved';
-  static const signingNotApproved = 'Signing not approved';
-  static const signingStopped = 'Signing stopped';
-  static const requestCancelled = 'Request cancelled';
-  static const requestClosed = 'Request closed';
-  static const requestUnavailable = 'Request unavailable';
-  static const nothingWasSigned = 'Nothing was signed.';
-  static const thisRequestWasNotSigned = "This request wasn't signed.";
-  static const otherWalletRefusal = "This vault can't sign this request.";
-  static const otherWalletRefusalDetail = 'Check the account in Vizor Wallet.';
-  static const lockVault = 'Lock Vizor Vault';
-  static const howToUpdate = 'How to update';
-  static const updateRequestRefusal = 'Check for a Vizor Vault update';
-  static const oneTimeOffRefusal = 'Can’t sign this request';
-  static const oneTimeOffRefusalDetail =
-      'One-time address signing is currently unavailable.';
+  static String signingPhase(String phase) => l10n.signingPhase(phase);
+  static String failureReason(String reason) => l10n.failureReason(reason);
+  static String keychainStatus(int status) => l10n.keychainStatus(status);
+  static String nativeStatus(int status) => l10n.nativeStatus(status);
+  static String keystoreStatus(int status) => l10n.keystoreStatus(status);
+  static String get paymentCannotBeSigned => l10n.paymentCannotBeSigned;
+  static String get scanARequest => l10n.scanARequest;
+  static String get signedResponseUnavailable => l10n.signedResponseUnavailable;
+  static String get reviewExpired => l10n.reviewExpired;
+  static String get reviewExpiredDetail => l10n.reviewExpiredDetail;
+  static String get wrongNetwork => l10n.wrongNetwork;
+  static String get cameraAccessNeeded => l10n.cameraAccessNeeded;
+  static String get allowCameraToScan => l10n.allowCameraToScan;
+  static String get cameraSettingsGuidance => l10n.cameraSettingsGuidance;
+  static String get backToHomeAfterScan => l10n.backToHomeAfterScan;
+  static String get restartVault => l10n.restartVault;
+  static String get walletAccessUnavailable => l10n.walletAccessUnavailable;
+  static String get requestExceedsLimits => l10n.requestExceedsLimits;
+  static String get expiryTooEarly => l10n.expiryTooEarly;
+  static String get expiryOutOfRange => l10n.expiryOutOfRange;
+  static String get requestVerificationFailed => l10n.requestVerificationFailed;
+  static String get requestNotApproved => l10n.requestNotApproved;
+  static String get signingNotApproved => l10n.signingNotApproved;
+  static String get signingStopped => l10n.signingStopped;
+  static String get requestCancelled => l10n.requestCancelled;
+  static String get requestClosed => l10n.requestClosed;
+  static String get requestUnavailable => l10n.requestUnavailable;
+  static String get nothingWasSigned => l10n.nothingWasSigned;
+  static String get thisRequestWasNotSigned => l10n.thisRequestWasNotSigned;
+  static String get otherWalletRefusal => l10n.otherWalletRefusal;
+  static String get otherWalletRefusalDetail => l10n.otherWalletRefusalDetail;
+  static String get lockVault => l10n.lockVault;
+  static String get howToUpdate => l10n.howToUpdate;
+  static String get updateRequestRefusal => l10n.updateRequestRefusal;
+  static String get oneTimeOffRefusal => l10n.oneTimeOffRefusal;
+  static String get oneTimeOffRefusalDetail => l10n.oneTimeOffRefusalDetail;
   static String wrongNetworkRefusal({
     required String requestNetwork,
-    required String walletName,
+    required String? walletName,
     required String walletNetwork,
-  }) =>
-      'This request is for Zcash $requestNetwork. $walletName is on Zcash $walletNetwork.';
-  static const unreadableQrRefusal = 'Vault can’t read this QR';
-  static const unreadableQrRefusalDetail =
-      'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
-  static const unreviewableMemoRefusal = 'Vault can’t review a hidden memo';
-  static const unreviewableMemoRefusalDetail =
-      'Vault won’t sign a request with a hidden memo. $prepareNewRequest';
-  static const requestSizeRefusal = 'This request is too large to sign at once';
-  static const requestSizeRefusalDetail =
-      'In Vizor Wallet, send a smaller amount or split it into separate requests.';
-  static const externalSaplingRecipientRefusal =
-      "Vault can't send Sapling funds to a Sapling address";
-  static const externalSaplingRecipientRefusalDetail =
-      "Sapling funds can go to an Ironwood or transparent address, or stay in this vault.";
-  static const orchardInflowRefusal = "This request would add funds to Orchard";
-  static const orchardInflowRefusalDetail =
-      "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.";
-  static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
-  static const saplingNewFundsRefusalDetail =
-      "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
-  static const upgradeExpiryRefusal = 'This request expires too early';
-  static const upgradeExpiryRefusalDetail =
-      'This request expires before the required Zcash network upgrade starts. $prepareNewRequest';
-  static const unsupportedRequestRefusal = "This request isn't supported";
-  static const roundContinuationRefusal = "Signing can't continue here";
-  static const expiryOutOfRangeRefusal =
-      'This request has no valid expiry height';
-  static const expiryOutOfRangeRefusalDetail =
-      'Its expiry height is missing or higher than the network accepts. Start a new request on Vizor Wallet.';
-  static const scanAgain = 'Scan again';
-  static const backToHome = 'Back to home';
-  static const verifyingRequestAnnouncement =
-      'Verifying the request before review.';
-  static const reviewReadyAnnouncement =
-      'Request ready for review. Check the request details before signing.';
-  static const signedResponseAnnouncement =
-      'Signed response ready. Scan it with Vizor Wallet.';
+  }) => walletName == null
+      ? l10n.wrongNetworkRefusalThisVault(
+          _networkWord(requestNetwork),
+          _networkWord(walletNetwork),
+        )
+      : l10n.wrongNetworkRefusal(
+          _networkWord(requestNetwork),
+          walletName,
+          _networkWord(walletNetwork),
+        );
+  static String _networkWord(String network) => switch (network) {
+    'mainnet' => l10n.mainnetWord,
+    'testnet' => l10n.testnetWord,
+    _ => network,
+  };
+  static String get unreadableQrRefusal => l10n.unreadableQrRefusal;
+  static String get unreadableQrRefusalDetail => l10n.unreadableQrRefusalDetail;
+  static String get unreviewableMemoRefusal => l10n.unreviewableMemoRefusal;
+  static String get unreviewableMemoRefusalDetail =>
+      l10n.unreviewableMemoRefusalDetail;
+  static String get requestSizeRefusal => l10n.requestSizeRefusal;
+  static String get requestSizeRefusalDetail => l10n.requestSizeRefusalDetail;
+  static String get externalSaplingRecipientRefusal =>
+      l10n.externalSaplingRecipientRefusal;
+  static String get externalSaplingRecipientRefusalDetail =>
+      l10n.externalSaplingRecipientRefusalDetail;
+  static String get orchardInflowRefusal => l10n.orchardInflowRefusal;
+  static String get orchardInflowRefusalDetail =>
+      l10n.orchardInflowRefusalDetail;
+  static String get saplingNewFundsRefusal => l10n.saplingNewFundsRefusal;
+  static String get saplingNewFundsRefusalDetail =>
+      l10n.saplingNewFundsRefusalDetail;
+  static String get upgradeExpiryRefusal => l10n.upgradeExpiryRefusal;
+  static String get upgradeExpiryRefusalDetail =>
+      l10n.upgradeExpiryRefusalDetail;
+  static String get unsupportedRequestRefusal => l10n.unsupportedRequestRefusal;
+  static String get roundContinuationRefusal => l10n.roundContinuationRefusal;
+  static String get expiryOutOfRangeRefusal => l10n.expiryOutOfRangeRefusal;
+  static String get expiryOutOfRangeRefusalDetail =>
+      l10n.expiryOutOfRangeRefusalDetail;
+  static String get scanAgain => l10n.scanAgain;
+  static String get backToHome => l10n.backToHomeAfterScan;
+  static String get verifyingRequestAnnouncement =>
+      l10n.verifyingRequestAnnouncement;
+  static String get reviewReadyAnnouncement => l10n.reviewReadyAnnouncement;
+  static String get signedResponseAnnouncement =>
+      l10n.signedResponseAnnouncement;
 
-  static const fee = 'Fee';
-  static const change = 'Change';
-  static const zeroValueShieldedOutput = 'Zero-value shielded output';
-  static const opaqueZeroOutputDetail =
-      'This phone could not read its address and memo.';
-  static const memo = 'Memo';
+  static String get fee => l10n.fee;
+  static String get change => l10n.change;
+  static String get zeroValueShieldedOutput => l10n.zeroValueShieldedOutput;
+  static String get opaqueZeroOutputDetail => l10n.opaqueZeroOutputDetail;
+  static String get memo => l10n.memo;
   static String actionAmount(String action, String amount) => '$action $amount';
   static String get zecSuffix => ' $amountUnit';
   static String get zecNonBreakingSuffix => '\u00a0$amountUnit';
-  static const sendVerbPrefix = 'send ';
   static String transactionOf(int index, int count) =>
-      'Transaction $index of $count';
+      l10n.transactionOf(index, count);
 
   // Request result next steps.
-  static const requestClosedNextStep = 'Start a new scan when you are ready.';
-  static const requestVerificationRetryNextStep = 'Try scanning again.';
-  static const signingStoppedNextStep =
-      'Scan a new request when you are ready.';
+  static String get requestClosedNextStep => l10n.requestClosedNextStep;
+  static String get requestVerificationRetryNextStep =>
+      l10n.requestVerificationRetryNextStep;
+  static String get signingStoppedNextStep => l10n.signingStoppedNextStep;
 
   // Support details.
-  static const walletAccessCheckLimit =
-      'Checking wallet access does not show your secret passphrase or sign a transaction.';
+  static String get walletAccessCheckLimit => l10n.walletAccessCheckLimit;
   static String vaultInspectionDiagnostic(String phase, String reason) =>
-      'Vault inspection diagnostic: $phase / $reason';
+      l10n.vaultInspectionDiagnostic(phase, reason);
   static String storageInspectionDiagnostic(String phase, String reason) =>
-      'Storage inspection diagnostic: $phase / $reason';
-  static String supportCode(String code) => 'Code: $code';
-  static String supportVersion(String version) => 'Version: $version';
-  static String supportNetwork(String network) => 'Network: $network';
-  static String removalPhase(String phase) => 'Removal phase: $phase';
+      l10n.storageInspectionDiagnostic(phase, reason);
+  static String supportCode(String code) => l10n.supportCodeValue(code);
+  static String supportVersion(String version) => l10n.supportVersion(version);
+  static String supportNetwork(String network) => l10n.supportNetwork(network);
+  static String removalPhase(String phase) => l10n.removalPhase(phase);
 }

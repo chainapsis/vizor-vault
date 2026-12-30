@@ -16,6 +16,7 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
 import '../../../core/design/widgets/vault_logo.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 class ConnectWalletPage extends StatefulWidget {
   const ConnectWalletPage({super.key, required this.controller});
@@ -81,15 +82,15 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
             ),
           )
         : null;
-    const guide = Column(
+    final guide = Column(
       children: [
         _ConnectStep(
           1,
-          'Vizor Wallet · 2nd phone',
-          'Go to Import account › Connect Vizor Vault.',
+          l10n.vizorWallet2ndPhone,
+          l10n.goToImportAccountConnectVizor,
         ),
-        _ConnectStep(2, 'Vizor Vault · This phone', ScreenCopy.chooseAccountQr),
-        _ConnectStep(3, 'Vizor Wallet · 2nd phone', 'Scan the QR.'),
+        _ConnectStep(2, l10n.vizorVaultThisPhone, ScreenCopy.chooseAccountQr),
+        _ConnectStep(3, l10n.vizorWallet2ndPhone, l10n.scanTheQr),
       ],
     );
     final options = Column(
@@ -99,7 +100,7 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
         BadgeNote(
           balanceText: notice == null,
           icon: VaultIcons.shield,
-          text: "Vizor Wallet will see this vault's balance, activity and messages. It can't spend without Vizor Vault.",
+          text: l10n.vizorWalletWillSeeThisVaults,
         ),
         SizedBox(height: gap),
         choices,
@@ -109,7 +110,7 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
       identifier: VaultSemanticIds.screenAccountExport,
       container: true,
       child: StepScaffold(
-        navigationTitle: 'Connect Vizor Wallet',
+        navigationTitle: l10n.connectVizorWallet,
         onBack: controller.closeAccountReveal,
         handlesSystemBack: false,
         body: LayoutBuilder(
@@ -176,7 +177,7 @@ class _QrChoice extends StatelessWidget {
         inMutuallyExclusiveGroup: true,
         child: Pressable(
           identifier: identifier,
-          semanticLabel: '$title. $detail',
+          semanticLabel: '$title${vaultLanguage.sentenceEnd}$detail',
           checked: checked,
           onPressed: onPressed,
           child: Padding(
@@ -264,7 +265,7 @@ class _ConnectStep extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Semantics(
-              label: 'Step $number of 3.',
+              label: l10n.stepOfThree(number),
               excludeSemantics: true,
               child: number == 2
                   ? const VaultAppIcon(size: marker)

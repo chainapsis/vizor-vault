@@ -80,7 +80,7 @@ class QrHelpPlayback extends StatelessWidget {
                     : Center(
                         child: TextButton(
                           onPressed: onExpand,
-                          child: const Text(ScreenCopy.showFullscreen),
+                          child: Text(ScreenCopy.showFullscreen),
                         ),
                       )
               : Center(
@@ -208,7 +208,7 @@ class _HelpPlaybackControls extends StatelessWidget {
               button(
                 VaultSemanticIds.qrPreviousFrame,
                 const ValueKey('qr-frame-previous'),
-                'Previous frame',
+                l10n.previousFrame,
                 VaultGlyph.skipNext,
                 onPrevious,
                 previous: true,

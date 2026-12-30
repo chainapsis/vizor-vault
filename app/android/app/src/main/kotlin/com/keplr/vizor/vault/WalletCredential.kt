@@ -1,4 +1,5 @@
 package com.keplr.vizor.vault
+import androidx.annotation.StringRes
 import android.app.Activity
 import android.content.Context
 import android.hardware.biometrics.BiometricManager
@@ -279,7 +280,7 @@ internal object AndroidVaultBiometrics {
     fun authenticate(
         activity: Activity,
         binding: WalletCredentialBinding,
-        reason: String,
+        @StringRes reason: Int,
         completed: (Outcome) -> Unit,
     ): CancellationSignal? = authenticate(activity, binding, reason,
         retireInvalidated = true, classifyFailure = ::promptFailure, completed = completed)
@@ -288,19 +289,19 @@ internal object AndroidVaultBiometrics {
         activity: Activity,
         binding: WalletCredentialBinding,
         completed: (Outcome) -> Unit,
-    ): CancellationSignal? = authenticate(activity, binding, "Turn off biometrics for this vault",
+    ): CancellationSignal? = authenticate(activity, binding, R.string.native_biometric_turn_off,
         retireInvalidated = false, classifyFailure = ::removalPromptFailure, completed = completed)
     /** Rust decides whether an INVALIDATED result retires through its explicit work action. */
     internal fun authenticateCredential(
         activity: Activity,
         binding: WalletCredentialBinding,
         completed: (Outcome) -> Unit,
-    ): CancellationSignal? = authenticate(activity, binding, "Confirm the second step",
+    ): CancellationSignal? = authenticate(activity, binding, R.string.native_biometric_second_step,
         retireInvalidated = false, classifyFailure = ::credentialPromptFailure, completed = completed)
     private fun authenticate(
         activity: Activity,
         binding: WalletCredentialBinding,
-        reason: String,
+        @StringRes reason: Int,
         retireInvalidated: Boolean,
         classifyFailure: (Int) -> Outcome,
         completed: (Outcome) -> Unit,
@@ -433,7 +434,7 @@ internal object AndroidVaultBiometrics {
             }
         }
         return try {
-            val signal = prompt(activity, cipher, "Confirm biometrics for this vault", onError = setupPromptError) { outcome, authenticated ->
+            val signal = prompt(activity, cipher, R.string.native_biometric_turn_on, onError = setupPromptError) { outcome, authenticated ->
             if (outcome != Outcome.SUCCESS || authenticated == null) {
                 val cleanup = runCatching { operation.close() }
                 deliver(if (cleanup.isFailure) Outcome.STORAGE else outcome, null)
@@ -612,14 +613,14 @@ internal object AndroidVaultBiometrics {
     private fun prompt(
         activity: Activity,
         cipher: Cipher,
-        reason: String,
+        @StringRes reason: Int,
         onError: ((Int) -> Unit)? = null,
         completed: (Outcome, Cipher?) -> Unit,
     ): CancellationSignal {
         return promptWithPolicy(activity, cipher, reason, onError, ::promptFailure, completed)
     }
     private fun promptWithPolicy(
-        activity: Activity, cipher: Cipher, reason: String, onError: ((Int) -> Unit)?,
+        activity: Activity, cipher: Cipher, @StringRes reason: Int, onError: ((Int) -> Unit)?,
         failure: (Int) -> Outcome,
         completed: (Outcome, Cipher?) -> Unit,
     ): CancellationSignal {
@@ -639,11 +640,12 @@ internal object AndroidVaultBiometrics {
             }
             return cancellation
         }
+        val copy = AppLanguagePreferences.localized(activity)
         val prompt = BiometricPrompt.Builder(activity)
-            .setTitle("Authenticate with Vizor Vault")
-            .setSubtitle(reason)
+            .setTitle(copy.getString(R.string.native_biometric_title))
+            .setSubtitle(copy.getString(reason))
             .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
-            .setNegativeButton("Cancel", activity.mainExecutor) { _, _ -> finish(Outcome.CANCELLED, null) }
+            .setNegativeButton(copy.getString(R.string.native_biometric_cancel), activity.mainExecutor) { _, _ -> finish(Outcome.CANCELLED, null) }
             .build()
         prompt.authenticate(BiometricPrompt.CryptoObject(cipher), cancellation, activity.mainExecutor,
             object : BiometricPrompt.AuthenticationCallback() {

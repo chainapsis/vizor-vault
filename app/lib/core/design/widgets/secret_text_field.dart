@@ -9,6 +9,7 @@ import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import '../theme/vault_icons.dart';
 import 'pressable.dart';
+import '../../l10n/vault_l10n.dart';
 
 bool _validPassphraseAccount(String value) {
   if (value.length > 1024) return false;
@@ -485,7 +486,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     final text = _transientInactive
         ? ''
         : placeholder
-        ? 'word ${widget.recoveryPosition ?? 1}'
+        ? l10n.wordPlaceholder(widget.recoveryPosition ?? 1)
         : visible
         ? widget.controller._value.text
         : '•' * widget.controller.length;
@@ -1178,8 +1179,9 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
             ),
             if (!widget.controller._recoveryWord)
               Pressable(
-                semanticLabel:
-                    '${_revealed ? 'Hide' : 'Show'} ${purpose.toLowerCase()}',
+                semanticLabel: _revealed
+                    ? l10n.concealField(purpose.toLowerCase())
+                    : l10n.revealField(purpose.toLowerCase()),
                 onPressed: _enabled
                     ? () {
                         setState(() => _revealed = !_revealed);

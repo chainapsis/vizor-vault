@@ -240,7 +240,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'account-qr-pull-boundary',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.done],
+          primaryControls: [ScreenCopy.done],
           evidence: const {
             'publicAccountVector': true,
             'gesture': 'downward pull held',
@@ -390,7 +390,7 @@ void main() {
       expect(find.text('Part 2 of 4'), findsOneWidget);
       expect(find.bySemanticsLabel(ScreenCopy.playQr), findsOneWidget);
       expect(tester.getRect(metadata), metadataRect);
-      final warning = find.text(ScreenCopy.accountQrAccessCaution);
+      final warning = find.text(ScreenCopy.connectionQrAccessCaution);
       await tester.ensureVisible(warning);
       await _pump(tester);
       expect(warning.hitTestable(), findsOneWidget);
@@ -552,7 +552,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'inline-account',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.enlargeQr],
+          primaryControls: [ScreenCopy.enlargeQr],
           devicePixelRatio: 2,
         );
         await tester.pump(const Duration(milliseconds: 350));
@@ -562,7 +562,7 @@ void main() {
         expect(close.hitTestable(), findsOneWidget);
         expect(tester.getSize(first), Size.square(viewport.size.width - 24));
         expect(tester.getCenter(first), viewport.size.center(Offset.zero));
-        expect(find.text(ScreenCopy.accountQr).hitTestable(), findsNothing);
+        expect(find.text(ScreenCopy.connectionQr).hitTestable(), findsNothing);
         expect(find.text(ScreenCopy.done).hitTestable(), findsNothing);
         expect(
           vaultSemanticsControl(VaultSemanticIds.accountExportHide),
@@ -573,7 +573,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'fullscreen-account',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.closeFullscreenQr],
+          primaryControls: [ScreenCopy.closeFullscreenQr],
           devicePixelRatio: 2,
         );
         await tester.pump(const Duration(milliseconds: 150));
@@ -703,7 +703,7 @@ void main() {
       plate,
       help,
       find.byKey(const ValueKey('account-share-metadata')),
-      find.text(ScreenCopy.accountQrAccessCaution),
+      find.text(ScreenCopy.connectionQrAccessCaution),
       done,
     ]) {
       final rect = tester.getRect(target);
@@ -990,7 +990,10 @@ void main() {
           expect(viewportRect.contains(plate.topLeft), isTrue);
           expect(viewportRect.contains(plate.bottomRight), isTrue);
           expect(find.text('Part 1 of 2'), findsNothing);
-          expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
+          expect(
+            find.text(ScreenCopy.connectionQrAccessCaution),
+            findsOneWidget,
+          );
           expect(tester.takeException(), isNull);
           await tester.runAsync(rig.app.closeAccountReveal);
           await tester.pumpWidget(const SizedBox.shrink());
@@ -1096,11 +1099,11 @@ void main() {
       expect(find.byType(QrFramePlayer), findsOneWidget);
       expect(tester.getRect(find.byType(VaultQrPlate)), preparingRect);
       await tester.scrollUntilVisible(
-        find.text(ScreenCopy.accountQrAccessCaution),
+        find.text(ScreenCopy.connectionQrAccessCaution),
         150,
       );
       await tester.pumpAndSettle();
-      expect(find.text(ScreenCopy.accountQrAccessCaution), findsOneWidget);
+      expect(find.text(ScreenCopy.connectionQrAccessCaution), findsOneWidget);
       expect(find.text('Done'), findsOneWidget);
       expect(
         vaultControl(VaultSemanticIds.accountExportHide).hitTestable(),
@@ -1254,7 +1257,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      final caution = find.text(ScreenCopy.accountQrAccessCaution);
+      final caution = find.text(ScreenCopy.connectionQrAccessCaution);
       expect(caution, findsOneWidget);
       expect(rig.app.accountDisplay!.frames.length, 2);
       expect(find.text('Part 1 of 2'), findsNothing);
@@ -1264,7 +1267,7 @@ void main() {
         boundaryKey: boundary,
         scenario: 'sapling-account-qr',
         viewport: viewport,
-        primaryControls: const [ScreenCopy.done],
+        primaryControls: [ScreenCopy.done],
         evidence: const {
           'publicSaplingAccountVector': true,
           'densityFrames': [2, 4, 8],
@@ -1278,7 +1281,7 @@ void main() {
           boundaryKey: boundary,
           scenario: 'sapling-account-warning',
           viewport: viewport,
-          primaryControls: const [ScreenCopy.done],
+          primaryControls: [ScreenCopy.done],
         );
       }
       await tester.runAsync(rig.app.closeAccountReveal);
@@ -1355,7 +1358,7 @@ void main() {
       final warning = find.byWidgetPredicate(
         (widget) =>
             widget is BadgeNote &&
-            widget.text == ScreenCopy.accountQrAccessCaution,
+            widget.text == ScreenCopy.connectionQrAccessCaution,
       );
       final note = tester.widget<BadgeNote>(warning);
       expect(note.mark, isA<WarnMark>());

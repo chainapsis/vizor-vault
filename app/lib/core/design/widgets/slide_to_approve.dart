@@ -15,6 +15,7 @@ import '../motion/vault_motion.dart';
 import '../theme/theme.dart';
 import 'metal_knob.dart';
 import 'step_scaffold.dart' show Dock;
+import '../../l10n/vault_l10n.dart';
 
 part 'approval_track_paint.dart';
 part 'review_approval_dock.dart';
@@ -36,7 +37,7 @@ class SlideToApprove extends StatefulWidget {
     required this.binding,
     required this.onCompleted,
     this.enabled = true,
-    this.label = ScreenCopy.slideToSign,
+    this._label,
     this.presentationLabel,
     this.tone = ApprovalTone.signing,
     this.semanticsIdentifier,
@@ -45,7 +46,9 @@ class SlideToApprove extends StatefulWidget {
   final String binding;
   final VoidCallback onCompleted;
   final bool enabled;
-  final String label;
+
+  final String? _label;
+  String get label => _label ?? ScreenCopy.slideToSign;
 
   final String? presentationLabel;
   final ApprovalTone tone;
@@ -213,7 +216,7 @@ class _SlideToApproveState extends State<SlideToApprove>
 
     return math.max(
       measure(_visibleLabel(context)),
-      measure('Release to confirm'),
+      measure(l10n.releaseToConfirm),
     );
   }
 
@@ -394,7 +397,7 @@ class _SlideToApproveState extends State<SlideToApprove>
     final words = _completed
         ? ''
         : armed
-        ? 'Release to confirm'
+        ? l10n.releaseToConfirm
         : _visibleLabel(context);
     final moreContrast = MediaQuery.highContrastOf(context);
     return Positioned.fill(

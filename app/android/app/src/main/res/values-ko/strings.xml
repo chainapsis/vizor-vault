@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="native_biometric_title">Vizor Vault 인증</string>
+    <string name="native_biometric_second_step">두 번째 인증 단계예요</string>
+    <string name="native_biometric_turn_on">이 금고에서 생체 인식 켜기</string>
+    <string name="native_biometric_turn_off">이 금고에서 생체 인식 끄기</string>
+    <string name="native_biometric_cancel">취소</string>
+</resources>

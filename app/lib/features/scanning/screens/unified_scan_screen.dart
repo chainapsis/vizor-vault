@@ -13,6 +13,7 @@ import '../../signing/state/shared_request_controller.dart';
 import '../state/unified_scan_controller.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/theme/tokens.dart';
+import '../../../core/l10n/vault_l10n.dart';
 
 final class UnifiedScanScreen extends StatelessWidget {
   const UnifiedScanScreen({
@@ -48,7 +49,7 @@ final class UnifiedScanScreen extends StatelessWidget {
         return _selectedPresentation(selected);
       }
       if (controller.covered) {
-        return const Scaffold(body: Center(child: Text(ScreenCopy.scanHidden)));
+        return Scaffold(body: Center(child: Text(ScreenCopy.scanHidden)));
       }
       if (addressCheckScope case final scope?) {
         return SharedScanPresentation(
@@ -142,7 +143,7 @@ final class UnifiedScanScreen extends StatelessWidget {
 
   Widget _selectedPresentation(SharedRequestController selected) {
     if (selected.covered) {
-      return const Scaffold(body: Center(child: Text('Request hidden')));
+      return Scaffold(body: Center(child: Text(l10n.requestHidden)));
     }
     final id = selected.operationId;
     final handle = selected.stableScanHandle;

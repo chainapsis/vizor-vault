@@ -96,7 +96,7 @@ class _MethodMotion {
                     place(
                       rect,
                       toPin
-                          ? const VaultRetiredSecretField(label: 'Password')
+                          ? VaultRetiredSecretField(label: l10n.password)
                           : const VaultPinDots(length: 0),
                     ),
                   if (origin.keypad case final rect?)
@@ -104,7 +104,7 @@ class _MethodMotion {
                   if (origin.submit case final rect?)
                     place(
                       rect,
-                      const VaultButton(label: 'Unlock', onPressed: null),
+                      VaultButton(label: l10n.unlock, onPressed: null),
                     ),
                   if (origin.switcher case final rect?)
                     place(
@@ -126,7 +126,7 @@ class _UnlockInstruction extends StatelessWidget {
   final bool password;
 
   static String text(bool password) =>
-      password ? "Enter a vault's password" : "Enter a vault's PIN";
+      password ? l10n.enterAVaultsPassword : l10n.enterAVaultsPin;
 
   @override
   Widget build(BuildContext context) => Text(
@@ -139,7 +139,7 @@ class _UnlockInstruction extends StatelessWidget {
 class _MethodSwitchLabel extends StatelessWidget {
   const _MethodSwitchLabel({required this.toPin, required this.enabled});
   final bool toPin, enabled;
-  String get label => toPin ? 'Use a 6-digit PIN' : 'Use a password';
+  String get label => toPin ? l10n.useA6DigitPin : l10n.useAPassword;
 
   @override
   Widget build(BuildContext context) {

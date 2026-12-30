@@ -201,9 +201,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
                     color: context.colors.inkSecondary,
                   ),
                   const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text(ScreenCopy.confirmRecoveryWordsFirst),
-                  ),
+                  Expanded(child: Text(ScreenCopy.confirmRecoveryWordsFirst)),
                 ],
               ),
               const Divider(height: 24),

@@ -126,7 +126,9 @@ iOS shields sensitive views against app-switcher snapshots and reports screensho
 
 ### App appearance and presentation preferences
 
-App-wide presentation preferences store the theme (`system`, `light`, `dark`), PIN keypad shuffle, its one-time setup marker and the in-app Vault keyboard choice. On iOS these two-byte records live under `Application Support/vault-presentation-v1/` (`app-theme.v1`, `pin-shuffle.v1`, `pin-shuffle-setup.v1`, `vault-keyboard.v1`) with `FileProtectionType.complete`, `0700`/`0600` permissions and backup exclusion. Android uses app-private `SharedPreferences("vizor_app_appearance")` excluded from cloud backup and device transfer (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`). Keep credentials, vault identity, names, viewing keys and session state out of these preferences.
+App-wide presentation preferences store the theme (`system`, `light`, `dark`), app language (`system`, `en`, `ko`, `zh-Hans`), PIN keypad shuffle, its one-time setup marker and the in-app Vault keyboard choice. On iOS these two-byte records live under `Application Support/vault-presentation-v1/` (`app-theme.v1`, `app-language.v1`, `pin-shuffle.v1`, `pin-shuffle-setup.v1`, `vault-keyboard.v1`) with `FileProtectionType.complete`, `0700`/`0600` permissions and backup exclusion. Android uses app-private `SharedPreferences("vizor_app_appearance")` excluded from cloud backup and device transfer (`allowBackup="false"`, `backup_rules.xml`, `data_extraction_rules.xml`). Keep credentials, vault identity, names, viewing keys and session state out of these preferences.
+
+The language is one choice for the whole app. Storing it per vault would tell a passphrase account apart from its base vault.
 
 ### Local security activity
 
