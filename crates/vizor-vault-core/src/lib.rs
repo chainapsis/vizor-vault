@@ -28,6 +28,7 @@ mod inline_key_slot;
 mod one_time_spend;
 pub use consensus_branch::{SupportedConsensusBranch, TransactionBranch};
 pub mod governance;
+pub mod shielded_pq;
 pub mod signing_account;
 pub mod spend;
 pub mod transparent_inputs;
@@ -171,6 +172,8 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
+    // Only address_check consults this key. Spending and review retain the canonical UFVK.
+    switched_fvk: Option<Arc<FullViewingKey>>,
     sapling_dfvk: sapling::zip32::DiversifiableFullViewingKey,
     transparent_account_pubkey: [u8; 65],
     transparent_children: [address_check::PublicChildren; 2],
@@ -284,6 +287,7 @@ impl AccountContext {
             account_index,
             account_commitment: actual,
             orchard_fvk,
+            switched_fvk: None,
             sapling_dfvk,
             transparent_account_pubkey,
             transparent_children: Default::default(),
@@ -301,12 +305,16 @@ impl AccountContext {
         let index = export.checked_index().map_err(|_| {
             Error::InvalidAccountContext("account export is not for account zero".to_owned())
         })?;
-        let context = Self::from_indexed_ufvk(
+        let mut context = Self::from_indexed_ufvk(
             export.network,
             index,
             &export.canonical_ufvk,
             export.account_commitment,
         )?;
+        if let Some(keys) = &export.shielded_pq_keys {
+            context.switched_fvk =
+                Some(Arc::new(shielded_pq::switched_fvk(&context, export, keys)?));
+        }
         #[cfg(test)]
         let context = Self {
             fixture_seed_fingerprint: Some(*export.seed_fingerprint.as_bytes()),

@@ -359,6 +359,8 @@ pub struct AccountExport {
     /// `vizor_vault_core::signing_account::SigningAccountContext::verified_quantum_safe_key`
     /// checks them.
     pub pq_keys: Option<pq_keys::AccountPqKeys>,
+    /// Independent, unverified shielded viewing extension (field 25).
+    pub shielded_pq_keys: Option<Box<pq_keys::ShieldedPqKeys>>,
 }
 
 /// Zeroizes a rejected or replaced wallet display name before it is dropped.
@@ -398,7 +400,7 @@ impl std::fmt::Debug for AccountExport {
 }
 
 /// Equality compares network, index, UFVK and account commitment. It ignores
-/// the derivation fingerprint, display name and signed PQ key extension.
+/// the derivation fingerprint, display name and signed PQ key extensions.
 /// Compare encoded bytes for wire equality and verify PQ keys separately.
 impl PartialEq for AccountExport {
     fn eq(&self, other: &Self) -> bool {
@@ -450,6 +452,7 @@ impl AccountExport {
             account_commitment,
             display_name: None,
             pq_keys: None,
+            shielded_pq_keys: None,
         })
     }
     pub fn with_display_name(mut self, mut name: Option<String>) -> Result<Self, Error> {

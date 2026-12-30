@@ -25,6 +25,7 @@ use crate::{
 };
 use vizor_vault_core::{
     NetworkId,
+    shielded_pq::PreparedShieldedKeys,
     signing_account::SigningAccountContext,
     signing_round_verification::{SigningRoundLimits, SigningRoundPrepareError},
     transparent_inputs::TransparentAccountContext,
@@ -519,7 +520,7 @@ impl VaultViewingIdentityBinding {
 
 impl VaultProcessViewingIdentity {
     /// The public key-0 address prepared with this viewing identity. No seed or
-    /// account public-key array is retained. Signing identities stay unprepared.
+    /// ZIP 333 public-key array is retained. Shielded viewing data is bound separately.
     pub fn prepared_pq_receive_address(&self) -> Option<&str> {
         self.prepared_pq_address.as_deref().map(String::as_str)
     }
@@ -555,10 +556,16 @@ impl VaultProcessViewingIdentity {
             || binding.account_index != context.account_index()
             || bound != context.account_commitment()
             || export.network != context.network()
+            || export.seed_fingerprint != self.signing_account.account_export().seed_fingerprint
         {
             export.canonical_ufvk.zeroize();
             return Err(VaultError::DerivationFailed);
         }
+        export.shielded_pq_keys = self
+            .signing_account
+            .account_export()
+            .shielded_pq_keys
+            .clone();
         Ok(export)
     }
 
@@ -855,7 +862,25 @@ impl VaultMaterial {
         )
         .map(crate::inline_key_slot::InlineKeySlot::new)
         .map_err(|_| VaultError::DerivationFailed)?;
-        self.account_export_from_keys(seed, key.as_ref(), transparent.as_ref())
+        let shielded = PreparedShieldedKeys::derive(key.as_ref());
+        let sapling = crate::derive_sapling_dfvk(self.network, self.account_index, seed)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        self.disclosure_export(seed, shielded, sapling.to_bytes(), transparent.as_ref())
+    }
+
+    fn disclosure_export(
+        &self,
+        seed: &[u8],
+        shielded: PreparedShieldedKeys,
+        sapling: [u8; 128],
+        transparent: &transparent::keys::AccountPrivKey,
+    ) -> Result<AccountExport, VaultError> {
+        let mut export =
+            self.export_viewing_keys(seed, *shielded.orchard_fvk(), sapling, transparent)?;
+        shielded
+            .bind(seed, transparent, &mut export)
+            .map_err(|_| VaultError::DerivationFailed)?;
+        Ok(export)
     }
 
     /// Preserves the unchanged protected-record integrity commitment. This
@@ -958,7 +983,9 @@ impl VaultMaterial {
     /// short-lived seed before the seed is dropped.
     pub fn process_viewing_identity(&self) -> Result<VaultProcessViewingIdentity, VaultError> {
         let seed = self.seed()?;
-        self.process_viewing_identity_from_seed(seed.as_slice())
+        Self::identity_from_export(TemporaryAccountExport::new(
+            self.account_export_from_seed(seed.as_slice())?,
+        ))
     }
 
     pub fn process_viewing_identity_with_passphrase(
@@ -966,7 +993,9 @@ impl VaultMaterial {
         passphrase: &crate::passphrase::NativePassphrase,
     ) -> Result<VaultProcessViewingIdentity, VaultError> {
         let seed = self.seed_with_passphrase(passphrase)?;
-        self.process_viewing_identity_from_seed(seed.as_slice())
+        Self::identity_from_export(TemporaryAccountExport::new(
+            self.account_export_from_seed(seed.as_slice())?,
+        ))
     }
 
     /// Consumes authenticated custody material before the derived viewing
@@ -1064,7 +1093,7 @@ impl VaultMaterial {
         let derive_orchard = &|| {
             let sk = crate::derive_spending_key(network, index, seed)
                 .map_err(|_| VaultError::DerivationFailed)?;
-            Ok::<_, VaultError>(FullViewingKey::from(sk.as_ref()).to_bytes())
+            Ok::<_, VaultError>(PreparedShieldedKeys::derive(sk.as_ref()))
         };
         let derive_pq = &|| vizor_vault_core::bonsai::prepare_receive_address(seed, network, index);
         // Only borrow the seed. Private keys stay in their deriving thread's
@@ -1099,7 +1128,7 @@ impl VaultMaterial {
                 Some(handle) => handle.join().map_err(|_| VaultError::DerivationFailed)??,
                 None => derive_orchard()?,
             };
-            let export = TemporaryAccountExport::new(self.export_viewing_keys(
+            let export = TemporaryAccountExport::new(self.disclosure_export(
                 seed,
                 orchard,
                 sapling.to_bytes(),
@@ -1565,7 +1594,16 @@ mod tests {
                 }
                 .unwrap();
                 assert!(prepared.matches(&raw));
-                assert_eq!(prepared.account_export().unwrap().network, network);
+                let export = prepared.account_export().unwrap();
+                assert_eq!(export.network, network);
+                assert!(export.shielded_pq_keys.is_some());
+                assert!(export.pq_keys.is_none());
+                let encode = |identity: &VaultProcessViewingIdentity| {
+                    vizor_vault_protocol::Message::AccountExport(identity.account_export().unwrap())
+                        .encode_sensitive()
+                        .unwrap()
+                };
+                assert!(encode(&prepared) == encode(&raw));
                 let address = prepared
                     .prepared_pq_receive_address()
                     .expect("key 0 prepared");
@@ -1808,6 +1846,9 @@ mod tests {
             changed.seed_fingerprint.0[0] ^= 1;
             assert_eq!(export, changed);
             let original = SigningAccountContext::from_account_export(&export).unwrap();
+            assert!(SigningAccountContext::from_account_export(&changed).is_err());
+            // An export without field 25 still needs the independent fresh-origin check.
+            changed.shielded_pq_keys = None;
             let altered = SigningAccountContext::from_account_export(&changed).unwrap();
             let fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
             assert!(fresh.verify_signing_account(&original));

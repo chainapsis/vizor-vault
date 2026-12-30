@@ -13,6 +13,14 @@ message Account {
   optional string display_name = 21;
   PqKeys pq_keys = 23;
   bytes pq_binding_signature = 24;
+  ShieldedPqKeys shielded_pq_keys = 25;
+}
+
+message ShieldedPqKeys {
+  uint32 scheme = 1; // Bonsai Lite = 1
+  bytes public_key = 2; // 36 bytes
+  bytes trapdoor_secret = 3; // 32 bytes, private viewing material
+  bytes binding_signature = 4; // 64-byte compact low-S ECDSA
 }
 
 message PqKeys {
