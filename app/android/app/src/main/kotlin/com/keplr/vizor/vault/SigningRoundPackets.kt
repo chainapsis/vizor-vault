@@ -23,8 +23,7 @@ internal sealed class SigningRoundPackets(
     protected abstract fun latchCleanupFault()
 
     protected class Review(
-        val id: String, val handle: ByteArray, val binding: ByteArray, val requestDigest: String,
-        val itemCount: Int, val canonicalBytes: Int, val frameCount: Int,
+        val id: String, val handle: ByteArray, val binding: ByteArray, val facts: SigningRoundReviewFacts,
     ) {
         fun erase() { handle.fill(0); binding.fill(0) }
     }
@@ -98,8 +97,7 @@ internal sealed class SigningRoundPackets(
             val replacement = outcome == 3
             if (replacement != (previousNativeId != null && previousNativeId != facts.operationId)) fail(VaultFailureCode.NATIVE)
             val nextId = if (replacement) randomId() else id
-            val review = Review(randomId(), ByteArray(32), binding, facts.requestDigest,
-                facts.memberCount, facts.canonicalBytes, facts.fragmentCount)
+            val review = Review(randomId(), ByteArray(32), binding, facts)
             val reply = mapOf("version" to 1, "outcome" to if (replacement) "replaced" else "reviewed",
                 "id" to id, "ownerId" to nextId, "phase" to "reviewing",
                 "reviewId" to review.id, "binding" to binding.hex(), "review" to root)

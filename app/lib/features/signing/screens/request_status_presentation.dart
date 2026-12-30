@@ -91,6 +91,9 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      const ControllerMessage(ControllerMessageCode.mainnetBlockedPendingAudit),
+      const ControllerMessage(ControllerMessageCode.hybridNotSupported),
+      const ControllerMessage(ControllerMessageCode.feeExceedsMinimum),
       SharedRequestController.unreviewableMemoMessage,
       SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
@@ -194,6 +197,9 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if ({
     ControllerMessageCode.unsupportedRequest,
     ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.mainnetBlockedPendingAudit,
+    ControllerMessageCode.hybridNotSupported,
+    ControllerMessageCode.feeExceedsMinimum,
     ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {

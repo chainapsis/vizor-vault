@@ -33,6 +33,7 @@ enum Details<'a> {
         self_upgrade_only: bool,
         moved_to_new_keys_zat: u64,
         external_outputs: Vec<Recipient<'a>>,
+        funded_notes: usize,
         orchard_spends: usize,
         rule_min_fee_zat: u64,
     },
@@ -52,7 +53,7 @@ pub(crate) fn encode_hwks_review(
         ReviewedRequest::KeySwitch(r) => {
             let s = r.summary();
             (
-                "key_switch",
+                KEY_SWITCH_PURPOSE,
                 Content {
                     request_fingerprint: HexBytes(&s.request_id),
                     sighash: HexBytes(&s.sighash),
@@ -75,6 +76,7 @@ pub(crate) fn encode_hwks_review(
                                 memo: o.memo.as_deref(),
                             })
                             .collect(),
+                        funded_notes: r.funded_notes(),
                         orchard_spends: s.orchard_spends,
                         rule_min_fee_zat: s.rule_min_fee,
                     },
@@ -84,7 +86,7 @@ pub(crate) fn encode_hwks_review(
         ReviewedRequest::PqShielded(r) => {
             let s = r.summary();
             (
-                "pq_shielded",
+                PQ_SHIELDED_PURPOSE,
                 Content {
                     request_fingerprint: HexBytes(&s.request_id),
                     sighash: HexBytes(&s.sighash),

@@ -645,6 +645,15 @@ abstract final class ScreenCopy {
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
+  static const mainnetBlockedPendingAuditTitle = 'Mainnet upgrades are on hold';
+  static const mainnetBlockedPendingAuditDetail =
+      'Shielded key upgrades and post-quantum shielded payments are unavailable on Mainnet until the security audit is complete.';
+  static const hybridNotSupportedTitle = 'Unsupported shielded format';
+  static const hybridNotSupportedDetail =
+      'Vault can’t verify this type of shielded transaction yet. Create a new request in Vizor Wallet using a supported format.';
+  static const feeExceedsMinimumTitle = 'Fee exceeds the minimum';
+  static const feeExceedsMinimumDetail =
+      'Vault can’t sign this request with a fee above the required minimum. Create a new request in Vizor Wallet with the minimum fee.';
   static const unreviewableMemoRefusal = 'Vault can’t review a hidden memo';
   static const unreviewableMemoRefusalDetail =
       'Vault won’t sign a request with a hidden memo. $prepareNewRequest';

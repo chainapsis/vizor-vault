@@ -145,6 +145,16 @@ final class SharedSpendResponse {
   final List<int> coarserFrameCounts;
   final int repairFrameCount;
 
+  bool matchesProjection(NativeSigningRoundReview review) {
+    if (review.purpose == NativeSigningRoundPurpose.keySwitch) {
+      return frameCount <= review.projectedResponseFragments &&
+          coarserFrameCounts.isEmpty;
+    }
+    return frameCount == review.projectedResponseFragments &&
+        coarserFrameCounts.isNotEmpty ==
+            (frameCount * 2 <= ResponseLimits.maximumCycleFrames);
+  }
+
   int get primarySlots => frameCount + repairFrameCount;
 
   int? countForSlot(int index) {
@@ -857,14 +867,17 @@ SharedSpendResponse _response(String id, Object? value) {
   // One coarser frame carries one shard instead of two. Both cycles
   // include matching parity slots except a one-frame primary.
   final coarse = frameCount * 2;
-  final hasCoarse = coarse <= ResponseLimits.maximumCycleFrames;
+  // Key Switch can omit the coarser cycle even when it would fit. Match
+  // that exception to the frozen purpose before exposing the frame source.
   if (rawCoarser is! List ||
-      rawCoarser.length != (hasCoarse ? 1 : 0) ||
-      (hasCoarse &&
-          (rawCoarser.single is! int || rawCoarser.single != coarse)) ||
+      rawCoarser.length > 1 ||
+      (rawCoarser.isNotEmpty &&
+          (coarse > ResponseLimits.maximumCycleFrames ||
+              rawCoarser.single is! int ||
+              rawCoarser.single != coarse)) ||
       repair is! int ||
       repair != (frameCount == 1 ? 0 : frameCount) ||
-      frameCount + repair + (hasCoarse ? 2 * coarse : 0) >
+      frameCount + repair + (rawCoarser.isNotEmpty ? 2 * coarse : 0) >
           ResponseLimits.maximumResponseSlots) {
     throw const FormatException();
   }
