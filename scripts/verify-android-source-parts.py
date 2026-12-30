@@ -18,12 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "com.keplr.vizor.vault.e2e"
 verify_runtime_network_entry = runpy.run_path(str(ROOT / "scripts/read-fixture-network.py"))["verify_runtime_network_entry"]
 CAPTURE = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
-ACCOUNT_EXPORT = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
+ACCOUNT_EXPORT = ROOT / "fixtures/sapling-viewing-account/testnet-shielded-pq.pb"
 SOURCE_BUILDER = "public-testnet-account-export-orchard-transparent-signing-round-v1"
-MANIFEST_SHA256 = "2620e45b1c07564c130c57b1ce0b4de1dc257a10f3584905d66ec7312f747ae6"
+MANIFEST_SHA256 = "018bfe9606cdafe0c2ad7d2c116d083813575fc524d141674b2b00d03a6d8384"
 REQUEST_SHA256 = "b9ac11334c7a2c3217be9ce029ea5e48e521ea819324e384195f560839f324e6"
 REVIEW_ORACLE_SHA256 = "afcb483cb69fcf66fc4e9a702a97e5b7f4f99423760ecc8840ca12c413cb3363"
-ACCOUNT_EXPORT_SHA256 = "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da"
+ACCOUNT_EXPORT_SHA256 = "f4fac8d2d82fae9612e0a8d9dbaf3f812f5acbf95c6016b24b795bd4bcc47d0a"
 ACCOUNT_COMMITMENT = "88d49a344ec034bb93b7ec80368b556170bf640a6702d4c78f80ff0d4cca4672"
 CASES = {
     "at-source-limit": (256, 258, "review", False),
