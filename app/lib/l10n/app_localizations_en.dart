@@ -2106,9 +2106,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get preparingScanner => 'Preparing scanner…';
 
   @override
-  String get selectWord => 'Select word';
-
-  @override
   String get findItOnYourPaperAfter =>
       'Find it on your paper.\nAfter 3 wrong picks, the check restarts.';
 
@@ -3891,7 +3888,4 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get languageScope => 'Applies to all vaults on this device.';
-
-  @override
-  String get languageOpenPicker => 'Change language';
 }

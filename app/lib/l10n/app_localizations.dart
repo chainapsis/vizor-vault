@@ -3827,12 +3827,6 @@ abstract class AppLocalizations {
   /// **'Preparing scanner…'**
   String get preparingScanner;
 
-  /// No description provided for @selectWord.
-  ///
-  /// In en, this message translates to:
-  /// **'Select word'**
-  String get selectWord;
-
   /// No description provided for @findItOnYourPaperAfter.
   ///
   /// In en, this message translates to:
@@ -6425,12 +6419,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Applies to all vaults on this device.'**
   String get languageScope;
-
-  /// No description provided for @languageOpenPicker.
-  ///
-  /// In en, this message translates to:
-  /// **'Change language'**
-  String get languageOpenPicker;
 }
 
 class _AppLocalizationsDelegate

@@ -670,7 +670,6 @@
   "unlockVizorVault": "Unlock Vizor Vault",
   "theLockCouldNotBeDrawn": "The lock could not be drawn.",
   "preparingScanner": "Preparing scanner…",
-  "selectWord": "Select word",
   "findItOnYourPaperAfter": "Find it on your paper.\nAfter 3 wrong picks, the check restarts.",
   "yourSecretPassphraseIsShownAgain": "Your secret passphrase is shown again.",
   "vizorVaultCanNeverShowThese": "Vizor Vault can never show these words again after setup.",
@@ -2072,6 +2071,5 @@
   "pin": "PIN",
   "language": "Language",
   "languageSystem": "Device language",
-  "languageScope": "Applies to all vaults on this device.",
-  "languageOpenPicker": "Change language"
+  "languageScope": "Applies to all vaults on this device."
 }

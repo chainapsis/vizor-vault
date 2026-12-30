@@ -514,7 +514,7 @@
   "oneTimeOffRefusalDetail": "설정 › 실험 기능에서 켠 뒤 다시 스캔해 주세요.",
   "unreadableQrRefusal": "이 QR 코드를 읽을 수 없어요",
   "unreadableQrRefusalDetail": "QR 코드 일부가 손상됐거나 빠졌어요. Vizor Wallet에서 요청을 다시 표시한 뒤 처음부터 스캔해 주세요.",
-  "unreviewableMemoRefusal": "내용을 볼 수 없는 메모가 있어요",
+  "unreviewableMemoRefusal": "메모 내용을 볼 수 없어요",
   "unreviewableMemoRefusalDetail": "내용을 볼 수 없는 메모가 있는 요청에는 서명하지 않아요. Vizor Wallet으로 돌아가 새 요청을 만들어 주세요.",
   "requestSizeRefusal": "요청이 너무 커서 한 번에 서명할 수 없어요",
   "requestSizeRefusalDetail": "Vizor Wallet에서 더 적은 금액을 보내거나 요청을 여러 개로 나눠 주세요.",
@@ -621,7 +621,6 @@
   "unlockVizorVault": "Vizor Vault 잠금 해제",
   "theLockCouldNotBeDrawn": "자물쇠 그림을 표시하지 못했어요.",
   "preparingScanner": "스캐너 준비 중…",
-  "selectWord": "단어 고르기",
   "findItOnYourPaperAfter": "종이에 적은 단어를 보고 골라 주세요.\n3번 틀리면 처음부터 다시 시작해요.",
   "yourSecretPassphraseIsShownAgain": "복구 문구를 다시 표시했어요.",
   "vizorVaultCanNeverShowThese": "초기 설정을 마치면 Vizor Vault에서 이 단어들을 다시는 볼 수 없어요.",
@@ -1052,6 +1051,5 @@
   "pin": "PIN",
   "language": "언어",
   "languageSystem": "기기 설정 따르기",
-  "languageScope": "이 기기의 모든 금고에 적용돼요.",
-  "languageOpenPicker": "언어 변경"
+  "languageScope": "이 기기의 모든 금고에 적용돼요."
 }

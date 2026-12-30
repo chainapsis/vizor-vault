@@ -514,8 +514,8 @@
   "oneTimeOffRefusalDetail": "请在“设置”›“实验功能”中开启，然后重新扫描。",
   "unreadableQrRefusal": "无法读取此二维码",
   "unreadableQrRefusalDetail": "二维码有部分损坏或漏扫。请在 Vizor Wallet 中重新显示请求，然后从头扫描。",
-  "unreviewableMemoRefusal": "此请求包含无法查看的备注",
-  "unreviewableMemoRefusalDetail": "包含无法查看的备注时，不会签名。请返回 Vizor Wallet，创建新的请求。",
+  "unreviewableMemoRefusal": "备注无法查看",
+  "unreviewableMemoRefusalDetail": "请求包含无法查看的备注时，不会签名。请返回 Vizor Wallet，创建新的请求。",
   "requestSizeRefusal": "此请求过大，无法一次签名",
   "requestSizeRefusalDetail": "请在 Vizor Wallet 中减少发送金额，或拆分为多个请求。",
   "externalSaplingRecipientRefusal": "无法将 Sapling 资金发送至 Sapling 地址",
@@ -621,7 +621,6 @@
   "unlockVizorVault": "解锁 Vizor Vault",
   "theLockCouldNotBeDrawn": "未能绘制锁的图像。",
   "preparingScanner": "正在准备扫描器…",
-  "selectWord": "选择单词",
   "findItOnYourPaperAfter": "请对照纸上的记录选择。\n选错 3 次后，将从头开始。",
   "yourSecretPassphraseIsShownAgain": "已再次显示助记词。",
   "vizorVaultCanNeverShowThese": "完成初始设置后，Vizor Vault 将永远无法再次显示这些单词。",
@@ -1052,6 +1051,5 @@
   "pin": "PIN 码",
   "language": "语言",
   "languageSystem": "跟随设备设置",
-  "languageScope": "适用于此设备上的所有保险库。",
-  "languageOpenPicker": "更改语言"
+  "languageScope": "适用于此设备上的所有保险库。"
 }

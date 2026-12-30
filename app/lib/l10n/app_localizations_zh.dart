@@ -1616,11 +1616,11 @@ class AppLocalizationsZh extends AppLocalizations {
       '二维码有部分损坏或漏扫。请在 Vizor Wallet 中重新显示请求，然后从头扫描。';
 
   @override
-  String get unreviewableMemoRefusal => '此请求包含无法查看的备注';
+  String get unreviewableMemoRefusal => '备注无法查看';
 
   @override
   String get unreviewableMemoRefusalDetail =>
-      '包含无法查看的备注时，不会签名。请返回 Vizor Wallet，创建新的请求。';
+      '请求包含无法查看的备注时，不会签名。请返回 Vizor Wallet，创建新的请求。';
 
   @override
   String get requestSizeRefusal => '此请求过大，无法一次签名';
@@ -1953,9 +1953,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get preparingScanner => '正在准备扫描器…';
-
-  @override
-  String get selectWord => '选择单词';
 
   @override
   String get findItOnYourPaperAfter => '请对照纸上的记录选择。\n选错 3 次后，将从头开始。';
@@ -3672,7 +3669,4 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get languageScope => '适用于此设备上的所有保险库。';
-
-  @override
-  String get languageOpenPicker => '更改语言';
 }
