@@ -220,7 +220,7 @@ struct CapturedRoundReview {
     /// Presented values projected from the typed review, not from `parsed`.
     display: serde_json::Value,
     proof: serde_json::Value,
-    account: Vec<u8>,
+    account: Zeroizing<Vec<u8>>,
     request: Vec<u8>,
 }
 
@@ -418,7 +418,7 @@ fn capture_live_payment(
         display,
         proof,
         account: vizor_vault_protocol::Message::AccountExport(account)
-            .encode()
+            .encode_zeroizing()
             .unwrap(),
         request: request.encode().unwrap(),
     }

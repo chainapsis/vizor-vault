@@ -62,7 +62,6 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
     let fixture = build_vault_fixture()?;
     let signed = sign_vault_fixture(&fixture)?;
     let artifacts = [
-        ("account-export.pb", signed.account_wire),
         ("request.pb", signed.request_wire),
         ("response.pb", signed.response_wire),
         ("base.pczt", fixture.base_pczt),
@@ -75,6 +74,11 @@ pub fn write_fixture(destination: &Path) -> Result<()> {
     ];
     fs::create_dir_all(destination)?;
     let mut hashes = serde_json::Map::new();
+    hashes.insert(
+        "account-export.pb".into(),
+        json!(hex::encode(sha256(&signed.account_wire))),
+    );
+    fs::write(destination.join("account-export.pb"), &signed.account_wire)?;
     for (name, bytes) in artifacts {
         hashes.insert(name.into(), json!(hex::encode(sha256(&bytes))));
         fs::write(destination.join(name), bytes)?;
@@ -118,7 +122,6 @@ pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<(
         crate::receive_fixture::fixture_for_network(network, &signed.account_wire, &review)?;
     let prefix = network_label(network);
     let artifacts = [
-        (format!("{prefix}-account-export.pb"), signed.account_wire),
         (format!("{prefix}-request.pb"), signed.request_wire),
         (format!("{prefix}-request-frames.json"), frames),
         (format!("{prefix}-receive-addresses.json"), receive),
@@ -130,6 +133,12 @@ pub fn write_network_fixture(destination: &Path, network: NetworkId) -> Result<(
     ];
     fs::create_dir_all(destination)?;
     let mut files = serde_json::Map::new();
+    let account_name = format!("{prefix}-account-export.pb");
+    files.insert(
+        account_name.clone(),
+        file_entry(&account_name, &signed.account_wire),
+    );
+    fs::write(destination.join(account_name), &signed.account_wire)?;
     for (name, bytes) in &artifacts {
         files.insert(name.clone(), file_entry(name, bytes));
         fs::write(destination.join(name), bytes)?;

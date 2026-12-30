@@ -81,7 +81,8 @@ pub fn write_fixtures(destination: &Path) -> Result<()> {
     );
     let review = serde_json::to_vec_pretty(&source.review_oracle)?;
     let request = carriers.request.encode()?;
-    let account_export = vizor_vault_protocol::Message::AccountExport(source.pairing).encode()?;
+    let account_export =
+        vizor_vault_protocol::Message::AccountExport(source.pairing).encode_zeroizing()?;
     fs::create_dir(destination).context("boundary fixture destination must be fresh")?;
     fs::write(destination.join("request.pb"), &request)?;
     fs::write(destination.join("expected-review-oracle.json"), &review)?;

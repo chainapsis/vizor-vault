@@ -371,8 +371,14 @@ pub fn compare_trees_by_static_contract(left: &Path, right: &Path) -> Result<()>
             bail!("right fixture pairing kind")
         };
         ensure!(
-            Message::AccountExport(left_pairing.clone()).encode()? == left_pairing_bytes
-                && Message::AccountExport(right_pairing.clone()).encode()? == right_pairing_bytes,
+            Message::AccountExport(left_pairing.clone())
+                .encode_zeroizing()?
+                .as_slice()
+                == left_pairing_bytes
+                && Message::AccountExport(right_pairing.clone())
+                    .encode_zeroizing()?
+                    .as_slice()
+                    == right_pairing_bytes,
             "non-canonical account pairing"
         );
         validate_static_account_transition(case.directory, &left_pairing, &right_pairing)?;
@@ -782,7 +788,10 @@ pub fn verify_captured_signing_round_response_at(
         bail!("pairing kind")
     };
     ensure!(
-        Message::AccountExport(pairing.clone()).encode()? == pairing_bytes,
+        Message::AccountExport(pairing.clone())
+            .encode_zeroizing()?
+            .as_slice()
+            == pairing_bytes,
         "pairing canonical replay"
     );
     let material = public_material(case.network)?;

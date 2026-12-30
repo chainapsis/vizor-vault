@@ -429,7 +429,7 @@ fn inspect_unified_fixture(
         Message::decode_for_kind(vizor_vault_protocol::MessageKind::Account, &account_bytes)
             .context("decode account export")?;
     ensure!(
-        account_message.encode()? == account_bytes,
+        account_message.encode_zeroizing()?.as_slice() == account_bytes,
         "non-canonical account export"
     );
     let Message::AccountExport(account_export) = account_message else {

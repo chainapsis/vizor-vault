@@ -95,7 +95,7 @@ fn neither_protocol_accepts_the_other_body() {
         assert!(Message::decode_for_kind(product.message_type(), &frame).is_err());
         assert!(
             Admission::verify(
-                &product.encode().unwrap(),
+                &product.encode_zeroizing().unwrap(),
                 &local.pin().unwrap(),
                 Mode::Plain
             )

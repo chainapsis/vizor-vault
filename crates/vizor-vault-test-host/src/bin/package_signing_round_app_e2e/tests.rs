@@ -66,6 +66,12 @@ fn packaged_native_accounts_preserve_canonical_bytes() {
         };
         vizor_vault_core::signing_account::SigningAccountContext::from_account_export(&account)
             .unwrap();
-        assert_eq!(Message::AccountExport(account).encode().unwrap(), bytes);
+        assert_eq!(
+            Message::AccountExport(account)
+                .encode_zeroizing()
+                .unwrap()
+                .as_slice(),
+            bytes
+        );
     }
 }

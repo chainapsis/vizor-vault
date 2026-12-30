@@ -597,7 +597,9 @@ fn signing_round_current_capacity_geometry_is_lazy_and_bounded() {
 #[test]
 fn selected_network_display_accepts_and_labels_derived_export() {
     let _process_owner = crate::global_c_abi_test_guard();
-    let encoded = public_account_message(selected_network()).encode().unwrap();
+    let encoded = public_account_message(selected_network())
+        .encode_zeroizing()
+        .unwrap();
     let display = account_display(&hex::encode(encoded)).unwrap();
     let (value, _) = split_display(&display);
     assert_eq!(
@@ -624,7 +626,7 @@ fn export_public_account_qr_artifacts() {
         ("testnet", NetworkId::Testnet),
     ] {
         let message = public_account_message(network);
-        let bytes = message.encode().unwrap();
+        let bytes = message.encode_zeroizing().unwrap();
         let Message::AccountExport(account) = &message else {
             unreachable!()
         };
@@ -668,7 +670,7 @@ fn export_public_account_qr_artifacts() {
 fn account_display_is_bounded_and_contains_exact_encoded_qr_modules() {
     let _process_owner = crate::global_c_abi_test_guard();
     let message = public_account_message(selected_network());
-    let encoded = message.encode().unwrap();
+    let encoded = message.encode_zeroizing().unwrap();
     let display = account_display(&hex::encode(&encoded)).unwrap();
     assert!(display.len() <= MAX_DISPLAY_BYTES);
     let (value, mut packed) = split_display(&display);
@@ -727,7 +729,7 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
 
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let message = public_account_message(network);
-        let bytes = message.encode().unwrap();
+        let bytes = message.encode_zeroizing().unwrap();
         let source: &[u8] = match network {
             NetworkId::Mainnet => {
                 include_bytes!("../../../../fixtures/sapling-viewing-account/mainnet-account.pb")
@@ -780,7 +782,9 @@ fn account_frame_policy_uses_three_exact_bounded_density_cycles() {
 
 #[test]
 fn account_rejects_undeclared_wallet_height() {
-    let mut body = public_account_message(NetworkId::Mainnet).encode().unwrap();
+    let mut body = public_account_message(NetworkId::Mainnet)
+        .encode_zeroizing()
+        .unwrap();
     body.extend_from_slice(
         &vizor_vault_protocol::protobuf::encode(8, |w| w.number(22, 419200)).unwrap(),
     );
@@ -795,7 +799,7 @@ fn the_longest_account_fits_all_density_cycles() {
     };
     let account = account.with_display_name(Some("n".repeat(64))).unwrap();
     let message = Message::AccountExport(account.clone());
-    let bytes = message.encode().unwrap();
+    let bytes = message.encode_zeroizing().unwrap();
     let [frames, medium_frames, coarse_frames] =
         account_density_frames(&message, bytes.len()).unwrap();
     let density_measurements = [&frames, &medium_frames, &coarse_frames]
@@ -857,7 +861,7 @@ fn the_longest_account_with_quantum_storage_keys_fits_all_density_cycles() {
         vizor_vault_protocol::pq_keys::MAX_PQ_KEYS,
     ] {
         let message = with_keys(NetworkId::Testnet, Some("n".repeat(64)), count);
-        let bytes = message.encode().unwrap();
+        let bytes = message.encode_zeroizing().unwrap();
         assert!(bytes.len() <= MAX_ACCOUNT_BYTES);
         let [frames, medium_frames, coarse_frames] =
             account_density_frames(&message, bytes.len()).unwrap();
@@ -968,13 +972,13 @@ fn keyed_accounts_require_the_selected_network() {
 #[test]
 fn only_an_account_qr_with_keys_is_marked_as_carrying_them() {
     let network = NetworkId::Testnet;
-    let without = public_account_message(network).encode().unwrap();
+    let without = public_account_message(network).encode_zeroizing().unwrap();
     let plain = account_bytes_display_for_network(&without, network).unwrap();
     assert!(plain[4..].starts_with(b"{\"ok\":true,\"kind\":\"account\","));
     let (plain, _) = split_display(&plain);
     assert!(plain.get("quantumStorage").is_none());
     let message = with_keys(network, None, 2);
-    let bytes = message.encode().unwrap();
+    let bytes = message.encode_zeroizing().unwrap();
     let marked = account_bytes_display_for_network(&bytes, network).unwrap();
     assert!(marked[4..].starts_with(b"{\"ok\":true,\"kind\":\"account\","));
     let (marked, mut packed) = split_display(&marked);
@@ -1012,7 +1016,7 @@ fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_net
         let messages = [Message::AccountExport(base), Message::AccountExport(hidden)];
 
         for message in messages {
-            let before = message.encode().unwrap();
+            let before = message.encode_zeroizing().unwrap();
             let Message::AccountExport(account) = &message else {
                 unreachable!()
             };
@@ -1020,12 +1024,12 @@ fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_net
             assert_eq!(
                 Message::decode_for_kind(MessageKind::Account, &before)
                     .unwrap()
-                    .encode()
+                    .encode_zeroizing()
                     .unwrap(),
                 before
             );
             assert_eq!(account_qr_frames(&message).unwrap().len(), 2);
-            assert_eq!(message.encode().unwrap(), before);
+            assert_eq!(message.encode_zeroizing().unwrap(), before);
             let Message::AccountExport(account) = &message else {
                 unreachable!()
             };
@@ -1039,7 +1043,7 @@ fn base_and_passphrase_accounts_keep_canonical_bytes_and_commitments_on_both_net
 fn display_checks_wire_account_before_rendering() {
     let _process_owner = crate::global_c_abi_test_guard();
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-        let mut bytes = public_account_message(network).encode().unwrap();
+        let mut bytes = public_account_message(network).encode_zeroizing().unwrap();
         let display = account_bytes_display_for_network(&bytes, network).unwrap();
         let (value, _) = split_display(&display);
         assert_eq!(value["accountIndex"], 0);
@@ -1090,7 +1094,9 @@ fn display_rejects_other_messages_networks_accounts_and_oversized_data() {
                 .unwrap();
         assert!(
             account_display(&hex::encode(
-                Message::AccountExport(candidate).encode().unwrap()
+                Message::AccountExport(candidate)
+                    .encode_zeroizing()
+                    .unwrap()
             ))
             .is_err()
         );

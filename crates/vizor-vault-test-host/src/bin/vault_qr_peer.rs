@@ -120,7 +120,7 @@ impl Peer {
         // no longer fits the QR side bound once the account carries its
         // Quantum-Safe keys.
         let message = Message::AccountExport(a);
-        let bytes = message.encode().map_err(|_| LIMIT)?.len();
+        let bytes = message.encode_zeroizing().map_err(|_| LIMIT)?.len();
         let encoder = Encoder::for_account_multipart(&message, bytes.div_ceil(ACCOUNT_FRAMES))
             .map_err(|_| LIMIT)?;
         if encoder.fragment_count() != ACCOUNT_FRAMES {

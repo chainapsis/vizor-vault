@@ -168,7 +168,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let root = output.join(case);
     std::fs::create_dir(&root)?;
     std::fs::create_dir(root.join("rounds"))?;
-    let account_bytes = vizor_vault_protocol::Message::AccountExport(export).encode()?;
+    let account_bytes = vizor_vault_protocol::Message::AccountExport(export).encode_zeroizing()?;
     let case_bytes = serde_json::to_vec_pretty(&case_json)?;
     let review_bytes = serde_json::to_vec_pretty(&review_json)?;
     let projection_bytes = serde_json::to_vec_pretty(&projection)?;

@@ -119,7 +119,7 @@ fn candidate_identity_vectors_cover_both_networks_and_scope_order() {
 fn size_probe(export: AccountExport) -> usize {
     let replacement = profile(&export);
     let message = Message::AccountExport(export);
-    let mut body = message.encode().unwrap();
+    let mut body = message.encode_zeroizing().unwrap();
     assert!(Message::decode_for_kind(message.message_type(), &body).is_ok());
     let mut d = protobuf::Reader::new(&body);
     d.number(2).unwrap();

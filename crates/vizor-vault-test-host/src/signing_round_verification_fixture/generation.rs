@@ -76,7 +76,7 @@ fn generate_case(root: &Path, case: CaseSpec, descriptors: &mut Vec<FileDescript
     let case_root = root.join(&base);
     fs::create_dir_all(case_root.join("members"))?;
     fs::create_dir_all(case_root.join("rounds"))?;
-    let pairing_bytes = Message::AccountExport(pairing.clone()).encode()?;
+    let pairing_bytes = Message::AccountExport(pairing.clone()).encode_zeroizing()?;
     write_case_file(
         root,
         &base.join("account-export.pb"),
