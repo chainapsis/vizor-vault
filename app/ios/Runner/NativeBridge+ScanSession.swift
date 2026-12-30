@@ -420,7 +420,8 @@ extension NativeBridge {
       }
       guard !refuses(VAULT_ADMIT_START, result, "Address scan is unavailable now.") else { return }
       guard accountDisplayIsSafe, cameraAuthorized else {
-        result(Self.flutterError(code: "vault_unavailable", message: "Private camera is unavailable now.")); return
+        let code = accountDisplayIsSafe ? "vault_camera_permission" : "vault_inactive"
+        result(Self.flutterError(code: code, message: "Private camera is unavailable now.")); return
       }
       addressScans.start(id: id) { completion in
         switch completion {

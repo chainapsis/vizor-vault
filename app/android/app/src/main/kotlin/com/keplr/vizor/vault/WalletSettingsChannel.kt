@@ -58,9 +58,11 @@ internal class WalletSettingsChannel(
                 if (settings != null) reply["policy"] = settings.first.channelValue
                 result.success(reply)
             }
-        } catch (_: Exception) {
-            if (signingSettings) result.error("vault_storage", "Signing settings could not be read.", null)
-            else result.error("vault_unavailable", "The selected vault is unavailable.", null)
+        } catch (error: Exception) {
+            if (signingSettings) {
+                val code = (error as? VaultFailure)?.code ?: VaultFailureCode.STORAGE
+                result.error(androidVaultChannelCode(code), "Signing settings could not be read.", null)
+            } else result.error("vault_unavailable", "The selected vault is unavailable.", null)
         }
     }
 

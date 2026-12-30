@@ -314,7 +314,7 @@ void main() {
             }
             if (++reads == 1) {
               if (timeout) return first.future;
-              throw PlatformException(code: 'read_failed');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             return next.future;
           },
@@ -913,7 +913,9 @@ void main() {
         PlatformAppAppearanceClient.channel,
         (call) async {
           calls.add(call.method);
-          if (calls.length == 1) throw PlatformException(code: 'unavailable');
+          if (calls.length == 1) {
+            throw PlatformException(code: 'app_appearance_unavailable');
+          }
           return {'version': 1, 'enabled': false};
         },
       );
@@ -962,7 +964,9 @@ void main() {
         PlatformAppAppearanceClient.channel,
         (call) async {
           calls.add(call.method);
-          if (calls.length == 1) throw PlatformException(code: 'unavailable');
+          if (calls.length == 1) {
+            throw PlatformException(code: 'app_appearance_unavailable');
+          }
           return {'version': 1, 'enabled': true};
         },
       );

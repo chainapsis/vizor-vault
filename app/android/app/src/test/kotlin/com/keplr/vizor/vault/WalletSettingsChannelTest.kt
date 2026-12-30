@@ -71,7 +71,7 @@ class WalletSettingsChannelTest {
             secondMethod = if (methodChanged) WalletCredentialMethod.PASSWORD else WalletCredentialMethod.PIN
             secondId = if (methodChanged) 1 else 2
             for ((method, error) in listOf("readVaultUnlockSettings" to "vault_unavailable",
-                    "readVaultSigningSettings" to "vault_storage")) {
+                    "readVaultSigningSettings" to "vault_cancelled")) {
                 ids.clear()
                 val reply = send(method)
                 assertEquals(1, reply.count)

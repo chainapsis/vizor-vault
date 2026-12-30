@@ -54,7 +54,7 @@ void main() {
             attempts.add(id as String);
             if (call.method == 'launchVaultRetirement') {
               if (!confirmedCancellation) {
-                throw PlatformException(code: 'retirement_unconfirmed');
+                throw PlatformException(code: 'vault_unavailable');
               }
               return {'version': 1, 'id': id, 'status': 'cancelled'};
             }

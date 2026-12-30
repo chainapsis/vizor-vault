@@ -30,6 +30,7 @@ enum IOSVaultFailure: Error, Equatable {
     if let code = rustRefusalChannelCode { return code }
     switch self {
     case .rustStatus: return "vault_native_status"
+    case .retirementRefused: return "vault_retirement_refused"
     case .custodyMissing: return "vault_custody_missing"
     case .biometricPolicyChangedFaceID: return "vault_biometric_policy_changed_face_id"
     case .biometricPolicyChangedTouchID: return "vault_biometric_policy_changed_touch_id"

@@ -1492,7 +1492,7 @@ void main() {
           (call) async {
             calls.add(call.method);
             if (calls.length == 1) {
-              throw PlatformException(code: 'unavailable');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             return {'version': 1, 'enabled': false};
           },
@@ -1569,7 +1569,7 @@ void main() {
           (call) async {
             calls.add(call.method);
             if (calls.length == 1) {
-              throw PlatformException(code: 'unavailable');
+              throw PlatformException(code: 'app_appearance_unavailable');
             }
             return {'version': 1, 'enabled': false};
           },

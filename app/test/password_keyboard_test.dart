@@ -64,7 +64,7 @@ void main() {
           if (call.method == 'vaultKeyboardWrite') {
             writes++;
             stored = call.arguments['enabled'] as bool;
-            throw PlatformException(code: 'lost_reply');
+            throw PlatformException(code: 'app_appearance_unavailable');
           }
           return {'version': 1, 'enabled': invalid ? 1 : stored};
         },
