@@ -225,7 +225,7 @@ fn binding_digest_covers_the_canonical_value_without_either_field_tag() {
     use sha2::{Digest, Sha256};
     let base = account(decode(&fixture("testnet")).unwrap());
     let mut hash = Sha256::new();
-    hash.update(b"VizorVault/PQKeys/v1");
+    hash.update(concat!("vizor-vault/", "account-pq-keys/v1\0"));
     hash.update(base.account_commitment.as_bytes());
     hash.update(value(&[(1, 1), (2, 0), (3, 0)], &[&[1; 40], &[2; 40]]));
     let expected: [u8; 32] = hash.finalize().into();
@@ -469,5 +469,57 @@ fn densities_carry_the_same_canonical_body(bytes: Vec<u8>) {
             receiver.receive(&single, Duration::ZERO),
             Err(Error::MixedSession)
         );
+    }
+}
+
+#[test]
+fn shielded_keys_are_canonical_independent_and_outside_account_identity() {
+    let mut nested = vec![8, 1];
+    proto::field(&mut nested, 2, &[2; 36]);
+    proto::field(&mut nested, 3, &[3; 32]);
+    proto::field(&mut nested, 4, &[4; 64]);
+    assert_eq!(nested.len(), 140);
+    for base in [fixture("testnet"), paired_fixture()] {
+        let original = account(decode(&base).unwrap());
+        let body = |value: &[u8]| {
+            let mut b = base.clone();
+            proto::field(&mut b, 25, value);
+            b
+        };
+        let valid = body(&nested);
+        assert_eq!(valid.len(), base.len() + 144);
+        let parsed = account(decode(&valid).unwrap());
+        assert!(original.same_account_and_fingerprint(&parsed));
+        assert_eq!(parsed.pq_keys, original.pq_keys);
+        let shielded = parsed.shielded_pq_keys.as_ref().unwrap();
+        assert_eq!(shielded.public_key, [2; 36]);
+        assert!(shielded.trapdoor_secret[..] == [3; 32]);
+        assert_eq!(shielded.binding_signature, [4; 64]);
+        assert_eq!(Message::AccountExport(parsed).encode().unwrap(), valid);
+        let mut duplicate = valid.clone();
+        proto::field(&mut duplicate, 25, &nested);
+        assert!(decode(&duplicate).is_err());
+        for scheme in [&[][..], &[8, 0], &[8, 2], &[8, 129, 0], &[8, 1, 8, 1]] {
+            assert!(decode(&body(&[scheme, &nested[2..]].concat())).is_err());
+        }
+        for (field, width) in [(2, 36), (3, 32), (4, 64)] {
+            for size in [width - 1, width + 1] {
+                let mut malformed = vec![8, 1];
+                for (tag, length) in [(2, 36), (3, 32), (4, 64)] {
+                    proto::field(
+                        &mut malformed,
+                        tag,
+                        &vec![tag; if tag == field { size } else { length }],
+                    );
+                }
+                assert_eq!(
+                    decode(&body(&malformed)),
+                    Err(Error::InvalidFixedLength { expected: width })
+                );
+            }
+        }
+        let mut extra = nested.clone();
+        proto::field(&mut extra, 5, &[1]);
+        assert!(decode(&body(&extra)).is_err());
     }
 }

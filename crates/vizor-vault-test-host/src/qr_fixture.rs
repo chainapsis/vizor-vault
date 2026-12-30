@@ -16,6 +16,8 @@ const ACCOUNT: &[u8] =
 const CURRENT_ACCOUNT: &[u8] = include_bytes!(
     "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.pb"
 );
+const SHIELDED_ACCOUNT: &[u8] =
+    include_bytes!("../../../fixtures/sapling-viewing-account/testnet-shielded-pq.pb");
 const VAULT_REQUEST: &[u8] =
     include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.pb");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
@@ -62,7 +64,7 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
 
 /// Write the canonical unnamed identity fixture for the public synthetic vault.
 /// This is not the runtime selected-slot export: native account QR evidence
-/// must independently check its selected name and exact six-key plain map.
+/// must independently check its selected name and exact shielded disclosure.
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(
@@ -709,11 +711,14 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
     ensure!(
         compiled.display_name.is_none()
             && compiled.pq_keys.is_none()
-            && compiled == frozen
+            && compiled.shielded_pq_keys.is_some()
+            && compiled.same_account_and_fingerprint(&frozen)
+            && SHIELDED_ACCOUNT.len() == canonical.len() + 144
+            && SHIELDED_ACCOUNT.starts_with(canonical)
             && Message::AccountExport(compiled.clone())
                 .encode()?
                 .as_slice()
-                == canonical,
+                == SHIELDED_ACCOUNT,
         "public BIP39 projection differs from the canonical current fixture"
     );
     let bytes = Message::AccountExport(compiled.clone()).encode()?;

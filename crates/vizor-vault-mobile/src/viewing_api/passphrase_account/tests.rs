@@ -1168,6 +1168,9 @@ fn inactivity_during_preparing_or_committing_expires_published_hidden_account_af
     for during_commit in [false, true] {
         for return_expired in [true, false] {
             let _global = crate::global_c_abi_test_guard();
+            // Key preparation can take longer than the scripted 50 ms between events.
+            // Test the exact 14,999/15,000 ms boundary on the reported native clock.
+            crate::round_api::freeze_elapsed_time_for_test();
             let (ticket, payload) = setup_base(1_000);
             crate::viewing_api::set_auto_lock_delay_seconds(60);
             assert_eq!(

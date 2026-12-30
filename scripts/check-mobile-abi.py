@@ -85,7 +85,7 @@ def decode_account_export(data):
     while offset < len(data):
         tag, offset = protobuf_uint32(data, offset)
         key, wire = divmod(tag, 8)
-        assert key > previous and key in (2, 4, 5, 6, 21)
+        assert key > previous and key in (2, 4, 5, 6, 21, 25)
         assert wire == (0 if key == 2 else 2)
         previous = key
         start = offset
@@ -104,6 +104,10 @@ def decode_account_export(data):
     assert len(fields[4]) == 32 and len(fields[5].encode()) <= 1024
     assert len(fields[6]) == 32
     assert 21 not in fields or len(fields[21].encode()) <= 64
+    if 25 in fields:
+        keys = fields[25]
+        assert len(keys) == 140 and keys[:4] == bytes.fromhex("08011224")
+        assert keys[40:42] == bytes.fromhex("1a20") and keys[74:76] == bytes.fromhex("2240")
     return fields, offsets
 
 
@@ -1719,9 +1723,13 @@ def main():
     expected_mobile_export = (
         args.round_fixtures / "base-ordinary-ironwood/account-export.pb"
     ).read_bytes()
-    assert fixture_export == expected_mobile_export
     viewing_account = (ROOT / "fixtures/sapling-viewing-account/testnet-account.pb").read_bytes()
-    assert viewing_account == expected_mobile_export
+    shielded = (ROOT / "fixtures/sapling-viewing-account/testnet-shielded-pq.pb").read_bytes()
+    assert fixture_export == viewing_account == shielded[:-144]
+    assert shielded == expected_mobile_export
+    assert hashlib.sha256(shielded).hexdigest() == (
+        "f4fac8d2d82fae9612e0a8d9dbaf3f812f5acbf95c6016b24b795bd4bcc47d0a"
+    )
     decode_account_export(viewing_account)
     export_intent = bytes([0xA5]) * 32
     assert library.vault_custody_export_begin(2, None, 32).status == 1
@@ -1921,7 +1929,9 @@ def main():
     selected_name.decode("utf-8")
     assert presentation["extra"][2 + name_length:130] == bytes(128 - name_length)
     # Field 21 is length-delimited. The name bound guarantees a one-byte length.
-    expected_named_export = expected_mobile_export + bytes([0xaa, 0x01, name_length]) + selected_name
+    expected_named_export = (
+        viewing_account + bytes([0xaa, 0x01, name_length]) + selected_name + shielded[-144:]
+    )
 
     display_session = wallet_call(15)["extra"]
     display_context = library.vault_passphrase_context_status()
@@ -1983,7 +1993,7 @@ def main():
         library.vault_mobile_free(rendered.display)
     mobile_fields, _ = decode_account_export(mobile_export)
     expected_fields, _ = decode_account_export(expected_named_export)
-    assert set(mobile_fields) == {2, 3, 4, 5, 6, 21}
+    assert set(mobile_fields) == {2, 3, 4, 5, 6, 21, 25}
     assert mobile_fields[21].encode("utf-8") == selected_name
     assert mobile_fields == expected_fields
     assert 1 not in mobile_fields and 20 not in mobile_fields

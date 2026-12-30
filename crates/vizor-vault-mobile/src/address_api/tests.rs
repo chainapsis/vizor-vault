@@ -103,6 +103,32 @@ fn actual_protected_vault_distinguishes_rotation_internal_and_other_account() {
     }
 }
 
+#[test]
+fn switched_receivers_follow_the_selected_vault() {
+    let _process_owner = crate::global_c_abi_test_guard();
+    // Public BIP39 entropy-zero vector, switched FVK index 9, external then internal.
+    let receivers = match selected_network() {
+        NetworkId::Mainnet => [
+            "u1mr24cphn20ulfmke5hygg64yxe2qpps7fnuggms20gh5lmdnqvrpgv3zvk7a2yf3dvzwq95phe830uduxw55thk8n8fcrtkdwqacntyj",
+            "u1ydq76k7wdzj402cuury0tg9j8uuxau25mugfq8sy9r2jevqnpgp7au6sxjed3m9ks274kkg7ha4k22y6m7unddtpkrndmpxy5chtxzq2",
+        ],
+        NetworkId::Testnet => [
+            "utest1euv2vcfcsrk0lpv0c2kep0qf2hg0js484q9t6q5nzzrzskepjqpwtvwn06deqn79k99w6g9qm95y3y2vkxvaz5v7uglmvvyacyz6v4lm",
+            "utest1kq5mu5ak3uaqpljcncf9hrn04k4ywwm4sf9cf0fzsfdsjmjueqnes2u56w8f0g8qelqkfxmd7rs6as89tv6cgs34t2rjtt28cvafurn6",
+        ],
+    };
+    let identity = vault_api::selected_material(payload().as_slice())
+        .unwrap()
+        .into_process_viewing_identity()
+        .unwrap();
+    for (address, verdict) in receivers.into_iter().zip([1, 2]) {
+        candidate(address.as_bytes()).unwrap();
+        let result = compute(&identity, address, |_| true).unwrap();
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(result.verdict, verdict);
+    }
+}
+
 fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
     let mut words = Zeroizing::new([0u16; WORD_COUNT]);
     words[23] = 102;
