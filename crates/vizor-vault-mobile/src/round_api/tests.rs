@@ -307,7 +307,9 @@ fn capture_live_payment(
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing round")
         };
-        let prepared = &reviewing.prepared.0;
+        let RoundPrepared::Pczt(prepared) = &reviewing.prepared else {
+            panic!("expected PCZT")
+        };
         assert_eq!(reviewing.generation, selected.generation);
         assert!(Arc::ptr_eq(
             review.data.as_ref().unwrap(),

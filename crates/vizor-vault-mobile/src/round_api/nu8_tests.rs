@@ -40,7 +40,7 @@ fn child(account: AccountCommitment, tag: u8, bytes: Vec<u8>) -> SigningRequest 
     .unwrap()
 }
 
-fn product_begin() -> RoundScanHandle {
+pub(super) fn product_begin() -> RoundScanHandle {
     // The public product ABI, including its supported-era admission capture.
     let result = crate::vault_custody_round_scan_begin();
     assert_eq!(result.status, VaultNativeStatus::Ok);
@@ -205,7 +205,9 @@ fn nu8_native_supported_intake_rejects_mixed_unknown_and_wrong_network_before_au
 
 /// Requires the process-owner test guard. Selects `network` through the production
 /// network switch and returns the selection the native owner now holds.
-fn select(network: vizor_vault_protocol::NetworkId) -> fixture_tests::InstalledSelection {
+pub(super) fn select(
+    network: vizor_vault_protocol::NetworkId,
+) -> fixture_tests::InstalledSelection {
     let selection = match network {
         vizor_vault_protocol::NetworkId::Mainnet => install_base_selection(),
         vizor_vault_protocol::NetworkId::Testnet => {

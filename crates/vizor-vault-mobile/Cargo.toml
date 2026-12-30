@@ -45,6 +45,8 @@ jni = { version = "0.21", default-features = false }
 libc = "=0.2.189"
 
 [dev-dependencies]
+# Decode the actual displayed QR modules in round tests. Same decoder as simulator. (MIT OR Apache-2.0) AND ISC.
+rqrr = { version = "0.11", default-features = false }
 # Parses and updates synthetic PCZT fixtures in tests. zakura-core/wallet-libraries; MIT OR Apache-2.0.
 pczt = { workspace = true, features = ["signer"] }
 # Synthetic seed and PCZT fixture builders; also enables vizor-vault-store test-authorization for test builds only. This workspace.

@@ -1,5 +1,6 @@
 //! One round owns its review, approval lease and completed response.
 use super::*;
+use vizor_vault_store::native_operation::PreparedHwksRound;
 use vizor_vault_store::native_vault::{VaultMaterial, VaultSigningRoundFinishError};
 use zeroize::Zeroize as _;
 
@@ -51,7 +52,10 @@ impl Drop for ApprovalLease {
 pub(super) static APPROVAL_LEASES_ERASED: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
-pub(super) struct RoundPrepared(pub(super) Box<PreparedSigningRound>);
+pub(super) enum RoundPrepared {
+    Pczt(Box<PreparedSigningRound>),
+    Hwks(Box<PreparedHwksRound>),
+}
 impl RoundPrepared {
     /// Returns the approved operation and its fresh one-use lease, already owned.
     pub(super) fn approve(
@@ -60,16 +64,23 @@ impl RoundPrepared {
     ) -> Result<(RoundOperation, ApprovalLease), VaultNativeStatus> {
         use vizor_vault_store::native_operation::SigningRoundApprovalError;
 
-        let prepared = self.0;
-        #[cfg(not(test))]
-        let approval = prepared.approve(observed);
-        #[cfg(test)]
-        let approval = if crate::one_time_policy::POLICY.enabled()
-            && prepared.requires_one_time_address_verification()
-        {
-            prepared.approve_one_time_fixture(observed)
-        } else {
-            prepared.approve(observed)
+        let approval = match self {
+            Self::Hwks(prepared) => prepared
+                .approve(observed)
+                .map(|op| RoundOperation::Hwks(Box::new(op))),
+            Self::Pczt(prepared) => {
+                #[cfg(not(test))]
+                let approval = prepared.approve(observed);
+                #[cfg(test)]
+                let approval = if crate::one_time_policy::POLICY.enabled()
+                    && prepared.requires_one_time_address_verification()
+                {
+                    prepared.approve_one_time_fixture(observed)
+                } else {
+                    prepared.approve(observed)
+                };
+                approval.map(|op| RoundOperation::Pczt(Box::new(op)))
+            }
         };
         let operation = approval.map_err(|error| match error {
             SigningRoundApprovalError::OneTimeAddressVerificationDisabled => {
@@ -78,11 +89,17 @@ impl RoundPrepared {
             SigningRoundApprovalError::BindingMismatch => VaultNativeStatus::BindingMismatch,
             SigningRoundApprovalError::EntropyUnavailable => VaultNativeStatus::Unavailable,
         })?;
-        let lease = ApprovalLease::copy_of(operation.lease_bytes());
-        Ok((RoundOperation(Box::new(operation)), lease))
+        let lease = ApprovalLease::copy_of(match &operation {
+            RoundOperation::Pczt(op) => op.lease_bytes(),
+            RoundOperation::Hwks(op) => op.lease_bytes(),
+        });
+        Ok((operation, lease))
     }
 }
-pub(super) struct RoundOperation(Box<NativeSigningRoundOperation>);
+pub(super) enum RoundOperation {
+    Pczt(Box<NativeSigningRoundOperation>),
+    Hwks(Box<NativeSigningRoundOperation<PreparedHwksRound>>),
+}
 /// A signed response, before it is published.
 pub(super) struct RoundCompleted {
     pub(super) response: RoundResponse,
@@ -90,7 +107,10 @@ pub(super) struct RoundCompleted {
 
 impl RoundOperation {
     pub(super) fn into_prepared(self) -> RoundPrepared {
-        RoundPrepared(Box::new(self.0.into_prepared()))
+        match self {
+            Self::Pczt(op) => RoundPrepared::Pczt(Box::new(op.into_prepared())),
+            Self::Hwks(op) => RoundPrepared::Hwks(Box::new(op.into_prepared())),
+        }
     }
     /// The caller has already matched `lease` and the current authorization.
     pub(super) fn finish(
@@ -101,12 +121,16 @@ impl RoundOperation {
     ) -> Result<RoundCompleted, VaultNativeStatus> {
         let identity = authorization.identity_arc();
 
-        let operation = *self.0;
-        let completed = match authorization.passphrase() {
-            Some(passphrase) => material.finish_signing_round_with_passphrase_authorized(
-                operation, lease, passphrase, &identity,
-            ),
-            None => material.finish_signing_round_authorized(operation, lease, &identity),
+        let completed = match self {
+            Self::Hwks(op) => {
+                material.finish_hwks_authorized(*op, lease, authorization.passphrase(), &identity)
+            }
+            Self::Pczt(op) => match authorization.passphrase() {
+                Some(passphrase) => material.finish_signing_round_with_passphrase_authorized(
+                    *op, lease, passphrase, &identity,
+                ),
+                None => material.finish_signing_round_authorized(*op, lease, &identity),
+            },
         }
         .map_err(|error| match error {
             VaultSigningRoundFinishError::Material(_) => VaultNativeStatus::SigningFailed,
