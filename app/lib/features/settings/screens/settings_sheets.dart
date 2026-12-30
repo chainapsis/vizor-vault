@@ -90,6 +90,27 @@ extension _SettingsSheets on _SettingsScreenState {
     );
   });
 
+  Future<void> _showAutoLock() => _present<void>(() async {
+    final owner = controller;
+    unawaited(owner.autoLock.load());
+    await showVaultSheet<void>(
+      context,
+      dismissalListenable: owner,
+      canDismiss: () => !owner.autoLock.busy,
+      builder: (sheetContext, close) => VaultSheetContents(
+        title: 'Auto-lock',
+        onClose: close,
+        child: _AutoLockChoices(
+          controller: owner,
+          onSelected: () {
+            if (sheetContext.mounted) close?.call();
+          },
+        ),
+      ),
+    );
+    if (mounted) _autoLockFocus.requestFocus();
+  });
+
   Future<void> _showTheme() => _present<void>(() async {
     await showVaultSheet<void>(
       context,

@@ -376,7 +376,7 @@ void main() {
         find.text('Choose when this vault locks after you leave the app.'),
         findsOneWidget,
       );
-      await tester.tap(back);
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
       await tester.pumpAndSettle();
       expect(tester.getRect(autoLock), position);
 
