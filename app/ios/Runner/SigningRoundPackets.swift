@@ -245,7 +245,9 @@ final class IOSSigningRoundMetadata {
        let content = review.review["content"] as? [String: Any],
        content["response_size_is_upper_bound"] as? Bool == true {
       return identity.canonicalBytes > 0 && identity.canonicalBytes <= review.canonicalBytes &&
-        identity.frameCount > 0 && identity.frameCount <= review.fragmentCount && identity.coarserFrameCounts.isEmpty
+        identity.frameCount > 0 && identity.frameCount <= review.fragmentCount &&
+        identity.frameCount == 1 + (identity.canonicalBytes - 1) / IOSSigningRoundLimits.responseFragmentBytes &&
+        identity.coarserFrameCounts.isEmpty
     }
     return identity.canonicalBytes == review.canonicalBytes && identity.frameCount == review.fragmentCount
   }

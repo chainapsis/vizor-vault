@@ -48,13 +48,14 @@ void main() {
   for (final row in rows) {
     test('Rust response metadata ${row['family']} ${row['id']}', () async {
       final facts = row['metadata'] as Map;
-      // Native retains the binding and canonical bytes. Only the schedule
-      // crosses the channel alongside opaque presentation aliases.
+      // Native retains the binding and payload. Flutter receives the byte count
+      // and schedule alongside opaque presentation aliases.
       reply = {
         'version': facts['protocolVersion'],
         'id': id,
         'phase': 'response',
         'displayId': alias,
+        'canonicalBytes': facts['canonicalBytes'],
         'frameCount': facts['frameCount'],
         'coarserFrameCounts': facts['coarserFrameCounts'],
         'repairFrameCount': facts['repairFrameCount'],

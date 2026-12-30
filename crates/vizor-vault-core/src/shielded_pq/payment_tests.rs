@@ -232,6 +232,8 @@ fn payment_requires_a_positive_fee_but_allows_rule_deviations() {
         } else {
             let review = result.unwrap();
             let shown = review.summary().clone();
+            assert_eq!(shown.total_inputs, 2);
+            assert_eq!(review.funded_notes(), 1);
             assert_eq!(shown.fee, fee as u64);
             assert_eq!(shown.rule_min_fee, 64_000);
             assert_eq!(shown.total_leaving_zat, shown.amount + shown.fee);
@@ -276,6 +278,7 @@ fn payment_signature_round_trip() {
     assert_eq!(summary.recipient, host.recipient);
     assert_eq!(summary.memo.as_deref(), Some("invoice 7"));
     assert_eq!((summary.joinsplits, summary.total_inputs), (2, 7));
+    assert_eq!(review.funded_notes(), 2);
     assert_eq!(
         (
             summary.input_value,

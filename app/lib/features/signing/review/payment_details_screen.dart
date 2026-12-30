@@ -237,7 +237,7 @@ class PaymentDetailsScreen extends StatelessWidget {
     ShieldedRoundReview review,
   ) {
     final amount = review.network.amount;
-    final notes = review.inputCount;
+    final notes = review.fundedNotes;
     final switching = review.keySwitch;
     Widget value(int zat, String? caption) => Column(
       crossAxisAlignment: CrossAxisAlignment.end,
