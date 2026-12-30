@@ -30,6 +30,23 @@ class AccountExportEvidenceTest {
         AccountExportEvidence.verify(longKey + nameTag + bytes.size.toByte() + bytes, longKey, unicode)
     }
 
+    @Test fun unnamedFixtureBindsTheCompleteShieldedDisclosureAfterTheName() {
+        val keys = byteArrayOf(0xca.toByte(), 1, 0x8c.toByte(), 1, 8, 1, 18, 36) +
+            ByteArray(36) + byteArrayOf(26, 32) + ByteArray(32) + byteArrayOf(34, 64) + ByteArray(64)
+        val fixture = identity + keys
+        val actual = named + keys
+        AccountExportEvidence.verify(actual, fixture, name)
+        assertArrayEquals(fixture, AccountExportEvidence.parse(actual).identity)
+        assertNull(AccountExportEvidence.parse(fixture).name)
+        refuses { AccountExportEvidence.verify(named, fixture, name) }
+        refuses { AccountExportEvidence.verify(actual, identity, name) }
+        refuses { AccountExportEvidence.verify(actual.copyOf().also { it[it.lastIndex] = 1 }, fixture, name) }
+        refuses { AccountExportEvidence.parse(named + keys.copyOf().also { it[5] = 2 }) }
+        refuses { AccountExportEvidence.parse(actual.copyOf(actual.size - 1)) }
+        refuses { AccountExportEvidence.parse(actual + keys) }
+        refuses { AccountExportEvidence.parse(fixture + nameTag + byteArrayOf(1, 97)) }
+    }
+
     @Test fun nameIdentityAndExactKeySetAreRequired() {
         refuses { AccountExportEvidence.verify(named, identity, "Valiant Pioneer") }
         refuses { AccountExportEvidence.verify(identity, identity, name) }
