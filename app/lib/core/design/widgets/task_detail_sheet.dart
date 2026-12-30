@@ -4,6 +4,7 @@ part of 'task_components.dart';
 Future<T?> showVaultSheet<T>(
   BuildContext context, {
   required Widget Function(BuildContext, VoidCallback?) builder,
+  bool retireOnExit = false,
   Listenable? dismissalListenable,
   bool Function()? canDismiss,
   T? closeResult,
@@ -19,6 +20,7 @@ Future<T?> showVaultSheet<T>(
       context,
       // A guarded editor must not be dragged past its pending Save boundary.
       enableDrag: canDismiss == null,
+      retireOnExit: retireOnExit,
       builder: (context) {
         if (canDismiss != null && route == null) {
           route = ModalRoute.of<T>(context);

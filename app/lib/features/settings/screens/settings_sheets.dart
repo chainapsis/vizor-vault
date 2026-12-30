@@ -55,6 +55,7 @@ extension _SettingsSheets on _SettingsScreenState {
   Future<void> _showPrivacyPolicy() => _present<void>(() async {
     await showVaultSheet<void>(
       context,
+      retireOnExit: true,
       builder: (sheetContext, close) => VaultSheetContents(
         title: 'Privacy Policy',
         onClose: close,
@@ -114,6 +115,7 @@ extension _SettingsSheets on _SettingsScreenState {
   Future<T?> _showBoundSheet<T>({
     required String title,
     required WidgetBuilder content,
+    bool retireOnExit = false,
   }) => _present<T>(() async {
     final token = controller.walletDisplayContextToken;
     final owner = controller;
@@ -141,6 +143,7 @@ extension _SettingsSheets on _SettingsScreenState {
       return await showVaultDetailsSheet<T>(
         context,
         title: title,
+        retireOnExit: retireOnExit,
         child: Builder(
           builder: (sheetContext) {
             route = ModalRoute.of<T>(sheetContext);
@@ -180,6 +183,7 @@ extension _SettingsSheets on _SettingsScreenState {
     final baseName = name == null || name.isEmpty ? 'Vault' : name;
     final confirmed = await _showBoundSheet<bool>(
       title: 'Return to $baseName?',
+      retireOnExit: true,
       content: (sheetContext) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
