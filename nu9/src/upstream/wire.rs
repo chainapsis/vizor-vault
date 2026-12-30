@@ -1,0 +1,185 @@
+//! HWKS v14 as emitted by wallet-libraries pq_shielded/keystone.rs.
+use super::{Error, key_switch};
+use orchard::{
+    Address, Note, NoteVersion,
+    hardware_wallet::{KEY_SWITCH_INPUTS, KEY_SWITCH_ORCHARD_INPUTS, KEY_SWITCH_OUTPUTS},
+    note::{RandomSeed, Rho},
+    value::NoteValue,
+};
+use zcash_primitives::transaction::v7::{BundleId, BundleType, Envelope};
+use zcash_protocol::{consensus::BranchId, memo::MemoBytes, value::Zatoshis};
+
+pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+pub(super) const IRON: BundleId = BundleId::IRONWOOD_JOINSPLIT;
+pub(super) const OLD: BundleId = BundleId::ORCHARD_KEY_SWITCH;
+pub(super) const TAG: u8 = 3;
+
+pub(super) struct Reader<'a>(pub &'a [u8]);
+
+impl<'a> Reader<'a> {
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], Error> {
+        self.0.split_off(..n).ok_or(Error::InvalidWire)
+    }
+
+    pub fn array<const N: usize>(&mut self) -> Result<[u8; N], Error> {
+        self.take(N)?.try_into().map_err(|_| Error::InvalidWire)
+    }
+
+    pub fn byte(&mut self) -> Result<u8, Error> {
+        Ok(self.array::<1>()?[0])
+    }
+
+    pub fn end(self) -> Result<(), Error> {
+        if self.0.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::InvalidWire)
+        }
+    }
+
+    fn prefixed(&mut self) -> Result<&'a [u8], Error> {
+        let n = u32::from_le_bytes(self.array()?) as usize;
+        self.take(n)
+    }
+
+    fn recipient(&mut self) -> Result<(Address, NoteValue), Error> {
+        let to = Option::from(Address::from_raw_address_bytes(&self.array()?))
+            .ok_or(Error::InvalidWire)?;
+        let value = u64::from_le_bytes(self.array()?);
+        Zatoshis::from_u64(value).map_err(|_| Error::BalanceMismatch)?;
+        Ok((to, NoteValue::from_raw(value)))
+    }
+
+    fn inputs<const N: usize>(&mut self, version: NoteVersion) -> Result<[Note; N], Error> {
+        let mut notes = Vec::with_capacity(N);
+        for _ in 0..N {
+            let (to, value) = self.recipient()?;
+            let rho = Option::from(Rho::from_bytes(&self.array()?)).ok_or(Error::InvalidInput)?;
+            let seed = Option::from(RandomSeed::from_bytes(self.array()?, &rho))
+                .ok_or(Error::InvalidInput)?;
+            notes.push(
+                Option::from(Note::from_parts(to, value, rho, seed, version))
+                    .ok_or(Error::InvalidInput)?,
+            );
+        }
+        notes.try_into().map_err(|_| Error::InvalidShape)
+    }
+
+    fn output(&mut self) -> Result<OpenOutput, Error> {
+        let (to, value) = self.recipient()?;
+        let seed = self.array()?;
+        let bytes = self.prefixed()?;
+        let memo = MemoBytes::from_bytes(bytes).map_err(|_| Error::InvalidWire)?;
+        if memo.as_slice() != bytes || !self.prefixed()?.is_empty() {
+            return Err(Error::InvalidWire);
+        }
+        Ok(OpenOutput {
+            parts: (to, value, seed),
+            memo,
+        })
+    }
+}
+
+pub(super) struct OpenOutput {
+    pub parts: (Address, NoteValue, [u8; 32]),
+    pub memo: MemoBytes,
+}
+
+pub(super) struct Split {
+    pub inputs: [Note; KEY_SWITCH_INPUTS],
+    pub outputs: [OpenOutput; KEY_SWITCH_OUTPUTS],
+}
+
+pub(super) struct Request {
+    pub id: [u8; 32],
+    pub tx: Envelope,
+    pub splits: Vec<Split>,
+    pub spends: Vec<[Note; KEY_SWITCH_ORCHARD_INPUTS]>,
+}
+
+pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(Error::TooLarge);
+    }
+    let mut r = Reader(
+        bytes
+            .strip_prefix(b"HWKS\x0e\x03")
+            .ok_or(Error::InvalidWire)?,
+    );
+    let mut encoded = r.prefixed()?;
+    let tx = Envelope::read(&mut encoded).map_err(|_| Error::InvalidWire)?;
+    Reader(encoded).end()?;
+    let header = tx.header();
+    let n = usize::from(r.byte()?);
+    let old = tx.effect_bundle(BundleType::ORCHARD);
+    let m = match old {
+        Some(b) => usize::from(
+            *b.data
+                .first()
+                .filter(|&&n| n != 0)
+                .ok_or(Error::InvalidShape)?,
+        ),
+        None => 0,
+    };
+    key_switch::shape(
+        header.consensus_branch_id == BranchId::Nu9.into(),
+        header.expiry_height,
+        tip,
+        n,
+        m,
+    )?;
+    let expected = old.map(|_| OLD).into_iter().chain([IRON]);
+    if !tx
+        .effect_bundles()
+        .iter()
+        .map(|b| b.bundle)
+        .eq(expected.clone())
+        || !tx.auth_bundles().iter().map(|b| b.bundle).eq(expected)
+        || tx
+            .value_pool_deltas()
+            .iter()
+            .any(|d| !matches!(d.bundle, IRON | BundleId::FEE) && !(d.bundle == OLD && m > 0))
+    {
+        return Err(Error::InvalidShape);
+    }
+    for auth in tx.auth_bundles() {
+        // Anchors are authorizing data. The missing approval is a zero length.
+        if (auth.bundle == OLD && auth.data.len() != 32)
+            || (auth.bundle == IRON && auth.data.get(32..) != Some(&[0][..]))
+        {
+            return Err(Error::InvalidWire);
+        }
+    }
+    let mut splits = Vec::with_capacity(n);
+    for _ in 0..n {
+        if r.array()? != [KEY_SWITCH_INPUTS as u8, KEY_SWITCH_OUTPUTS as u8] {
+            return Err(Error::InvalidShape);
+        }
+        splits.push(Split {
+            inputs: r.inputs(NoteVersion::V3)?,
+            outputs: [r.output()?, r.output()?],
+        });
+    }
+    if usize::from(r.byte()?) != m {
+        return Err(Error::InvalidShape);
+    }
+    let mut spends = Vec::with_capacity(m);
+    for _ in 0..m {
+        spends.push(r.inputs(NoteVersion::V2)?);
+    }
+    r.end()?;
+    // Bind confirmation to the exact bytes, even fields excluded from SigHash.
+    let id = blake2b_simd::Params::new()
+        .hash_length(32)
+        .personal(b"VaultHWKSReview1")
+        .hash(bytes)
+        .as_bytes()
+        .try_into()
+        .expect("32-byte digest");
+    Ok(Request {
+        id,
+        tx,
+        splits,
+        spends,
+    })
+}
