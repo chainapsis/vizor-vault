@@ -86,9 +86,9 @@ Vault derives and displays receive addresses from verified native viewing keys o
 
 Sapling proof-generation keys are disclosed only inside an approved signing response that explicitly requires Sapling proving, and never outside that response.
 
-### Experimental post-quantum transparent signing
+### Post-quantum transparent signing
 
-Post-quantum (Quantum-Safe / Bonsai) signing requires Vault to cryptographically prove ownership of every post-quantum input and every output claimed for the selected account before signing.
+After approval, once the seed is unlocked and before producing signatures, post-quantum (Quantum-Safe / Bonsai) signing requires Vault to cryptographically prove ownership of every post-quantum input and every output claimed for the selected account. Review before approval reflects the request's claimed ownership.
 
 ### Quantum-Safe receive address
 
