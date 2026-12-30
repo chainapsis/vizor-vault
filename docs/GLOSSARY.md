@@ -16,7 +16,7 @@ Use this glossary before writing a screen, a native prompt or an accessibility l
 | `post_quantum_funds` | post-quantum funds | 포스트퀀텀 자금 | 后量子资金 | Funds at a post-quantum address. Keep the qualifier. A payment address is never a local vault. |
 | `shielded` | shielded | 비공개 | 隐私 | Funds and addresses kept private on chain. Never write 비공개 키 or 隐私密钥, which read as a private key. Name the viewing key instead: 비공개 뷰잉 키, 隐私查看密钥. The opposite, transparent, is 공개 and 公开. |
 
-**Wallet overlap.** Wallet also uses 포스트퀀텀 금고 and 后量子金库. When referring to that feature, name the feature or its address explicitly. Reserve bare 금고 in Vizor Vault for a local vault. When directing someone to a specific Wallet control, verify its actual label before quoting it.
+**Wallet overlap.** The 2026-12-23 terminology notes record 포스트퀀텀 금고 and 后量子金库 for Wallet. When referring to that feature, name the feature or its address explicitly. Reserve bare 금고 in Vizor Vault for a local vault. Verify the current Wallet label before quoting a control.
 
 ## Recovery and authentication
 
@@ -24,7 +24,7 @@ Use this glossary before writing a screen, a native prompt or an accessibility l
 | --- | --- | --- | --- | --- |
 | `secret_passphrase` | secret passphrase | 복구 문구 | 助记词 | The 24 English words recorded during backup. Give the count on first use. Keep the words themselves unchanged in every language. |
 | `recovery_word` | word | 단어 | 单词 | One word at a stated position during backup, verification or recovery. Preserve its position. |
-| `bip39_passphrase` | passphrase | 패스프레이즈 | 密码短语 | Optional BIP39 input in addition to the 24 words. A different value opens a different account. Name BIP39 only to explain the standard. Avoid “extra word”, “25th word”, 비밀번호 and 密码. |
+| `bip39_passphrase` | passphrase | 패스프레이즈 | 密码短语 | Optional BIP39 input in addition to the 24 words. A different value opens a different account. Rust applies NFKD normalization. Preserve case and spaces. Name BIP39 only to explain the standard. Avoid “extra word”, “25th word”, 비밀번호 and 密码. |
 | `vault_pin` | PIN | PIN | PIN 码 | The six digits set for this vault. Say which vault or app when the context could suggest the phone or Wallet. |
 | `password` | password | 비밀번호 | 密码 | The alternative to a vault PIN. Never use it for the optional BIP39 input. |
 | `device_passcode` | phone passcode | 휴대폰 암호 | 手机锁屏密码 | The phone’s screen lock. Match the platform wording when directing someone to OS settings. |
@@ -66,7 +66,7 @@ Write down the situation, actor, action and consequence first. Keep those facts 
 | --- | --- | --- | --- |
 | Local creation button | Create a vault | 금고 만들기 | 创建保险库 |
 | Restore from paper | Enter the 24 words of your secret passphrase in order. | 복구 문구의 단어 24개를 순서대로 입력해 주세요. | 请按顺序输入助记词中的 24 个单词。 |
-| Optional account input | A different passphrase opens a different account. | 패스프레이즈를 다르게 입력하면 다른 계정이 열려요. | 输入不同的密码短语会打开不同的账户。 |
+| Optional account input | Keep your passphrase safe. You need it to recover this account. | 패스프레이즈를 안전하게 보관하세요. 이 계정을 복구할 때 필요해요. | 请妥善保管密码短语。恢复此账户时需要使用它。 |
 | Review before signing | Check the recipient and amount before you sign. | 서명하기 전에 받는 사람과 금액을 확인해 주세요. | 签名前，请核对收款方和金额。 |
 | Response on the offline phone | Scan this QR code with Vizor Wallet. | Vizor Wallet에서 이 QR 코드를 스캔해 주세요. | 请用 Vizor Wallet 扫描此二维码。 |
 
@@ -76,4 +76,6 @@ Write down the situation, actor, action and consequence first. Keep those facts 
 2. Update the glossary first. Record the concept ID, language, proposed term, reason and review status. Compare shared terms with Wallet’s `lib/l10n/glossary.yaml` (reference revision `67468fb97`). Record differences explicitly.
 3. Have a native reviewer read the screen without the English source and describe the next action. For recovery and signing, check which secret, device and transaction stage they understood. Check spoken labels separately. Record approval per language and revisit it when the meaning changes.
 
-Shipped text is in the [message catalogs](../app/lib/l10n/app_en.arb). See also the [design guidance](../DESIGN.md), [security rules](SECURITY.md) and [QR transport](QR_TRANSPORT.md).
+**Historical references.** Vault `847d60f21` and Wallet `67468fb97` identify the terminology review snapshots. Wallet’s `lib/l10n/glossary.yaml` is in the separate Wallet repository.
+
+**Current checkout.** Shipped text is in the [message catalogs](../app/lib/l10n/app_en.arb). See also the [design guidance](DESIGN.md), [security rules](SECURITY.md) and [QR transport](QR_TRANSPORT.md) for the revision you are editing.

@@ -277,7 +277,7 @@ export function deriveTransparentP2pkhAddress(
 /**
  * Verify low-S compact secp256k1 ECDSA signature over a 32-byte digest
  * using the account's transparent external child 0/0 pubkey
- * (`crates/vault-protocol/src/pq_keys.rs`).
+ * (`crates/vizor-vault-protocol/src/pq_keys.rs`).
  */
 export function verifyPqBindingSignature(
   digest32: Uint8Array,

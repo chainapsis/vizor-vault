@@ -1060,4 +1060,75 @@ void main() {
       );
     }
   }
+
+  for (final (code, expectedFault, expectedProblem) in [
+    (
+      CredentialFailureCode.custodyCorrupt,
+      CustodyFaultKind.corrupt,
+      VaultProblemKind.corrupt,
+    ),
+    (
+      CredentialFailureCode.custodyMissing,
+      CustodyFaultKind.missing,
+      VaultProblemKind.missing,
+    ),
+  ]) {
+    test(
+      'removal credential ${code.name} routes to storageBlocked and preserves recovery guide across background lock',
+      () async {
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        addTearDown(() => mockCredentialMethods(messenger, channel, null));
+        await rig.dispose();
+        rig = RetirementRig(
+          retirementService: PlatformRetirementClient(
+            credentialOperations: _ThrowingCredentialRunner(code),
+          ),
+        );
+        await rig.app.refreshInventory();
+        mockCredentialMethods(messenger, channel, (call) async {
+          final arguments = call.arguments as Map;
+          final id = arguments['id'] as String;
+          if (call.method == 'launchVaultRetirement') {
+            return {'version': 1, 'id': id, 'status': 'cancelled'};
+          }
+          if (call.method == 'cancelVaultRetirement') {
+            return {'version': 1, 'id': id, 'status': 'absent'};
+          }
+          throw MissingPluginException(call.method);
+        });
+
+        rig.app.openRetirement();
+        await rig.app.launchRetirement();
+
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.custodyFault?.kind, expectedFault);
+        expect(rig.app.storageProblem.kind, expectedProblem);
+        expect(rig.app.privacyLockFailure, isFalse);
+        expect(rig.app.canCheckRetirement, isFalse);
+        expect(rig.app.retirementBusy, isFalse);
+        expect(rig.app.accountNameAvailable, isFalse);
+        expect(rig.app.canAttemptRecovery, isFalse);
+
+        rig.app.openRecoveryGuide(topic: RecoveryTopic.deviceFault);
+        rig.app.openRecoveryGuide(topic: RecoveryTopic.phraseExposure);
+        expect(rig.app.stage, AppStage.recoveryGuide);
+        expect(rig.app.guideFromStorage, isTrue);
+
+        rig.walletSelections.retire(1);
+        rig.app.onLifecycle(AppLifecycleState.hidden);
+        rig.app.onLifecycle(AppLifecycleState.paused);
+        rig.app.onLifecycle(AppLifecycleState.resumed);
+        await settle();
+        expect(rig.app.hasViewingContext, isFalse);
+        expect(rig.app.stage, AppStage.recoveryGuide);
+
+        await rig.app.closeRecoveryGuide();
+        expect(rig.app.stage, AppStage.storageBlocked);
+        expect(rig.app.storageProblem.kind, expectedProblem);
+        expect(rig.app.privacyLockFailure, isFalse);
+      },
+    );
+  }
 }

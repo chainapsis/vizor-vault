@@ -5819,10 +5819,12 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       basicRecoveryCheckpoint("coldHome")
     }
+    let walletName = selectedWalletName()
+    if !includeExpandedSigning { assertGeneratedWalletName(walletName) }
     tap(identifier: "vault.home.connect_wallet")
     tapAccountExportButton(credential: .pin("123456"))
     if !includeExpandedSigning {
-      captureAccountQrFrames(attachmentPrefix: "app-account")
+      captureAccountQrFrames(attachmentPrefix: "app-account", displayName: walletName)
     }
     tap(identifier: "vault.account_export.hide")
     waitForLockedHome()
@@ -5878,7 +5880,6 @@ final class AppFlowUITests: XCTestCase {
       waitForLockedHome()
       return
     }
-    let walletName = selectedWalletName()
     let addressesURL = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "receive-addresses", withExtension: "json"))
     let fixture = try JSONSerialization.jsonObject(with: Data(contentsOf: addressesURL)) as! [String: Any]
     let cases = fixture["cases"] as! [[String: String]]
@@ -5980,14 +5981,19 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertFalse(element("Restore from secret passphrase").exists)
     let faultScreenshot = XCTAttachment(screenshot: app.screenshot())
     faultScreenshot.name = "app-custody-fault-view.png"; faultScreenshot.lifetime = .keepAlways; add(faultScreenshot)
-    tap(identifier: "vault.recovery.steps"); wait("2. Restore on another offline phone")
-    assertBasicPrivateDisclosureAbsent()
-    tap(identifier: "vault.recovery.exposure"); wait("1. Create a fresh wallet")
+    tap(identifier: "vault.recovery.steps")
+    wait("Phone problem")
+    wait("2. Restore on another phone. Use your recovery words offline.")
+    XCTAssertFalse(element("Words exposed").exists)
+    XCTAssertFalse(element(identifier: "vault.recovery.exposure").exists)
     assertBasicPrivateDisclosureAbsent()
     basicRecoveryCheckpoint("guide")
     XCUIDevice.shared.press(.home)
     XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10) || app.state == .runningBackgroundSuspended)
-    app.activate(); wait("1. Create a fresh wallet")
+    app.activate()
+    wait("Phone problem")
+    wait("2. Restore on another phone. Use your recovery words offline.")
+    XCTAssertFalse(element("Words exposed").exists)
     assertBasicPrivateDisclosureAbsent()
     basicRecoveryCheckpoint("guideBackground")
     tap(identifier: "vault.setup.back_to_check"); assertBasicCustodyCorruptSurface()
@@ -6007,7 +6013,7 @@ final class AppFlowUITests: XCTestCase {
     let faultCases = try JSONSerialization.data(withJSONObject: ["schema": "vault.ios-custody-fault-ui.v2",
       "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
       "syntheticOnly": true, "fault": "corrupt", "custodyRetained": true,
-      "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "exposureGuide", "background", "back", "coldRelaunch"]], options: [.sortedKeys])
+      "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide", "background", "back", "coldRelaunch"]], options: [.sortedKeys])
     let faultRecord = XCTAttachment(data: faultCases, uniformTypeIdentifier: "public.json")
     faultRecord.name = "app-custody-fault-cases.json"; faultRecord.lifetime = .keepAlways; add(faultRecord)
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
@@ -6756,7 +6762,11 @@ final class AppFlowUITests: XCTestCase {
   }
 
   @discardableResult
-  private func captureAccountQrFrames(attachmentPrefix: String, indexed: Bool = false) -> Int {
+  private func captureAccountQrFrames(
+    attachmentPrefix: String,
+    indexed: Bool = false,
+    displayName: String? = nil
+  ) -> Int {
     waitForQrFrame(identifierPrefix: "vault.qr.account.frame.")
     func position() -> (Int, Int)? {
       let expression = try! NSRegularExpression(
@@ -6824,10 +6834,12 @@ final class AppFlowUITests: XCTestCase {
     } while Date() < deadline && samples < 80
     XCTAssertEqual(observed, Set(1...count))
     XCTAssertTrue(count == 1 ? samples == 1 : samples > 1)
-    let receipt = try! JSONSerialization.data(withJSONObject: [
+    var receiptFields: [String: Any] = [
       "schema": "vault.ios-account-qr-captures.v1",
       "frameCount": count, "sampleCount": samples,
-    ], options: [.sortedKeys])
+    ]
+    if let displayName { receiptFields["displayName"] = displayName }
+    let receipt = try! JSONSerialization.data(withJSONObject: receiptFields, options: [.sortedKeys])
     let captureRecord = XCTAttachment(data: receipt, uniformTypeIdentifier: "public.json")
     captureRecord.name = "\(attachmentPrefix)-capture.json"
     captureRecord.lifetime = .keepAlways

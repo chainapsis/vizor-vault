@@ -578,6 +578,8 @@ class AppController extends ChangeNotifier {
   }
 
   bool get canOpenRecoveryGuide => _guide.canOpenRecoveryGuide;
+  AppStage get supportReturnStage =>
+      stage == AppStage.retirement ? _retirement._origin : _guideOrigin;
   bool get guideFromStorage => _guide.guideFromStorage;
   VaultProblem get storageProblem => sessionProjection.storageProblem;
 
@@ -758,6 +760,11 @@ class AppController extends ChangeNotifier {
       _scans.closeUnifiedScan(afterHidden: afterHidden);
 
   Future<void> openRequestReview() => _scans.openRequestReview();
+
+  Future<void> Function() get retryRequestScan {
+    final route = _state.stamp;
+    return () => _scans.retryRequestScan(route);
+  }
 
   Future<void> hideRequestResponse({
     bool completedNormally = true,

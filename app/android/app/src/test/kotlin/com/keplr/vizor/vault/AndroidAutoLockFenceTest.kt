@@ -39,7 +39,8 @@ class AndroidAutoLockFenceTest {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         activity.setContentView(View(activity))
-        val privacy = AppPrivacyCover(activity, { true }, { true }, driver = TestPrivacyDriver(AppPrivacyState.OPEN))
+        val privacy = AppPrivacyCover(activity, { true }, { true }, driver = TestPrivacyDriver(AppPrivacyState.OPEN),
+            readInitialInventory = { it(PrivacyInventory.OCCUPIED) })
         val engine = Any()
         val events = mutableListOf<AppPrivacyTuple>()
         privacy.bind(engine, events::add)

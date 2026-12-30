@@ -568,6 +568,7 @@ extension NativeBridge {
             self.rustAdmission.isCurrent(ownerTicket) &&
             self.routing.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engine
           guard !self.refuses(VAULT_ADMIT_READ, result, "The vault read was interrupted.", stale: !current) else { return }
+          self.routing.recordPrivacyInventory(Self.privacyInventory(inventory.state))
           result(inventory.wire)
         }
       }
@@ -817,16 +818,19 @@ extension NativeBridge {
     }
     if observation.state != .locked {
       storageObservation.close()
+      routing.recordPrivacyInventory(Self.privacyInventory(observation.state))
       result(wrapDone(["version": 2, "status": "observed", "inventory": observation.wire]))
       return
     }
     let selectedReadiness = routing.selectedWalletReadiness()
     if case .ready = selectedReadiness {
       storageObservation.close()
+      routing.recordPrivacyInventory(.occupied, settle: true)
       result(wrapDone(["version": 2, "status": "opened", "inventory": observation.wire]))
       return
     }
     storageObservation.close()
+    routing.recordPrivacyInventory(.occupied)
     if case .selectedWithoutViewing = selectedReadiness {
       do { try routing.lockMultiWalletForRecoveryEntry() }
       catch {

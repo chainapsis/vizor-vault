@@ -64,6 +64,7 @@ class SharedRequestScreen extends StatefulWidget {
     super.key,
     required this.controller,
     required this.onExit,
+    this.onRetry,
     this.onResponseDone,
     this.responsePlateKey,
     this.accountName = AccountDisplayName.defaultAccount0,
@@ -80,6 +81,7 @@ class SharedRequestScreen extends StatefulWidget {
 
   final SharedRequestController controller;
   final Future<void> Function() onExit;
+  final Future<void> Function()? onRetry;
   final Future<void> Function()? onResponseDone;
   final Key? responsePlateKey;
   final Widget? connectionWarning;
@@ -250,10 +252,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     final navigator = Navigator.of(context);
     // The vault identity sits below the navigator, so a pushed page needs it.
     final themes = InheritedTheme.capture(from: context, to: navigator.context);
-    final route = PageRouteBuilder<void>(
-      transitionDuration: Duration.zero,
-      reverseTransitionDuration: Duration.zero,
-      allowSnapshotting: false,
+    final route = VaultBackPageRoute(
       pageBuilder: (context, _, _) => themes.wrap(
         ListenableBuilder(
           listenable: owner,
@@ -325,6 +324,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
     String? handle, {
     ScanCompletionVisual? visual,
   }) {
+    final retry = widget.onRetry ?? controller.start;
     final receiving = handle != null && id != null;
     final nativeVerifying = controller.phase == RequestPhase.verifying;
     final completing = visual?.received ?? false;
@@ -370,7 +370,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               ? ScanPermissionAction(
                   label: ScreenCopy.tryAgain,
                   identifier: VaultSemanticIds.actionRetry,
-                  onPressed: controller.start,
+                  onPressed: retry,
                 )
               : null,
         ),
@@ -458,7 +458,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         RefusalAction.settings => widget.onOpenVaultSettings,
         RefusalAction.scanAgain
             when controller.canStart && !_needsNewPreparation(controller) =>
-          controller.start,
+          retry,
         _ => null,
       };
       return _ReviewPhaseSemantics(
@@ -508,7 +508,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     controller.message == SharedRequestController.expiredMessage
                     ? VaultSemanticIds.actionScanNewRequest
                     : VaultSemanticIds.actionRetry,
-                onPressed: controller.start,
+                onPressed: retry,
               )
             : close,
         secondaryActions: [if (canRetry) close],
@@ -580,7 +580,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
                     controller.message == SharedRequestController.expiredMessage
                     ? ScreenCopy.scanNewRequest
                     : ScreenCopy.tryAgain,
-                onPressed: controller.start,
+                onPressed: retry,
                 identifier:
                     controller.message == SharedRequestController.expiredMessage
                     ? VaultSemanticIds.actionScanNewRequest

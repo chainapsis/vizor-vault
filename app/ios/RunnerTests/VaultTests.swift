@@ -462,9 +462,11 @@ private final class FaultVaultSessions: IOSVaultNativeSessions {
 
 private final class VaultTestClock {
   private let lock = NSLock()
-  private var value: TimeInterval = 100
+  // Camera and credential reports share Rust's monotonic high-water mark.
+  // Start on their timeline so a scripted jump is never a stale report.
+  private var value = IOSMonotonicClock.now()
   func now() -> TimeInterval { lock.lock(); defer { lock.unlock() }; return value }
-  func set(_ value: TimeInterval) { lock.lock(); self.value = value; lock.unlock() }
+  func advance(by seconds: TimeInterval) { lock.lock(); value += seconds; lock.unlock() }
 }
 
 /// Drives the current operation codec without a Flutter engine or private data.
@@ -570,7 +572,7 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       // Let the fixture bridge's own attach observe this fixture's storage
       // before a same-turn flow can reserve the storage gate.
       let attached = XCTestExpectation(description: "fixture privacy attach observes its vault storage")
-      DispatchQueue.main.async { attached.fulfill() }
+      bridge.testWhenPrivacyAttachSettled { attached.fulfill() }
       XCTAssertEqual(XCTWaiter.wait(for: [attached], timeout: 3), .completed)
       automaticPrivacyReady = autoReady
       if autoReady, privacyTuple != nil {
@@ -684,7 +686,8 @@ final class NativeBridgeTestMessenger: NSObject, FlutterBinaryMessenger {
       credentialChallenge = nil
       let codes = ["invalidRequest": "invalid_argument", "staleOperation": "vault_cancelled",
         "cleanupUncertain": "vault_storage", "busy": "vault_busy", "inactive": "vault_inactive",
-        "expired": "vault_expired", "unavailable": "vault_unavailable", "denied": "vault_unavailable"]
+        "expired": "vault_expired", "unavailable": "vault_unavailable", "denied": "vault_unavailable",
+        "custodyMissing": "vault_custody_missing", "custodyCorrupt": "vault_custody_corrupt"]
       current.completion(FlutterError(code: codes[step["code"] as? String ?? ""] ?? "vault_unavailable",
         message: nil, details: nil))
     default: break
@@ -2297,6 +2300,11 @@ final class VaultTests: XCTestCase {
       waitForWalletPIN(in: context.root)
       onMain { safe = false; bridge.captureProtectionChanged() }
       wait(for: [ended], timeout: 8)
+      // Capture interrupts the setup parent and its credential separately.
+      // Keep this bridge alive until the child has released its work too.
+      waitForVaultCondition(timeout: 8) {
+        self.onMainValue { !bridge.testRustCredentialRelay.hasActiveFlow && vault_work_pending() == 0 }
+      }
     }
   }
 
@@ -2933,7 +2941,7 @@ final class VaultTests: XCTestCase {
     waitForVaultCondition(timeout: 8) {
       vault_session_transition(VAULT_SESSION_STATE, 0).flags & VAULT_SESSION_LOCK_PENDING == 0
     }
-    onMain { XCTAssertTrue(values.isEmpty); clock.set(221) }
+    onMain { XCTAssertTrue(values.isEmpty); clock.advance(by: 121) }
     wait(for: [replied], timeout: 3)
     onMain {
       XCTAssertEqual((values.first! as? FlutterError)?.code, "vault_storage")
@@ -3487,8 +3495,7 @@ final class VaultTests: XCTestCase {
     for failure in [IOSVaultReadStatus.signingFailure, IOSVaultReadStatus.accountDisplayFailure] {
       XCTAssertEqual(failure(9), .storage)
       XCTAssertEqual(failure(33), .rustStatus(33))
-      XCTAssertEqual(failure(34), .rustStatus(34))
-      for status: UInt32 in [12, 17, 18, 32] { XCTAssertEqual(failure(status), .native) }
+      for status: UInt32 in [12, 17, 18, 32, 34] { XCTAssertEqual(failure(status), .native) }
       XCTAssertEqual(failure(.max), .native)
     }
   }
@@ -4078,7 +4085,7 @@ final class VaultTests: XCTestCase {
 
   func testOnlyReviewedRequestRefusalsKeepTheirNativeStatus() {
     // Independent of the generated switch. Owner faults retain separate handling.
-    let expected: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 34]
+    let expected: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 35]
     for status in Array(UInt32(0)...36) + [UInt32.max] {
       let refusal: IOSVaultFailure? = expected.contains(status) ? .rustStatus(status) : nil
       XCTAssertEqual(IOSVaultFailure.requestRefusal(status), refusal)
@@ -4111,7 +4118,10 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.ownerFailure(26), .rustStatus(26))
     XCTAssertEqual(IOSVaultFailure.roundContinuationUnavailable.channelCode,
                    "vault_round_continuation_unavailable")
-    for status: UInt32 in [24, 25, 35] {
+    XCTAssertEqual(IOSVaultFailure.requestRefusal(35), .rustStatus(35))
+    XCTAssertEqual(IOSVaultFailure.ownerFailure(35), .rustStatus(35))
+    XCTAssertEqual(IOSVaultFailure.unreviewableMemo.channelCode, "vault_unreviewable_memo")
+    for status: UInt32 in [24, 25, 36] {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
@@ -4217,7 +4227,7 @@ final class VaultTests: XCTestCase {
     let expired = expectation(description: "address deadline reached before delivery")
     worker.suspend()
     onMain { current.verify(id: "address") { XCTAssertEqual($0.failure, .expired); expired.fulfill() } }
-    clock.set(clock.now() + 121)
+    clock.advance(by: 121)
     worker.resume()
     wait(for: [expired], timeout: 8); acknowledgeAddress(current)
     XCTAssertEqual(sessions.resets, 0)
@@ -4467,8 +4477,8 @@ final class VaultTests: XCTestCase {
   }
 
   func testActualAccountRevealWaitsForFreshCredentialAndPreservesAuthenticationInactivity() throws {
-    let sessions = FaultVaultSessions()
-    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions)
+    let sessions = FaultVaultSessions(), clock = VaultTestClock()
+    let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(sessions: sessions, now: clock.now)
     defer { try? FileManager.default.removeItem(at: directory) }
     var request: IOSSelectedWalletVerificationRequest?
     var complete: ((Result<Void, IOSVaultFailure>) -> Void)?
@@ -4495,7 +4505,8 @@ final class VaultTests: XCTestCase {
     wait(for: [handlerEntered], timeout: 8)
     let captured = try XCTUnwrap(request)
     XCTAssertEqual(captured.lease.count, 32)
-    XCTAssertTrue(captured.deadline.isFinite)
+    XCTAssertNil(captured.deadline)
+    clock.advance(by: IOSProtectedAction.seconds + 1)
     XCTAssertTrue(captured.isCurrent())
     XCTAssertEqual(sessions.pairingExports, 0)
     XCTAssertEqual(sessions.pairingRenders, 0)
@@ -4509,10 +4520,12 @@ final class VaultTests: XCTestCase {
     var revealTicket: UInt64 = 0
     onMain { revealTicket = coordinator.protectedRelay.activeTicket }
     XCTAssertNotEqual(revealTicket, 0)
+    XCTAssertEqual(vault_protected_reveal_snapshot(revealTicket).deadline_ms, 0)
     let verified = try Self.rustAuthorizeSelected(
       store: store, kind: VAULT_CREDENTIAL_KIND_ACCOUNT_REVEAL,
       material: captured.lease, pin: pin, policy: .credential, verificationOnly: true, slotTicket: revealTicket)
     XCTAssertTrue(verified.isEmpty)
+    XCTAssertGreaterThan(vault_protected_reveal_snapshot(revealTicket).deadline_ms, IOSMonotonicClock.milliseconds())
     onMain { complete?(.success(())) }
     wait(for: [authorized], timeout: 8)
     XCTAssertNotNil(handle?.withBytes { $0.count })
@@ -5491,7 +5504,7 @@ final class VaultTests: XCTestCase {
       }
     }
     wait(for: [reading], timeout: 8)
-    clock.set(401)
+    clock.advance(by: IOSProtectedAction.seconds + 1)
     release.signal()
     wait(for: [terminal], timeout: 8)
     XCTAssertEqual(sessions.pairingExportBegins.count, 1)
@@ -6336,17 +6349,17 @@ final class VaultTests: XCTestCase {
     // A live admission holds every step, so each attempt reaches its deadline.
     let permit = vault_session_transition(VAULT_SESSION_ADMISSION_BEGIN, 0)
     XCTAssertEqual(permit.status, 0)
-    func expireLock(at seconds: TimeInterval, _ request: @escaping () -> Void) {
-      let failed = expectation(description: "actual Lock failure at \(seconds)")
+    func expireLock(_ request: @escaping () -> Void) {
+      let failed = expectation(description: "actual Lock failure after the cleanup deadline")
       onMain { bridge.testMultiWalletBackgroundLockDidFinish = { failed.fulfill() }; request() }
       waitForVaultCondition(timeout: 3) {
         vault_session_transition(VAULT_SESSION_STATE, 0).flags & VAULT_SESSION_LOCK_IN_FLIGHT != 0
       }
-      clock.set(seconds)
+      clock.advance(by: 121)
       wait(for: [failed], timeout: 3)
     }
-    expireLock(at: 221) { bridge.resetSensitiveState() }
-    expireLock(at: 342) { bridge.didBecomeActive() }
+    expireLock { bridge.resetSensitiveState() }
+    expireLock { bridge.didBecomeActive() }
     let fault = try XCTUnwrap(onMainValue { peer.privacyTuple })
     onMain {
       XCTAssertEqual(fault["state"] as? String, "lockUnconfirmed")
@@ -7867,8 +7880,9 @@ final class VaultTests: XCTestCase {
 
   func testNetworkSwitchRejectsCancelledDeniedAndUnverifiedAuthorization() throws {
     for refusal: IOSVaultFailure? in [.cancelled, .denied, nil] {
+      let clock = VaultTestClock()
       let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
-        sessions: FaultVaultSessions())
+        sessions: FaultVaultSessions(), now: clock.now)
       defer {
         XCTAssertEqual(IOSWalletNative.lock(), IOSWalletOutcome.ok.rawValue)
         try? FileManager.default.removeItem(at: directory)
@@ -7878,6 +7892,8 @@ final class VaultTests: XCTestCase {
       let finished = expectation(description: "network refusal retains Mainnet")
       onMain {
         coordinator.installSelectedVerification { request, completion in
+          XCTAssertNil(request.deadline)
+          clock.advance(by: IOSProtectedAction.seconds + 1)
           XCTAssertTrue(request.isCurrent())
           XCTAssertEqual(request.lease.count, 32)
           XCTAssertEqual(IOSVaultNetwork.selected, .mainnet)
@@ -8005,14 +8021,15 @@ final class VaultTests: XCTestCase {
     let clock = VaultTestClock()
     let lifetime = IOSVaultLifetime(now: clock.now)
     lifetime.didBecomeActive()
-    let ticket = lifetime.reserve(deadline: 100.1)!
-    clock.set(100.1)
+    let deadline = clock.now() + 0.1
+    let ticket = lifetime.reserve(deadline: deadline)!
+    clock.advance(by: 0.1)
     XCTAssertEqual(lifetime.currentFailure(ticket), .expired)
     XCTAssertFalse(lifetime.isCurrent(ticket))
     XCTAssertNil(lifetime.commitIfActive(ticket) { XCTFail("Expired material must not persist") })
     XCTAssertFalse(lifetime.finishIfActive(ticket))
     lifetime.cancel(ticket)
-    XCTAssertNil(lifetime.reserve(deadline: 100.1))
+    XCTAssertNil(lifetime.reserve(deadline: deadline))
   }
 
   func testCompletedInactiveCleanupIsNotRepeatedByBackgroundOrDuplicateCallbacks() throws {
@@ -8216,7 +8233,6 @@ final class VaultTests: XCTestCase {
     let admission = IOSRustAdmission()
     let sessions = FaultVaultSessions()
     let clock = VaultTestClock()
-    clock.set(IOSMonotonicClock.now())
     let (coordinator, _, store, directory) = try actualMultiWalletCoordinatorWithStore(
       sessions: sessions, admission: admission, now: clock.now)
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -8263,7 +8279,7 @@ final class VaultTests: XCTestCase {
       XCTAssertEqual(sessions.pairingRenders, 0)
       if exit == .background { bridge.didEnterBackground() }
       if exit == .stop { coordinator.stop() }
-      if exit == .expire { clock.set(clock.now() + IOSProtectedAction.seconds + 1) }
+      if exit == .expire { clock.advance(by: IOSProtectedAction.seconds + 1) }
     }
     if exit == .cancel {
       let close = bridgeCall(messenger, "cancelAccountReveal", args) as? [String: Any]

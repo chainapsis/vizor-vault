@@ -99,7 +99,7 @@ class IOSIntakeBudgetVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-intake-budgets-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                         "intake-budget-fixtures", cls.fixture], cwd=ROOT, check=True,
                        capture_output=True, text=True, timeout=300)
         cls.manifest, cls.review = LANE["validate_fixture_root"](cls.fixture)

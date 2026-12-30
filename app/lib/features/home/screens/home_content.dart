@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../../core/design/widgets/vault_circular_button.dart';
 
 import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_scene/scene.dart' hide Animation;
 import 'package:vector_math/vector_math.dart' as vm;
@@ -111,6 +112,16 @@ class HomeContent extends StatefulWidget {
   final bool firstRun, isTestnet;
   final VoidCallback? onArrivalComplete;
   final HomePresentationClient? effects;
+
+  /// Stands in for [SceneView] in headless host tests without Flutter GPU.
+  @visibleForTesting
+  static Widget Function({
+    required bool autoTick,
+    required SceneTickCallback onTick,
+    required SceneCameraBuilder cameraBuilder,
+  })?
+  debugSceneViewBuilder;
+
   static String get hintText => l10n.slideUpToUnlockVizorVault;
   static String get _hintVisualText => l10n.slideUpToUnlockUnbroken;
   @override
@@ -159,8 +170,7 @@ class _HomeContentState extends State<HomeContent>
 
   /// Made in [_load], where a phone (or a test) without Flutter GPU fails
   /// gracefully into "the lock could not be drawn" instead of throwing.
-  late final Scene _scene;
-  bool _sceneMade = false;
+  Scene? _scene;
   late final HomePresentationClient _effects =
       widget.effects ?? PlatformHomePresentationClient.instance;
   bool _soundAvailable = false;
@@ -182,6 +192,9 @@ class _HomeContentState extends State<HomeContent>
 
   /// Whether the tilt is read at all (not after the sensor failed).
   bool _tiltWanted = false;
+  bool _tiltTicking = false;
+  bool _gyroSamplesSinceTick = false;
+  double _idleTiltSeconds = 0;
   double? _lastGyroSample;
   Duration? _lastFrame;
   bool _reduceMotion = false;
@@ -244,6 +257,42 @@ class _HomeContentState extends State<HomeContent>
     vsync: this,
     duration: UnlockMotion.unlockDuration,
   )..addListener(_onUnlockTick);
+
+  late final _SceneRepaintSignal _poseRepaint = _SceneRepaintSignal();
+  late final Listenable _sceneRepaint = Listenable.merge([
+    _homeScroll,
+    _arrival,
+    _present,
+    _keyExit,
+    _insert,
+    _unlock,
+    _poseRepaint,
+  ]);
+
+  bool get _shouldTickScene =>
+      _shown &&
+      !_reduceMotion &&
+      (_tiltTicking || (_intro && !_arrival.isCompleted));
+
+  void _setTiltTicking(bool active) {
+    if (_tiltTicking == active) return;
+    _tiltTicking = active;
+    _lastFrame = null;
+    if (!active) {
+      _gyroSamplesSinceTick = false;
+      _idleTiltSeconds = 0;
+    }
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+      SchedulerBinding.instance.ensureVisualUpdate();
+    } else {
+      setState(() {});
+    }
+  }
 
   _Stage _stage = _Stage.home;
 
@@ -423,6 +472,9 @@ class _HomeContentState extends State<HomeContent>
       _arrival.stop();
       _lockFade.stop();
       _scanTimer?.cancel();
+      _tiltTicking = false;
+      _gyroSamplesSinceTick = false;
+      _idleTiltSeconds = 0;
       _lastFrame = null;
       _stopEffects();
       if (!_scanOpening && (_stage != _Stage.home || _relocking)) {
@@ -441,6 +493,10 @@ class _HomeContentState extends State<HomeContent>
       _gyroscope?.cancel();
       _gyroscope = null;
       _lastGyroSample = null;
+      _tiltTicking = false;
+      _gyroSamplesSinceTick = false;
+      _idleTiltSeconds = 0;
+      _lastFrame = null;
       _tilt.reset();
       if (_entranceStarted) {
         _intro = false;
@@ -466,7 +522,11 @@ class _HomeContentState extends State<HomeContent>
   }
 
   void _onArrivalStatus(AnimationStatus status) {
-    if (status == AnimationStatus.completed) _completeArrivalAfterPaint();
+    if (status == AnimationStatus.completed) {
+      _lastFrame = null;
+      if (mounted) setState(() {});
+      _completeArrivalAfterPaint();
+    }
   }
 
   void _completeArrivalAfterPaint() {
@@ -499,9 +559,10 @@ class _HomeContentState extends State<HomeContent>
     _keyExit.dispose();
     _insert.dispose();
     _unlock.dispose();
+    _poseRepaint.dispose();
     _homeScroll.dispose();
     WidgetsBinding.instance.removeObserver(this);
-    if (_sceneMade) _scene.dispose();
+    _scene?.dispose();
     super.dispose();
   }
 
@@ -514,12 +575,11 @@ class _HomeContentState extends State<HomeContent>
     try {
       final padlock = await PadlockPreload.take();
       if (!mounted) {
-        padlock.scene.dispose();
+        padlock.dispose();
         return;
       }
-      _scene = padlock.scene;
+      _scene = padlock.sceneOrNull;
       _keyDisintegration = padlock.keyDisintegration;
-      _sceneMade = true;
       setState(() => _look = padlock.look);
       _bindParts(padlock.model);
       _onLoaded();
@@ -568,6 +628,7 @@ class _HomeContentState extends State<HomeContent>
         if (event.isReset) {
           _lastGyroSample = null;
           _tilt.reset();
+          _setTiltTicking(false);
           return;
         }
         final last = _lastGyroSample;
@@ -577,11 +638,18 @@ class _HomeContentState extends State<HomeContent>
           y: event.y,
           dt: last == null ? 0 : event.timestamp - last,
         );
+        if (!_tilt.isAtRest) {
+          _gyroSamplesSinceTick = true;
+          _idleTiltSeconds = 0;
+          _setTiltTicking(true);
+        }
       },
       onError: (Object _) {
         _tiltWanted = false;
         _gyroscope = null;
+        _lastGyroSample = null;
         _tilt.reset();
+        _setTiltTicking(false);
       },
       cancelOnError: true,
     );
@@ -592,6 +660,10 @@ class _HomeContentState extends State<HomeContent>
     final subscription = _gyroscope;
     _gyroscope = null;
     _lastGyroSample = null;
+    _tiltTicking = false;
+    _gyroSamplesSinceTick = false;
+    _idleTiltSeconds = 0;
+    _lastFrame = null;
     _effectsStopping = true;
     // Serialize stop acknowledgements before a new stream, including rapid
     // conceal/resume and scanner admission that returns without opening.
@@ -922,15 +994,22 @@ class _HomeContentState extends State<HomeContent>
                               child: RepaintBoundary(
                                 child: TickerMode(
                                   enabled: _shown && !_reduceMotion,
-                                  // Only the scene needs a new paint on scroll.
-                                  // This also updates it with Reduce Motion,
-                                  // when the decorative scene ticker is muted.
+                                  // Repaint on scroll, pose, or intro progress
+                                  // while keeping the 3D ticker asleep at rest.
                                   child: AnimatedBuilder(
-                                    animation: _homeScroll,
-                                    builder: (context, _) => SceneView(
-                                      _scene,
-                                      cameraBuilder: _cameraAt,
-                                    ),
+                                    animation: _sceneRepaint,
+                                    builder: (context, _) => _scene != null
+                                        ? SceneView(
+                                            _scene!,
+                                            autoTick: _shouldTickScene,
+                                            onTick: _onSceneTick,
+                                            cameraBuilder: _cameraAt,
+                                          )
+                                        : HomeContent.debugSceneViewBuilder!(
+                                            autoTick: _shouldTickScene,
+                                            onTick: _onSceneTick,
+                                            cameraBuilder: _cameraAt,
+                                          ),
                                   ),
                                 ),
                               ),
@@ -954,5 +1033,25 @@ class _HomeContentState extends State<HomeContent>
         ),
       ),
     );
+  }
+}
+
+final class _SceneRepaintSignal extends ChangeNotifier {
+  bool _pending = false;
+
+  void notify() {
+    if (!hasListeners) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      if (_pending) return;
+      _pending = true;
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        _pending = false;
+        if (hasListeners) notifyListeners();
+      });
+      SchedulerBinding.instance.ensureVisualUpdate();
+      return;
+    }
+    notifyListeners();
   }
 }

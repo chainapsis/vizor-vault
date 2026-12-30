@@ -1,5 +1,15 @@
 part of 'app_controller.dart';
 
+enum _ScanExit {
+  unified(AppEvent.closeUnifiedScan, AppMessage.unifiedScanCleanup),
+  address(AppEvent.closeAddress, AppMessage.addressCleanup),
+  request(AppEvent.closeRequest, AppMessage.sharedRequestCleanup);
+
+  const _ScanExit(this.event, this.cleanupMessage);
+  final AppEvent event;
+  final AppMessage cleanupMessage;
+}
+
 /// Coordinates scanner handoffs and route exits with the shared session.
 final class _ScanRoutes {
   _ScanRoutes(this._app, this._notify);
@@ -105,6 +115,41 @@ final class _ScanRoutes {
     }
   }
 
+  ScanCloseAttempt _beginScanClose(AppRouteStamp route, _ScanExit exit) {
+    final lease = _app._privateOwner.current;
+    if (lease != null) _app._privateOwner.close(lease);
+    final epoch = ++_app._navigationEpoch;
+    return ScanCloseAttempt(
+      settle: (outcome) {
+        if (exit != _ScanExit.unified || _app._privateOwner.owns(lease)) {
+          _app._settleOperation(lease, outcome);
+        }
+      },
+      isCurrent: () => !_app._disposed && epoch == _app._navigationEpoch,
+      failed: () {
+        switch (exit) {
+          case _ScanExit.unified:
+            _app._setupCleanupFault = true;
+          case _ScanExit.address:
+            _app._setupCleanupFault |= _app.addresses.hasCleanupFault;
+          case _ScanExit.request:
+            _app._setupCleanupFault |= _app.requests.hasCleanupFault;
+        }
+        _app.recoveryMessage = exit.cleanupMessage;
+        _app._dispatch(AppEvent.storageFault);
+      },
+      closeRoute: () => _app._dispatch(exit.event, from: route),
+      publish: _notify,
+      drain: exit == _ScanExit.unified
+          ? () async {
+              if (_app._inventoryReads.foregroundDeferred) {
+                await _app._inventoryReads.drain(routeExit: true);
+              }
+            }
+          : () => _app._inventoryReads.drain(routeExit: true),
+    );
+  }
+
   Future<void> closeUnifiedScan({Future<void> Function()? afterHidden}) async {
     if (_app.stage != AppStage.unifiedScan) return;
     final route = _app._state.stamp;
@@ -113,50 +158,52 @@ final class _ScanRoutes {
       closePresentation: _app.unified.closePresentation,
       afterHidden: afterHidden,
       awaitExit: _awaitPresentationExit,
-      beginClose: () {
-        final lease = _app._privateOwner.current;
-        if (lease != null) _app._privateOwner.close(lease);
-        final epoch = ++_app._navigationEpoch;
-        return ScanCloseAttempt(
-          settle: (outcome) {
-            if (_app._privateOwner.owns(lease)) {
-              _app._settleOperation(lease, outcome);
-            }
-          },
-          isCurrent: () => !_app._disposed && epoch == _app._navigationEpoch,
-          failed: () {
-            _app._setupCleanupFault = true;
-            _app.recoveryMessage = AppMessage.unifiedScanCleanup;
-            _app._dispatch(AppEvent.storageFault);
-          },
-          closeRoute: () =>
-              _app._dispatch(AppEvent.closeUnifiedScan, from: route),
-          publish: _notify,
-          drain: () async {
-            if (_app._inventoryReads.foregroundDeferred) {
-              await _app._inventoryReads.drain(routeExit: true);
-            }
-          },
-        );
-      },
+      beginClose: () => _beginScanClose(route, _ScanExit.unified),
     );
   }
 
+  bool get _canStartRequest =>
+      _app.isActive &&
+      !_app.homeConnectionBlocked &&
+      !_app.busy &&
+      _app.hasLockedVault &&
+      _app.hasViewingContext &&
+      !_app._setupCleanupFault &&
+      _app.requests.canStart;
+
   Future<void> openRequestReview() async {
-    if (_app.homeConnectionBlocked ||
-        _app.busy ||
-        !_app.hasLockedVault ||
-        !_app.hasViewingContext ||
-        _app.stage != AppStage.shell ||
-        _app._setupCleanupFault ||
-        !_app.requests.canStart) {
-      return;
-    }
+    if (_app.stage != AppStage.shell || !_canStartRequest) return;
     final lease = _app._beginOperation(PrivateOperationKind.request);
     if (lease == null) return;
     _app._newPrivateRoute();
     _app._dispatch(AppEvent.openRequest);
     _notify();
+    await _app.requests.start();
+  }
+
+  // Cleanup can release the lease before the exit animation leaves this route.
+  AppRouteStamp? _exitingRequest;
+
+  Future<void> retryRequestScan(AppRouteStamp route) async {
+    if (route.stage != AppStage.requestReview ||
+        route != _app._state.stamp ||
+        route == _exitingRequest ||
+        !_canStartRequest ||
+        _app.addresses.hasOwner ||
+        _app.unified.hasOwner) {
+      return;
+    }
+    // Permission failures keep the lease. A settled scan releases it even
+    // when its refusal and retry action remain on the same route.
+    final lease =
+        _app._privateOwner.current ??
+        _app._beginOperation(PrivateOperationKind.request);
+    if (lease == null ||
+        lease.kind != PrivateOperationKind.request ||
+        lease.phase != PrivateOperationPhase.nativeOwned ||
+        !_app._operationIsCurrent(lease)) {
+      return;
+    }
     await _app.requests.start();
   }
 
@@ -166,6 +213,7 @@ final class _ScanRoutes {
   }) async {
     if (_app._disposed || _app.stage != AppStage.requestReview) return;
     final route = _app._state.stamp;
+    _exitingRequest = route;
     final lease = _app._privateOwner.current;
     if (lease != null) _app._privateOwner.close(lease);
     final epoch = ++_app._navigationEpoch;
@@ -230,25 +278,7 @@ final class _ScanRoutes {
     if (_app.stage != AppStage.addressCheck) return;
     final route = _app._state.stamp;
     await _app._scanHandoff.closeAddress(
-      beginClose: () {
-        final lease = _app._privateOwner.current;
-        if (lease != null) _app._privateOwner.close(lease);
-        final epoch = ++_app._navigationEpoch;
-        return ScanCloseAttempt(
-          settle: (outcome) {
-            _app._settleOperation(lease, outcome);
-          },
-          isCurrent: () => !_app._disposed && epoch == _app._navigationEpoch,
-          failed: () {
-            _app._setupCleanupFault |= _app.addresses.hasCleanupFault;
-            _app.recoveryMessage = AppMessage.addressCleanup;
-            _app._dispatch(AppEvent.storageFault);
-          },
-          closeRoute: () => _app._dispatch(AppEvent.closeAddress, from: route),
-          publish: _notify,
-          drain: () => _app._inventoryReads.drain(routeExit: true),
-        );
-      },
+      beginClose: () => _beginScanClose(route, _ScanExit.address),
     );
   }
 
@@ -257,28 +287,11 @@ final class _ScanRoutes {
   }) async {
     if (_app.stage != AppStage.requestReview) return;
     final route = _app._state.stamp;
+    _exitingRequest = route;
     await _app._scanHandoff.closeRequest(
       afterHidden: afterHidden,
       awaitExit: _awaitPresentationExit,
-      beginClose: () {
-        final lease = _app._privateOwner.current;
-        if (lease != null) _app._privateOwner.close(lease);
-        final epoch = ++_app._navigationEpoch;
-        return ScanCloseAttempt(
-          settle: (outcome) {
-            _app._settleOperation(lease, outcome);
-          },
-          isCurrent: () => !_app._disposed && epoch == _app._navigationEpoch,
-          failed: () {
-            _app._setupCleanupFault |= _app.requests.hasCleanupFault;
-            _app.recoveryMessage = AppMessage.sharedRequestCleanup;
-            _app._dispatch(AppEvent.storageFault);
-          },
-          closeRoute: () => _app._dispatch(AppEvent.closeRequest, from: route),
-          publish: _notify,
-          drain: () => _app._inventoryReads.drain(routeExit: true),
-        );
-      },
+      beginClose: () => _beginScanClose(route, _ScanExit.request),
     );
   }
 

@@ -830,7 +830,7 @@ class AppLocalizationsKo extends AppLocalizations {
   String get turnOffBluetooth => '블‍루‍투‍스 끄‍기';
 
   @override
-  String get retryWalletPasscode => 'PIN 또‍는 비‍밀‍번‍호 입‍력';
+  String get retryWalletPasscode => '금‍고 잠‍금 해‍제';
 
   @override
   String get enterWalletPasscode => '금‍고 PIN‍이‍나 비‍밀‍번‍호‍를 입‍력‍해 주‍세‍요';
@@ -1423,6 +1423,9 @@ class AppLocalizationsKo extends AppLocalizations {
   String get texAddress => 'TEX 주‍소';
 
   @override
+  String get sameRecipient => '같‍은 받‍는 사‍람‍의 공‍개 주‍소';
+
+  @override
   String get texPaymentNote =>
       '자‍금‍은 도‍중‍에 이 금‍고‍의 임‍시 주‍소‍를 거‍쳐‍요. 받‍는 사‍람‍과 금‍액‍은 누‍구‍나 볼 수 있‍어‍요.';
 
@@ -1695,13 +1698,6 @@ class AppLocalizationsKo extends AppLocalizations {
   String get expiryTooEarly => '만‍료 높‍이‍가 너‍무 일‍러‍요';
 
   @override
-  String get multipleExternalRecipients => '한 번‍에 한 사‍람‍에‍게‍만 보‍낼 수 있‍어‍요';
-
-  @override
-  String get multipleExternalRecipientsDetail =>
-      '외‍부‍로 나‍가‍는 출‍력‍이 두 개 이‍상 있‍는 결‍제‍예‍요. Vizor Wallet‍에‍서 받‍는 사‍람‍마‍다 결‍제‍를 따‍로 만‍들‍어 주‍세‍요.';
-
-  @override
   String get expiryOutOfRange => '만‍료 높‍이‍가 허‍용 범‍위‍를 벗‍어‍났‍어‍요';
 
   @override
@@ -1762,6 +1758,13 @@ class AppLocalizationsKo extends AppLocalizations {
   @override
   String get unreadableQrRefusalDetail =>
       'QR 코‍드 일‍부‍가 손‍상‍됐‍거‍나 빠‍졌‍어‍요. Vizor Wallet‍에‍서 요‍청‍을 다‍시 표‍시‍한 뒤 처‍음‍부‍터 스‍캔‍해 주‍세‍요.';
+
+  @override
+  String get unreviewableMemoRefusal => '내‍용‍을 볼 수 없‍는 메‍모‍가 있‍어‍요';
+
+  @override
+  String get unreviewableMemoRefusalDetail =>
+      '내‍용‍을 볼 수 없‍는 메‍모‍가 있‍는 요‍청‍에‍는 서‍명‍하‍지 않‍아‍요. Vizor Wallet‍으‍로 돌‍아‍가 새 요‍청‍을 만‍들‍어 주‍세‍요.';
 
   @override
   String get requestSizeRefusal => '요‍청‍이 너‍무 커‍서 한 번‍에 서‍명‍할 수 없‍어‍요';

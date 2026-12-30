@@ -99,7 +99,7 @@ def run(args):
                                     stderr=subprocess.STDOUT, timeout=900)
         if result.returncode:
             raise RuntimeError("Last-removal test build failed")
-        ANDROID["command"](["cargo", "build", "--locked", "--offline", "-p", "vault-test-host",
+        ANDROID["command"](["cargo", "build", "--locked", "--offline", "-p", "vizor-vault-test-host",
                             "--bin", ANDROID["VERIFIER"].name], timeout=1800)
         app, test = ANDROID["built_apks"]()
         ANDROID["atomic_json"](args.output / "build-receipt.json", {"source": source, "build": {

@@ -389,7 +389,7 @@ SpendReview spendReviewFixture(String scenario) =>
 /// Amounts for a hand-built review that never passed through Rust.
 ///
 /// Production reads Rust's `amounts` from the native round review
-/// (`member_amounts` in crates/vault-mobile/src/spend_api/presentation.rs);
+/// (`member_amounts` in crates/vizor-vault-mobile/src/spend_api/presentation.rs);
 /// the review display fixtures pin that value. This oracle mirrors it only so
 /// synthetic widget fixtures can supply the same number.
 MemberReviewAmounts? syntheticMemberAmounts(SpendReview? review) {

@@ -1,7 +1,7 @@
 //! Rebuild the public linked parent with an explicit P2PKH declaration.
 //! The captured intermediate lacks both a path and a recipient declaration.
 //! Keep the transaction effects and original signatures unchanged.
-use vault_protocol::{
+use vizor_vault_protocol::{
     NetworkId, SigningRequest,
     signing_round::{SigningRoundRequest, SigningRoundRequestChild},
 };

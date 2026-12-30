@@ -24,39 +24,39 @@ def scanned(paths):
 
 class NameBoundary(unittest.TestCase):
     def test_account_name_reference_matches_the_wire_key(self):
-        protocol = ROOT / 'crates/vault-protocol/PROTOCOL.md'
+        protocol = ROOT / 'crates/vizor-vault-protocol/PROTOCOL.md'
         _, _, section = protocol.read_text().partition('### Account')
         schema = section.partition('\n#')[0]
         self.assertRegex(schema, r'(?m)^\| 21 \| text \| account name\b')
 
-        codec = production('crates/vault-protocol/src/protobuf/body.rs')
+        codec = production('crates/vizor-vault-protocol/src/protobuf/body.rs')
         self.assertRegex(codec, r'\.display_name\s*\{\s*w\.bytes\(21, name\.as_bytes\(\)\)')
 
         architecture = ' '.join((ROOT / 'docs/ARCHITECTURE.md').read_text().split())
         self.assertIn(
             'Vault includes the [account name (key 21)]'
-            '(../crates/vault-protocol/PROTOCOL.md#account) in every account QR',
+            '(../crates/vizor-vault-protocol/PROTOCOL.md#account) in every account QR',
             architecture,
         )
 
     def test_persona_derivation_has_no_persistence_or_extra_entropy_read(self):
-        source=production('crates/vault-store/src/multi_wallet/name.rs')
+        source=production('crates/vizor-vault-store/src/multi_wallet/name.rs')
         for token in ('std::fs', 'write_all', 'serde', 'getrandom', 'from_protected', 'derive_seed', 'persist', 'println!', 'dbg!'):
             self.assertNotIn(token,source)
-        store=production('crates/vault-store/src/multi_wallet/mod.rs')
+        store=production('crates/vizor-vault-store/src/multi_wallet/mod.rs')
         self.assertIn('bytes[173..].iter().any(|b| *b != 0)',store)
         self.assertNotIn('NAME_USER_SET_OFFSET',store)
-        owner=production('crates/vault-mobile/src/viewing_api.rs')
+        owner=production('crates/vizor-vault-mobile/src/viewing_api.rs')
         context=owner.split('struct ActiveHiddenContext {',1)[1].split('\n}',1)[0]
         self.assertNotIn('name',context)
 
     def test_keys_and_hmac_are_private_and_only_a_string_can_leave_store(self):
-        source=production('crates/vault-store/src/multi_wallet/name.rs')
+        source=production('crates/vizor-vault-store/src/multi_wallet/name.rs')
         self.assertRegex(source,r'\nfn hmac_sha256\(key: &\[u8; 32\]')
         self.assertNotRegex(source,r'pub[^\n]*hmac_sha256')
         for value in ('ipad','opad','digest','name_key','message','block'):
             self.assertRegex(source,r'let mut '+value+r' = Zeroizing::new')
-        store=production('crates/vault-store/src/multi_wallet/mod.rs')
+        store=production('crates/vizor-vault-store/src/multi_wallet/mod.rs')
         self.assertRegex(store,r'pub fn derived_account_qr_name\([\s\S]*?&self,[\s\S]*?\) -> Result<String, MultiWalletError>')
         app=scanned(path for path in (ROOT/'app').rglob('*') if path.suffix in {'.dart','.swift','.kt','.h'})
         self.assertTrue({'.dart','.swift','.kt','.h'} <= {path.suffix for path in app})
@@ -96,14 +96,14 @@ class NameBoundary(unittest.TestCase):
         self.assertIn('"name" to name', identity)
 
     def test_native_origin_selects_stored_base_before_any_prf_call(self):
-        source=production('crates/vault-mobile/src/viewing_api.rs')
+        source=production('crates/vizor-vault-mobile/src/viewing_api.rs')
         body=source.split('fn account_name_for_origin(',1)[1].split('\npub(super) fn selected_origin',1)[0]
         self.assertIn('if origin == SelectedOrigin::Base',body)
         self.assertIn('let Some(name) = wallet.account_qr_name()',body)
         self.assertLess(body.index('return Ok'),body.index('derived_account_qr_name'))
         self.assertIn('seed_fingerprint()',body)
         self.assertNotIn('account_commitment.as_bytes()',body)
-        for path in ('crates/vault-mobile/src/export_api.rs','crates/vault-mobile/src/pq_transparent_api.rs'):
+        for path in ('crates/vizor-vault-mobile/src/export_api.rs','crates/vizor-vault-mobile/src/pq_transparent_api.rs'):
             self.assertIn('.account_export()?',(ROOT/path).read_text())
 
 

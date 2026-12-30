@@ -78,6 +78,7 @@ import '../core/design/theme/design_tokens.dart';
 import '../core/design/widgets/vault_components.dart';
 import '../core/design/widgets/vault_result.dart';
 import '../core/design/motion/vault_motion.dart';
+import '../core/design/motion/reveal.dart';
 import '../core/design/widgets/task_components.dart';
 import 'navigation/vault_entry_transition.dart';
 import '../core/design/accessibility/vault_semantic_ids.dart';
@@ -258,14 +259,19 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
     onPopInvokedWithResult: (didPop, _) {
       if (!didPop) unawaited(_navigator.currentState?.maybePop());
     },
-    child: Navigator(
-      key: _navigator,
-      observers: [?VaultToastHost.observerOf(context)],
-      onGenerateRoute: (_) => PageRouteBuilder<void>(
-        allowSnapshotting: false,
-        transitionDuration: Duration.zero,
-        reverseTransitionDuration: Duration.zero,
-        pageBuilder: (_, _, _) => widget.child,
+    child: VaultBackGate(
+      blocked:
+          VaultBackGate.blockedOf(context) ||
+          ModalRoute.isCurrentOf(context) == false,
+      child: Navigator(
+        key: _navigator,
+        observers: [?VaultToastHost.observerOf(context)],
+        onGenerateRoute: (_) => PageRouteBuilder<void>(
+          allowSnapshotting: false,
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => widget.child,
+        ),
       ),
     ),
   );
@@ -649,7 +655,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     _ => false,
   };
 
-  bool get _allowsIosEdgeBack => controller.passphraseAccounts.presented
+  bool get _allowsPageBack => controller.passphraseAccounts.presented
       ? controller.passphraseAccounts.inputEnabled
       : controller.setupFlow.publicFrame != null
       ? _setupBackAvailable
@@ -671,6 +677,100 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           AppStage.requestReview => !_blocksTaskBack,
           _ => false,
         };
+
+  // Do not reconstruct a credential, scanner, recovery phrase or prior review.
+  // A discard prompt is not a page pop. The existing exit flow owns it.
+  WidgetBuilder? get _backdrop {
+    if (!_allowsPageBack ||
+        !controller.isActive ||
+        controller.recoveryClosing ||
+        controller.recoveryPresentationCovered ||
+        controller.preparingWalletEntry ||
+        controller.returningToShell ||
+        controller.waitingForReceiveAddress) {
+      return null;
+    }
+    final frame = controller.setupFlow.publicFrame;
+    if (frame != null) {
+      if (frame.phase == SetupFlowPhase.lockChoice ||
+          frame.phase == SetupFlowPhase.backupIntroduction ||
+          frame.phase == SetupFlowPhase.restoreInput) {
+        return (_) => _preparePreview(checking: true);
+      }
+      return null;
+    }
+    if (controller.passphraseAccounts.presented) return _settingsPreview;
+    switch (controller.stage) {
+      case AppStage.checklist:
+        if (controller.setupIntroductionPending ||
+            controller.hasWalletAdditionRoute) {
+          return _welcomePreview;
+        }
+        return (_) => HowItWorksScreen(onBack: () {}, onContinue: () {});
+      case AppStage.protection:
+        return (_) => _preparePreview(checking: false);
+      case AppStage.welcome:
+      case AppStage.walletFull:
+        return controller.hasViewingContext ? _settingsPreview : null;
+      case AppStage.retirement:
+      case AppStage.recoveryGuide:
+        switch (controller.supportReturnStage) {
+          case AppStage.storageBlocked:
+            return (_) => StorageScreen(controller: controller);
+          case AppStage.welcome:
+            return _welcomePreview;
+          case AppStage.protection:
+            return (_) => _preparePreview(checking: true);
+          case AppStage.recoveryGuide:
+            return (_) => RecoveryGuide(controller: controller);
+          case AppStage.retirement:
+            return (_) => RetirementScreen(
+              controller: controller,
+              accountName: controller.accountDisplayName,
+            );
+          default:
+            break;
+        }
+      case AppStage.offlineUpdate:
+      case AppStage.accountReveal:
+      case AppStage.addressCheck:
+      case AppStage.requestReview:
+        break;
+      default:
+        return null;
+    }
+    if (!controller.hasViewingContext) return null;
+    return controller.section == AppSection.settings
+        ? _settingsPreview
+        : (_) => Scaffold(
+            body: HomeScreen(
+              controller: controller,
+              connectionState: widget.connectionState,
+              preview: true,
+            ),
+          );
+  }
+
+  Widget _welcomePreview(BuildContext context) => WelcomeScreen(
+    fromLaunch: true,
+    onCreate: () {},
+    onRestore: () {},
+    onBack: controller.hasWalletAdditionRoute ? () {} : null,
+  );
+
+  Widget _preparePreview({required bool checking}) => SetupPreparationScreen(
+    controller: controller,
+    connections: widget.connectionState ?? controller.connections,
+    checking: checking,
+    preview: true,
+  );
+
+  Widget _settingsPreview(BuildContext context) => SettingsScreen(
+    controller: controller,
+    connectionState: widget.connectionState,
+    revealFirstEntry: false,
+    preview: true,
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -732,179 +832,187 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   Widget _buildShell(BuildContext context) => ListenableBuilder(
     listenable: controller,
-    builder: (context, _) => PopScope(
+    builder: (context, _) => VaultIosEdgeBack(
+      enabled: _allowsPageBack && controller.isActive,
+      identity: (_pageIdentity, controller.section),
+      sectionBack:
+          controller.stage == AppStage.shell &&
+          !controller.passphraseAccounts.presented &&
+          controller.section == AppSection.settings,
+      backdrop: _backdrop,
+      dismissImmediately:
+          controller.accountDisplay != null ||
+          controller.passphraseAccounts.presented ||
+          controller.setupFlow.active,
+      // Typing need not rebuild the shell. Read progress at gesture start.
+      canPreview: () =>
+          controller.setupFlow.publicFrame?.phase !=
+              SetupFlowPhase.restoreInput ||
+          _restoreHasProgress?.call() != true,
       canPop:
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) unawaited(_systemBack());
-      },
-      child: VaultIosEdgeBack(
-        enabled: _allowsIosEdgeBack,
-        onBack: () => unawaited(_goBack()),
-        child: VaultPageTransition(
-          key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
-          identity: _pageIdentity,
-          fadePage:
-              !widget.fromLaunch &&
-              controller.stage != AppStage.checklist &&
-              controller.stage != AppStage.protection &&
-              !controller.showingAdditionIntroduction &&
-              !(controller.section == AppSection.settings &&
-                  (controller.stage == AppStage.shell ||
-                      controller.returningToShell ||
-                      controller.stage == AppStage.offlineUpdate)),
-          // Home follows the opened-store proof. Remove the setup page
-          // before the native cover is released.
-          instant:
-              !controller.passphraseAccounts.presented &&
-              ((controller.hasWalletAdditionRoute &&
-                      controller.stage == AppStage.welcome &&
-                      !controller.showingAdditionIntroduction) ||
-                  controller.setupFlow.active ||
-                  (controller.stage == AppStage.shell &&
-                      (_entrySerial != 0 || _showHomeIntroduction)) ||
-                  _pageIdentity == 'shared-scan' ||
-                  _pageIdentity == 'response-exit' ||
-                  (controller.stage == AppStage.requestReview &&
-                      (controller.requests.phase == RequestPhase.permission ||
-                          isScanPermissionNotice(
-                            controller.requests.message?.code,
-                          )))),
-          animate:
-              _ordinaryPage &&
-              _entrySerial == 0 &&
-              !(controller.stage == AppStage.requestReview &&
-                  controller.requests.phase == RequestPhase.responded),
-          child: switch (controller.stage) {
-            _ when controller.passphraseAccounts.presented =>
-              PassphraseAccountScreen(
-                controller: controller.passphraseAccounts,
-              ),
-            _ when controller.recoveryClosing => _welcome(resetPending: true),
-            _ when controller.setupFlow.publicFrame != null =>
-              _setupPublicFrame(controller.setupFlow.publicFrame!),
-            _ when controller.recoveryPresentationCovered => _setupGround(),
-            _ when controller.preparingWalletEntry =>
-              const WalletEntryPublicScreen(
-                state: WalletEntryPublicState.waiting,
-              ),
-            AppStage.loading ||
-            AppStage.storageBlocked => StorageScreen(controller: controller),
-            AppStage.welcome when controller.showingAdditionIntroduction =>
-              HowItWorksScreen(
-                another: true,
-                onBack: () => unawaited(_goBack()),
-                onContinue: controller.busy
-                    ? null
-                    : controller.continueAdditionIntroduction,
-              ),
-            AppStage.welcome => _welcome(),
-            AppStage.checklist when controller.setupIntroductionPending =>
-              HowItWorksScreen(
-                another: controller.hasWalletAdditionRoute,
-                onBack: () => unawaited(_goBack()),
-                onContinue: controller.busy
-                    ? null
-                    : controller.continueSetupIntroduction,
-              ),
-            AppStage.checklist || AppStage.protection => _preparation(),
-            AppStage.offlineUpdate => OfflineUpdateScreen(
-              onDone: controller.closeOfflineUpdate,
+      onSystemBack: () => unawaited(_systemBack()),
+      onBack: () => unawaited(_goBack()),
+      child: VaultPageTransition(
+        key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
+        identity: _pageIdentity,
+        fadePage:
+            !widget.fromLaunch &&
+            controller.stage != AppStage.checklist &&
+            controller.stage != AppStage.protection &&
+            !controller.showingAdditionIntroduction &&
+            !(controller.section == AppSection.settings &&
+                (controller.stage == AppStage.shell ||
+                    controller.returningToShell ||
+                    controller.stage == AppStage.offlineUpdate)),
+        // Home follows the opened-store proof. Remove the setup page
+        // before the native cover is released.
+        instant:
+            !controller.passphraseAccounts.presented &&
+            ((controller.hasWalletAdditionRoute &&
+                    controller.stage == AppStage.welcome &&
+                    !controller.showingAdditionIntroduction) ||
+                controller.setupFlow.active ||
+                (controller.stage == AppStage.shell &&
+                    (_entrySerial != 0 || _showHomeIntroduction)) ||
+                _pageIdentity == 'shared-scan' ||
+                _pageIdentity == 'response-exit' ||
+                (controller.stage == AppStage.requestReview &&
+                    (controller.requests.phase == RequestPhase.permission ||
+                        isScanPermissionNotice(
+                          controller.requests.message?.code,
+                        )))),
+        animate:
+            _ordinaryPage &&
+            _entrySerial == 0 &&
+            !(controller.stage == AppStage.requestReview &&
+                controller.requests.phase == RequestPhase.responded),
+        child: switch (controller.stage) {
+          _ when controller.passphraseAccounts.presented =>
+            PassphraseAccountScreen(controller: controller.passphraseAccounts),
+          _ when controller.recoveryClosing => _welcome(resetPending: true),
+          _ when controller.setupFlow.publicFrame != null => _setupPublicFrame(
+            controller.setupFlow.publicFrame!,
+          ),
+          _ when controller.recoveryPresentationCovered => _setupGround(),
+          _ when controller.preparingWalletEntry =>
+            const WalletEntryPublicScreen(
+              state: WalletEntryPublicState.waiting,
             ),
-            _ when controller.returningToShell => _mainShell(),
-            AppStage.accountReveal when controller.waitingForReceiveAddress =>
-              _mainShell(),
-            AppStage.accountReveal =>
-              controller.showingReceiveAddress
-                  ? ReceiveAddressScreen(
-                      key: _receiveKey,
-                      controller: controller,
-                    )
-                  : AccountScreen(controller: controller),
-            AppStage.recoveryGuide => RecoveryGuide(controller: controller),
-            AppStage.retirement => RetirementScreen(
-              controller: controller,
-              accountName: controller.accountDisplayName,
+          AppStage.loading ||
+          AppStage.storageBlocked => StorageScreen(controller: controller),
+          AppStage.welcome when controller.showingAdditionIntroduction =>
+            HowItWorksScreen(
+              another: true,
+              onBack: () => unawaited(_goBack()),
+              onContinue: controller.busy
+                  ? null
+                  : controller.continueAdditionIntroduction,
             ),
-            AppStage.walletRemoved => const WalletRemovedScreen(),
-            AppStage.walletFull => WalletFullScreen(
-              onDone: () => unawaited(controller.closeWalletFull()),
+          AppStage.welcome => _welcome(),
+          AppStage.checklist when controller.setupIntroductionPending =>
+            HowItWorksScreen(
+              another: controller.hasWalletAdditionRoute,
+              onBack: () => unawaited(_goBack()),
+              onContinue: controller.busy
+                  ? null
+                  : controller.continueSetupIntroduction,
             ),
-            AppStage.shell => _mainShell(),
-            AppStage.unifiedScan => UnifiedScanScreen(
-              connectionStatus: _scanConnectionStatus,
-              controller: controller.unified,
-              cameraBuilder: widget.cameraBuilder,
-              onExit: _closeUnifiedScan,
-              onOpenApplicationSettings: _openUnifiedApplicationSettings,
-            ),
-            AppStage.requestReview when _closingResponse => ScanCardTransition(
-              key: _responseExitKey,
-              animateEntry: false,
-              backdrop: ExcludeSemantics(
-                child: IgnorePointer(
-                  child: Scaffold(
-                    body: HomeScreen(
-                      key: _homeKey,
-                      controller: controller,
-                      connectionState: widget.connectionState,
-                    ),
+          AppStage.checklist || AppStage.protection => _preparation(),
+          AppStage.offlineUpdate => OfflineUpdateScreen(
+            onDone: controller.closeOfflineUpdate,
+          ),
+          _ when controller.returningToShell => _mainShell(),
+          AppStage.accountReveal when controller.waitingForReceiveAddress =>
+            _mainShell(),
+          AppStage.accountReveal =>
+            controller.showingReceiveAddress
+                ? ReceiveAddressScreen(key: _receiveKey, controller: controller)
+                : AccountScreen(controller: controller),
+          AppStage.recoveryGuide => RecoveryGuide(controller: controller),
+          AppStage.retirement => RetirementScreen(
+            controller: controller,
+            accountName: controller.accountDisplayName,
+          ),
+          AppStage.walletRemoved => const WalletRemovedScreen(),
+          AppStage.walletFull => WalletFullScreen(
+            onDone: () => unawaited(controller.closeWalletFull()),
+          ),
+          AppStage.shell => _mainShell(),
+          AppStage.unifiedScan => UnifiedScanScreen(
+            connectionStatus: _scanConnectionStatus,
+            controller: controller.unified,
+            cameraBuilder: widget.cameraBuilder,
+            onExit: _closeUnifiedScan,
+            onOpenApplicationSettings: _openUnifiedApplicationSettings,
+          ),
+          AppStage.requestReview when _closingResponse => ScanCardTransition(
+            key: _responseExitKey,
+            animateEntry: false,
+            backdrop: ExcludeSemantics(
+              child: IgnorePointer(
+                child: Scaffold(
+                  body: HomeScreen(
+                    key: _homeKey,
+                    controller: controller,
+                    connectionState: widget.connectionState,
                   ),
                 ),
               ),
-              card: (context, _) => ResponseExitSurface(
-                plateBounds: _responseExitPlateBounds,
-                cleanupDelayed: controller.requests.cleanupDelayed,
-              ),
             ),
-            AppStage.requestReview
-                when _closingScan ||
-                    controller.requests.showsUnifiedScanPresentation =>
-              UnifiedScanScreen(
-                connectionStatus: _scanConnectionStatus,
-                controller: controller.unified,
-                selectedController: controller.requests,
-                cameraBuilder: widget.cameraBuilder,
-                onExit: () => _requestRequestExit(_closeRequestReview),
-                cancelIdentifier: VaultSemanticIds.requestCancel,
-              ),
-            AppStage.requestReview => SharedRequestScreen(
+            card: (context, _) => ResponseExitSurface(
+              plateBounds: _responseExitPlateBounds,
+              cleanupDelayed: controller.requests.cleanupDelayed,
+            ),
+          ),
+          AppStage.requestReview
+              when _closingScan ||
+                  controller.requests.showsUnifiedScanPresentation =>
+            UnifiedScanScreen(
               connectionStatus: _scanConnectionStatus,
-              controller: controller.requests,
-              connectionWarning: controller.hasConnectionWarning
-                  ? HomeConnectionWarningStrip(
-                      connections: controller.connections!,
-                    )
-                  : null,
-              accountName: controller.accountDisplayName,
-              walletName: controller.homeWalletName,
-              accountAvatar: AccountAvatarImage(
-                avatar: controller.homeAvatar,
-                size: 24,
-              ),
-              isPassphraseWallet: controller.hasPassphraseWallet,
+              controller: controller.unified,
+              selectedController: controller.requests,
               cameraBuilder: widget.cameraBuilder,
               onExit: () => _requestRequestExit(_closeRequestReview),
-              onResponseDone: _completeResponse,
-              responsePlateKey: _responsePlateKey,
-              onOpenVaultSettings: _openRequestVaultSettings,
-              onOpenApplicationSettings: _openRequestApplicationSettings,
+              cancelIdentifier: VaultSemanticIds.requestCancel,
             ),
-            AppStage.addressCheck when _checkingAddress => UnifiedScanScreen(
-              controller: controller.unified,
-              addressCheckScope:
-                  '${controller.homeWalletName} · ${signerNetworkState.signerNetworkLabel}',
-              connectionStatus: _scanConnectionStatus,
-              onExit: controller.closeAddressCheck,
+          AppStage.requestReview => SharedRequestScreen(
+            connectionStatus: _scanConnectionStatus,
+            controller: controller.requests,
+            connectionWarning: controller.hasConnectionWarning
+                ? HomeConnectionWarningStrip(
+                    connections: controller.connections!,
+                  )
+                : null,
+            accountName: controller.accountDisplayName,
+            walletName: controller.homeWalletName,
+            accountAvatar: AccountAvatarImage(
+              avatar: controller.homeAvatar,
+              size: 24,
             ),
-            AppStage.addressCheck => AddressScreen(
-              controller: controller.addresses,
-              walletName: controller.homeWalletName,
-              onExit: controller.closeAddressCheck,
-            ),
-          },
-        ),
+            isPassphraseWallet: controller.hasPassphraseWallet,
+            cameraBuilder: widget.cameraBuilder,
+            onExit: () => _requestRequestExit(_closeRequestReview),
+            onRetry: controller.retryRequestScan,
+            onResponseDone: _completeResponse,
+            responsePlateKey: _responsePlateKey,
+            onOpenVaultSettings: _openRequestVaultSettings,
+            onOpenApplicationSettings: _openRequestApplicationSettings,
+          ),
+          AppStage.addressCheck when _checkingAddress => UnifiedScanScreen(
+            controller: controller.unified,
+            addressCheckScope:
+                '${controller.homeWalletName} · ${signerNetworkState.signerNetworkLabel}',
+            connectionStatus: _scanConnectionStatus,
+            onExit: controller.closeAddressCheck,
+          ),
+          AppStage.addressCheck => AddressScreen(
+            controller: controller.addresses,
+            walletName: controller.homeWalletName,
+            onExit: controller.closeAddressCheck,
+          ),
+        },
       ),
     ),
   );

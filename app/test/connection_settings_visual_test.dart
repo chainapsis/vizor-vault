@@ -35,10 +35,10 @@ Future<void> _capture(GlobalKey key, String name) async {
   final boundary =
       key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
   final image = await boundary.toImage();
+  const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
+  if (captureDirectory.isEmpty) return image.dispose();
   final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
   image.dispose();
-  const captureDirectory = String.fromEnvironment('VAULT_CAPTURE_DIRECTORY');
-  if (captureDirectory.isEmpty) return;
   final output = File('$captureDirectory/$name.png');
   await output.parent.create(recursive: true);
   await output.writeAsBytes(bytes!.buffer.asUint8List());

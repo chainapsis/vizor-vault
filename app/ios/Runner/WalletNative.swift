@@ -21,7 +21,7 @@ final class IOSWalletReply {
     }
     func u32(_ at:Int) -> UInt32 { (0..<4).reduce(0) { ($0 << 8) | UInt32(pointer[at+$1]) } }
     let outcome = u32(0)
-    guard outcome <= 8 else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
+    guard outcome <= 9 else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
     var cursor=44, ranges:[Range<Int>]=[]
     for _ in 0..<3 {
       guard cursor+4 <= allocation.len else { vault_mobile_free(allocation); throw IOSVaultFailure.native }
@@ -43,7 +43,7 @@ final class IOSWalletReply {
   /// their Rust buffer; this one carries bounded Swift bytes instead.
   init(outcome: UInt32, waitMs: UInt64 = 0, token: Data = Data(count: 32),
        counter: Data = Data(), document: Data = Data(), extra: Data = Data()) throws {
-    guard outcome <= 8, token.count == 32,
+    guard outcome <= 9, token.count == 32,
           counter.count + document.count + extra.count <= 4096 else {
       throw IOSVaultFailure.native
     }

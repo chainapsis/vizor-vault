@@ -1,6 +1,6 @@
 /**
  * Bounded binary QR frame codec (`vizor.qr.Frame`).
- * Matches `crates/vault-protocol/src/{frame.rs,lib.rs}` bit-for-bit, including
+ * Matches `crates/vizor-vault-protocol/src/{frame.rs,lib.rs}` bit-for-bit, including
  * `MixedSession` rejection and per-kind admission / cumulative cost budgets.
  */
 

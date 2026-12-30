@@ -211,18 +211,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                for (var row = 0; row < 4; row++) ...[
-                  if (row > 0) const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      for (var col = 0; col < 3; col++) ...[
-                        if (col > 0) const SizedBox(width: 24),
-                        _slot(context, row * 3 + col, side, blank),
-                      ],
-                    ],
-                  ),
-                ],
+                ..._keyRows((slot) => _slot(context, slot, side, blank)),
                 if (_unavailable)
                   Text(
                     l10n.keypadShuffleIsUnavailableUsingThe,
@@ -239,15 +228,7 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
 
   Widget _slot(BuildContext context, int slot, double side, bool blank) {
     if (blank && slot != 9 && slot != 11) {
-      return Container(
-        width: side,
-        height: side,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: context.colors.surface,
-          boxShadow: VaultShadows.raised(context.colors),
-        ),
-      );
+      return _keyFace(context, side);
     }
     final value = switch (slot) {
       9 => null,
@@ -341,6 +322,73 @@ class _VaultPinKeypadState extends State<VaultPinKeypad>
         return Transform.translate(
           offset: Offset((slot.isEven ? -4 : 4) * remaining, 0),
           child: Opacity(opacity: 1 - .32 * remaining, child: child),
+        );
+      },
+    );
+  }
+}
+
+List<Widget> _keyRows(Widget Function(int) slot) => [
+  for (var row = 0; row < 4; row++) ...[
+    if (row > 0) const SizedBox(height: 16),
+    Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var col = 0; col < 3; col++) ...[
+          if (col > 0) const SizedBox(width: 24),
+          slot(row * 3 + col),
+        ],
+      ],
+    ),
+  ],
+];
+
+Widget _keyFace(BuildContext context, double side, {int? digit}) => Container(
+  width: side,
+  height: side,
+  alignment: Alignment.center,
+  decoration: BoxDecoration(
+    shape: BoxShape.circle,
+    color: context.colors.surface,
+    boxShadow: VaultShadows.raised(context.colors),
+  ),
+  child: digit == null
+      ? null
+      : Text(
+          '$digit',
+          style: context.type.keypad.copyWith(color: context.colors.ink),
+        ),
+);
+
+/// Static public keys only. As on the pending screen, never reveal a new
+/// order or carry the old permutation over when shuffling is enabled.
+class VaultPinKeypadGhost extends StatelessWidget {
+  const VaultPinKeypadGhost({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final preference = PinShuffleScope.of(context);
+    final blank = preference != null && preference.confirmed != false;
+    return LayoutBuilder(
+      builder: (context, box) {
+        final side = ((box.maxWidth - 48) / 3).clamp(44.0, 76.0);
+        return Column(
+          children: [
+            ..._keyRows(
+              (slot) => slot == 9 || slot == 11
+                  ? SizedBox.square(dimension: side)
+                  : _keyFace(
+                      context,
+                      side,
+                      digit: blank
+                          ? null
+                          : slot == 10
+                          ? 0
+                          : slot + 1,
+                    ),
+            ),
+            const SizedBox(height: 32),
+          ],
         );
       },
     );

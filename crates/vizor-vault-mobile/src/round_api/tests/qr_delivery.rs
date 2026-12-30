@@ -1,0 +1,460 @@
+use super::*;
+use crate::{VaultMobileBuffer, VaultNativeToken};
+use serde_json::Value;
+
+#[path = "lifecycle.rs"]
+mod lifecycle;
+
+#[path = "prefix_replay.rs"]
+mod prefix_replay;
+
+#[derive(Clone, Copy)]
+enum PublicCase {
+    Ordinary,
+    Batch,
+    Voting(usize),
+    Pq(&'static str),
+}
+
+const CASES: [PublicCase; 8] = [
+    PublicCase::Ordinary,
+    PublicCase::Batch,
+    PublicCase::Voting(0),
+    PublicCase::Voting(2),
+    PublicCase::Pq("send"),
+    PublicCase::Pq("move_in"),
+    PublicCase::Pq("move_out"),
+    PublicCase::Pq("shielding"),
+];
+
+struct Buffer(VaultMobileBuffer);
+impl Buffer {
+    fn bytes(&self) -> &[u8] {
+        if self.0.len == 0 {
+            return &[];
+        }
+        assert!(!self.0.data.is_null());
+        // SAFETY: This guard owns the unchanged allocation until after this borrow.
+        unsafe { std::slice::from_raw_parts(self.0.data, self.0.len) }
+    }
+}
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        // SAFETY: The guard owns this unchanged ABI allocation and releases it once.
+        unsafe {
+            crate::vault_mobile_free(std::mem::replace(&mut self.0, VaultMobileBuffer::empty()))
+        };
+    }
+}
+
+struct Setup {
+    selection: fixture_tests::InstalledSelection,
+    request: RoundRequest,
+    predecessor: Option<(RoundResponseHandle, RoundTerminalCancelToken)>,
+}
+
+fn setup(case: PublicCase) -> Setup {
+    if let PublicCase::Pq(family) = case {
+        let selection = install_one_time_testnet_selection();
+        return Setup {
+            selection,
+            request: Box::new(super::support_matrix::build_coin_case(
+                family,
+                NetworkId::Testnet,
+            )),
+            predecessor: None,
+        };
+    }
+    let selection = install_base_selection();
+    let mut predecessor = None;
+    let request = match case {
+        PublicCase::Ordinary => retained_round_fixture(RetainedRoundCase::Ordinary).request,
+        PublicCase::Voting(index) => crate::test_governance::recoverable::request(
+            &crate::test_governance::recoverable::FIXTURES[index],
+        ),
+        PublicCase::Batch => {
+            let requests: Vec<_> = (0..3)
+                .map(|ordinal| {
+                    let raw = std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(
+                        format!("../../fixtures/adapter-contracts/batch-inputs/{ordinal:03}.pczt"),
+                    ))
+                    .unwrap();
+                    SigningRequest::new(
+                        RequestId::new([0xa0 + ordinal as u8; 32]),
+                        crate::selected_network(),
+                        selection.account_commitment,
+                        raw,
+                    )
+                    .unwrap()
+                })
+                .collect();
+            let zero = prepare_request(
+                final_one_child_round(requests[0].clone()),
+                SpendPolicy::provisional(crate::selected_network()),
+                limits(),
+            )
+            .unwrap();
+            let snapshot = review(zero.review()).unwrap();
+            let binding = snapshot.review_binding();
+            drop(snapshot);
+            let response = finish(
+                approve(zero.review(), binding, NOW_MS).unwrap().lease,
+                selection.payload.as_slice(),
+                NOW_MS,
+            )
+            .unwrap()
+            .response;
+            predecessor = Some((response, zero.terminal_cancel().clone()));
+            SigningRoundRequest::new(
+                LogicalOperationId::new(*requests[1].request_id.as_bytes()),
+                crate::selected_network(),
+                selection.account_commitment,
+                vec![
+                    SigningRoundRequestChild::new(0, requests[1].clone()),
+                    SigningRoundRequestChild::new(1, requests[2].clone()),
+                ],
+            )
+            .unwrap()
+        }
+        PublicCase::Pq(_) => unreachable!(),
+    };
+    Setup {
+        selection,
+        request: Box::new(request),
+        predecessor,
+    }
+}
+
+fn fragments(request: &RoundRequest) -> Vec<zeroize::Zeroizing<Vec<u8>>> {
+    let mut encoder = QrFrameEncoder::for_signing_round_request(request, 200).unwrap();
+    let result = (0..encoder.fragment_count())
+        .map(|_| encoder.next_frame().unwrap())
+        .collect::<Vec<_>>();
+    assert!(result.len() > 1);
+    result
+}
+
+fn frame(scan: &VaultNativeToken, bytes: &[u8]) -> crate::VaultRoundScanResult {
+    // SAFETY: The owned bounded fragment remains readable and immutable for this call.
+    unsafe { crate::vault_round_scan_frame(scan.clone(), bytes.as_ptr(), bytes.len()) }
+}
+
+fn assert_no_scan_payload(result: crate::VaultRoundScanResult, status: VaultNativeStatus) {
+    assert_eq!(result.status, status);
+    assert_eq!(result.scan.bytes, [0; 32]);
+    assert_eq!(
+        (
+            result.unique_fragments,
+            result.expected_fragments,
+            result.frame_state
+        ),
+        (0, 0, 0)
+    );
+}
+
+fn assert_no_hidden_payload(
+    result: crate::VaultRoundHiddenAcknowledgeResult,
+    status: VaultNativeStatus,
+) {
+    assert_eq!(result.status, status);
+    assert_eq!(result.outcome, 0);
+    for token in [
+        result.review,
+        result.request_retire,
+        result.terminal_cancel,
+        result.response.display,
+        result.response.acknowledgement,
+    ] {
+        assert_eq!(token.bytes, [0; 32]);
+    }
+}
+
+fn tolerant_intake(setup: &Setup, reverse: bool) -> crate::VaultRoundHiddenAcknowledgeResult {
+    let fragments = fragments(&setup.request);
+    let packing = QrFrameEncoder::for_signing_round_request(&setup.request, 200)
+        .unwrap()
+        .packing() as u32;
+    let begun = crate::vault_custody_round_scan_begin();
+    assert_eq!(begun.status, VaultNativeStatus::Ok);
+    let scan = begun.scan;
+    for (bytes, status) in [
+        (Vec::new(), VaultNativeStatus::InvalidInput),
+        (vec![0xff], VaultNativeStatus::InvalidInput),
+        (
+            vec![b'x'; vizor_vault_protocol::MAX_QR_FRAME_BYTES + 1],
+            VaultNativeStatus::ResourceLimit,
+        ),
+    ] {
+        assert_no_scan_payload(frame(&scan, &bytes), status);
+    }
+    let order: Vec<_> = if reverse {
+        fragments.iter().rev().collect()
+    } else {
+        fragments.iter().collect()
+    };
+    for (index, fragment) in order.iter().enumerate() {
+        let pending = crate::round_camera_stopped_test(scan.clone());
+        assert_eq!(pending.status, VaultNativeStatus::Pending);
+        assert_eq!(pending.hidden.bytes, [0; 32]);
+        assert_no_hidden_payload(
+            crate::vault_round_acknowledge_hidden(scan.clone()),
+            VaultNativeStatus::Pending,
+        );
+        let received = frame(&scan, fragment);
+        assert_eq!(received.scan.bytes, scan.bytes);
+        assert_eq!(received.unique_fragments, (index as u32 + 1) * packing);
+        assert_eq!(received.expected_fragments, order.len() as u32 * packing);
+        if index + 1 == order.len() {
+            assert_eq!(received.status, VaultNativeStatus::Ok);
+            assert_eq!(received.frame_state, 3);
+        } else {
+            assert_eq!(received.status, VaultNativeStatus::Pending);
+            let progress = (received.unique_fragments, received.expected_fragments);
+            let duplicate = frame(&scan, fragment);
+            assert_eq!(duplicate.status, VaultNativeStatus::Pending);
+            assert_eq!(duplicate.scan.bytes, scan.bytes);
+            assert_eq!(
+                (duplicate.unique_fragments, duplicate.expected_fragments),
+                progress
+            );
+            assert_eq!(duplicate.frame_state, 2);
+            let status = crate::vault_round_scan_status(scan.clone());
+            assert_eq!(status.status, VaultNativeStatus::Ok);
+            assert_eq!(status.phase, 1);
+            assert_eq!(
+                (status.unique_fragments, status.expected_fragments),
+                progress
+            );
+        }
+    }
+    let hidden = crate::round_camera_stopped_test(scan);
+    assert_eq!(hidden.status, VaultNativeStatus::Ok);
+    let reviewed = crate::vault_round_acknowledge_hidden(hidden.hidden.clone());
+    assert_eq!(reviewed.status, VaultNativeStatus::Ok);
+    if setup.predecessor.is_some() {
+        assert_eq!(reviewed.outcome, 3, "replacement review");
+    } else {
+        assert_eq!(reviewed.outcome, 1, "first review");
+    }
+    assert_no_hidden_payload(
+        crate::vault_round_acknowledge_hidden(hidden.hidden),
+        VaultNativeStatus::InvalidHandle,
+    );
+    reviewed
+}
+
+fn assert_empty_frame(result: crate::VaultRoundFrameResult, status: VaultNativeStatus) {
+    let modules = Buffer(result.modules);
+    assert_eq!(result.status, status);
+    assert_eq!((result.index, result.frame_count, result.side), (0, 0, 0));
+    assert!(modules.0.data.is_null());
+    assert!(modules.bytes().is_empty());
+}
+
+#[test]
+fn public_qr_permutations_and_duplicates_produce_one_review_and_indexed_response() {
+    for case in CASES {
+        for reverse in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let setup = setup(case);
+            let expected = RoundRequestIdentity::from_request(&setup.request).unwrap();
+            let reviewed = tolerant_intake(&setup, reverse);
+            let review = crate::vault_custody_round_review(reviewed.review.clone());
+            let bytes = Buffer(review.review_json);
+            assert_eq!(review.status, VaultNativeStatus::Ok);
+            assert_eq!(review.review.bytes, reviewed.review.bytes);
+            let projected: Value = serde_json::from_slice(bytes.bytes()).unwrap();
+            assert_eq!(
+                projected["operation_id"],
+                hex::encode(expected.operation_id.as_bytes())
+            );
+            assert_eq!(
+                projected["request_digest"],
+                hex::encode(expected.request_digest.as_bytes())
+            );
+            assert_eq!(projected["member_count"], expected.member_count);
+            assert_eq!(
+                projected["review_binding"],
+                hex::encode(review.review_binding)
+            );
+            {
+                let owner = OWNER.get().unwrap().lock().unwrap();
+                let SessionState::Round(round) = &owner.state else {
+                    panic!("round owner")
+                };
+                let RoundSession::Active(active) = round.as_ref() else {
+                    panic!("active review")
+                };
+                let ActiveRoundPhase::Reviewing(current) = &active.phase else {
+                    panic!("reviewing")
+                };
+                assert_eq!(current.binding.request, expected);
+            }
+            // SAFETY: This exact immutable 32-byte binding remains live through approval.
+            let approved = unsafe {
+                crate::vault_round_approve(
+                    reviewed.review.clone(),
+                    review.review_binding.as_ptr(),
+                    review.review_binding.len(),
+                    NOW_MS,
+                )
+            };
+            assert_eq!(approved.status, VaultNativeStatus::Ok);
+            // SAFETY: The public fixture's complete owned record remains immutable during each call.
+            let finished = unsafe {
+                crate::vault_custody_round_finish(
+                    approved.lease.clone(),
+                    setup.selection.payload.as_ptr(),
+                    setup.selection.payload.len(),
+                    NOW_MS,
+                )
+            };
+            assert_eq!(finished.status, VaultNativeStatus::Ok);
+            // SAFETY: The same public fixture record remains readable and immutable.
+            let duplicate = unsafe {
+                crate::vault_custody_round_finish(
+                    approved.lease,
+                    setup.selection.payload.as_ptr(),
+                    setup.selection.payload.len(),
+                    NOW_MS,
+                )
+            };
+            assert_eq!(duplicate.status, VaultNativeStatus::InvalidLease);
+            assert_eq!(duplicate.response.display.bytes, [0; 32]);
+            assert_eq!(duplicate.response.acknowledgement.bytes, [0; 32]);
+            let metadata = crate::vault_round_redisplay(finished.response.clone(), NOW_MS);
+            let json = Buffer(metadata.metadata_json);
+            assert_eq!(metadata.status, VaultNativeStatus::Ok);
+            let value: Value = serde_json::from_slice(json.bytes()).unwrap();
+            assert_eq!(value["operationId"], projected["operation_id"]);
+            assert_eq!(
+                value["requestDigest"],
+                hex::encode(expected.request_digest.as_bytes())
+            );
+            assert_eq!(value["aggregateReviewHash"], projected["review_binding"]);
+            assert!(value.get("acceptedPrefixDigest").is_none());
+            assert!(value.get("roundIndex").is_none());
+            assert_eq!(
+                value["canonicalBytes"],
+                projected["projected_response_geometry"]["canonical_bytes"]
+            );
+            assert_eq!(
+                value["frameCount"],
+                projected["projected_response_geometry"]["fragment_count"]
+            );
+            let count = value["frameCount"].as_u64().unwrap() as u32;
+            let coarse = value["coarserFrameCounts"].as_array().unwrap();
+            let repair = value["repairFrameCount"].as_u64().unwrap() as u32;
+            let total = count
+                + coarse
+                    .iter()
+                    .map(|n| 2 * n.as_u64().unwrap() as u32)
+                    .sum::<u32>()
+                + repair;
+            let mut first = None;
+            let last_count = coarse
+                .last()
+                .map_or(count, |value| value.as_u64().unwrap() as u32);
+            for (index, expected_count) in [
+                (0, count),
+                (count - 1, count),
+                (total - 1, last_count),
+                (0, count),
+            ] {
+                let result = crate::vault_round_response_frame(finished.response.clone(), index);
+                let modules = Buffer(result.modules);
+                assert_eq!(result.status, VaultNativeStatus::Ok);
+                assert_eq!(result.index, index);
+                assert_eq!(result.frame_count, expected_count);
+                assert!((21..=crate::display::MAX_SIDE as u32).contains(&result.side));
+                assert_eq!(result.side % 4, 1);
+                if index < count + repair {
+                    assert!(u64::from(result.side) <= value["maxSide"].as_u64().unwrap());
+                }
+                assert_eq!(
+                    modules.bytes().len(),
+                    (result.side as usize * result.side as usize).div_ceil(8)
+                );
+                assert_eq!(modules.bytes().last().unwrap() & 0x7f, 0);
+                if index == 0 {
+                    if let Some(first) = first.as_ref() {
+                        assert_eq!(modules.bytes(), first);
+                    } else {
+                        first = Some(modules.bytes().to_vec());
+                    }
+                }
+            }
+            for index in [total, u32::MAX] {
+                assert_empty_frame(
+                    crate::vault_round_response_frame(finished.response.clone(), index),
+                    VaultNativeStatus::InvalidInput,
+                );
+            }
+            let mut foreign = finished.response.clone();
+            foreign.acknowledgement.bytes[0] ^= 1;
+            assert_empty_frame(
+                crate::vault_round_response_frame(foreign, 0),
+                VaultNativeStatus::InvalidHandle,
+            );
+            assert_eq!(
+                crate::vault_round_terminal_cancel(reviewed.terminal_cancel),
+                VaultNativeStatus::Ok
+            );
+            assert_empty_frame(
+                crate::vault_round_response_frame(finished.response, 0),
+                VaultNativeStatus::ViewingStale,
+            );
+        }
+    }
+}
+
+#[test]
+fn truncated_and_mixed_public_qr_streams_retire_only_their_intake() {
+    for case in CASES {
+        for mixed in [false, true] {
+            let _guard = crate::lock_process_owner_for_test();
+            let setup = setup(case);
+            let fragments = fragments(&setup.request);
+            let begun = crate::vault_custody_round_scan_begin();
+            assert_eq!(begun.status, VaultNativeStatus::Ok);
+            assert_eq!(
+                frame(&begun.scan, &fragments[0]).status,
+                VaultNativeStatus::Pending
+            );
+            let bad = if mixed {
+                let foreign = match case {
+                    PublicCase::Pq(family) => {
+                        let other = if family == "send" { "move_in" } else { "send" };
+                        Box::new(super::support_matrix::build_coin_case(
+                            other,
+                            NetworkId::Testnet,
+                        ))
+                    }
+                    PublicCase::Ordinary => Box::new(crate::test_governance::recoverable::request(
+                        &crate::test_governance::recoverable::FIXTURES[0],
+                    )),
+                    _ => Box::new(retained_round_fixture(RetainedRoundCase::Ordinary).request),
+                };
+                self::fragments(&foreign)[0].clone()
+            } else {
+                let mut bad = fragments[0].clone();
+                bad.pop();
+                bad
+            };
+            assert_no_scan_payload(frame(&begun.scan, &bad), VaultNativeStatus::InvalidInput);
+            assert_eq!(
+                crate::vault_round_scan_status(begun.scan.clone()).status,
+                VaultNativeStatus::InvalidHandle
+            );
+            assert_no_hidden_payload(
+                crate::vault_round_acknowledge_hidden(begun.scan),
+                VaultNativeStatus::InvalidHandle,
+            );
+            if let Some((response, terminal)) = setup.predecessor {
+                assert!(redisplay(&response, NOW_MS).is_ok());
+                terminal_cancel(&terminal).unwrap();
+            }
+            assert_fresh_neutral_admission();
+        }
+    }
+}

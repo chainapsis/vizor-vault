@@ -78,8 +78,8 @@ function encodeAccountProtobuf(params: {
   return w.finish();
 }
 
-describe('vault-protocol hash domain vectors', () => {
-  it('matches crates/vault-protocol/src/hash_domains.rs exact SHA-256 test vectors', () => {
+describe('vizor-vault-protocol hash domain vectors', () => {
+  it('matches crates/vizor-vault-protocol/src/hash_domains.rs exact SHA-256 test vectors', () => {
     const account = computeAccountCommitment(NetworkId.Mainnet, 0, 'public-ufvk');
     expect(bytesToHex(account)).toBe(
       '1173c2a94f04d9da136f0a4fd30eedc89940404a42d04444afa103deee958215'

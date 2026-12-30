@@ -92,15 +92,15 @@ def verify_test_result(summary, tests, simulator, required_test=REQUIRED_TEST):
 # Later correct PINs refund their own reservation within that same hour.
 BASIC_CHECKPOINTS = [
     ("coldPending", 0, 0), ("coldHome", 3, 0), ("accountHidden", 1, 0), ("addresses", 0, 0),
-    ("keep", 0, 1), ("removeBack", 0, 1), ("removeBackRetry", 0, 1),
+    ("keep", 0, 0), ("removeBack", 0, 0), ("removeBackRetry", 0, 0),
     # Zero-slot observations also validate the unclaimed root. Removal adds
     # cover settlement to deletion. Empty entry observes inventory, attach,
     # readiness and release. Restore adds preflight, preparation and submission
     # to authorization, commit and the two network reads.
-    ("removed", 2, 1), ("emptyPending", 4, 1), ("restored", 7, 2),
-    ("faultInjected", 0, 2), ("faultPending", 0, 2), ("fault", 1, 2), ("guide", 0, 2),
-    ("guideBackground", 0, 2), ("faultBack", 0, 2), ("faultBackground", 0, 2),
-    ("coldFaultPending", 0, 2), ("coldFault", 1, 2),
+    ("removed", 2, 0), ("emptyPending", 4, 0), ("restored", 7, 1),
+    ("faultInjected", 0, 1), ("faultPending", 0, 1), ("fault", 1, 1), ("guide", 0, 1),
+    ("guideBackground", 0, 1), ("faultBack", 0, 1), ("faultBackground", 0, 1),
+    ("coldFaultPending", 0, 1), ("coldFault", 1, 1),
 ]
 
 
@@ -204,7 +204,7 @@ def verify_custody_fault_cases(cases):
                 "fault": "corrupt", "custodyRetained": True,
                 "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
                 "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide",
-                          "exposureGuide", "background", "back", "coldRelaunch"]}
+                          "background", "back", "coldRelaunch"]}
     if not isinstance(cases, dict) or cases != expected or cases["syntheticOnly"] is not True or cases["custodyRetained"] is not True:
         raise RuntimeError("Missing actual Flutter custody-corrupt surface and cold-relaunch assertions")
 
@@ -301,17 +301,21 @@ def main():
     if signed_response.exists():
         raise RuntimeError("Basic iOS app lane unexpectedly produced a signing response")
     export_attachment = runpy.run_path(str(ROOT / "scripts/verify-ios-native-vault.py"))["attachment"]
+    captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture_*.json", 4096))
+    if set(captures) != {"schema", "frameCount", "sampleCount", "displayName"} or \
+            captures["schema"] != "vault.ios-account-qr-captures.v1" or \
+            not isinstance(captures["displayName"], str) or \
+            not 1 <= len(captures["displayName"].encode("utf-8")) <= 64:
+        raise RuntimeError("Invalid account QR capture receipt")
     pairing_qr = current / "pairing-context-qr"
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "vault-account-context-qr-fixture", pairing_qr], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "vault-account-context-qr-fixture",
+         pairing_qr, "--display-name", captures["displayName"]], timeout=180)
     pairing_frames = json.loads((pairing_qr / "frames.json").read_text())["frames"]
     pairing_protobuf = pairing_qr / "account-export.pb"
     if not isinstance(pairing_frames, list) or not 1 <= len(pairing_frames) <= 6 or \
             not 1 <= pairing_protobuf.stat().st_size <= 2048:
         raise RuntimeError("Strict account-context fixture exceeds its source bounds")
-    captures = json.loads(export_attachment(result, REQUIRED_TEST, "*app-account-capture_*.json", 4096))
-    if set(captures) != {"schema", "frameCount", "sampleCount"} or \
-            captures["schema"] != "vault.ios-account-qr-captures.v1" or \
-            type(captures["frameCount"]) is not int or captures["frameCount"] != len(pairing_frames) or \
+    if type(captures["frameCount"]) is not int or captures["frameCount"] != len(pairing_frames) or \
             type(captures["sampleCount"]) is not int or not 1 <= captures["sampleCount"] <= 80 or \
             (len(pairing_frames) == 1 and captures["sampleCount"] != 1) or \
             (len(pairing_frames) > 1 and captures["sampleCount"] < 2):
@@ -326,8 +330,8 @@ def main():
             raise RuntimeError("Account QR captures exceed the aggregate raster budget")
         (pairing_qr / f"capture-{index - 1:03}.png").write_bytes(capture)
     run(["swift", ROOT / "scripts/decode-qr-raster.swift", pairing_qr, "--account-captures"], timeout=180)
-    run(["cargo", "run", "--locked", "-p", "vault-test-host", "--", "verify-account-context-frames",
-         pairing_qr / "decoded-frames.json", pairing_protobuf], timeout=180)
+    run(["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--", "verify-account-context-frames",
+         pairing_qr / "decoded-frames.json", pairing_protobuf, "--display-name", captures["displayName"]], timeout=180)
     for name in ("rotated_external", "internal_change", "other_account"):
         capture = export_attachment(result, REQUIRED_TEST, f"*app-address-{name}*", 16 * 1024 * 1024)
         if not capture.startswith(b"\x89PNG\r\n\x1a\n"):
@@ -369,7 +373,7 @@ def main():
     report["retirementCaptureSha256"] = hashlib.sha256(retirement_pixels).hexdigest()
     report["verified"] += ["Flutter removal consent/Keep and repeated native credential Back preserve the document and perform zero protected reads",
                            "healthy removal consumes exactly one credential Root64 read; cold empty entry and fresh restore retain Root64",
-                           "one wrong protected-action PIN charges exactly one encrypted-counter attempt and discloses no words; terminal corrupted custody is never force-deleted"]
+                           "fresh restore duplicate probe charges exactly one encrypted-counter attempt and discloses no words; terminal corrupted custody is never force-deleted"]
     (output / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print("iOS basic Flutter recovery, account, address and retirement flow passed; synthetic custody only.")
     print(f"Evidence: {output / 'report.json'}")

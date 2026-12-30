@@ -22,6 +22,7 @@ class TexPaymentRoute extends StatelessWidget {
     required this.temporaryAddress,
     required this.temporaryZat,
     required this.recipientAddress,
+    required this.transparentAlias,
     required this.recipientZat,
     required this.transferFeeZat,
     required this.paymentFeeZat,
@@ -30,7 +31,7 @@ class TexPaymentRoute extends StatelessWidget {
   });
 
   final SpendNetwork network;
-  final String temporaryAddress, recipientAddress;
+  final String temporaryAddress, recipientAddress, transparentAlias;
   final int vaultFundsZat;
   final int temporaryZat, recipientZat, transferFeeZat, paymentFeeZat;
   final int networkFeeZat, totalLeavingZat;
@@ -50,13 +51,17 @@ class TexPaymentRoute extends StatelessWidget {
         .where((o) => round.isIntermediateOutput(0, o))
         .singleOrNull;
     final recipient = payment.outputs.singleOrNull;
-    if (temporary == null || recipient == null) throw const FormatException();
+    final alias = recipient?.transparentAlias;
+    if (temporary == null || recipient == null || alias == null) {
+      throw const FormatException();
+    }
     return TexPaymentRoute._(
       network: round.network,
       vaultFundsZat: round.presentation.vaultFundsZat!,
       temporaryAddress: temporary.address,
       temporaryZat: round.intermediates.single.valueZat,
       recipientAddress: recipient.address,
+      transparentAlias: alias,
       recipientZat: round.presentation.headlineZat,
       transferFeeZat: transfer.feeZat,
       paymentFeeZat: payment.feeZat,
@@ -180,8 +185,9 @@ class TexPaymentRoute extends StatelessWidget {
       ],
     );
 
-    final recipient = AddressBlock(
+    final recipient = ReviewAddress(
       recipientAddress,
+      transparentAlias: transparentAlias,
       semanticsLabel:
           '${ScreenCopy.texAddress}, ${ScreenCopy.fullAddress(recipientAddress)}',
     );

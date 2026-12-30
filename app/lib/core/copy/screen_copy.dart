@@ -420,6 +420,7 @@ abstract final class ScreenCopy {
   static String get recipient => l10n.recipient;
   static String recipients(int count) => l10n.recipientsCount(count);
   static String get texAddress => l10n.texAddress;
+  static String get sameRecipient => l10n.sameRecipient;
   static String get texPaymentNote => l10n.texPaymentNote;
   static String get temporaryAddress => l10n.temporaryAddress;
   static String get paymentRoute => l10n.paymentRoute;
@@ -545,10 +546,6 @@ abstract final class ScreenCopy {
   static String get walletAccessUnavailable => l10n.walletAccessUnavailable;
   static String get requestExceedsLimits => l10n.requestExceedsLimits;
   static String get expiryTooEarly => l10n.expiryTooEarly;
-  static String get multipleExternalRecipients =>
-      l10n.multipleExternalRecipients;
-  static String get multipleExternalRecipientsDetail =>
-      l10n.multipleExternalRecipientsDetail;
   static String get expiryOutOfRange => l10n.expiryOutOfRange;
   static String get requestVerificationFailed => l10n.requestVerificationFailed;
   static String get requestNotApproved => l10n.requestNotApproved;
@@ -588,6 +585,9 @@ abstract final class ScreenCopy {
   };
   static String get unreadableQrRefusal => l10n.unreadableQrRefusal;
   static String get unreadableQrRefusalDetail => l10n.unreadableQrRefusalDetail;
+  static String get unreviewableMemoRefusal => l10n.unreviewableMemoRefusal;
+  static String get unreviewableMemoRefusalDetail =>
+      l10n.unreviewableMemoRefusalDetail;
   static String get requestSizeRefusal => l10n.requestSizeRefusal;
   static String get requestSizeRefusalDetail => l10n.requestSizeRefusalDetail;
   static String get externalSaplingRecipientRefusal =>

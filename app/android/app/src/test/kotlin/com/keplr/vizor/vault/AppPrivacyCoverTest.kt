@@ -54,11 +54,16 @@ class AppPrivacyCoverTest {
         }
     }
 
-    private class Fixture(onGuidance: () -> Unit = {}) : AutoCloseable {
+    private class Fixture(
+        deferred: Boolean = false,
+        initialFocus: Boolean = true,
+        read: ((PrivacyInventory?) -> Unit) -> Unit = { it(PrivacyInventory.OCCUPIED) },
+        onGuidance: () -> Unit = {},
+    ) : AutoCloseable {
         val controller = Robolectric.buildActivity(Activity::class.java).setup().visible()
         val activity = controller.get()
         val flutter = View(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES }
-        var osSafe = true
+        var osSafe = initialFocus
         var wordsSafe = true
         var nativeSurface: View? = null
         val events = mutableListOf<AppPrivacyTuple>()
@@ -67,12 +72,56 @@ class AppPrivacyCoverTest {
         val owner: AppPrivacyCover
         init {
             activity.setContentView(flutter)
-            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface }, showGuidance = onGuidance, driver = TestPrivacyDriver())
+            owner = AppPrivacyCover(activity, { osSafe }, { wordsSafe }, { nativeSurface },
+                showGuidance = onGuidance, driver = TestPrivacyDriver(deferred = deferred), readInitialInventory = read)
             owner.bind(engine, events::add)
             owner.attach(engine) {}
             shadowOf(Looper.getMainLooper()).idle()
         }
         override fun close() { owner.destroy(); controller.pause().stop().destroy() }
+    }
+
+    @Test fun firstFocusAndAttachInEitherOrderRequireObservationThenAnExactFreshFrame() {
+        for (focused in listOf(false, true)) {
+            val reads = mutableListOf<(PrivacyInventory?) -> Unit>()
+            Fixture(deferred = true, initialFocus = focused, read = { reads.add(it) }).use { f ->
+                val initial = f.events.single()
+                assertEquals(if (focused) 1 else 0, reads.size)
+                f.osSafe = true
+                repeat(2) { f.owner.ensureInitialInventory() }
+                assertEquals("unsafe", f.owner.ready(f.engine, initial).fields()["status"])
+                assertTrue(f.owner.held)
+                reads.single()(PrivacyInventory.EMPTY)
+                assertEquals(AppPrivacyState.EMPTY, f.events.last().state)
+                assertEquals("stale", f.owner.ready(f.engine, initial).fields()["status"])
+                assertTrue(f.owner.held)
+                assertEquals("released", f.owner.ready(f.engine, f.events.last()).fields()["status"])
+                f.owner.ensureInitialInventory()
+                assertEquals(1, reads.size)
+            }
+        }
+    }
+
+    @Test fun staleObservationCannotReplaceNewForegroundEngineOrOperationInventory() {
+        val reads = mutableListOf<(PrivacyInventory?) -> Unit>()
+        Fixture(deferred = true, read = { reads.add(it) }).use { f ->
+            f.owner.protectForOsTransition()
+            f.owner.ensureInitialInventory()
+            reads[0](PrivacyInventory.EMPTY)
+            assertEquals(AppPrivacyState.UNAVAILABLE, f.events.last().state)
+            val next = Any()
+            f.owner.detach(f.engine)
+            f.owner.bind(next, f.events::add)
+            f.owner.attach(next) {}
+            shadowOf(Looper.getMainLooper()).idle()
+            reads[1](PrivacyInventory.EMPTY)
+            assertEquals(AppPrivacyState.UNAVAILABLE, f.events.last().state)
+            f.owner.observeOperationSettlement(PrivacyInventory.OCCUPIED)
+            val fresh = f.events.last()
+            reads[2](PrivacyInventory.EMPTY)
+            assertEquals(AppPrivacyState.LOCKED, fresh.state)
+            assertEquals(fresh, f.events.last())
+        }
     }
 
     @Test fun unavailableGuidanceDoesNotReleaseProtectionAndPendingLockIsNotGuidance() {

@@ -819,7 +819,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get turnOffBluetooth => 'Turn off Bluetooth';
 
   @override
-  String get retryWalletPasscode => 'Enter wallet passcode';
+  String get retryWalletPasscode => 'Unlock vault';
 
   @override
   String get enterWalletPasscode => 'Enter this vault’s PIN or password';
@@ -1412,6 +1412,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get texAddress => 'TEX address';
 
   @override
+  String get sameRecipient => 'Same recipient in transparent format';
+
+  @override
   String get texPaymentNote =>
       'Funds pass through a temporary address in this vault on the way. Your recipient and amount are public.';
 
@@ -1687,13 +1690,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get expiryTooEarly => 'Expiry height is too early';
 
   @override
-  String get multipleExternalRecipients => 'Send to one recipient at a time';
-
-  @override
-  String get multipleExternalRecipientsDetail =>
-      'This payment has more than one external output. Create a separate payment for each in Vizor Wallet.';
-
-  @override
   String get expiryOutOfRange => 'Expiry height is out of range';
 
   @override
@@ -1754,6 +1750,13 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get unreadableQrRefusalDetail =>
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
+
+  @override
+  String get unreviewableMemoRefusal => 'Vault can’t review a hidden memo';
+
+  @override
+  String get unreviewableMemoRefusalDetail =>
+      'Vault won’t sign a request with a hidden memo. Return to Vizor Wallet to prepare a new request.';
 
   @override
   String get requestSizeRefusal => 'This request is too large to sign at once';

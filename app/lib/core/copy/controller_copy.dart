@@ -64,6 +64,8 @@ String controllerMessageText(
   ControllerMessageCode.unsupportedRequest => l10n.unsupportedSigningRequest,
   ControllerMessageCode.unsupportedRequestVersion =>
     l10n.thisSigningRequestUsesAFormat,
+  ControllerMessageCode.unreviewableMemo =>
+    ScreenCopy.unreviewableMemoRefusalDetail,
   ControllerMessageCode.externalSaplingRecipient =>
     ScreenCopy.externalSaplingRecipientRefusalDetail,
   ControllerMessageCode.orchardInflow => ScreenCopy.orchardInflowRefusalDetail,
@@ -73,8 +75,6 @@ String controllerMessageText(
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.consensusBranchExpiry =>
     ScreenCopy.upgradeExpiryRefusalDetail,
-  ControllerMessageCode.multipleExternalRecipients =>
-    ScreenCopy.multipleExternalRecipientsDetail,
   ControllerMessageCode.expiryOutOfRange =>
     ScreenCopy.expiryOutOfRangeRefusalDetail,
   ControllerMessageCode.cameraAccessRetry =>

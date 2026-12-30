@@ -133,7 +133,7 @@ internal sealed class VaultDisclosureOperations(
                 val actionDeadline = protectedActionDeadline(scheduler.now())
                     ?: throw VaultFailure(VaultFailureCode.EXPIRED)
                 val currentReservation = try {
-                    reserve(actionDeadline)
+                    reserve(actionDeadline, authorizing = kind == AndroidAccountExportKind.ACCOUNT)
                 } catch (failure: Throwable) {
                     begunLeaseReleased = runCatching {
                         sessions.cancelAccountExport(begun.lease) in exportCancelStatuses
@@ -202,7 +202,7 @@ internal sealed class VaultDisclosureOperations(
             admission.transition {
                 val actionDeadline = protectedActionDeadline(scheduler.now())
                     ?: throw VaultFailure(VaultFailureCode.EXPIRED)
-                val currentReservation = reserve(actionDeadline)
+                val currentReservation = reserve(actionDeadline, authorizing = true)
                 reservation = currentReservation
                 onCustodyAdmission()
                 lifetime.requireActive(currentReservation.ticket)

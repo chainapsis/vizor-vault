@@ -78,6 +78,7 @@ class SettingsScreen extends StatefulWidget {
     this.onBack,
     this.backIdentifier = VaultSemanticIds.actionBack,
     this.revealFirstEntry = true,
+    this.preview = false,
     this.onFirstEntry,
   });
 
@@ -86,6 +87,7 @@ class SettingsScreen extends StatefulWidget {
   final VoidCallback? onBack;
   final String backIdentifier;
   final bool revealFirstEntry;
+  final bool preview;
   final VoidCallback? onFirstEntry;
 
   @override
@@ -168,6 +170,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _applyCachedMetadata();
+    if (widget.preview) return;
     controller.addListener(_loadUnlockSettingsWhenAvailable);
     WidgetsBinding.instance.addPostFrameCallback((_) => _loadPreferences());
   }
@@ -377,10 +380,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadUnlockSettingsWhenAvailable();
   }
 
-  PageRoute<void> _settingsRoute(Widget screen) => PageRouteBuilder<void>(
-    transitionDuration: Duration.zero,
-    reverseTransitionDuration: Duration.zero,
-    allowSnapshotting: false,
+  PageRoute<void> _settingsRoute(Widget screen) => VaultBackPageRoute(
     pageBuilder: (context, _, _) => VaultPageTransition(
       identity: screen.runtimeType,
       animateInitial: true,

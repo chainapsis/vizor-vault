@@ -56,12 +56,13 @@ internal class QrCameraViewFactory(
  * only runs CameraX/AVFoundation-style effects and reports physical facts with
  * its exact Rust camera id.
  */
-internal class QrCameraView(
+internal class QrCameraView @JvmOverloads constructor(
     private val activity: MainActivity,
     messenger: BinaryMessenger,
     private val viewId: Int,
     private val handle: String?,
     private val lease: RustCameraLease?,
+    private val decodeFrame: ((ImageProxy) -> ByteArray?)? = null,
 ) : PlatformView, RustCameraHost, ScanCaptureResources {
     private val record: ScanCaptureRecord? = lease?.let { activity.createCameraCapture(it, this) }
     private val admission: CameraAdmission? get() = lease?.let {
@@ -525,10 +526,16 @@ internal class QrCameraView(
     }
 
     private fun analyze(image: ImageProxy) {
+        var acquired = false
+        var handedOff = false
         try {
+            acquired = analyzing.compareAndSet(false, true)
+            if (!acquired) return
             val epoch = pauseEpoch
             val current = currentLease()?.takeIf { !paused && !fenced && activity.foregroundNow() } ?: return
-            val raw = try { decoder.decodeLive(image) } catch (_: Throwable) {
+            val raw = try {
+                if (decodeFrame != null) decodeFrame.invoke(image) else decoder.decodeLive(image)
+            } catch (_: Throwable) {
                 postFatal("camera_decode"); return
             } ?: return
             val result = try {
@@ -548,12 +555,13 @@ internal class QrCameraView(
             }
             if (result.claim == 0L) { if (result.outcome == CameraFrame.FATAL) postFatal(frameError(result.error)); return }
             if (BuildConfig.DEBUG) lastAcceptedFrameTimestamp = image.imageInfo.timestamp
-            analyzing.set(true)
-            if (!mainHandler.post { deliverFrameResult(current, result) }) {
+            if (mainHandler.post { deliverFrameResult(current, result) }) {
+                handedOff = true
+            } else {
                 activity.finishCameraFrame(current.cameraId, result.claim, false)
-                analyzing.set(false)
             }
         } finally {
+            if (acquired && !handedOff) analyzing.set(false)
             image.close()
         }
     }

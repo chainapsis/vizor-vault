@@ -191,6 +191,12 @@ final class IOSVaultCoordinator {
     boundStorageOwner?.block()
   }
 
+  func invalidateViewingForCustodyFault() -> Bool {
+    precondition(Thread.isMainThread)
+    viewingBootstrap = .invalidated
+    return admission.transition { sessions.viewingInvalidate() == 0 }
+  }
+
   /// Stage a target namespace under the existing custody root. The old network
   /// and its viewing identity remain selected until the final native commit.
   func switchNetwork(
@@ -336,11 +342,10 @@ final class IOSVaultCoordinator {
         guard challenge.status == 0 else { finish(.failure(challenge.status == VaultStatusCode.pending ? .busy : .native)); return }
         scope.token = challenge.token
         let request = IOSSelectedWalletVerificationRequest(
-          lease: IOSWalletBytes.tokenData(challenge.token), deadline: scope.deadline,
+          lease: IOSWalletBytes.tokenData(challenge.token), deadline: nil,
           isCurrent: { [weak self] in
             guard let self else { return false }
-            return self.networkActivation === scope && scope.current() && scope.owner.isCurrent &&
-              self.now() < scope.deadline
+            return self.networkActivation === scope && scope.current() && scope.owner.isCurrent
           }, purpose: .networkSwitch)
         authorize(request) { outcome in
           guard self.networkActivation === scope else { return }
@@ -349,6 +354,10 @@ final class IOSVaultCoordinator {
             guard self.advanceSwitch(scope, VAULT_SWITCH_STEP_AUTHORIZED) else {
               finish(.failure(.native)); return
             }
+            guard let submitted = IOSProtectedAction.submittedDeadline(ticket: work.ticket, now: self.now()) else {
+              finish(.failure(.expired)); return
+            }
+            scope.deadline = submitted
             beginTarget()
           case .failure(let failure): finish(.failure(failure))
           }

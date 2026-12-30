@@ -1,6 +1,6 @@
 # Security Policy
 
-Report suspected vulnerabilities privately to the maintainers with commit, synthetic reproduction steps, and expected impact. Never send real recovery phrases, seeds, or keys. Security fixes target `develop` ([current contract](docs/SECURITY.md#current-contract)).
+Report suspected security vulnerabilities privately to [support@vizor.cash](mailto:support@vizor.cash) with `[security]` in the subject line, including the commit, synthetic reproduction steps, and expected impact. Never send real recovery phrases, seeds, or keys. Security fixes target `develop` ([current contract](docs/SECURITY.md#current-contract)).
 
 ## Threat model
 
@@ -8,9 +8,9 @@ Vault trusts the mobile OS, boot chain, OS CSPRNG, its own code/review UI, and i
 
 ## Severity
 
-- **Critical (P0)**: Secret disclosure (phrase/seed/spending key) outside native custody and bounded [Flutter exceptions](docs/SECURITY.md#flutter-credential-entry); signing a transaction different from the reviewed and approved one.
-- **High (P0)**: Bypassing credential/biometric/attempt-budget checks, Testnet authorization, or mandatory refusals (pool policy statuses 27–29, PQ ownership / ZIP-333 index-0 receive-export / `prove_own_keys` rules, or full review disclosure of every external recipient); any non-QR channel; test custody reachable in release builds.
-- **Moderate (P1)**: Disclosure of private wallet data (UFVKs, addresses, memos, PCZTs, signatures, precomputed Quantum-Safe receive address) or Sapling proof-generation keys outside an approved signing response.
+- **Critical (P0)**: Disclosure of the 24-word secret passphrase, a BIP39 passphrase, a seed or a spending key outside its authorized boundary, or signing a transaction different from the approved one. See the [Flutter exceptions](docs/SECURITY.md#flutter-credential-entry).
+- **High (P0)**: Bypassing credential, biometric policy, attempt-budget or Testnet authorization checks, mandatory [pool refusals](crates/vizor-vault-protocol/PROTOCOL.md#pool-policy) (27–29), post-quantum ownership proof before signing, index-0 receive export or disclosure of each external recipient. Also includes non-QR wallet exchange or test custody reachable in release builds.
+- **Moderate (P1)**: Unauthorized disclosure of private wallet data (UFVKs, addresses including the prepared post-quantum address, memos, PCZTs or signatures), or release of Sapling proof-generation keys outside an approved signing response.
 - **Low**: Crafted QR DoS/crash without disclosure.
 - **Not a vulnerability**: Compromised OS/keyboard/accessibility service, unlocked-phone access within unauthenticated UI, non-hardware-trusted display, copies inside OS/third-party deps, post-hoc iOS screenshot notice, Airplane Mode non-proof, or deliberate QR display.
 

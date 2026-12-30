@@ -77,7 +77,8 @@ void main() {
       (26, 'round_continuation_unavailable'),
       (32, null),
       (33, null),
-      (34, 'multiple_external_recipients'),
+      (35, 'unreviewable_memo'),
+      (34, null),
     ]) {
       test(
         '$platform selected native status $status keeps its presentation and number',
@@ -534,6 +535,7 @@ void main() {
       'sapling_new_funds',
       'mixed_purpose',
       'expiry_out_of_range',
+      'unreviewable_memo',
       'one_time_address_verification_disabled',
     ]) {
       final refusal = UnifiedScanEvent.fromNative({
@@ -717,6 +719,7 @@ void main() {
         'unsupported_address',
         'consensus_branch_expiry',
         'expiry_out_of_range',
+        'unreviewable_memo',
         'unsupported_qr',
         'unsupported_request',
         'unsupported_version',

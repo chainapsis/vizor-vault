@@ -100,7 +100,7 @@ class IOSByteBoundaryVerifierTests(unittest.TestCase):
     def setUpClass(cls):
         cls.generated = tempfile.TemporaryDirectory(prefix="ios-byte-boundaries-unit-")
         cls.fixture = Path(cls.generated.name) / "fixture"
-        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+        subprocess.run(["cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                         "byte-boundary-fixtures", cls.fixture], cwd=ROOT, check=True,
                        capture_output=True, text=True, timeout=300)
         cls.manifest, cls.boundary_review, cls.recovery_review = LANE["validate_fixture_root"](cls.fixture)

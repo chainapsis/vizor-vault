@@ -54,9 +54,9 @@ def validate_mobile_privileges(metadata, reachable_packages):
     """Require mobile as the sole direct store consumer in its normal/build graph."""
     consumers = sorted(package["name"] for package in metadata["packages"]
         if package["name"] in reachable_packages
-        and any(dependency["name"] == "vault-store"
+        and any(dependency["name"] == "vizor-vault-store"
                 for dependency in package["dependencies"]))
-    if consumers != ["vault-mobile"]:
+    if consumers != ["vizor-vault-mobile"]:
         raise AssertionError(consumers)
     return consumers
 
@@ -81,7 +81,7 @@ def main():
     check_product_sources(metadata)
     records = []
     for target in ("aarch64-linux-android", "aarch64-apple-ios", "aarch64-apple-ios-sim"):
-        command = ["cargo", "tree", "--locked", "-p", "vault-mobile", "--target", target,
+        command = ["cargo", "tree", "--locked", "-p", "vizor-vault-mobile", "--target", target,
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()
@@ -92,7 +92,7 @@ def main():
             enabled = set(features.removesuffix(" (*)").split(",")) - {""}
             assert name not in baseline.FORBIDDEN_PACKAGES, (target, name)
             assert not enabled & forbidden, (target, name, enabled & forbidden)
-            if name == "vault-store":
+            if name == "vizor-vault-store":
                 store_seen = True
             if name == "bip39":
                 validate_bip39_features(enabled)

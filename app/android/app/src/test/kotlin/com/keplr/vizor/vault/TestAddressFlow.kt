@@ -5,7 +5,7 @@ import java.nio.ByteBuffer
 /**
  * Stands in for the Rust address flow on the JVM, which cannot load JNI. It
  * answers the healthy path and lets a test choose one refusal. The order itself
- * is tested in crates/vault-mobile/src/viewing_api/address_flow/tests.rs.
+ * is tested in crates/vizor-vault-mobile/src/viewing_api/address_flow/tests.rs.
  */
 internal class TestAddressFlow(private val work: PrivateWork = TestPrivateWork()) : AddressFlowNative {
     lateinit var scans: AndroidVaultAddressScan

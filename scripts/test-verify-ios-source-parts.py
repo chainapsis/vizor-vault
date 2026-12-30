@@ -294,7 +294,7 @@ class IOSSourcePartPackagingTests(unittest.TestCase):
                 (packaged / "signing-round-v1/case/rounds/000-request.pb").read_bytes(),
                 b"request")
             self.assertEqual(commands, [[
-                "cargo", "run", "--locked", "--offline", "-p", "vault-test-host", "--",
+                "cargo", "run", "--locked", "--offline", "-p", "vizor-vault-test-host", "--",
                 "preseeded-e2e-wallet-fixture", str(packaged / "preseeded-wallet"),
             ]])
 
@@ -429,7 +429,7 @@ class CurrentSourcePartGeneratorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="current-source-parts-unit-") as temporary:
             fixture = Path(temporary) / "fixture"
             subprocess.run(
-                ["cargo", "run", "--locked", "-p", "vault-test-host", "--",
+                ["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--",
                  "source-part-boundary-fixtures", fixture],
                 cwd=ROOT, check=True, capture_output=True, text=True, timeout=300,
             )

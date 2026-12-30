@@ -9,20 +9,21 @@ internal class NativeWalletAction(
     private val kind: Int,
     private val owner: NativeCredentialOperation,
     private val lockWallet: () -> Unit = { WalletNative.lockUntilSettled() },
-    private var completion: (Result<Unit>) -> Unit,
+    private val selectedMethod: () -> WalletCredentialMethod = { readSelectedCredentialBinding().use { it.method } },
+    private val resolveOutcome: (Result<Unit>) -> Result<Unit> = { it },
+    private val completion: (Result<Unit>) -> Unit,
 ) : AutoCloseable {
     private val main = Handler(Looper.getMainLooper())
-    private var terminal = false
+    private var settledOutcome: Result<Unit>? = null
+    private val terminal get() = settledOutcome != null
     private var closing = false
     private var finalizing = false
-    private var cleanupReceipt: Result<Unit>? = null
     private val waiters = mutableListOf<(Result<Unit>) -> Unit>()
 
     fun present() {
         if (terminal || closing) return
         val method = try {
-            if (kind == 1) WalletCredentialMethod.PIN else
-                readSelectedCredentialBinding().use { it.method }
+            if (kind == 1) WalletCredentialMethod.PIN else selectedMethod()
         } catch (failure: Exception) {
             finish(Result.failure(failure), lockUnlock = false); return
         }
@@ -58,11 +59,20 @@ internal class NativeWalletAction(
         }
     }
 
-    fun close(done: (Result<Unit>) -> Unit) {
-        if (terminal) {
-            done(cleanupReceipt ?: Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
-            return
-        }
+    fun closeRetirement(done: (Result<VaultRetirementOutcome>) -> Unit) {
+        check(kind == 5)
+        awaitOutcome { done(it.retirementOutcome()) }
+    }
+
+    // Unlock and passcode change observers still request only cleanup confirmation.
+    fun close(done: (Result<Unit>) -> Unit) = awaitOutcome { outcome ->
+        if ((outcome.exceptionOrNull() as? VaultFailure)?.code == VaultFailureCode.STORAGE)
+            done(Result.failure(VaultFailure(VaultFailureCode.STORAGE)))
+        else done(Result.success(Unit))
+    }
+
+    private fun awaitOutcome(done: (Result<Unit>) -> Unit) {
+        settledOutcome?.let { done(it); return }
         waiters += done
         if (closing) return
         closing = true
@@ -79,16 +89,13 @@ internal class NativeWalletAction(
         finalizing = true
         fun deliver(clean: Boolean) {
             if (terminal) return
-            terminal = true
+            val outcome = if (clean) resolveOutcome(result) else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
+            settledOutcome = outcome
             finalizing = false
-            val outcome = if (clean) result else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
-            cleanupReceipt = if (clean &&
-                (outcome.exceptionOrNull() as? VaultFailure)?.code != VaultFailureCode.STORAGE)
-                Result.success(Unit) else Result.failure(VaultFailure(VaultFailureCode.STORAGE))
             completion(outcome)
             val callbacks = waiters.toList()
             waiters.clear()
-            callbacks.forEach { it(checkNotNull(cleanupReceipt)) }
+            callbacks.forEach { it(outcome) }
         }
         if (!lockUnlock) { deliver(true); return }
         try {
@@ -107,6 +114,6 @@ internal fun nativeWalletActionFailure(
     policyChangedFailureCode: VaultFailureCode,
 ): VaultFailure = when {
     code == CredentialOutcome.CANCELLED && owner.systemRevoked -> VaultFailure(VaultFailureCode.INACTIVE)
-    owner.removalRefused -> VaultFailure(VaultFailureCode.RETIREMENT_REFUSED)
+    code == CredentialOutcome.CANCELLED && owner.removalRefused -> VaultFailure(VaultFailureCode.RETIREMENT_REFUSED)
     else -> credentialFailure(code, owner.explicitUserRevoke, policyChangedFailureCode)
 }

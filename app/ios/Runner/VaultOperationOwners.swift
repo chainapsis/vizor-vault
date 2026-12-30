@@ -69,7 +69,7 @@ extension IOSVaultCoordinator {
     let sourceEpoch: UInt64
     let selectionSession: IOSWalletSelectionSession
     let current: () -> Bool
-    let deadline: TimeInterval
+    var deadline: TimeInterval
     var token: VaultNativeToken?
     var resume: ((Bool) -> Void)?
     var generation: IOSWalletBytes?

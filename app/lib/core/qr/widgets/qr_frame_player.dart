@@ -76,6 +76,7 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   int _index = 0;
   late int _frameCount;
   bool _playing = true;
+  bool _tickerEnabled = true;
   Timer? _timer;
 
   QrExpandController _expand = QrExpandController();
@@ -83,7 +84,14 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
   @override
   void initState() {
     super.initState();
-    _restartPlaybackTimer();
+    _frameCount = widget.frames.length;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerEnabled = TickerMode.valuesOf(context).enabled;
+    _syncPlaybackTimer();
   }
 
   @override
@@ -94,21 +102,39 @@ class _QrFramePlayerState extends State<QrFramePlayer> {
       _expand = QrExpandController();
       _index = 0;
       _restartPlaybackTimer();
+    } else if (oldWidget.preparing != widget.preparing) {
+      _syncPlaybackTimer();
     }
   }
 
   void _restartPlaybackTimer() {
-    _timer?.cancel();
-    _timer = null;
     _frameCount = widget.frames.length;
-    if (_frameCount <= 1 || widget.isClosed()) return;
+    _syncPlaybackTimer(reset: true);
+  }
+
+  void _syncPlaybackTimer({bool reset = false}) {
+    if (reset) {
+      _timer?.cancel();
+      _timer = null;
+    }
+    // Keep the 500ms owner-closure check alive while a paused multipart matrix
+    // is visible so external owner retirement clears the plate fail-closed.
+    if (_frameCount <= 1 ||
+        widget.preparing ||
+        !_tickerEnabled ||
+        widget.isClosed()) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    if (_timer != null) return;
     _timer = Timer.periodic(const Duration(milliseconds: 500), (timer) {
       if (!mounted) return;
       if (widget.isClosed()) {
         timer.cancel();
         _timer = null;
         setState(() {});
-      } else if (_playing && !widget.preparing) {
+      } else if (_playing && !widget.preparing && _tickerEnabled) {
         setState(() => _index = (_index + 1) % _frameCount);
       }
     });

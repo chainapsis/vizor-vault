@@ -27,7 +27,7 @@ class RunnerProjectTests(unittest.TestCase):
 class RecoveryHostCommandTests(unittest.TestCase):
     def test_every_recovery_host_subcommand_is_implemented(self):
         root = Path(__file__).resolve().parents[1]
-        host = (root / "crates/vault-test-host/src/main.rs").read_text()
+        host = (root / "crates/vizor-vault-test-host/src/main.rs").read_text()
         implemented = {
             command
             for arm in re.findall(r"Some\((.*?)\)\s*=>", host, re.DOTALL)
@@ -42,7 +42,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
                     continue
                 prefix = [argument.value if isinstance(argument, ast.Constant) else None
                           for argument in node.args[0].elts[:7]]
-                if prefix[:6] == ["cargo", "run", "--locked", "-p", "vault-test-host", "--"]:
+                if prefix[:6] == ["cargo", "run", "--locked", "-p", "vizor-vault-test-host", "--"]:
                     commands.append(prefix[6])
             self.assertGreaterEqual(len(commands), 2, name)
             for command in commands:
@@ -51,7 +51,7 @@ class RecoveryHostCommandTests(unittest.TestCase):
 
     def test_usage_advertises_current_account_context_contract(self):
         root = Path(__file__).resolve().parents[1]
-        host = (root / "crates/vault-test-host/src/main.rs").read_text()
+        host = (root / "crates/vizor-vault-test-host/src/main.rs").read_text()
         usage = re.search(r'"usage: vault-test-host <([^"\n]+)"', host).group(1)
         self.assertIn("vault-account-context-qr-fixture [destination]", usage)
         self.assertIn("verify-account-context-frames <decoded-frames.json> <account-export.pb>", usage)
@@ -117,9 +117,9 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
     def test_zero_slot_observations_and_occupied_entry(self):
         records = {r["step"]: (r["readDelta"], r["protectedReads"], r["attemptFailures"])
                    for r in self.gate()["checkpoints"]}
-        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 6, 1),
-                               "emptyPending": (4, 4, 1), "restored": (7, 11, 2),
-                               "coldFaultPending": (0, 0, 2)}.items():
+        for step, expected in {"coldPending": (0, 0, 0), "removed": (2, 6, 0),
+                               "emptyPending": (4, 4, 0), "restored": (7, 11, 1),
+                               "coldFaultPending": (0, 0, 1)}.items():
             self.assertEqual(records[step], expected)
 
     def assert_rejected(self, mutate):
@@ -173,7 +173,7 @@ class BasicRecoveryEvidenceTests(unittest.TestCase):
                    "fault": "corrupt", "custodyRetained": True,
                    "expectedNativeCode": "vault_custody_corrupt", "classificationSource": "flutterCorruptSurface",
                    "cases": ["protectedRead", "blocked", "noPublicRetry", "deviceFaultGuide",
-                             "exposureGuide", "background", "back", "coldRelaunch"]}
+                             "background", "back", "coldRelaunch"]}
         M["verify_custody_fault_cases"](receipt)
         for key, value in (("expectedNativeCode", "vault_storage"), ("classificationSource", "injected"),
                            ("cases", receipt["cases"][:-1])):

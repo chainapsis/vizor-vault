@@ -727,7 +727,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get turnOffBluetooth => '关闭蓝牙';
 
   @override
-  String get retryWalletPasscode => '输入 PIN 码或密码';
+  String get retryWalletPasscode => '解锁保险库';
 
   @override
   String get enterWalletPasscode => '请输入保险库 PIN 码或密码';
@@ -1289,6 +1289,9 @@ class AppLocalizationsZh extends AppLocalizations {
   String get texAddress => 'TEX 地址';
 
   @override
+  String get sameRecipient => '同一收款方的公开地址';
+
+  @override
   String get texPaymentNote => '资金会先经过此保险库中的临时地址。收款方和金额都是公开的。';
 
   @override
@@ -1552,13 +1555,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get expiryTooEarly => '到期高度过早';
 
   @override
-  String get multipleExternalRecipients => '一次只能发送给一位收款方';
-
-  @override
-  String get multipleExternalRecipientsDetail =>
-      '此付款包含多个外部输出。请在 Vizor Wallet 中为每位收款方分别创建付款。';
-
-  @override
   String get expiryOutOfRange => '到期高度超出范围';
 
   @override
@@ -1618,6 +1614,13 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String get unreadableQrRefusalDetail =>
       '二维码有部分损坏或漏扫。请在 Vizor Wallet 中重新显示请求，然后从头扫描。';
+
+  @override
+  String get unreviewableMemoRefusal => '此请求包含无法查看的备注';
+
+  @override
+  String get unreviewableMemoRefusalDetail =>
+      '包含无法查看的备注时，不会签名。请返回 Vizor Wallet，创建新的请求。';
 
   @override
   String get requestSizeRefusal => '此请求过大，无法一次签名';

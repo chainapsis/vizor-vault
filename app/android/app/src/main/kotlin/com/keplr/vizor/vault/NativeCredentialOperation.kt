@@ -288,6 +288,16 @@ private fun cancelReasonCode(reason: String): Int = when (reason) {
     else -> throw IllegalArgumentException("unknown credential reason")
 }
 
+internal fun revocationReasonName(reason: Int?): String = when (reason) {
+    CredentialReason.BACKGROUND -> "background"
+    CredentialReason.LOCK -> "lock"
+    CredentialReason.EXPIRED -> "expired"
+    CredentialReason.SELECTION_REPLACED -> "selectionReplaced"
+    CredentialReason.DETACHED -> "detached"
+    CredentialReason.CAPTURE -> "capture"
+    else -> "user"
+}
+
 private class DirectSecretBuffer {
     val buffer: ByteBuffer = ByteBuffer.allocateDirect(64)
     var length = 0
@@ -345,6 +355,7 @@ internal class NativeCredentialOperation(
     private var ownedValue: Map<String, Any?>? = null
     private var disposed = false
     private var retiring = false
+    private var revocationNotified = false
     private var request: NativeCredentialRequest? = null
     private var started = false
     private var issuedToken: ByteArray? = null
@@ -634,6 +645,7 @@ internal class NativeCredentialOperation(
         retiring = true
         if (!relay.workerBusy) { credential.clear(); candidate.clear() }
         try { protect() } finally {
+            revocationNotified = true
             try { revoked(operation, reason) } finally {
                 if (pendingUnlockInspection != null) {
                     resolveUnlockInspection(false)
@@ -881,13 +893,27 @@ internal class NativeCredentialOperation(
                     backend.workDone(ticket, work.work, CredentialWorkResult.OK, revision, it, effects.now())
                 }
             } catch (_: Exception) { failedWork(work.work, revision) }
+            fun readRoot(load: () -> ByteArray) = try {
+                relay.withErasedBytes(load()) {
+                    backend.workDone(ticket, work.work, CredentialWorkResult.OK, revision, it, effects.now())
+                }
+            } catch (failure: Exception) {
+                val status = when ((failure as? VaultFailure)?.code) {
+                    VaultFailureCode.CUSTODY_CORRUPT, VaultFailureCode.CORRUPT ->
+                        CredentialWorkResult.UNREADABLE
+                    VaultFailureCode.CUSTODY_MISSING, VaultFailureCode.MISSING ->
+                        CredentialWorkResult.LOST
+                    else -> CredentialWorkResult.FAILED
+                }
+                failedWork(work.work, revision, status)
+            }
             fun report(ok: Boolean) = backend.workDone(
                 ticket, work.work, if (ok) CredentialWorkResult.OK else CredentialWorkResult.FAILED,
                 revision, ByteArray(0), effects.now(),
             )
             when (action) {
                 CredentialAction.ROOT_READ ->
-                    if (matches(CredentialWork.ROOT_READ)) read { effects.readRoot(request?.rootProfile) }
+                    if (matches(CredentialWork.ROOT_READ)) readRoot { effects.readRoot(request?.rootProfile) }
                     else failedWork(work.work, revision)
                 CredentialAction.POLICY_READ ->
                     if (matches(CredentialWork.POLICY_READ) && workBytes.size == 17) read { effects.readPolicy(workBytes) }
@@ -912,9 +938,9 @@ internal class NativeCredentialOperation(
         }
     }, ::applyAndDispatch)
 
-    private fun failedWork(work: Int, revision: Int): LifecycleResult = try {
+    private fun failedWork(work: Int, revision: Int, status: Int = CredentialWorkResult.FAILED): LifecycleResult = try {
         backend.workDone(
-            ticket, work, CredentialWorkResult.FAILED, revision, ByteArray(0), effects.now(),
+            ticket, work, status, revision, ByteArray(0), effects.now(),
         )
     } catch (_: Exception) { LifecycleResult.lost }
 
@@ -1053,6 +1079,17 @@ internal class NativeCredentialOperation(
         val delivered = checkNotNull(terminal)
         val observers = listOfNotNull(pending, cancellationReply)
         pending = null; cancellationReply = null
+        val isCompleted = delivered is CredentialOperationStep.Done && delivered.outcome == "completed"
+        if (observers.isEmpty() && !revocationNotified && !isCompleted) {
+            revocationNotified = true
+            val reason = when {
+                (delivered as? CredentialOperationStep.Failed)?.code == CredentialOperationFailure.EXPIRED ||
+                    cancelHint == CredentialReason.EXPIRED || retireReason == "expired" -> "expired"
+                retireReason != null -> retireReason!!
+                else -> revocationReasonName(cancelHint)
+            }
+            runCatching { revoked(operation, reason) }
+        }
         observers.forEach { observer -> runCatching { observer(delivered) } }
         settled(this)
     }

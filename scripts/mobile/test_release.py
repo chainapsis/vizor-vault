@@ -3,12 +3,59 @@ import hashlib
 import os
 from pathlib import Path
 import plistlib
+import runpy
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
 import android
 import ios
+
+
+artifact = runpy.run_path(str(Path(__file__).resolve().parents[1] / "inspect-android-artifact.py"))
+PIN = "ab" * 32
+
+
+def signer_output(label):
+    return (f"Number of signers: 1\n{label} certificate DN: CN=Release\n"
+            f"{label} certificate SHA-256 digest: {PIN}\n"
+            f"{label} public key SHA-256 digest: {'0' * 64}\n")
+
+
+class AndroidInspectionTest(unittest.TestCase):
+    def test_pinned_build_tools(self):
+        with tempfile.TemporaryDirectory() as sdk, patch.dict(os.environ, ANDROID_SDK_ROOT=sdk):
+            for version in ("37.0.0", "36.0.0"):
+                tools = Path(sdk) / "build-tools" / version
+                tools.mkdir(parents=True)
+                for tool in ("aapt2", "apksigner"):
+                    (tools / tool).touch()
+                if version == "37.0.0":
+                    with self.assertRaisesRegex(RuntimeError, "36.0.0"):
+                        artifact["find_build_tools"]()
+            self.assertEqual(artifact["find_build_tools"]()[1], tools)
+
+    def test_signer_formats(self):
+        for label in ("Signer #1", "V2 Signer:", "V3.0 Signer:"):
+            raw = signer_output(label)
+            for status, text, pin, valid in (
+                (0, raw, PIN.upper(), True),
+                (1, raw, PIN, False),
+                (0, raw.replace("CN=Release", "CN=Android Debug"), PIN, False),
+                (0, raw, "0" * 64, False),
+            ):
+                with self.subTest(label=label, status=status, valid=valid):
+                    result = artifact["assess_signing"]("release", status, text, pin)
+                    self.assertEqual(result["valid"], valid)
+
+    def test_reject_ambiguous_or_missing_signer(self):
+        raw = signer_output("Signer #1")
+        for malformed in (raw + raw, raw.replace("signers: 1", "signers: 2"),
+                          raw.replace("Signer #1", "V3.0 Signer:", 1),
+                          raw.replace("Signer #1", "Signer #2"),
+                          raw.replace(PIN, "a"), raw.replace("certificate DN", "other")):
+            with self.assertRaises(ValueError):
+                artifact["assess_signing"]("release", 0, malformed, PIN)
 
 
 class PipelineTest(unittest.TestCase):

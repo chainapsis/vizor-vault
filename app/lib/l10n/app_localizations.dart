@@ -1442,7 +1442,7 @@ abstract class AppLocalizations {
   /// No description provided for @retryWalletPasscode.
   ///
   /// In en, this message translates to:
-  /// **'Enter wallet passcode'**
+  /// **'Unlock vault'**
   String get retryWalletPasscode;
 
   /// No description provided for @enterWalletPasscode.
@@ -2537,6 +2537,12 @@ abstract class AppLocalizations {
   /// **'TEX address'**
   String get texAddress;
 
+  /// No description provided for @sameRecipient.
+  ///
+  /// In en, this message translates to:
+  /// **'Same recipient in transparent format'**
+  String get sameRecipient;
+
   /// No description provided for @texPaymentNote.
   ///
   /// In en, this message translates to:
@@ -3059,18 +3065,6 @@ abstract class AppLocalizations {
   /// **'Expiry height is too early'**
   String get expiryTooEarly;
 
-  /// No description provided for @multipleExternalRecipients.
-  ///
-  /// In en, this message translates to:
-  /// **'Send to one recipient at a time'**
-  String get multipleExternalRecipients;
-
-  /// No description provided for @multipleExternalRecipientsDetail.
-  ///
-  /// In en, this message translates to:
-  /// **'This payment has more than one external output. Create a separate payment for each in Vizor Wallet.'**
-  String get multipleExternalRecipientsDetail;
-
   /// No description provided for @expiryOutOfRange.
   ///
   /// In en, this message translates to:
@@ -3190,6 +3184,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.'**
   String get unreadableQrRefusalDetail;
+
+  /// No description provided for @unreviewableMemoRefusal.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault can’t review a hidden memo'**
+  String get unreviewableMemoRefusal;
+
+  /// No description provided for @unreviewableMemoRefusalDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Vault won’t sign a request with a hidden memo. Return to Vizor Wallet to prepare a new request.'**
+  String get unreviewableMemoRefusalDetail;
 
   /// No description provided for @requestSizeRefusal.
   ///

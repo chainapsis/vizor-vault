@@ -1001,7 +1001,7 @@ final class MultiWalletTests: XCTestCase {
   // and testUnlockBiometricUnavailabilityReturnsToFreshCredentialsWithoutCompletingFlow:
   // unlock biometric retry feedback is now owned by Rust (`operation.rs:biometric_done_inner`).
   // Equivalent proofs: RustCredentialUnlockTests.testUnlockBiometricLifecyclePairDoesNotReRunAndCancelReturnsToPrompt
-  // and Rust `crates/vault-mobile/src/wallet_api/tests/credential.rs`.
+  // and Rust `crates/vizor-vault-mobile/src/wallet_api/tests/credential.rs`.
 
 
 

@@ -442,11 +442,7 @@ open class MainActivity : FlutterActivity() {
     private var retiredPasscodeChangeId: String? = null
     internal fun presentRetirement(id: String, admission: CredentialOperationAdmission? = null,
         completion: (Result<VaultRetirementOutcome>) -> Unit) {
-        walletSession.presentWalletAction(5, id, admission = admission){outcome->
-            completion(outcome.fold({Result.success(VaultRetirementOutcome.REMOVED)},{error->
-                if((error as? VaultFailure)?.code==VaultFailureCode.CANCELLED)Result.success(VaultRetirementOutcome.CANCELLED)else Result.failure(error)
-            }))
-        }
+        walletSession.presentWalletAction(5, id, admission = admission) { completion(it.retirementOutcome()) }
     }
     private var setupFlow: SetupFlowRelay? = null
     private var setupScope: NativeScope? = null
@@ -590,7 +586,7 @@ open class MainActivity : FlutterActivity() {
         try { appPrivacyCover.protectForOsTransition() }
         finally { transientWordCover = prior }
     }
-    private val appPrivacyCover by lazy {
+    private val appPrivacyCover: AppPrivacyCover by lazy {
         AppPrivacyCover(this, {
             nativeWindowFocused && screenIsInteractive() &&
                 (isForeground && !sessionSelection.isDraining() || canRetryFailedLock())
@@ -608,6 +604,7 @@ open class MainActivity : FlutterActivity() {
             }, { setupFlow?.quizDisplayActive == true || wordDisplay?.borrowed == true },
             driver = privacyTransitionDriver,
             faulted = { custodyFault },
+            readInitialInventory = vaultObservations::readPrivacyInventory,
             coverReleased = {
                 setupFlow?.onCoverResumed()
                 restoreInputKeepAwakeIfSafe()
@@ -904,6 +901,7 @@ open class MainActivity : FlutterActivity() {
         homePresentationEffects?.resume()
         credentialOperations?.resume()
         nativeVault.resume()
+        appPrivacyCover.ensureInitialInventory()
         // Transient inactivity revoked keep-awake. Reacquire it only for a
         // retained scan that is still live; its original deadline is unchanged.
         unifiedScans.restoreKeepAwake()

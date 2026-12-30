@@ -18,9 +18,12 @@ reported as NOT_RUN. Once requested, comparison must pass. Baseline equivalence
 never changes the original execution exit/status.
 
 `collect-wallet` records an external Wallet peer run, which this script never
-executes: the Wallet commit, that commit's scripts/vault-e2e/vault-peer.pin and
-rust/vendor/vault/PROVENANCE.json, and the caller's exit, scope and captured
-output of scripts/vault-e2e/run.sh. Set VAULT_REQUIRED_CHECK_WALLET_EVIDENCE to
+executes. It records the Wallet commit, its scripts/vault-e2e/vault-peer.pin,
+SDK revision and tree, and the caller's exit, scope and captured output of
+scripts/vault-e2e/run.sh. Use Python 3.11+ to read Cargo.toml and Cargo.lock.
+Vendored snapshots carry PROVENANCE.json. For Git dependencies, the SDK
+commit must be present in this Vault clone.
+Set VAULT_REQUIRED_CHECK_WALLET_EVIDENCE to
 the recorded file. Without it the report lists external.wallet-peer as NOT_RUN.
 Once supplied it is required, and passes only for a full, successful run whose
 peer pin has the same tree as the committed Vault source under check. The SDK
@@ -49,6 +52,12 @@ RUN_ENVIRONMENT = ("PYTHONOPTIMIZE", "VAULT_REQUIRED_CHECK_RUN", "VAULT_REQUIRED
                    "VAULT_REQUIRED_CHECK_WALLET_EVIDENCE")
 WALLET_PEER_PIN = "scripts/vault-e2e/vault-peer.pin"
 WALLET_SDK_PROVENANCE = "rust/vendor/vault/PROVENANCE.json"
+VAULT_GIT = "https://github.com/chainapsis/vizor-vault.git"
+WALLET_SDK_CRATES = {
+    "vizor-vault-core": "dependencies",
+    "vizor-vault-protocol": "dependencies",
+    "vizor-vault-store": "dev-dependencies",
+}
 
 
 def build_report(expected, receipts):
@@ -317,7 +326,7 @@ def initialize(root, directory, base, lane):
         expected[check_id] = {**row, "required": required,
                               "selectionReason": "requested_lane_or_changed_contract" if required else "outside_selected_scope"}
     unmapped = sorted(path for path in changed
-                      if path.startswith(("app/lib/", "app/ios/", "app/android/", "crates/", "third_party/"))
+                      if path.startswith(("app/lib/", "app/ios/", "app/android/", "crates/", "simulator/", "third_party/"))
                       and not any(fnmatch.fnmatchcase(path, pattern) for patterns in contracts.values() for pattern in patterns))
     manifest = {"schema": 1, "started": utc_now(), "root": str(root), "lane": lane,
                 "baseSha": base_sha, "source": source_identity(root),
@@ -495,12 +504,17 @@ def parse_mobile_nextest(raw):
             if start is not None:
                 gaps.append("duplicate_start")
             start = tuple(int(n or 0) for n in header.groups())
-        result = re.fullmatch(r"(PASS|FAIL|SKIP) \[[^]]*\] \([^)]+\) vault-mobile(?:::(\w+))? (\S+)", line)
+        result = re.fullmatch(r"(PASS|FAIL|SKIP) \[[^]]*\] \([^)]+\) [\w-]+(?:::([\w/-]+))? (\S+)", line)
         if result:
             if not start or summary:
                 gaps.append("outcome_outside_run")
             state, target, name = result.groups()
-            binary = "Running tests/" + target + ".rs" if target else "Running unittests src/lib.rs"
+            if target and target.startswith("bin/"):
+                binary = "Running unittests src/bin/" + target.removeprefix("bin/") + ".rs"
+            elif target:
+                binary = "Running tests/" + target + ".rs"
+            else:
+                binary = "Running unittests src/lib.rs"
             identity = binary + "::" + name
             if identity in seen:
                 gaps.append("duplicate:" + identity)
@@ -704,10 +718,16 @@ def collect_step(directory, check_id, specification, receipt):
     if kind == "rust":
         parsed = parse_rust(raw)
         if check_id == "host.doc-vault-mobile" and not any(
-                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vault_mobile::")
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vizor_vault_mobile::")
                 and "src/lib.rs" in row["id"] for row in parsed["outcomes"]):
             parsed["complete"] = False
             parsed["gaps"].append("missing_mobile_doc_example")
+        if check_id == "host.doc-vault-store" and not any(
+                row["status"] == "PASSED" and row["id"].startswith("Doc-tests vizor_vault_store::")
+                and "src/native_operation.rs" in row["id"] and row["id"].endswith(" - compile fail")
+                for row in parsed["outcomes"]):
+            parsed["complete"] = False
+            parsed["gaps"].append("missing_store_compile_fail_doc")
         return parsed
     if kind == "labels":
         labels = re.findall(r"^ok: (.+)$", raw, re.MULTILINE)
@@ -842,6 +862,48 @@ def compare_baseline(root, baseline_path, manifest, inventories):
     return {"status": status, "comparisons": comparisons, "baselineSha256": digest(baseline_path)}
 
 
+def wallet_sdk(checkout, commit):
+    """Read the committed SDK inputs without building or fetching Wallet dependencies."""
+    try:
+        import tomllib
+    except ImportError as error:
+        raise ValueError("Collecting Wallet SDK evidence requires Python 3.11 or later") from error
+
+    vendored = git(checkout, "ls-tree", "--name-only", commit, "--", WALLET_SDK_PROVENANCE)
+    manifest = tomllib.loads(git(checkout, "show", commit + ":rust/Cargo.toml").decode())
+    lock = tomllib.loads(git(checkout, "show", commit + ":rust/Cargo.lock").decode())
+    revisions = set()
+    for name, section in WALLET_SDK_CRATES.items():
+        # Wallet vendored the same three crates before the vizor- rename.
+        if vendored and name not in manifest.get(section, {}):
+            name = name.removeprefix("vizor-")
+        spec = manifest.get(section, {}).get(name)
+        sources = [pkg.get("source") for pkg in lock["package"] if pkg["name"] == name]
+        if vendored:
+            if not isinstance(spec, dict) or "path" not in spec or "git" in spec or sources != [None]:
+                raise ValueError(f"{name} conflicts with vendored provenance")
+            continue
+        if not isinstance(spec, dict) or spec.get("git") != VAULT_GIT or "path" in spec:
+            raise ValueError(f"{name} must use {VAULT_GIT} in [{section}]")
+        rev = spec.get("rev")
+        if not isinstance(rev, str) or not re.fullmatch(r"[0-9a-f]{40}", rev):
+            raise ValueError(f"{name} needs a full Vault commit SHA")
+        if sources != [f"git+{VAULT_GIT}?rev={rev}#{rev}"]:
+            raise ValueError(f"Expected exactly one matching Git source for {name} in rust/Cargo.lock")
+        revisions.add(rev)
+
+    if vendored:
+        return json.loads(git(checkout, "show", commit + ":" + WALLET_SDK_PROVENANCE))
+    if len(revisions) != 1:
+        raise ValueError("Wallet SDK crates pin different Vault revisions")
+    revision, = revisions
+
+    # A Git dependency records the commit but not its tree. Resolve the actual
+    # SDK commit in Vault, independently of the peer used for this run.
+    tree = git(ROOT, "rev-parse", "--verify", revision + "^{commit}^{tree}").decode().strip()
+    return {"source_revision": revision, "source_tree": tree}
+
+
 def collect_wallet(checkout, wallet_source, log, scope, exit_code, output):
     """Record a caller-attributed Wallet peer run; the pins come from its commit."""
     if output.exists():
@@ -849,7 +911,7 @@ def collect_wallet(checkout, wallet_source, log, scope, exit_code, output):
     commit = git(checkout, "rev-parse", "--verify", wallet_source + "^{commit}").decode().strip()
     pin = dict(line.split("=", 1) for line in git(checkout, "show", commit + ":" + WALLET_PEER_PIN).decode().splitlines()
                if "=" in line and not line.startswith("#"))
-    sdk = json.loads(git(checkout, "show", commit + ":" + WALLET_SDK_PROVENANCE))
+    sdk = wallet_sdk(checkout, commit)
     for value in (pin["commit"], sdk["source_revision"], sdk["source_tree"]):
         if not re.fullmatch(r"[0-9a-f]{40}", value):
             raise ValueError("Wallet pins must be full object ids")
