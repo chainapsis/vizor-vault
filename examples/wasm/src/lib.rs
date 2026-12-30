@@ -87,9 +87,9 @@ pub fn derive_unified_address_from_account(input: &[u8]) -> Result<String, Strin
 }
 
 fn verify_account_pq_binding(account: &AccountExport) -> Result<(), String> {
-    let Some(keys) = account.pq_keys.as_ref() else {
+    if account.pq_keys.is_none() && account.shielded_pq_keys.is_none() {
         return Ok(());
-    };
+    }
     let params = schedule(account.network);
     let ufvk = UnifiedFullViewingKey::decode(&params, &account.canonical_ufvk)
         .map_err(|e| format!("Invalid UFVK for Quantum-Safe PQ binding: {e}"))?;
@@ -101,6 +101,17 @@ fn verify_account_pq_binding(account: &AccountExport) -> Result<(), String> {
         .map_err(|_| {
             "Failed to derive transparent external child 0/0 pubkey for PQ binding".to_string()
         })?;
+    if let Some(shielded) = &account.shielded_pq_keys {
+        let digest =
+            shielded.binding_digest(&account.account_commitment, &account.seed_fingerprint);
+        let signature = secp256k1::ecdsa::Signature::from_compact(&shielded.binding_signature)
+            .map_err(|_| "Invalid shielded PQ signature encoding".to_string())?;
+        secp256k1::ecdsa::verify(&signature, secp256k1::Message::from_digest(digest), &pubkey)
+            .map_err(|_| "Invalid shielded PQ key binding".to_string())?;
+    }
+    let Some(keys) = account.pq_keys.as_ref() else {
+        return Ok(());
+    };
     let sig_bytes = keys
         .binding_signature()
         .ok_or_else(|| "Missing Quantum-Safe PQ binding signature".to_string())?;
@@ -1043,7 +1054,11 @@ mod tests {
                 let keys = quantum.then(|| restore().pq_account_keys(None, &identity).unwrap());
                 let pk = keys.as_ref().map(|k| k.public_keys()[0]);
                 let export = identity.account_export().unwrap().with_pq_keys(keys);
+                assert!(export.shielded_pq_keys.is_some());
                 let input = Message::AccountExport(export).encode().unwrap();
+                let mut tampered = input.clone();
+                *tampered.last_mut().unwrap() ^= 1;
+                assert!(decode_account(&tampered).is_err());
                 let address = derive_unified_address_from_account(&input).unwrap();
                 assert_eq!(
                     address,

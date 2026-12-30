@@ -1,4 +1,4 @@
-//! Experimental post-quantum public keys that an account QR may carry.
+//! Experimental post-quantum viewing material that an account QR may carry.
 //!
 //! A wallet cannot derive these keys from viewing data, so the account QR carries
 //! the first ones for it to receive at.
@@ -79,7 +79,7 @@ impl AccountPqKeys {
             protobuf::pq_keys(w, self)
         })?;
         let mut hash = Sha256::new();
-        hash.update(b"VizorVault/PQKeys/v1");
+        hash.update(crate::hash_domains::ACCOUNT_PQ_KEYS);
         hash.update(commitment.as_bytes());
         hash.update(&encoded);
         Ok(hash.finalize().into())
@@ -114,5 +114,36 @@ impl AccountPqKeys {
 
     pub fn public_keys(&self) -> &[[u8; PQ_PUBLIC_KEY_BYTES]] {
         &self.public_keys
+    }
+}
+
+/// Bonsai Lite, regular profile. Only the scheme is transmitted.
+pub const SHIELDED_PQ_SCHEME: u8 = 1;
+
+/// Private viewing material in Account field 25. The codec checks structure only.
+/// Core verifies the signature before reconstructing the switched viewing key.
+#[derive(Clone)]
+pub struct ShieldedPqKeys {
+    pub public_key: [u8; 36],
+    pub trapdoor_secret: Zeroizing<[u8; 32]>,
+    pub binding_signature: [u8; 64],
+}
+
+impl ShieldedPqKeys {
+    /// Fixed-width v1 transcript, including the implicit regular profile byte.
+    pub fn binding_digest(
+        &self,
+        commitment: &crate::AccountCommitment,
+        fingerprint: &crate::SeedFingerprint,
+    ) -> [u8; 32] {
+        Sha256::new()
+            .chain_update(crate::hash_domains::ACCOUNT_SHIELDED_PQ_KEYS)
+            .chain_update(commitment.as_bytes())
+            .chain_update(fingerprint.as_bytes())
+            .chain_update([SHIELDED_PQ_SCHEME, PQ_PROFILE_REGULAR])
+            .chain_update(self.public_key)
+            .chain_update(&self.trapdoor_secret[..])
+            .finalize()
+            .into()
     }
 }

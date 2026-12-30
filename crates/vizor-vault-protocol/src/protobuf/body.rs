@@ -8,6 +8,7 @@ use crate::{
     logical_manifest::LogicalOperationId,
     pq_keys::{
         AccountPqKeys, MAX_PQ_KEYS, PQ_PROFILE_REGULAR, PQ_PUBLIC_KEY_BYTES, PQ_SCHEME_BONSAI,
+        SHIELDED_PQ_SCHEME, ShieldedPqKeys,
     },
     signing_limits,
     signing_round::{
@@ -39,6 +40,14 @@ pub(crate) fn account(w: &mut Writer<'_>, a: &AccountExport) -> Result<()> {
     if let Some(keys) = &a.pq_keys {
         w.nested(23, |w| pq_keys(w, keys))?;
         w.bytes(24, keys.binding_signature().ok_or(INVALID)?)?;
+    }
+    if let Some(keys) = &a.shielded_pq_keys {
+        w.nested(25, |w| {
+            w.number(1, SHIELDED_PQ_SCHEME.into())?;
+            w.bytes(2, &keys.public_key)?;
+            w.bytes(3, &keys.trapdoor_secret[..])?;
+            w.bytes(4, &keys.binding_signature)
+        })?;
     }
     Ok(())
 }
@@ -129,6 +138,18 @@ fn read_account(mut r: Reader<'_>) -> Result<AccountExport> {
         if r.has_bytes(23)? {
             a.pq_keys =
                 Some(read_pq(Reader::new(r.bytes(23)?))?.with_binding_signature(r.fixed(24)?));
+        }
+        if r.has_bytes(25)? {
+            let mut keys = Reader::new(r.bytes(25)?);
+            if keys.number(1)? != u32::from(SHIELDED_PQ_SCHEME) {
+                return Err(INVALID);
+            }
+            a.shielded_pq_keys = Some(Box::new(ShieldedPqKeys {
+                public_key: keys.fixed(2)?,
+                trapdoor_secret: Zeroizing::new(keys.fixed(3)?),
+                binding_signature: keys.fixed(4)?,
+            }));
+            keys.finish()?;
         }
         r.finish()
     })();

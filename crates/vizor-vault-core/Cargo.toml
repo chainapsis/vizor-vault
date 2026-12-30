@@ -17,7 +17,9 @@ blake2b_simd = { version = "=1.0.5", default-features = false }
 # PrfExpand domains for governance note randomness. zcash/zcash_spec; MIT OR Apache-2.0.
 zcash_spec = { workspace = true }
 # Orchard and Ironwood keys, PCZT bundle verification and spend authorization. zakura-core/common; MIT OR Apache-2.0.
-orchard = { workspace = true, features = ["backend-halo2", "zip32-addresses"] }
+orchard = { workspace = true, features = ["backend-halo2", "zip32-addresses", "hardware-wallet"] }
+# Bonsai Lite public key generation for shielded account exports.
+bonsai_lite = { package = "zpq-blake2-144", version = "=0.1.0-alpha.1", default-features = false, features = ["sign"] }
 # Pallas field and group arithmetic for the governance derivation. zakura-core/common; MIT OR Apache-2.0.
 pasta_curves = { workspace = true, features = ["alloc", "bits"] }
 # Poseidon hashes for governance VAN and rho derivation. zakura-core/common; MIT OR Apache-2.0.

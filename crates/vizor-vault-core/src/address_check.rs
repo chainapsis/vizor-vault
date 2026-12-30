@@ -628,22 +628,14 @@ pub fn verify_address_with_prepared_pq(
             evidence.transparent_state = ComponentState::OwnedReceive;
         }
         if let Some(receiver) = parsed.orchard {
-            evidence.orchard_state = if account
+            let scope = account
                 .orchard_fvk
-                .to_ivk(Scope::External)
-                .diversifier_index(&receiver)
-                .is_some()
-            {
-                ComponentState::OwnedReceive
-            } else if account
-                .orchard_fvk
-                .to_ivk(Scope::Internal)
-                .diversifier_index(&receiver)
-                .is_some()
-            {
-                ComponentState::OwnedChange
-            } else {
-                ComponentState::Foreign
+                .scope_for_address(&receiver)
+                .or_else(|| account.switched_fvk.as_ref()?.scope_for_address(&receiver));
+            evidence.orchard_state = match scope {
+                Some(Scope::External) => ComponentState::OwnedReceive,
+                Some(Scope::Internal) => ComponentState::OwnedChange,
+                None => ComponentState::Foreign,
             };
         }
         if let Some(receiver) = parsed.sapling {

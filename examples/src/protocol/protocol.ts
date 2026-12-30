@@ -59,7 +59,8 @@ export const HASH_DOMAINS = {
   ACCOUNT: encoder.encode('vizor-vault/account/v1\0'),
   REQUEST: encoder.encode('vizor-vault/request/v1\0'),
   INDEPENDENT_REQUEST: encoder.encode('vizor-vault/independent-request/v1\0'),
-  PQ_KEYS: encoder.encode('VizorVault/PQKeys/v1'),
+  ACCOUNT_PQ_KEYS: encoder.encode('vizor-vault/account-pq-keys/v1\0'),
+  ACCOUNT_SHIELDED_PQ_KEYS: encoder.encode('vizor-vault/account-shielded-pq-keys/v1\0'),
 } as const;
 
 export enum NetworkId {
@@ -371,6 +372,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
   let displayName: string | undefined;
   let rawPq: Uint8Array | undefined;
   let rawPqSig: Uint8Array | undefined;
+  let rawShielded: Uint8Array | undefined;
 
   while (!r.done) {
     const { fieldNumber, wireType } = r.readTag();
@@ -418,6 +420,10 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
         expectWire(wireType, WIRE_BYTES, 24);
         rawPqSig = expectFixed(r.readBytes(), 64, 'pq_binding_signature');
         break;
+      case 25:
+        expectWire(wireType, WIRE_BYTES, 25);
+        rawShielded = r.readBytes();
+        break;
       default:
         throw new ProtoError(`Unknown Account field ${fieldNumber}`);
     }
@@ -458,6 +464,41 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
       throw err;
     }
     ufvkDecodeError = err;
+  }
+
+  // Keep shielded material in the canonical body only. It does not enable ZIP 333.
+  if (rawShielded) {
+    if (ufvkDecodeError || !transparentPubKey) {
+      throw new Error('Shielded key binding requires a transparent account key');
+    }
+    const keys = new ProtoReader(rawShielded);
+    if (keys.readVarint() !== 8 || keys.readVarint() !== 1) {
+      throw new ProtoError('Unsupported shielded PQ scheme');
+    }
+    const fixed = (field: number, length: number) => {
+      const tag = keys.readTag();
+      if (tag.fieldNumber !== field || tag.wireType !== WIRE_BYTES) {
+        throw new ProtoError('Invalid shielded PQ field');
+      }
+      const value = keys.readBytes();
+      if (value.length !== length) throw new ProtoError('Invalid shielded PQ width');
+      return value;
+    };
+    const publicKey = fixed(2, 36);
+    const secret = fixed(3, 32);
+    const signature = fixed(4, 64);
+    keys.expectEnd();
+    const digest = sha256.create()
+      .update(HASH_DOMAINS.ACCOUNT_SHIELDED_PQ_KEYS)
+      .update(accountCommitment)
+      .update(seedFingerprint)
+      .update(Uint8Array.of(1, 0))
+      .update(publicKey)
+      .update(secret)
+      .digest();
+    if (!verifyPqBindingSignature(digest, signature, transparentPubKey)) {
+      throw new Error('Invalid shielded PQ key binding signature');
+    }
   }
 
   let pqKeys: AccountPqKeys | undefined;
@@ -515,11 +556,11 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
     }
 
     const preimage = new Uint8Array(
-      HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length + rawPq.length
+      HASH_DOMAINS.ACCOUNT_PQ_KEYS.length + accountCommitment.length + rawPq.length
     );
-    preimage.set(HASH_DOMAINS.PQ_KEYS, 0);
-    preimage.set(accountCommitment, HASH_DOMAINS.PQ_KEYS.length);
-    preimage.set(rawPq, HASH_DOMAINS.PQ_KEYS.length + accountCommitment.length);
+    preimage.set(HASH_DOMAINS.ACCOUNT_PQ_KEYS, 0);
+    preimage.set(accountCommitment, HASH_DOMAINS.ACCOUNT_PQ_KEYS.length);
+    preimage.set(rawPq, HASH_DOMAINS.ACCOUNT_PQ_KEYS.length + accountCommitment.length);
     const digest = sha256(preimage);
     const bindingVerified = verifyPqBindingSignature(digest, rawPqSig, transparentPubKey);
     if (!bindingVerified) {

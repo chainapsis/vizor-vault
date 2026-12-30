@@ -34,9 +34,11 @@ An Account body (up to 2,048 bytes) carries private viewing information for one 
 
 #### Quantum-safe keys
 
-The optional post-quantum export includes one key at index zero. Fields 23 and 24 must appear together. Field 23 carries Bonsai scheme 1 and one to ten 40-byte keys. The profile and start index are zero and omitted. Field 24 carries a compact 64-byte signature. Its digest is SHA-256 over the ASCII bytes of `VizorVault/PQKeys/v1`, the 32-byte account commitment and the encoded `PqKeys` submessage, excluding field 23’s tag and length.
+The optional post-quantum export includes one key at index zero. Fields 23 and 24 must appear together. Field 23 carries Bonsai scheme 1 and one to ten 40-byte keys. The profile and start index are zero and omitted. Field 24 carries a compact 64-byte signature. Its digest is SHA-256 over the ASCII bytes of `vizor-vault/account-pq-keys/v1\0`, the 32-byte account commitment and the encoded `PqKeys` submessage, excluding field 23’s tag and length.
 
 The protocol decoder attaches the signature without authenticating it. Before deriving a receive address, call `SigningAccountContext::verified_quantum_safe_key` in `vizor-vault-core`. It accepts a single key when present and verifies the low-S ECDSA signature with the account’s external transparent child 0/0.
+
+Both Vault export modes include field 25 independently of fields 23 and 24. Its 140-byte submessage contains scheme 1, a 36-byte Bonsai Lite public key, a 32-byte trapdoor secret and a compact 64-byte low-S ECDSA signature from transparent child 0/0. Hash the concatenation of `vizor-vault/account-shielded-pq-keys/v1\0` (including the final NUL), the account commitment, the seed fingerprint, bytes 01 00 (scheme and regular profile), the public key and the trapdoor secret with SHA-256. Treat the secret as private viewing data. Core verifies the binding before using the switched FVK for address checks. Neither extension enters AccountPreimage.
 
 ### Signing request
 
