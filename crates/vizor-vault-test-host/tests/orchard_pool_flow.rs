@@ -26,8 +26,7 @@ use vizor_vault_protocol::{
 };
 use vizor_vault_store::native_vault::VaultDraft;
 use vizor_vault_test_host::fixture::{
-    SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_nu6_3_target_height,
-    synthetic_nu7_target_height, synthetic_nu8_target_height,
+    SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_target_height,
 };
 use zcash_keys::{
     address::{Address, UnifiedAddress},
@@ -168,12 +167,7 @@ fn produce_with_expiry(
     expiry: Option<u32>,
 ) -> Pczt {
     let params = vizor_vault_test_host::fixture::synthetic_schedule(network);
-    let target = match branch {
-        SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
-        SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network),
-        SupportedConsensusBranch::Nu8 => synthetic_nu8_target_height(network),
-    }
-    .unwrap();
+    let target = synthetic_target_height(network, branch).unwrap();
     produce_at_height(params, target, funding, destination, version, expiry)
 }
 

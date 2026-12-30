@@ -710,6 +710,20 @@ pub fn build_vault_nu8_fixture_for_network(
     )
 }
 
+/// Heights for legacy Builder fixtures. Never substitute NU8 for unscheduled NU9.
+pub fn synthetic_target_height(
+    network: vizor_vault_protocol::NetworkId,
+    branch: vizor_vault_core::SupportedConsensusBranch,
+) -> Result<u32> {
+    use vizor_vault_core::SupportedConsensusBranch::*;
+    match branch {
+        Nu6_3 => synthetic_nu6_3_target_height(network),
+        Nu7 => synthetic_nu7_target_height(network),
+        Nu8 => synthetic_nu8_target_height(network),
+        Nu9 => bail!("no NU9 height in the legacy fixture schedule"),
+    }
+}
+
 /// Builds real SDK commitments for a selected fee without mutating a PCZT.
 /// Two padded Ironwood actions make a 2,000-zat fee exactly 1,000 per action.
 /// Proof production is unnecessary for the compact signer view returned here.
@@ -719,13 +733,7 @@ pub fn build_vault_fee_fixture_for_network(
     fee_zat: u64,
     ordinal: u8,
 ) -> Result<FixtureBuild> {
-    let target = match branch {
-        vizor_vault_core::SupportedConsensusBranch::Nu6_3 => {
-            synthetic_nu6_3_target_height(network)?
-        }
-        vizor_vault_core::SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network)?,
-        vizor_vault_core::SupportedConsensusBranch::Nu8 => synthetic_nu8_target_height(network)?,
-    };
+    let target = synthetic_target_height(network, branch)?;
     let change_value = INPUT_VALUE
         .checked_sub(EXTERNAL_VALUE)
         .and_then(|amount| amount.checked_sub(fee_zat))

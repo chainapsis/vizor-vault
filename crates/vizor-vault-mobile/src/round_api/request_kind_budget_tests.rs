@@ -58,18 +58,7 @@ pub(super) enum Stop {
 
 pub(super) fn target(branch: SupportedConsensusBranch) -> u32 {
     let network = crate::selected_network();
-    let height = match branch {
-        SupportedConsensusBranch::Nu7 => {
-            vizor_vault_test_host::fixture::synthetic_nu7_target_height
-        }
-        SupportedConsensusBranch::Nu8 => {
-            vizor_vault_test_host::fixture::synthetic_nu8_target_height
-        }
-        SupportedConsensusBranch::Nu6_3 => {
-            vizor_vault_test_host::fixture::synthetic_nu6_3_target_height
-        }
-    };
-    height(network).unwrap()
+    vizor_vault_test_host::fixture::synthetic_target_height(network, branch).unwrap()
 }
 
 /// Adds units until one more would not form a request or would pass a count
