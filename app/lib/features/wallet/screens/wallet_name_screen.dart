@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import '../../../app/app_controller.dart';
@@ -23,6 +24,19 @@ import '../native/account_avatar_client.dart';
 import '../state/account_display_name_controller.dart';
 import 'account_avatar_picker.dart';
 
+// UIKit needs range edits for its keyboard. Keep the name out of Flutter's
+// selection handles, toolbar and accessibility clipboard actions.
+class _NameSelectionControls extends EmptyTextSelectionControls {
+  @override
+  bool canCopy(TextSelectionDelegate delegate) => false;
+  @override
+  bool canCut(TextSelectionDelegate delegate) => false;
+  @override
+  bool canPaste(TextSelectionDelegate delegate) => false;
+  @override
+  bool canSelectAll(TextSelectionDelegate delegate) => false;
+}
+
 /// Names the already committed wallet in the current native selection.
 class WalletNamePage extends StatefulWidget {
   const WalletNamePage({super.key, required this.controller});
@@ -39,6 +53,9 @@ class _WalletNamePageState extends State<WalletNamePage> {
         widget.controller.homeWalletName,
   );
   final _focus = FocusNode();
+  final _selectionControls = _NameSelectionControls();
+  bool get _ios => defaultTargetPlatform == TargetPlatform.iOS;
+
   late final _initialName = _name.text;
   late AccountAvatar _avatar =
       widget.controller.accountAvatar ?? AccountAvatar.profile01;
@@ -75,7 +92,43 @@ class _WalletNamePageState extends State<WalletNamePage> {
     _epoch;
     _nameEdit;
     _avatarEdit;
+    if (_ios) _name.addListener(_selectionChanged);
     widget.controller.accountAvatars.addListener(_avatarChanged);
+  }
+
+  void _selectionChanged() {
+    if (_name.selection.isCollapsed) return;
+    // The Korean keyboard selects, deletes and reinserts in one edit. Sending
+    // a correction mid-edit would reset the IME. Only clear a lasting range.
+    WidgetsBinding.instance.scheduleFrameCallback((_) {
+      if (!mounted ||
+          _name.selection.isCollapsed ||
+          !_name.value.composing.isCollapsed) {
+        return;
+      }
+      _name.selection = TextSelection.collapsed(
+        offset: _name.selection.extentOffset,
+      );
+    });
+  }
+
+  Widget _protectClipboard(Widget field) {
+    if (!_ios) return field;
+    return Theme(
+      data: Theme.of(context).copyWith(
+        textSelectionTheme: const TextSelectionThemeData(
+          selectionColor: Color(0x00000000),
+        ),
+      ),
+      child: Actions(
+        actions: {
+          CopySelectionTextIntent: DoNothingAction(),
+          PasteTextIntent: DoNothingAction(),
+          SelectAllTextIntent: DoNothingAction(),
+        },
+        child: field,
+      ),
+    );
   }
 
   void _avatarChanged() {
@@ -223,40 +276,44 @@ class _WalletNamePageState extends State<WalletNamePage> {
                       identifier: VaultSemanticIds.settingsNameInput,
                       child: StepFieldReveal(
                         focus: _focus,
-                        child: TextField(
-                          controller: _name,
-                          focusNode: _focus,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          enableIMEPersonalizedLearning: false,
-                          smartQuotesType: SmartQuotesType.disabled,
-                          smartDashesType: SmartDashesType.disabled,
-                          spellCheckConfiguration:
-                              const SpellCheckConfiguration.disabled(),
-                          autofillHints: null,
-                          enableInteractiveSelection: false,
-                          contextMenuBuilder: null,
-                          textAlign: TextAlign.center,
-                          textInputAction: TextInputAction.done,
-                          textCapitalization: TextCapitalization.none,
-                          onChanged: (_) {
-                            if (_nameError != null) {
-                              setState(() => _nameError = null);
-                            }
-                          },
-                          onSubmitted: (_) => unawaited(_save()),
-                          style: nameStyle,
-                          cursorColor: c.onDarkCard,
-                          decoration: InputDecoration(
-                            isDense: true,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            filled: false,
-                            contentPadding: EdgeInsets.zero,
-                            hintText: 'Vault name',
-                            hintStyle: nameStyle.copyWith(
-                              color: c.onDarkCard.withValues(alpha: .6),
+                        child: _protectClipboard(
+                          TextField(
+                            controller: _name,
+                            focusNode: _focus,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            enableIMEPersonalizedLearning: false,
+                            smartQuotesType: SmartQuotesType.disabled,
+                            smartDashesType: SmartDashesType.disabled,
+                            spellCheckConfiguration:
+                                const SpellCheckConfiguration.disabled(),
+                            autofillHints: null,
+                            // Flutter iOS drops UIKit replacement ranges when disabled.
+                            enableInteractiveSelection: _ios,
+                            selectionControls: _ios ? _selectionControls : null,
+                            contextMenuBuilder: null,
+                            textAlign: TextAlign.center,
+                            textInputAction: TextInputAction.done,
+                            textCapitalization: TextCapitalization.none,
+                            onChanged: (_) {
+                              if (_nameError != null) {
+                                setState(() => _nameError = null);
+                              }
+                            },
+                            onSubmitted: (_) => unawaited(_save()),
+                            style: nameStyle,
+                            cursorColor: c.onDarkCard,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              filled: false,
+                              contentPadding: EdgeInsets.zero,
+                              hintText: 'Vault name',
+                              hintStyle: nameStyle.copyWith(
+                                color: c.onDarkCard.withValues(alpha: .6),
+                              ),
                             ),
                           ),
                         ),

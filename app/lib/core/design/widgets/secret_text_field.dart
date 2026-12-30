@@ -543,6 +543,19 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     painter.getPositionForOffset(Offset(x, painter.height / 2)).offset,
   );
 
+  void _clearPersistentRange(Duration _) {
+    if (!mounted ||
+        !_enabled ||
+        !_allowImeRange ||
+        !(_connection?.attached ?? false)) {
+      return;
+    }
+    final value = widget.controller._value;
+    if (!value.selection.isCollapsed && value.composing.isCollapsed) {
+      _moveCaret(value.selection.extentOffset);
+    }
+  }
+
   void _moveCaret(int offset) {
     final value = widget.controller._value;
     final moved = value.copyWith(
@@ -603,6 +616,13 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     _ => true,
   };
 
+  // Flutter iOS gates UITextInput.selectedTextRange on this flag. A Korean
+  // keyboard replaces multiple characters with select/delete/insert. This
+  // editor still has only a caret, with no selection UI or clipboard actions.
+  bool get _allowImeRange =>
+      defaultTargetPlatform == TargetPlatform.iOS &&
+      widget.controller._passphraseAccount;
+
   TextInputConfiguration get _configuration => TextInputConfiguration(
     viewId: View.of(context).viewId,
     // UIKit maps visiblePassword to an ASCII keyboard. Android adds
@@ -618,7 +638,7 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
     enableSuggestions: false,
     enableIMEPersonalizedLearning: false,
     enableInlinePrediction: false,
-    enableInteractiveSelection: false,
+    enableInteractiveSelection: _allowImeRange,
     smartDashesType: SmartDashesType.disabled,
     smartQuotesType: SmartQuotesType.disabled,
     autofillConfiguration: AutofillConfiguration.disabled,
@@ -835,6 +855,11 @@ class _VaultSecretTextFieldState extends State<VaultSecretTextField>
           )
         : value;
     controller._replace(accepted);
+    if (_allowImeRange && !accepted.selection.isCollapsed) {
+      // Do not echo a selection correction between UIKit's select and delete.
+      // Never retain the editing value in a pending frame callback.
+      WidgetsBinding.instance.scheduleFrameCallback(_clearPersistentRange);
+    }
     // A correction back to the existing value emits no controller notification.
     if (corrected && accepted == previous) _sendEditingState(accepted);
     if (text != previous.text) widget.onChanged?.call();

@@ -8,6 +8,29 @@ import LocalAuthentication
 import Security
 import UIKit
 
+#if IME_PROBE
+// Only the synthetic input host is built with this flag. No text leaves the app.
+private func verifyKoreanFixture() {
+  func focused(_ view: UIView) -> (UIView & UITextInput)? {
+    if view.isFirstResponder { return view as? (UIView & UITextInput) }
+    return view.subviews.lazy.compactMap(focused).first
+  }
+  let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    .flatMap { $0.windows }
+  guard let input = windows.compactMap(focused).first,
+        input.textInputMode?.primaryLanguage == "ko-KR",
+        input.keyboardType == .default, input.isSecureTextEntry == false,
+        input.autocapitalizationType == UITextAutocapitalizationType.none, input.autocorrectionType == .no,
+        input.spellCheckingType == .no, input.smartDashesType == .no, input.smartQuotesType == .no,
+        (input.textContentType ?? nil)?.rawValue.isEmpty != false,
+        let range = input.textRange(from: input.beginningOfDocument, to: input.endOfDocument),
+        input.text(in: range) == "안녕", input.selectedTextRange?.isEmpty == true else { return }
+  if #available(iOS 17.0, *), input.inlinePredictionType != .no { return }
+  CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+    CFNotificationName("com.keplr.vizor.vault.ime.match" as CFString), nil, nil, true)
+}
+#endif
+
 enum IOSAppE2ECameraPurpose: CustomStringConvertible {
   case requestReview, receiveAddress, unified
   init(_ rust: UInt32) {
@@ -4106,6 +4129,13 @@ enum IOSAppE2E {
   static func makeBridge() -> NativeBridge {
     precondition(Bundle.main.bundleIdentifier == "com.keplr.vizor.vault.e2e")
     precondition(ProcessInfo.processInfo.arguments.contains("--vault-app-e2e"))
+    #if IME_PROBE
+    if ProcessInfo.processInfo.arguments.contains("--ime-probe") {
+      CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), nil,
+        { _, _, _, _, _ in DispatchQueue.main.async { verifyKoreanFixture() } },
+        "com.keplr.vizor.vault.ime.check" as CFString, nil, .deliverImmediately)
+    }
+    #endif
     let retiredFlatActors: Set<String> = [
       "--vault-native-producer-profile", "--vault-current-shared-pairing",
       "--vault-two-app-e2e", "--vault-shared-route-e2e",

@@ -45,7 +45,7 @@ During restore, Flutter collects [24 word indices](../app/lib/features/setup/sta
 
 ### Flutter recovery-word display
 
-Vault displays newly generated words only during creation, before setup finishes. Saved vaults have no route to display those words. Quiz option semantics expose option numbers instead of the words. Secret fields disable Flutter autofill and interactive selection. Android sets `FLAG_SECURE` on the app window. iOS uses a secure-field shield alongside capture and lifecycle handling.
+Vault displays newly generated words only during creation, before setup finishes. Saved vaults have no route to display those words. Quiz option semantics expose option numbers instead of the words. Secret fields disable Flutter autofill, selection UI and clipboard export. Android sets `FLAG_SECURE` on the app window. iOS uses a secure-field shield alongside capture and lifecycle handling.
 
 Only an active, authorized, capture-protected display session may deliver the ordered list of 24 backup words or the choices for a quiz round to Flutter. Flutter clears its references on disposal. Whole-phrase strings, seeds and spending keys never cross this boundary.
 

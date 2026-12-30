@@ -43,6 +43,7 @@ import UIKit
     #if DEBUG
     if Self.isUnitTestHost { return }
     #endif
+    precondition(VaultTextExportGuard.installed, "Flutter text input must not export to the pasteboard")
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
     if let homeRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "HomePresentationEffects") {
       HomePresentationEffects.register(with: homeRegistrar)
