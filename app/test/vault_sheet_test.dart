@@ -19,6 +19,79 @@ Finder sheetSurface() => find.descendant(
 
 void main() {
   testWidgets(
+    'floating sheet content slides down with its surface until exit',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: const Scaffold(body: Text('Home')),
+        ),
+      );
+      final result = showVaultDetailsSheet<void>(
+        tester.element(find.text('Home')),
+        title: 'Public details',
+        child: const SizedBox(height: 260, child: Text('Public content')),
+      );
+      await tester.pumpAndSettle();
+      final content = find.text('Public content');
+      final initial = tester.getTopLeft(content);
+      final surface = tester.getTopLeft(sheetSurface());
+      await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+      await tester.pump();
+      await tester.pump(VaultSheetTokens.exit ~/ 2);
+      final movement = tester.getTopLeft(sheetSurface()) - surface;
+      expect(movement.dy, greaterThan(0));
+      expect(
+        tester.getTopLeft(content).dy,
+        closeTo(initial.dy + movement.dy, .01),
+      );
+      expect(
+        tester.getTopLeft(content).dy,
+        lessThan(tester.getSize(find.byType(Scaffold)).height),
+      );
+      await tester.pumpAndSettle();
+      await result;
+      expect(content, findsNothing);
+    },
+  );
+
+  for (final floating in [false, true]) {
+    testWidgets(
+      'private sheet content retires on the first frame after pop, floating=$floating',
+      (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light),
+            home: const Scaffold(body: Text('Home')),
+          ),
+        );
+        final context = tester.element(find.text('Home'));
+        final result = floating
+            ? showVaultDetailsSheet<void>(
+                context,
+                title: 'Private details',
+                retireOnExit: true,
+                child: const Text('Private fixture'),
+              )
+            : showVaultSheetRoute<void>(
+                context,
+                privateSurface: Colors.white,
+                enableDrag: true,
+                builder: (_) => const Text('Private fixture'),
+              );
+        await tester.pumpAndSettle();
+        final content = find.text('Private fixture', skipOffstage: false);
+        expect(content, findsOneWidget);
+        Navigator.of(tester.element(content)).pop();
+        await tester.pump();
+        expect(content, findsNothing);
+        await tester.pumpAndSettle();
+        await result;
+      },
+    );
+  }
+
+  testWidgets(
     'sheet Close keeps its spoken name without a long-press tooltip',
     (tester) async {
       final semantics = tester.ensureSemantics();
@@ -449,8 +522,9 @@ void main() {
           expect(t.getRect(find.text('Details')), titleRect);
           await t.tap(close);
           await t.pump();
-          expect(find.text('Detail 0'), findsNothing);
+          expect(find.text('Detail 0'), findsOneWidget);
           await t.pumpAndSettle();
+          expect(find.text('Detail 0'), findsNothing);
           expect(result, isNull); // Closing the prompt keeps the current flow.
           expect(t.takeException(), isNull);
         },

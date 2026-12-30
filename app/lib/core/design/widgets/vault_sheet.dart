@@ -23,16 +23,17 @@ Future<T?> showVaultSheetRoute<T>(
   required WidgetBuilder builder,
   required bool enableDrag,
   Color? privateSurface,
+  bool retireOnExit = false,
 }) {
-  final sensitive = privateSurface != null;
+  final sensitive = privateSurface != null || retireOnExit;
   return showModalBottomSheet<T>(
     context: context,
     isScrollControlled: true,
-    useSafeArea: !sensitive,
+    useSafeArea: privateSurface == null,
     enableDrag: !sensitive && enableDrag,
     showDragHandle: false,
     backgroundColor: privateSurface ?? Colors.transparent,
-    shape: sensitive
+    shape: privateSurface != null
         ? const RoundedSuperellipseBorder(
             borderRadius: BorderRadius.vertical(
               top: Radius.circular(VaultSheetTokens.radius),
@@ -121,36 +122,34 @@ class VaultFloatingSheet extends StatelessWidget {
             builder: (cardContext) => VaultCardPressScope(
               cardContext: cardContext,
               child: VaultSheetScope(
-                child: VaultSheetExitRetirement(
-                  child: Stack(
-                    children: [
-                      MediaQuery.removePadding(
-                        context: context,
-                        removeBottom: true,
-                        child: child,
-                      ),
-                      Positioned(
-                        top: VaultSheetTokens.gripTop,
-                        left: 0,
-                        right: 0,
-                        child: ExcludeSemantics(
-                          child: Center(
-                            child: Container(
-                              width: VaultSheetTokens.gripWidth,
-                              height: VaultSheetTokens.gripHeight,
-                              decoration: BoxDecoration(
-                                color: theme.colorScheme.onSurfaceVariant
-                                    .withValues(alpha: 0.4),
-                                borderRadius: BorderRadius.circular(
-                                  VaultSheetTokens.gripHeight / 2,
-                                ),
+                child: Stack(
+                  children: [
+                    MediaQuery.removePadding(
+                      context: context,
+                      removeBottom: true,
+                      child: child,
+                    ),
+                    Positioned(
+                      top: VaultSheetTokens.gripTop,
+                      left: 0,
+                      right: 0,
+                      child: ExcludeSemantics(
+                        child: Center(
+                          child: Container(
+                            width: VaultSheetTokens.gripWidth,
+                            height: VaultSheetTokens.gripHeight,
+                            decoration: BoxDecoration(
+                              color: theme.colorScheme.onSurfaceVariant
+                                  .withValues(alpha: 0.4),
+                              borderRadius: BorderRadius.circular(
+                                VaultSheetTokens.gripHeight / 2,
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -161,7 +160,7 @@ class VaultFloatingSheet extends StatelessWidget {
   }
 }
 
-/// The card may exit for 160ms; its dismissed content must leave immediately.
+/// Remove private content on pop even if the route remains mounted.
 /// Only dimensions are retained, never a widget snapshot or raster.
 class VaultSheetExitRetirement extends StatefulWidget {
   const VaultSheetExitRetirement({super.key, required this.child});
