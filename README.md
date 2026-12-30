@@ -18,8 +18,7 @@ broadcasts transactions, while Vizor Vault reviews and signs them.
 3. **Prepare.** Vizor Wallet builds a transaction and displays a signing
    request QR.
 4. **Review and sign.** Scan the request in Vizor Vault, verify the details on
-   screen, and open details to check full addresses. Slide to sign and
-   authenticate to display the signed response QR.
+   screen, approve and authenticate to display the signed response QR.
 5. **Broadcast.** Scan the signed response in Vizor Wallet to broadcast.
 
 ## Features
@@ -28,12 +27,10 @@ broadcasts transactions, while Vizor Vault reviews and signs them.
   sync, RPC, proving, telemetry or remote crash reporting.
 - **Independent review.** Vault treats every scanned QR as untrusted, validates
   signing requests against the selected account and network, and signs only
-  approved requests. It checks claimed post-quantum keys against the unlocked seed
-  after approval, before signing.
-- **Encrypted on-device custody.** Argon2id derives slot keys from a PIN or
-  password. ChaCha20-Poly1305 encrypts the slots and seals the store under a
-  separate random key protected by Android Keystore or iOS Keychain. You can
-  also enable biometrics.
+  approved requests.
+- **Encrypted on-device custody.** Vaults are encrypted with Argon2id and
+  ChaCha20-Poly1305, bound to Android Keystore or iOS Keychain, and protected
+  by a PIN or password (with optional biometrics).
 - **Multi-vault and multi-network.** Store up to five vaults per installation
   and switch between Mainnet and Testnet.
 - **Passphrase accounts.** An optional BIP39 passphrase opens a separate
@@ -44,7 +41,7 @@ broadcasts transactions, while Vizor Vault reviews and signs them.
 
 ## Downloads & platforms
 
-Vault is in pre-release. See the [current contract](docs/SECURITY.md#current-contract).
+Coming soon to the App Store and Google Play.
 
 - **Android:** Android 11 (API 30) or newer (`arm64-v8a`)
 - **iOS:** iOS 15.0 or newer (`arm64`)
@@ -105,8 +102,8 @@ Please report suspected vulnerabilities privately as described in
 
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor
   Wallet, validation boundaries and modules.
-- [Security baseline](docs/SECURITY.md) covers trust assumptions, custody,
-  recovery, authorization and privacy.
+- [Security baseline](docs/SECURITY.md): trust assumptions, custody, recovery,
+  authorization and privacy.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.
 - [Wallet feature parity](docs/WALLET_PARITY.md): supported Vizor Wallet
   features for Vault accounts.
