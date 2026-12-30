@@ -11,13 +11,11 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCKS = runpy.run_path(str(ROOT / "scripts/device_lock.py"))
 LOCK_DIR = LOCKS["DEFAULT_LOCK_DIR"]
 LOCK_TIMEOUT_SECONDS = 30 * 60
-PACKAGE = "com.keplr.vizor.vault"
 TEST_CLASS = "RunnerTests/CameraHostDeviceTests"
 CASES = (
     ("first_frame_during_pause_published_after_resume", "testCameraFirstFrameDuringPausePublishedAfterResume"),
