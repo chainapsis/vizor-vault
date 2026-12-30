@@ -209,6 +209,23 @@ impl Host {
 }
 
 #[test]
+fn payment_does_not_release_a_signature_that_fails_self_verification() {
+    let a = account();
+    let host = Host::build(&a, 0, true, Options::default());
+    let review = a.review_pq_shielded(&host.bytes(), 999).unwrap();
+    let shown = review.summary().clone();
+    let approved = review.approve(&shown, 0..shown.total_inputs).unwrap();
+    // Match the approved public identity but sign with different test material
+    // so that only the final signature verification can reject this result.
+    let mut inconsistent = Account::derive(Network::Regtest, 0, &[3; 32]).unwrap();
+    inconsistent.public.clone_from(&a.public);
+    assert!(matches!(
+        inconsistent.sign_pq_shielded(approved),
+        Err(Error::SigningFailed)
+    ));
+}
+
+#[test]
 fn payment_signature_round_trip() {
     let a = account();
     let host = Host::build(&a, 1, true, Options::default());
@@ -239,14 +256,14 @@ fn payment_signature_round_trip() {
     let signed = a
         .sign_pq_shielded(review.approve(&summary, 0..7).unwrap())
         .unwrap();
-    assert_eq!(signed.bytes.len(), 8954);
+    assert_eq!(signed.as_bytes().len(), 8954);
 
     let verify = |digest, range| {
         bonsai_lite::verify(
             a.public_key(),
             &payment_message(&digest, &range),
             BONSAI_V2.context,
-            &signed.bytes,
+            signed.as_bytes(),
         )
     };
     assert!(verify(host.digest, 0..7));
@@ -499,7 +516,7 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
                 let signature = a
                     .sign_pq_shielded(r.approve(&shown, 0..shown.total_inputs).unwrap())
                     .unwrap();
-                SigningRoundResponseItem::pq_shielded(signature.bytes.to_vec()).unwrap()
+                SigningRoundResponseItem::pq_shielded(signature.as_bytes().to_vec()).unwrap()
             }
         };
         let response = SigningRoundResponse::new(&request, binding, vec![item]).unwrap();

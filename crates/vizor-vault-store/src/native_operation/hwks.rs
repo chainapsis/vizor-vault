@@ -49,10 +49,11 @@ impl PreparedHwksRound {
 }
 
 impl NativeSigningRoundOperation<PreparedHwksRound> {
-    pub(crate) fn finish_hwks(
+    pub(crate) fn finish_hwks<G>(
         self,
         fresh: &VaultProcessViewingIdentity,
         account: Account,
+        enter_key_switch: impl FnOnce() -> G,
     ) -> Result<CompletedSigningRound, SigningRoundFinishError> {
         use SigningRoundFinishError::{
             BindingMismatch, IdentityMismatch, Protocol, Revalidation, Signing,
@@ -78,7 +79,10 @@ impl NativeSigningRoundOperation<PreparedHwksRound> {
                 let token = rebuilt
                     .approve(shown.summary())
                     .map_err(|_| BindingMismatch)?;
-                let proof = account.authorize(token).map_err(|_| Signing)?;
+                let proof = {
+                    let _scope = enter_key_switch();
+                    account.authorize(token).map_err(|_| Signing)?
+                };
                 SigningRoundResponseItem::key_switch(proof.bytes)
             }
             (ReviewedRequest::PqShielded(shown), ReviewedRequest::PqShielded(rebuilt)) => {
@@ -87,7 +91,7 @@ impl NativeSigningRoundOperation<PreparedHwksRound> {
                     .approve(summary, 0..summary.total_inputs)
                     .map_err(|_| BindingMismatch)?;
                 let signature = account.sign_pq_shielded(token).map_err(|_| Signing)?;
-                SigningRoundResponseItem::pq_shielded(signature.bytes.to_vec())
+                SigningRoundResponseItem::pq_shielded(signature.as_bytes().to_vec())
             }
             _ => return Err(BindingMismatch),
         }
@@ -176,7 +180,7 @@ mod tests {
                 prepared.approve(binding).unwrap()
             };
             assert!(matches!(
-                material.finish_hwks_authorized(make(), &other_lease, None, &identity),
+                material.finish_hwks_authorized(make(), &other_lease, None, &identity, || ()),
                 Err(VaultSigningRoundFinishError::Round(
                     SigningRoundFinishError::LeaseMismatch
                 ))
@@ -194,7 +198,8 @@ mod tests {
                     foreign,
                     &foreign_lease,
                     Some(&changed),
-                    &identity
+                    &identity,
+                    || ()
                 ),
                 Err(VaultSigningRoundFinishError::Round(
                     SigningRoundFinishError::IdentityMismatch
@@ -204,7 +209,7 @@ mod tests {
             let op = make();
             let lease = *op.lease_bytes();
             let signed = vault(NetworkId::Testnet)
-                .finish_hwks_authorized(op, &lease, None, &identity)
+                .finish_hwks_authorized(op, &lease, None, &identity, || ())
                 .unwrap();
             assert_eq!(
                 signed.response().limit(),
@@ -221,7 +226,13 @@ mod tests {
                 }
             }
             assert!(matches!(
-                vault(NetworkId::Testnet).finish_hwks_authorized(make(), &lease, None, &identity),
+                vault(NetworkId::Testnet).finish_hwks_authorized(
+                    make(),
+                    &lease,
+                    None,
+                    &identity,
+                    || ()
+                ),
                 Err(VaultSigningRoundFinishError::Round(
                     SigningRoundFinishError::LeaseMismatch
                 ))

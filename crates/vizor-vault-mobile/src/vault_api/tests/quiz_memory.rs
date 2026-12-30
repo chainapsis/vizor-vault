@@ -106,7 +106,8 @@ thread_local! {
 
 struct WatchedSystem;
 #[global_allocator]
-static ALLOCATOR: WatchedSystem = WatchedSystem;
+static ALLOCATOR: crate::zeroizing_allocator::ZeroizingScopeAllocator<WatchedSystem> =
+    crate::zeroizing_allocator::ZeroizingScopeAllocator(WatchedSystem);
 
 // SAFETY: Allocation requests go directly to System. Only allocations
 // owned by the current test's probe are retained after dealloc; its

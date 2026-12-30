@@ -100,6 +100,16 @@ fn review_address(network: Network, bytes: &[u8], to: [u8; 43]) -> Result<Option
         Network::Testnet => NetworkType::Test,
         Network::Regtest => NetworkType::Regtest,
     };
+    // A matching Orchard receiver cannot establish that a second, unknown
+    // delivery scheme permits classical encryption.
+    if ua.items().iter().any(|item| {
+        !matches!(
+            item,
+            Receiver::Orchard(_) | Receiver::Sapling(_) | Receiver::P2pkh(_) | Receiver::P2sh(_)
+        )
+    }) {
+        return Err(Error::HybridNotSupported);
+    }
     if chain != expected
         || !ua.metadata_items().is_empty()
         || ua.encode(&chain) != text
@@ -108,6 +118,30 @@ fn review_address(network: Network, bytes: &[u8], to: [u8; 43]) -> Result<Option
         return Err(Error::OutputMismatch);
     }
     Ok(Some(text.to_owned()))
+}
+
+#[test]
+fn orchard_receiver_does_not_mask_unsupported_r2_receivers() {
+    use zcash_address::unified::{PqReceiver, Revision, Uitem};
+    let to = [7; 43];
+    for extra in [
+        Receiver::Unknown {
+            typecode: 0x05,
+            data: vec![2; 32],
+        },
+        Receiver::PqTransparent(PqReceiver::from_bytes([1; 33])),
+    ] {
+        let ua = UnifiedAddress::try_from_items(
+            Revision::R2,
+            vec![Uitem::Data(Receiver::Orchard(to)), Uitem::Data(extra)],
+        )
+        .unwrap()
+        .encode(&NetworkType::Test);
+        assert_eq!(
+            review_address(Network::Testnet, ua.as_bytes(), to),
+            Err(Error::HybridNotSupported)
+        );
+    }
 }
 
 pub(super) struct OpenOutput {

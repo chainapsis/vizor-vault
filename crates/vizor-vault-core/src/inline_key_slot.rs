@@ -10,6 +10,26 @@ use zeroize::Zeroize;
 // destructors, so a dependency adding one must fail compilation.
 const _: () = assert!(!needs_drop::<sapling::ProofGenerationKey>());
 const _: () = assert!(!needs_drop::<AccountPrivKey>());
+const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
+
+// As in the store's derivation slot, the pinned ZIP 32 extended key and all
+// its expanded key material are inline. Only the viewing key escapes.
+impl InlineKeySlot<sapling::zip32::ExtendedSpendingKey> {
+    pub(crate) fn derive_viewing_key(
+        seed: &[u8],
+        coin_type: u32,
+        account: zip32::AccountId,
+    ) -> sapling::zip32::DiversifiableFullViewingKey {
+        let mut slot = Self {
+            key: MaybeUninit::uninit(),
+        };
+        slot.key
+            .write(zcash_keys::keys::sapling::spending_key(
+                seed, coin_type, account,
+            ))
+            .to_diversifiable_full_viewing_key()
+    }
+}
 
 pub(crate) struct InlineKeySlot<T> {
     key: MaybeUninit<T>,
@@ -37,7 +57,7 @@ impl<T> Drop for InlineKeySlot<T> {
     }
 }
 
-/// Only the Sapling slot supports a later read. Its constructor always
+/// Only the proof key slot supports a later read. Its constructor always
 /// initializes the key, and it has no empty constructor or write method.
 pub(crate) type SaplingKeySlot = InlineKeySlot<sapling::ProofGenerationKey>;
 

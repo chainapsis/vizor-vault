@@ -865,12 +865,13 @@ impl VaultMaterial {
 
     /// Consume the operation before deriving any key. Only the protected
     /// material and selected native passphrase can supply this seed.
-    pub fn finish_hwks_authorized(
+    pub fn finish_hwks_authorized<G>(
         self,
         operation: NativeSigningRoundOperation<crate::native_operation::PreparedHwksRound>,
         lease: &[u8; 32],
         passphrase: Option<&crate::passphrase::NativePassphrase>,
         authorized: &VaultProcessViewingIdentity,
+        enter_key_switch: impl FnOnce() -> G,
     ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
         use VaultSigningRoundFinishError::{Material, Round};
         if !operation.matches_lease(lease) {
@@ -900,7 +901,9 @@ impl VaultMaterial {
         .map_err(|_| Round(SigningRoundFinishError::IdentityMismatch))?;
         drop(seed);
         drop(self);
-        operation.finish_hwks(&fresh, account).map_err(Round)
+        operation
+            .finish_hwks(&fresh, account, enter_key_switch)
+            .map_err(Round)
     }
 
     pub fn word_indices(&self) -> Result<Zeroizing<[u16; WORD_COUNT]>, VaultError> {
