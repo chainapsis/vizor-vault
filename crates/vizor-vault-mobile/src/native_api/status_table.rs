@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 31] = [
+pub(super) const ALL: [VaultNativeStatus; 34] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -40,6 +40,9 @@ pub(super) const ALL: [VaultNativeStatus; 31] = [
     ExpiryOutOfRange,
     PqTransparentNotOwned,
     UnreviewableMemo,
+    MainnetBlockedPendingAudit,
+    HybridNotSupported,
+    FeeExceedsMinimum,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +113,9 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | SaplingNewFunds
         | MixedPurpose
         | UnreviewableMemo
+        | MainnetBlockedPendingAudit
+        | HybridNotSupported
+        | FeeExceedsMinimum
         | ExpiryOutOfRange
         | PqTransparentNotOwned => unreachable!("refusal_name names every request refusal"),
     }
@@ -184,7 +190,12 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
             Admission::PrefixedAndBare
         }
-        MixedPurpose | PqTransparentNotOwned => Admission::Excluded,
+        // HWKS policy refusals happen during scan, before credential entry.
+        MixedPurpose
+        | PqTransparentNotOwned
+        | MainnetBlockedPendingAudit
+        | HybridNotSupported
+        | FeeExceedsMinimum => Admission::Excluded,
         Ok | InvalidHandle | Pending | Expired | InvalidLease | Unavailable | Internal
         | ResponseLimit | ViewingUnavailable | ViewingStale | PassphraseMismatch
         | BackupMismatch | BackupExhausted => Admission::Excluded,

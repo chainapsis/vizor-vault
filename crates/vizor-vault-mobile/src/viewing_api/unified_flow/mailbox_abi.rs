@@ -599,6 +599,9 @@ pub(super) fn unified_failure_name(status: u32) -> &'static str {
         30 => "mixed_purpose",
         31 => "expiry_out_of_range",
         35 => "unreviewable_memo",
+        36 => "mainnet_blocked_pending_audit",
+        37 => "hybrid_not_supported",
+        38 => "fee_exceeds_minimum",
         _ => "native",
     }
 }

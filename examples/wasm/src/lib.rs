@@ -663,9 +663,17 @@ pub fn verify_round_response(
 ) -> Result<CryptoVerifyOutput, String> {
     let req = SigningRoundRequest::decode(request_protobuf)
         .map_err(|e| format!("Invalid vv-round-request Protobuf: {e:?}"))?;
-    let resp = SigningRoundResponse::decode_for_pending(response_protobuf, false)
-        .or_else(|_| SigningRoundResponse::decode_for_pending(response_protobuf, true))
-        .map_err(|e| format!("Invalid vv-round-response Protobuf: {e:?}"))?;
+    // An HWKS authorization is a single opaque member, never a set of
+    // PCZT action signatures. Only the full wallet has the original v7
+    // transaction and switched account needed for cryptographic verification.
+    if req.format() != vizor_vault_protocol::RequestFormat::Pczt {
+        SigningRoundResponse::decode_for_request(response_protobuf, &req, false)
+            .map_err(|e| format!("Invalid HWKS authorization: {e:?}"))?;
+        return Err("HWKS verification requires the original wallet transaction".into());
+    }
+    let resp =
+        SigningRoundResponse::decode_for_pending(response_protobuf, expected_pq_pubkey.is_some())
+            .map_err(|e| format!("Invalid vv-round-response Protobuf: {e:?}"))?;
 
     let mut sig_hasher = Sha256::new();
     let mut total_sigs = 0usize;
@@ -1018,6 +1026,53 @@ mod tests {
     };
     use zakura_pq_keys::{PqKeyIndex, PqKeyOrigin, PqSignRequest, PqSigner as _, SeedPqSigner};
     use zcash_keys::keys::UnifiedSpendingKey;
+
+    #[test]
+    fn hwks_never_passes_as_a_verified_pczt() {
+        use vizor_vault_protocol::{AccountCommitment, BONSAI_LITE_SIGNATURE_BYTES, RequestFormat};
+        for (format, kind, item) in [
+            (
+                RequestFormat::HwksKeySwitch,
+                3,
+                SigningRoundResponseItem::key_switch(vec![1; 56_278]).unwrap(),
+            ),
+            (
+                RequestFormat::HwksPqShielded,
+                5,
+                SigningRoundResponseItem::pq_shielded(vec![2; BONSAI_LITE_SIGNATURE_BYTES])
+                    .unwrap(),
+            ),
+        ] {
+            let account = AccountCommitment::new([3; 32]);
+            let network = NetworkId::Testnet;
+            let body = [b"HWKS\x0e".as_slice(), &[kind]].concat();
+            let child = SigningRequest::with_format(
+                RequestId::new([4; 32]),
+                network,
+                account,
+                format,
+                body,
+            )
+            .unwrap();
+            let request = SigningRoundRequest::new(
+                LogicalOperationId::new([5; 32]),
+                network,
+                account,
+                vec![SigningRoundRequestChild::new(0, child)],
+            )
+            .unwrap();
+            let response =
+                SigningRoundResponse::new(&request, ReviewHash::new([6; 32]), vec![item]).unwrap();
+            let error = verify_round_response(
+                &request.encode().unwrap(),
+                &response.encode().unwrap(),
+                None,
+            )
+            .err()
+            .expect("must not verify an opaque authorization");
+            assert!(error.contains("original wallet transaction"));
+        }
+    }
 
     #[test]
     fn vault_networks_and_exports() {

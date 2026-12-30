@@ -5,6 +5,9 @@
 //! obtain the borrowed bytes through the approved protected key-access operation.
 //! Neither this surface nor its lease is exposed through the Dart JSON bridge.
 
+mod hwks;
+pub use hwks::PreparedHwksRound;
+
 use std::collections::BTreeSet;
 
 use vizor_vault_protocol::ReviewHash;
@@ -204,15 +207,18 @@ impl PreparedSigningRound {
         if !allow_one_time && self.requires_one_time_address_verification() {
             return Err(SigningRoundApprovalError::OneTimeAddressVerificationDisabled);
         }
+        NativeSigningRoundOperation::new(self)
+    }
+}
+
+impl<P> NativeSigningRoundOperation<P> {
+    fn new(prepared: P) -> Result<Self, SigningRoundApprovalError> {
         let mut lease = NativeLease([0; 32]);
         for _ in 0..3 {
             getrandom::fill(&mut lease.0)
                 .map_err(|_| SigningRoundApprovalError::EntropyUnavailable)?;
             if lease.0 != [0; 32] {
-                return Ok(NativeSigningRoundOperation {
-                    prepared: self,
-                    lease,
-                });
+                return Ok(NativeSigningRoundOperation { prepared, lease });
             }
         }
         Err(SigningRoundApprovalError::EntropyUnavailable)
@@ -233,24 +239,26 @@ impl PreparedSigningRound {
 ///     let _ = operation.finish(lease, identity, seed);
 /// }
 /// ```
-pub struct NativeSigningRoundOperation {
-    prepared: PreparedSigningRound,
+pub struct NativeSigningRoundOperation<P = PreparedSigningRound> {
+    prepared: P,
     lease: NativeLease,
 }
 
-impl NativeSigningRoundOperation {
+impl<P> NativeSigningRoundOperation<P> {
     pub fn lease_bytes(&self) -> &[u8; 32] {
         &self.lease.0
     }
 
-    pub fn into_prepared(self) -> PreparedSigningRound {
+    pub fn into_prepared(self) -> P {
         self.prepared
     }
 
     pub(crate) fn matches_lease(&self, candidate: &[u8; 32]) -> bool {
         self.lease.0 == *candidate
     }
+}
 
+impl NativeSigningRoundOperation {
     /// The caller has already matched the lease before deriving `context`.
     pub(crate) fn finish_with_context(
         self,

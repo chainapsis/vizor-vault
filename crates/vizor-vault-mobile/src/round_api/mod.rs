@@ -139,6 +139,7 @@ struct RoundReviewData {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RoundRequestIdentity {
+    format: vizor_vault_protocol::RequestFormat,
     family: vizor_vault_protocol::MessageKind,
     operation_id: LogicalOperationId,
     network: NetworkId,
@@ -149,6 +150,7 @@ struct RoundRequestIdentity {
 impl RoundRequestIdentity {
     fn from_request(request: &SigningRoundRequest) -> Result<Self, VaultNativeStatus> {
         Ok(Self {
+            format: request.format(),
             family: vizor_vault_protocol::MessageKind::RoundRequest,
             operation_id: request.operation_id(),
             network: request.network(),
@@ -859,6 +861,8 @@ pub(super) struct RoundRetirementReceipt {
 mod byte_budget_tests;
 #[cfg(test)]
 mod fixture_tests;
+#[cfg(test)]
+mod hwks_tests;
 #[cfg(test)]
 mod nu7_tests;
 #[cfg(test)]

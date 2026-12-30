@@ -177,9 +177,13 @@ pub fn response_frame(
         if value.undisplayed.is_some() {
             return Err(VaultNativeStatus::ViewingStale);
         }
-        let (_, frame_count, _) =
-            display::signing_round_response_slot(value.response.geometry.canonical_bytes, index)
-                .ok_or(VaultNativeStatus::InvalidInput)?;
+        let (_, frame_count, _) = display::ResponseSchedule::for_response(
+            value.response.response.response(),
+            value.response.geometry.canonical_bytes,
+        )
+        .map_err(|_| VaultNativeStatus::ResponseLimit)?
+        .slot(index)
+        .ok_or(VaultNativeStatus::InvalidInput)?;
         let response = Arc::clone(&value.response);
         let claim = arm_worker(&mut viewing, identity, None)?;
         (response, claim, frame_count)

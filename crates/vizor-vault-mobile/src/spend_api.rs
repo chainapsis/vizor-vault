@@ -1392,9 +1392,10 @@ fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
     Ok(value)
 }
 
+mod hwks;
 #[cfg(test)]
 pub(crate) mod review_codes;
-#[path = "spend_api/voting.rs"]
+pub(super) use hwks::encode_hwks_review;
 mod voting;
 use voting::encode_voting_round_review_json;
 

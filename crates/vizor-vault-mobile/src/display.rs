@@ -322,7 +322,9 @@ impl ResponseEncoder {
                 .map_err(|_| StableError::TransportLimit)?;
         if piece_size != SPEND_RESPONSE_FRAGMENT_BYTES {
             if piece_size != COARSER_PIECE_BYTES[0]
-                || ResponseSchedule::new(canonical_bytes)?.coarse.is_none()
+                || ResponseSchedule::for_response(response, canonical_bytes)?
+                    .coarse
+                    .is_none()
             {
                 return Err(StableError::TransportLimit);
             }
@@ -397,7 +399,7 @@ pub(crate) fn signing_round_response_display(
     response: &SigningRoundResponse,
     geometry: SigningRoundResponseGeometry,
 ) -> Result<Zeroizing<Vec<u8>>, StableError> {
-    let schedule = ResponseSchedule::new(geometry.canonical_bytes)?;
+    let schedule = ResponseSchedule::for_response(response, geometry.canonical_bytes)?;
     let display = SigningRoundResponseDisplay {
         ok: true,
         kind: "signingRoundResponse",
@@ -424,6 +426,22 @@ pub(crate) struct ResponseSchedule {
     coarse: Option<usize>,
 }
 impl ResponseSchedule {
+    // A random Key Switch proof can cross the 128-slot coarse boundary.
+    // Keep every proof on the primary 882-byte cycle, including shorter ones.
+    pub(crate) fn for_response(
+        response: &SigningRoundResponse,
+        bytes: usize,
+    ) -> Result<Self, StableError> {
+        let mut schedule = Self::new(bytes)?;
+        if matches!(
+            response.children()[0].authorization(),
+            Some(vizor_vault_protocol::signing_round::ShieldedAuthorization::KeySwitch(_))
+        ) {
+            schedule.coarse = None;
+        }
+        Ok(schedule)
+    }
+
     pub(crate) fn new(canonical_bytes: usize) -> Result<Self, StableError> {
         if canonical_bytes == 0 || canonical_bytes > BONSAI_RESPONSE_LIMIT.bytes {
             return Err(StableError::TransportLimit);
@@ -449,7 +467,8 @@ impl ResponseSchedule {
     }
 }
 
-pub(crate) fn signing_round_response_slot(
+#[cfg(test)]
+fn signing_round_response_slot(
     canonical_bytes: usize,
     index: usize,
 ) -> Option<(usize, usize, usize)> {
@@ -472,7 +491,7 @@ impl ResponseEncoder {
         expected: SigningRoundResponseGeometry,
         index: usize,
     ) -> Result<QrFrame, StableError> {
-        let schedule = ResponseSchedule::new(expected.canonical_bytes)?;
+        let schedule = ResponseSchedule::for_response(response, expected.canonical_bytes)?;
         let (piece_size, count, position) =
             schedule.slot(index).ok_or(StableError::InvalidInput)?;
         let mut cached = cache.lock().map_err(|_| StableError::TransportLimit)?;
