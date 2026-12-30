@@ -48,7 +48,7 @@
   "sameCanonicalRequestForEveryCarrier": true,
   "schema": "seal.source-part-boundary-fixtures.v2",
   "scope": "canonical signing-round request at source-part limit, one over, and normal-cycle recovery",
-  "sourceAccountExportSha256": "523df10b6a40bdf1dd616003c70f0e06f8b70ea60376e6e42786625c825095da",
+  "sourceAccountExportSha256": "f4fac8d2d82fae9612e0a8d9dbaf3f812f5acbf95c6016b24b795bd4bcc47d0a",
   "sourceBuilder": "public-testnet-account-export-orchard-transparent-signing-round-v1",
   "sourcePartLimit": 256,
   "syntheticOnly": true

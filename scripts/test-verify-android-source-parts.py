@@ -24,7 +24,7 @@ class AndroidSourcePartTests(unittest.TestCase):
 
     def test_checked_in_capture_and_account_are_bound_to_source_identity(self):
         root = ROOT / "fixtures/hash-domains-v1/source-part-boundary"
-        account = ROOT / "fixtures/hash-domains-v1/native-vault/account-export.pb"
+        account = ROOT / "fixtures/sapling-viewing-account/testnet-shielded-pq.pb"
         manifest, files = API["verify_fixture"](root)
         self.assertEqual(set(files), {
             "manifest.json", "request.pb", "expected-review-oracle.json",

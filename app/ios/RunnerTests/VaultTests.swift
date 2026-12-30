@@ -4785,7 +4785,8 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(keys.readPolicies.count, reads, "Hidden receive uses no extra protected read")
     let hiddenPlain = try XCTUnwrap(export(coordinator))
     let hiddenAccount = try TestAccountExport(XCTUnwrap(sessions.renderedPairings.last))
-    XCTAssertEqual(hiddenAccount.fieldCount, 5, "Plain hidden export has key21 and no key23")
+    XCTAssertEqual(hiddenAccount.fieldCount, 6, "Plain hidden export has tags 21 and 25, without tag 23")
+    XCTAssertNotEqual(hiddenAccount.shieldedPublicKey, try XCTUnwrap(baseAccount.shieldedPublicKey))
     XCTAssertNotEqual(hiddenAccount.seedFingerprint, baseAccount.seedFingerprint)
     XCTAssertNotEqual(hiddenAccount.accountCommitment, baseAccount.accountCommitment)
     XCTAssertNotEqual(hiddenAccount.displayName, baseAccount.displayName)
@@ -5289,7 +5290,7 @@ final class VaultTests: XCTestCase {
     let plainAccount = try TestAccountExport(sessions.renderedPairings[1])
     XCTAssertEqual(sessions.renderedPairings[1].first, 0x10, "The first field is the network")
     XCTAssertEqual(plainAccount.displayName, try store.selectedPresentation().name)
-    XCTAssertEqual(plainAccount.fieldCount, 5)
+    XCTAssertEqual(plainAccount.fieldCount, 6)
     let display = try TestQrDisplay(on).metadata
     XCTAssertNil(display["quantumStorage"])
     XCTAssertEqual(protectedReads, 0, "No seed read grant is requested")
@@ -5329,15 +5330,28 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(account.accountCommitment.count, 32)
 
     XCTAssertEqual(pairingBytes.first, 0x10)
-    XCTAssertEqual(account.fieldCount, 5)
+    XCTAssertEqual(account.fieldCount, 6)
     XCTAssertEqual(account.displayName, try store.selectedPresentation().name)
     XCTAssertNoThrow(try TestAccountExport(account.identityBytes))
-    let nameField = Data(pairingBytes.dropFirst(account.identityBytes.count))
+    let shieldedOffset = try XCTUnwrap(account.shieldedFieldOffset)
+    let named = pairingBytes.prefix(shieldedOffset)
+    let nameField = named.dropFirst(account.identityBytes.count)
+    let shieldedField = pairingBytes.dropFirst(shieldedOffset)
+    let unnamed = try TestAccountExport(account.identityBytes + shieldedField)
+    XCTAssertNil(unnamed.displayName)
+    XCTAssertEqual(unnamed.shieldedPublicKey, account.shieldedPublicKey)
+    var wrongScheme = Data(shieldedField)
+    // Tag 25 and the nested length each take two bytes, followed by the scheme tag.
+    wrongScheme[5] = 2
     let malformedAccounts: [Data] = [
       Data([8, 1]) + pairingBytes,
       Data([0x90, 0]) + Data(pairingBytes.dropFirst()),
-      account.identityBytes + Data([0xa2, 1, 1, 0]) + nameField,
-      pairingBytes + nameField,
+      account.identityBytes + Data([0xa2, 1, 1, 0]) + nameField + shieldedField,
+      named + nameField + shieldedField,
+      named,
+      named + wrongScheme,
+      pairingBytes.dropLast(),
+      pairingBytes + shieldedField,
       pairingBytes + Data([0xb0, 1, 1]),
       pairingBytes + Data([0xba, 1, 0]),
     ]
@@ -8312,7 +8326,8 @@ final class VaultTests: XCTestCase {
     if exit == .resume {
       let close = bridgeCall(messenger, "cancelAccountReveal", args) as? [String: Any]
       XCTAssertEqual(close?["status"] as? String, "closed")
-      XCTAssertNoThrow(try TestAccountExport(XCTUnwrap(sessions.renderedPairings.first)))
+      let account = try TestAccountExport(XCTUnwrap(sessions.renderedPairings.first))
+      XCTAssertEqual(account.fieldCount, 6)
     }
     onMain {
       XCTAssertFalse(coordinator.testAccountExportParked)
@@ -9075,6 +9090,8 @@ private struct TestAccountExport {
   let fieldCount: Int
   let displayName: String?
   let identityBytes: Data
+  let shieldedFieldOffset: Int?
+  let shieldedPublicKey: Data?
   let network: Int
   let seedFingerprint: Data
   let accountCommitment: Data
@@ -9089,13 +9106,32 @@ private struct TestAccountExport {
     guard !ufvk.isEmpty, ufvk.utf8.count <= 1024 else { throw TestPairingDecodeError.invalid }
     accountCommitment = try reader.data(6)
     identityBytes = bytes.prefix(reader.offset)
-    if reader.offset < bytes.count {
+    var next = reader
+    if reader.offset < bytes.count, try next.unsigned() == 21 * 8 + 2 {
       let name = try reader.string(21)
       guard !name.isEmpty, name.utf8.count <= 64 else { throw TestPairingDecodeError.invalid }
       displayName = name
-      fieldCount = 5
     } else {
       displayName = nil
+    }
+    if reader.offset < bytes.count {
+      shieldedFieldOffset = reader.offset
+      let payload = try reader.data(25)
+      var keys = TestProtobufReader(payload)
+      guard try keys.unsigned() == 8, try keys.unsigned() == 1 else {
+        throw TestPairingDecodeError.invalid
+      }
+      let publicKey = try keys.data(2)
+      guard publicKey.count == 36, try keys.data(3).count == 32,
+            try keys.data(4).count == 64, keys.offset == payload.count else {
+        throw TestPairingDecodeError.invalid
+      }
+      shieldedPublicKey = publicKey
+      fieldCount = displayName == nil ? 5 : 6
+    } else {
+      guard displayName == nil else { throw TestPairingDecodeError.invalid }
+      shieldedFieldOffset = nil
+      shieldedPublicKey = nil
       fieldCount = 4
     }
     guard reader.offset == bytes.count else { throw TestPairingDecodeError.invalid }
