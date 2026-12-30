@@ -317,7 +317,27 @@ void main() {
         const SpellCheckConfiguration.disabled(),
       );
       expect(field.autofillHints, isNull);
-      expect(field.enableInteractiveSelection, isFalse);
+      expect(field.enableInteractiveSelection, platform == TargetPlatform.iOS);
+      if (platform == TargetPlatform.iOS) {
+        expect(field.controller!.selection.isCollapsed, isTrue);
+        expect(field.selectionControls, isA<EmptyTextSelectionControls>());
+        field.controller!.selection = const TextSelection(
+          baseOffset: 0,
+          extentOffset: canary.length,
+        );
+        // A keyboard shortcut must also be blocked before the frame clears
+        // the range, when the Flutter controller still has a selection.
+        for (final intent in [
+          CopySelectionTextIntent.copy,
+          CopySelectionTextIntent.cut(SelectionChangedCause.keyboard),
+        ]) {
+          Actions.invoke(FocusManager.instance.primaryFocus!.context!, intent);
+        }
+        await tester.pump();
+        expect(writes, isEmpty);
+        expect(field.controller!.text, canary);
+        expect(field.controller!.selection.isCollapsed, isTrue);
+      }
       expect(field.contextMenuBuilder, isNull);
     });
   }
