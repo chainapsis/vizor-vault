@@ -43,6 +43,10 @@ void main() {
             final context = rig.vault.sessions.current!.context;
             final reads = rig.account.reveals.length;
             rig.app.onLifecycle(state);
+            await tester.pump();
+            expect(find.byType(AccountScreen), findsNothing);
+            expect(rig.app.accountDisplay, isNull);
+            if (displayingQr) expect(display.isClosed, isTrue);
             await tester.pumpAndSettle();
             expect(find.byType(AccountScreen), findsNothing);
             expect(rig.app.accountDisplay, isNull);
