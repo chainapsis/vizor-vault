@@ -75,7 +75,7 @@ impl Summary {
     }
 }
 
-pub(in crate::shielded_pq) struct Output {
+pub(super) struct Output {
     pub value: u64,
     pub internal: bool,
     pub recipient: Option<String>,
@@ -83,13 +83,13 @@ pub(in crate::shielded_pq) struct Output {
     pub random_encryption_matches: bool,
 }
 
-pub(in crate::shielded_pq) struct Group {
+pub(super) struct Group {
     pub inputs: [u64; 10],
     pub nullifiers: [[u8; 32]; 10],
     pub declared_balance: i64,
 }
 
-pub(in crate::shielded_pq) struct Facts {
+pub(super) struct Facts {
     pub network: Network,
     pub account: u32,
     pub expiry: u32,
@@ -123,13 +123,13 @@ pub struct PaymentSummary {
     pub sighash: [u8; 32],
 }
 
-pub(in crate::shielded_pq) struct PaymentSplit {
+pub(super) struct PaymentSplit {
     pub inputs: Vec<(u64, [u8; 32])>,
     pub declared_balance: i64,
     pub outputs: Vec<Output>,
 }
 
-pub(in crate::shielded_pq) struct PaymentFacts {
+pub(super) struct PaymentFacts {
     pub network: Network,
     pub account: u32,
     pub public: [u8; 36],

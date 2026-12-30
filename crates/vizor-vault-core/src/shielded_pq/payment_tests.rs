@@ -1,11 +1,12 @@
 //! Synthetic counterpart of the wallet's private HWKS payment encoder.
 //! Keep the full payloads for Common's independent Effects::sighash.
 use super::{
-    Account, Error, MAX_REQUEST_BYTES, NOTE, SEALED, account,
-    host::{inputs, prefix},
+    Account, KeySwitchError as Error, MAX_REQUEST_BYTES, Network, ReviewedRequest,
+    account_tests::fixture,
+    test_host::{NOTE, OUTPUT, SEALED, account, build, inputs, prefix, ua},
 };
 use orchard::{
-    Address, NoteVersion,
+    NoteVersion,
     hardware_wallet::{BONSAI_V2, JoinSplitNotes, payment_message},
     keys::{FullViewingKey, SpendingKey},
     value::NoteValue,
@@ -13,7 +14,7 @@ use orchard::{
 use vizor_vault_test_host::hwks_fixture::{
     hybrid_output, ironwood_opaque_payload_hash, random_output,
 };
-use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
+use zcash_address::unified::{self, Encoding};
 use zcash_primitives::transaction::v7::{
     BundleData, BundleId, Envelope, Header, ValuePoolDelta,
     ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind},
@@ -42,17 +43,6 @@ struct Host {
     notes: Vec<u8>,
     recipient: String,
     digest: [u8; 32],
-}
-
-pub(super) fn ua(address: Address) -> String {
-    unified::Address::try_from_items(
-        Revision::R0,
-        vec![Uitem::Data(Receiver::Orchard(
-            address.to_raw_address_bytes(),
-        ))],
-    )
-    .unwrap()
-    .encode(&NetworkType::Regtest)
 }
 
 impl Host {
@@ -139,7 +129,7 @@ impl Host {
         let other = FullViewingKey::from(&SpendingKey::from_bytes([19; 32]).unwrap());
         let to = other.address_at(0u32, Scope::External);
         self.recipient = ua(to);
-        if a.network == crate::shielded_pq::Network::Testnet {
+        if a.network == Network::Testnet {
             self.recipient = unified::Address::decode(&self.recipient)
                 .unwrap()
                 .2
@@ -292,7 +282,7 @@ fn approval_requires_full_range_account_and_displayed_digest() {
             Err(Error::InvalidInputRange)
         ));
     }
-    let other = Account::derive(crate::shielded_pq::Network::Regtest, 0, &[3; 32]).unwrap();
+    let other = Account::derive(Network::Regtest, 0, &[3; 32]).unwrap();
     assert!(matches!(
         other.sign_pq_shielded(review().approve(&shown, 0..7).unwrap()),
         Err(Error::ReviewChanged)
@@ -336,7 +326,7 @@ fn checks_late_inputs_and_padding_across_splits() {
         .legacy
         .address_at(0u32, Scope::External)
         .to_raw_address_bytes();
-    let last = host.notes.len() - 2 * super::OUTPUT - host.recipient.len() - NOTE;
+    let last = host.notes.len() - 2 * OUTPUT - host.recipient.len() - NOTE;
     host.notes[last..last + 43].copy_from_slice(&legacy);
     assert_eq!(
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
@@ -450,7 +440,6 @@ fn bounded_v7_payment_only() {
 
 #[test]
 fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
-    use crate::shielded_pq::{Network, ReviewedRequest};
     use vizor_vault_protocol::{
         NetworkId, RequestFormat, RequestId, SigningRequest,
         logical_manifest::LogicalOperationId,
@@ -461,14 +450,14 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
     };
     let network = NetworkId::Testnet;
     let seed = &[0x51; 64];
-    let export = crate::shielded_pq::tests::fixture(network, "address", seed);
+    let export = fixture(network, "address", seed);
     let ctx = crate::AccountContext::from_account_export(&export).unwrap();
     let a = Account::derive(Network::Testnet, 0, seed).unwrap();
     let other = Account::derive(Network::Testnet, 0, &[0x72; 64]).unwrap();
     for (format, body) in [
         (
             RequestFormat::HwksKeySwitch,
-            super::build(&a, Default::default()).bytes(),
+            build(&a, Default::default()).bytes(),
         ),
         (
             RequestFormat::HwksPqShielded,

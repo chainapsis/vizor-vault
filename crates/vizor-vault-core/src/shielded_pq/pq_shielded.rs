@@ -1,6 +1,6 @@
 //! Only this module can issue a payment approval. HWKS carries no input
 //! selection, so the only admissible range covers all reconstructed notes.
-use crate::shielded_pq::{KeySwitchError as Error, PaymentSummary, facts::PaymentFacts};
+use super::{KeySwitchError as Error, PaymentSummary, facts::PaymentFacts};
 use std::{collections::BTreeSet, ops::Range};
 
 pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
@@ -10,12 +10,7 @@ pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
     String::from_utf8(bytes.to_vec()).map_err(|_| Error::InvalidMemo)
 }
 
-pub(in crate::shielded_pq) fn shape(
-    nu9: bool,
-    expiry: u32,
-    tip: u32,
-    count: usize,
-) -> Result<(), Error> {
+pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, count: usize) -> Result<(), Error> {
     if !nu9 || !(1..=3).contains(&count) {
         return Err(Error::InvalidShape);
     }
@@ -59,12 +54,12 @@ impl PaymentReview {
 }
 
 impl ApprovedPqShieldedPayment {
-    pub(in crate::shielded_pq) fn statement(&self) -> (&PaymentSummary, &[u8; 36]) {
+    pub(super) fn statement(&self) -> (&PaymentSummary, &[u8; 36]) {
         (&self.0.summary, &self.0.public)
     }
 }
 
-pub(in crate::shielded_pq) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
+pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     let mut spent = BTreeSet::new();
     let mut input_value = 0;
     let mut amount = 0;

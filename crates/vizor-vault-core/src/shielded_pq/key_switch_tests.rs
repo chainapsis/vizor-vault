@@ -1,13 +1,8 @@
-mod host;
-mod payment;
-use super::*;
-use crate::shielded_pq::Network;
-use host::{Options, build};
+use super::{
+    Account, KeySwitchError as Error, KeySwitchMode, MAX_REQUEST_BYTES, Network,
+    test_host::{NOTE, OUTPUT, Options, SEALED, account, build, ua},
+};
 use orchard::circuit::{KeySwitchAuthKey, KeySwitchAuthProof};
-
-fn account() -> Account {
-    Account::derive(Network::Regtest, 0, &[7; 32]).unwrap()
-}
 
 #[test]
 fn device_proof_round_trip() {
@@ -17,7 +12,7 @@ fn device_proof_round_trip() {
     let review = account.review(&bytes, 999).unwrap();
     let shown = review.summary().clone();
     assert!(shown.self_upgrade_only);
-    assert_eq!(shown.mode(), crate::shielded_pq::KeySwitchMode::SelfUpgrade);
+    assert_eq!(shown.mode(), KeySwitchMode::SelfUpgrade);
     assert!(shown.external_outputs.is_empty());
     assert_eq!(shown.total_leaving_zat, shown.fee);
     assert_eq!(shown.fee, 120_000);
@@ -194,9 +189,6 @@ fn only_key_switch_bundles_and_proof_budget() {
     );
 }
 
-const NOTE: usize = 43 + 8 + 32 + 32;
-const OUTPUT: usize = 43 + 8 + 32 + 4 + 1 + 4;
-const SEALED: usize = 32 + 32 + 580 + 80;
 const FIRST_OUTPUT: usize = 1 + 2 + 320 + 8;
 
 #[test]
@@ -385,10 +377,7 @@ fn pay_and_upgrade_proves_and_cannot_be_displayed_as_self_upgrade() {
     let bytes = host.bytes();
     let review = || a.review(&bytes, 999).unwrap();
     let shown = review().summary().clone();
-    assert_eq!(
-        shown.mode(),
-        crate::shielded_pq::KeySwitchMode::PayAndUpgrade
-    );
+    assert_eq!(shown.mode(), KeySwitchMode::PayAndUpgrade);
     assert!(!shown.self_upgrade_only);
     assert_eq!(shown.sighash, host.digest);
     assert_eq!(shown.total_leaving_zat, 180_001 + 260_000);
@@ -403,7 +392,7 @@ fn pay_and_upgrade_proves_and_cannot_be_displayed_as_self_upgrade() {
         .enumerate()
     {
         let output = &shown.external_outputs[i];
-        assert_eq!(output.address, payment::ua(expected));
+        assert_eq!(output.address, ua(expected));
         assert_eq!(output.amount_zat, 90_000 + i as u64);
         assert_eq!(output.memo.as_deref(), Some("hidden"));
     }

@@ -1,8 +1,8 @@
 //! Synthetic wallet side. Encode the private keystone.rs request format,
 //! but keep real random payloads for the independent Common sighash oracle.
-use super::Account;
+use super::{Account, Network};
 use orchard::{
-    Note, NoteVersion,
+    Address, Note, NoteVersion,
     hardware_wallet::{JoinSplitNotes, KeyCommitment, KeyCommitmentExtra, OrchardRecoveryNotes},
     keys::{FullViewingKey, SpendingKey},
     note::{RandomSeed, Rho},
@@ -12,16 +12,36 @@ use std::num::NonZeroI64;
 use vizor_vault_test_host::hwks_fixture::{
     hybrid_output, ironwood_opaque_payload_hash, random_output,
 };
+use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
 use zcash_primitives::transaction::v7::{
     BundleData, BundleId, Envelope, Header, ValuePoolDelta,
     ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind, OrchardSpend},
 };
 use zcash_protocol::{
-    consensus::BranchId,
+    consensus::{BranchId, NetworkType},
     memo::MemoBytes,
     value::{ZatBalance, Zatoshis},
 };
 use zip32::Scope;
+
+pub(super) const NOTE: usize = 43 + 8 + 32 + 32;
+pub(super) const OUTPUT: usize = 43 + 8 + 32 + 4 + 1 + 4;
+pub(super) const SEALED: usize = 32 + 32 + 580 + 80;
+
+pub(super) fn account() -> Account {
+    Account::derive(Network::Regtest, 0, &[7; 32]).unwrap()
+}
+
+pub(super) fn ua(address: Address) -> String {
+    unified::Address::try_from_items(
+        Revision::R0,
+        vec![Uitem::Data(Receiver::Orchard(
+            address.to_raw_address_bytes(),
+        ))],
+    )
+    .unwrap()
+    .encode(&NetworkType::Regtest)
+}
 
 pub struct Host {
     pub header: Header,
@@ -171,9 +191,9 @@ pub fn build(a: &Account, options: Options) -> Host {
                 if options.oversized_address {
                     "x".repeat(513)
                 } else if options.wrong_address {
-                    super::payment::ua(internal)
+                    ua(internal)
                 } else {
-                    super::payment::ua(payee)
+                    ua(payee)
                 }
             } else {
                 String::new()

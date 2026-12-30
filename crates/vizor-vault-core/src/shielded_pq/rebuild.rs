@@ -1,8 +1,9 @@
 use super::{
-    Account, Error, sighash,
+    Account, KeySwitchError as Error,
+    facts::{Facts, Group, Output},
+    sighash,
     wire::{Reader, Request, TAG},
 };
-use crate::shielded_pq::facts::{Facts, Group, Output};
 use orchard::{
     Note,
     bundle::commitments::OpaquePayloadHash,

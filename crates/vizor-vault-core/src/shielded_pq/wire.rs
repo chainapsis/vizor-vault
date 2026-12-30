@@ -1,6 +1,5 @@
 //! HWKS v14 as emitted by wallet-libraries pq_shielded/keystone.rs.
-use super::{Error, key_switch};
-use crate::shielded_pq::Network;
+use super::{KeySwitchError as Error, Network, key_switch};
 use orchard::{
     Address, Note, NoteVersion,
     hardware_wallet::{KEY_SWITCH_INPUTS, KEY_SWITCH_ORCHARD_INPUTS, KEY_SWITCH_OUTPUTS},

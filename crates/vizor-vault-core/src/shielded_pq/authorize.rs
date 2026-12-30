@@ -1,5 +1,6 @@
-use super::{Account, Error, sighash};
-use crate::shielded_pq::ApprovedKeySwitch;
+use super::{
+    Account, ApprovedKeySwitch, ApprovedPqShieldedPayment, KeySwitchError as Error, sighash, signer,
+};
 use orchard::{
     hardware_wallet::device::{Device, KEY, KeySwitchDeviceKey},
     note::Nullifier,
@@ -98,7 +99,7 @@ impl Account {
     /// ```
     pub fn sign_pq_shielded(
         &self,
-        approved: crate::shielded_pq::ApprovedPqShieldedPayment,
+        approved: ApprovedPqShieldedPayment,
     ) -> Result<PaymentSignature, Error> {
         use orchard::hardware_wallet::{BONSAI_V2, payment_message};
         let (summary, public) = approved.statement();
@@ -109,7 +110,7 @@ impl Account {
             return Err(Error::ReviewChanged);
         }
         let message = payment_message(&summary.sighash, &(0..summary.total_inputs));
-        let key = crate::shielded_pq::signer(&mut orchard::hardware_wallet::DeviceSecrets::derive(
+        let key = signer(&mut orchard::hardware_wallet::DeviceSecrets::derive(
             &self.spending_key()?,
         ));
         let bytes = key
