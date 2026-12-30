@@ -3,39 +3,41 @@
 # Vizor Vault
 
 Vizor Vault is an offline Zcash signer for Android and iOS. It keeps your
-recovery phrase and spending keys on an offline phone and signs transactions
+recovery material and spending keys on an offline phone and signs transactions
 prepared by [Vizor Wallet](https://github.com/chainapsis/vizor-wallet). The two
-apps communicate only through QR codes: Vizor Wallet builds, proves and
+apps communicate only through QR codes. Vizor Wallet builds, proves and
 broadcasts transactions, while Vizor Vault reviews and signs them.
 
 ## How it works
 
-1. **Set up Vault.** Create a new vault on an offline phone or restore from a
-   24-word recovery phrase.
+1. **Set up Vault.** Create a new vault on an offline phone or restore from
+   your 24-word secret passphrase.
 2. **Connect Vizor Wallet.** Scan the account QR from Vizor Vault in Vizor
-   Wallet. It shares viewing information only, never spending keys.
+   Wallet. The QR shares private viewing information and an account name. You can
+   include a post-quantum public key. Neither option shares spending keys.
 3. **Prepare.** Vizor Wallet builds a transaction and displays a signing
    request QR.
 4. **Review and sign.** Scan the request in Vizor Vault, verify the details on
-   screen, and approve to display the signed response QR.
+   screen, approve and authenticate to display the signed response QR.
 5. **Broadcast.** Scan the signed response in Vizor Wallet to broadcast.
 
 ## Features
 
-- **Offline by design.** QR codes are the only data channel, with no network
+- **Offline by design.** Vault exchanges wallet data only by QR. It has no network
   sync, RPC, proving, telemetry or remote crash reporting.
 - **Independent review.** Vault treats every scanned QR as untrusted, validates
-  it against the selected account and network, and signs only what you approve.
-- **Encrypted on-device custody.** Vaults are encrypted with Argon2id and bound
-  to Android Keystore or iOS Keychain, protected by a PIN or password (with
-  optional biometrics).
-- **Multi-vault and multi-network.** Up to five vaults per device, supporting
-  both Mainnet and Testnet.
-- **Passphrase, hidden, and decoy accounts.** Supports passphrase-protected
-  accounts, so you can keep hidden accounts alongside a decoy account under the
-  same recovery phrase.
-- **Post-quantum support.** Exports post-quantum account keys and signs ZIP 333
-  Bonsai transactions.
+  signing requests against the selected account and network, and signs only
+  approved requests.
+- **Encrypted on-device custody.** Vaults are encrypted with Argon2id and
+  ChaCha20-Poly1305, bound to Android Keystore or iOS Keychain, and protected
+  by a PIN or password (with optional biometrics).
+- **Multi-vault and multi-network.** Store up to five vaults per installation
+  and switch between Mainnet and Testnet.
+- **Passphrase accounts.** An optional BIP39 passphrase opens a separate
+  account for the same 24 words. To recover it, you need both the words
+  and that passphrase.
+- **Post-quantum support.** Vault can export one post-quantum public key
+  and sign ZIP 333 Bonsai transactions.
 
 ## Downloads & platforms
 
@@ -50,12 +52,17 @@ only).
 
 ## Build from source
 
-**Prerequisites:** [Rust](https://rustup.rs/) 1.97.1 (`rust-toolchain.toml`),
-[FVM](https://fvm.app/) with Flutter 3.50.0 (`app/.fvmrc`), plus Android SDK,
-NDK 28.2.13676358 and JDK 21+ (for Android) or macOS with Xcode (for iOS).
+Use [Rust](https://rustup.rs/) 1.97.1 (`rust-toolchain.toml`) and
+[FVM](https://fvm.app/) with Flutter 3.50.0 (`app/.fvmrc`).
+
+- **Android** requires the Android SDK and NDK (default `28.2.13676358`).
+  Run `rustup target add aarch64-linux-android`. Android JVM checks
+  require JDK 21 or newer.
+- **iOS** requires macOS and Xcode. Run `rustup target add aarch64-apple-ios`
+  for devices or `rustup target add aarch64-apple-ios-sim` for the simulator.
 
 For host verification, use Python 3.11 or newer with the packages in
-[`design/icons/requirements.txt`](design/icons/requirements.txt) and install
+[`app/design/icons/requirements.txt`](app/design/icons/requirements.txt) and install
 [`cargo-nextest`](https://nexte.st/). Run the checks from the repository root.
 
 ```sh
@@ -66,7 +73,7 @@ Build an Android debug APK (this automatically compiles the Rust libraries):
 
 ```sh
 cd app
-fvm flutter pub get
+fvm flutter pub get --enforce-lockfile
 fvm flutter build apk --debug
 ```
 
@@ -95,8 +102,8 @@ Please report suspected vulnerabilities privately as described in
 
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor
   Wallet, validation boundaries and modules.
-- [Security baseline](docs/SECURITY.md): trust assumptions, custody, backup,
-  recovery, installation and updates.
+- [Security baseline](docs/SECURITY.md): trust assumptions, custody, recovery,
+  authorization and privacy.
 - [QR transport](docs/QR_TRANSPORT.md): scan sessions, bounds and QR display.
 - [Wallet feature parity](docs/WALLET_PARITY.md): supported Vizor Wallet
   features for Vault accounts.

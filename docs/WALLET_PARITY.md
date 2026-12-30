@@ -18,11 +18,10 @@ recorded Wallet state disagree. It checks that:
   product decision is never stated for a capability that Wallet enables;
 - every Wallet signer capability has a feature row.
 
-What Vault can sign and what Wallet builds are separate facts. Vault reviews and
-signs payments funded by Sapling whichever Wallet version asks. Whether Wallet
-builds them depends on the pools its sends spend, which no capability or matrix
-row states, so `wallet-parity.json` records them for the Wallet commit as
-`send_pools`, with the rows a Sapling migration builds as `sapling_move_rows`.
+Vault can sign supported Sapling-funded payments after validation, approval
+and authorization. The recorded Wallet version may build only a subset.
+`wallet-parity.json` records ordinary send pools in `send_pools` and the
+rows a Sapling migration builds in `sapling_move_rows`.
 A Wallet change that is not committed yet goes under `candidate`. The page shows
 it in its own table, and it never counts as evidence for a Wallet commit. Remove
 it when the recorded commit has the same policy.
