@@ -1,15 +1,12 @@
 //! HWKS v14 shielded-only payment. ZIWP precedes note selection and does
 //! not contain the transaction, notes or ciphertexts needed for approval.
 use super::{
-    Account, Error, key_switch,
+    Account, KeySwitchError as Error, PaymentReview,
+    facts::{Output, PaymentFacts, PaymentSplit},
+    key_switch, pq_shielded,
     rebuild::check_ciphertext,
     sighash,
     wire::{self, IRON, Reader},
-};
-use crate::shielded_pq::{
-    PaymentReview,
-    facts::{Output, PaymentFacts, PaymentSplit},
-    policy::pq_shielded,
 };
 use orchard::{
     NoteVersion, bundle::commitments::OpaquePayloadHash, hardware_wallet::JoinSplitNotes,

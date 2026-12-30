@@ -1,9 +1,9 @@
-use crate::shielded_pq::facts::{
+use super::facts::{
     ExternalOutput, Facts, Group, KeySwitchError as Error, Network, Output, Summary,
 };
 use std::collections::BTreeSet;
 
-pub(in crate::shielded_pq) fn network(network: Network) -> Result<(), Error> {
+pub(super) fn network(network: Network) -> Result<(), Error> {
     if network == Network::Mainnet {
         return Err(Error::MainnetBlockedPendingAudit);
     }
@@ -11,7 +11,7 @@ pub(in crate::shielded_pq) fn network(network: Network) -> Result<(), Error> {
 }
 
 // The v7 decoder already checks the version, group ID and ordered maps.
-pub(in crate::shielded_pq) fn shape(
+pub(super) fn shape(
     nu9: bool,
     expiry: u32,
     tip: u32,
@@ -58,7 +58,7 @@ impl KeySwitchReview {
 }
 
 impl ApprovedKeySwitch {
-    pub(in crate::shielded_pq) fn statement(&self) -> (&Summary, &[u8; 32], &[u8; 64]) {
+    pub(super) fn statement(&self) -> (&Summary, &[u8; 32], &[u8; 64]) {
         (&self.0.summary, &self.0.first, &self.0.commitment)
     }
 }
@@ -120,7 +120,7 @@ impl Totals {
     }
 }
 
-pub(in crate::shielded_pq) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
+pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
     network(f.network)?;
     if f.commitment != f.declared_commitment {
         return Err(Error::CommitmentMismatch);

@@ -1,6 +1,4 @@
-use super::Error;
-use crate::shielded_pq::signer;
-use crate::shielded_pq::{Network, policy::key_switch};
+use super::{KeySwitchError as Error, Network, key_switch, signer};
 use orchard::{
     hardware_wallet::{DeviceSecrets, TrapdoorSecret, bonsai_viewing_key},
     keys::{FullViewingKey, SpendingKey},
