@@ -113,13 +113,15 @@ impl PreparedShieldedKeys {
         let index = export
             .checked_index()
             .map_err(|_| Error::InvalidQuantumSafeKey)?;
-        let sapling = crate::inline_key_slot::InlineKeySlot::derive_viewing_key(
-            seed,
-            crate::coin_type(export.network),
-            crate::zip32_account(index),
-        );
-        if ufvk.sapling().map(|key| key.to_bytes()) != Some(sapling.to_bytes()) {
-            return Err(Error::InvalidQuantumSafeKey);
+        if let Some(exported_sapling) = ufvk.sapling() {
+            let sapling = crate::inline_key_slot::InlineKeySlot::derive_viewing_key(
+                seed,
+                crate::coin_type(export.network),
+                crate::zip32_account(index),
+            );
+            if exported_sapling.to_bytes() != sapling.to_bytes() {
+                return Err(Error::InvalidQuantumSafeKey);
+            }
         }
         let message = binding_message(&self.keys, export);
         let mut secret = transparent

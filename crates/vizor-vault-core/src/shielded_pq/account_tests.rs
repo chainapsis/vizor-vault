@@ -82,6 +82,37 @@ fn binding_rejects_foreign_sapling_even_with_a_matching_commitment() {
 }
 
 #[test]
+fn binding_accepts_ufvk_without_sapling() {
+    use zcash_address::unified::{Container, Encoding, Fvk, Ufvk, Uitem};
+    let seed = &[0x51; 64];
+    let mut export = crate::public_test_contexts::export(NetworkId::Testnet, "address");
+    let params = network_params(export.network);
+    let (chain, revision, original) = Ufvk::decode(&export.canonical_ufvk).unwrap();
+    let items: Vec<_> = original
+        .items_as_parsed()
+        .iter()
+        .filter(|item| !matches!(item, Uitem::Data(Fvk::Sapling(_))))
+        .cloned()
+        .collect();
+    export.canonical_ufvk = Ufvk::try_from_items(revision, items)
+        .unwrap()
+        .encode(&chain);
+    export.account_commitment = vizor_vault_protocol::compute_account_commitment(
+        export.network,
+        export.account_index,
+        &export.canonical_ufvk,
+    )
+    .unwrap();
+    let sk =
+        SpendingKey::from_zip32_seed(seed, params.coin_type(), zip32::AccountId::ZERO).unwrap();
+    let transparent = AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO).unwrap();
+    PreparedShieldedKeys::derive(&sk)
+        .bind(seed, &transparent, &mut export)
+        .unwrap();
+    assert!(export.shielded_pq_keys.is_some());
+}
+
+#[test]
 fn switched_addresses_check_both_scopes_and_reject_other_keys() {
     for network in [NetworkId::Mainnet, NetworkId::Testnet] {
         let export = fixture(network, "address", &[0x51; 64]);
