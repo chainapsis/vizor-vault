@@ -13,6 +13,7 @@ const SELF: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/self.h
 const PAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/pay.hwks");
 const PAYMENT: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/payment.hwks");
 const HYBRID: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/hybrid.hwks");
+const UNDERPAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/underpay.hwks");
 const FEE: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/fee.hwks");
 
 fn request(account: AccountCommitment, body: &[u8]) -> SigningRoundRequest {
@@ -56,11 +57,6 @@ fn hwks_refusals_are_terminal_before_approval() {
             HYBRID,
             VaultNativeStatus::HybridNotSupported,
         ),
-        (
-            NetworkId::Testnet,
-            FEE,
-            VaultNativeStatus::FeeExceedsMinimum,
-        ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
         let selection = select(network);
@@ -69,6 +65,27 @@ fn hwks_refusals_are_terminal_before_approval() {
         let hidden = camera_stopped(&scan).unwrap().hidden;
         assert_eq!(acknowledge_hidden(&hidden).map(|_| ()), Err(status));
         cancel_intake(&product_begin()).unwrap();
+    }
+}
+
+#[test]
+fn hwks_nonstandard_fees_reach_review_with_a_directional_warning() {
+    for (body, warning) in [(UNDERPAY, "below_standard"), (FEE, "above_standard")] {
+        let _guard = crate::lock_process_owner_for_test();
+        let selection = select(NetworkId::Testnet);
+        let scan = product_begin();
+        intake_tests::feed(&scan, &request(selection.account_commitment, body));
+        let hidden = camera_stopped(&scan).unwrap().hidden;
+        let RoundHiddenOutcome::Reviewed(round) = acknowledge_hidden(&hidden).unwrap() else {
+            panic!("expected fee warning on an admitted request");
+        };
+        let snapshot = review(round.review()).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
+        assert_eq!(json["content"]["fee_warning"], warning);
+        assert_eq!(json["content"]["fee_zat"], snapshot.fee_zat());
+        assert_eq!(json["content"]["rule_min_fee_zat"], 120_000);
+        drop(snapshot);
+        conceal_request(round.request_retire()).unwrap();
     }
 }
 
@@ -110,6 +127,7 @@ fn hwks_round_review_authorization_and_display() {
         }
         let json: serde_json::Value = serde_json::from_slice(snapshot.review_json()).unwrap();
         let content = &json["content"];
+        assert_eq!(content.get("fee_warning"), Some(&serde_json::Value::Null));
         assert_eq!(content["fee_zat"], snapshot.fee_zat());
         assert_eq!(content["total_leaving_zat"], snapshot.total_leaving_zat());
         let projected = snapshot.projected_response_geometry();

@@ -74,6 +74,7 @@ void main() {
     {'nativeStatus': -1},
     {'nativeStatus': 12},
     {'nativeStatus': 32},
+    {'nativeStatus': 38},
     {'nativeStatus': 39},
     {'nativeStatus': 0},
     {'nativeStatus': 0x100000000},

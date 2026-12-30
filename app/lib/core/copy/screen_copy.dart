@@ -481,6 +481,7 @@ abstract final class ScreenCopy {
   static const shieldedPayment = 'Shielded payment';
   static const toRecipient = 'To recipient';
   static const networkFee = 'Network fee';
+  static const feeBelowStandardWarning = 'Lower than the usual network fee';
   static const feeAboveStandardWarning = 'Higher than the usual network fee';
   static const changeIndexUnusualWarning =
       'Change returns to an address a wallet restore may not find.';
@@ -643,9 +644,6 @@ abstract final class ScreenCopy {
   static const hybridNotSupportedTitle = 'Unsupported shielded format';
   static const hybridNotSupportedDetail =
       'Vault can’t verify this type of shielded transaction yet. Create a new request in Vizor Wallet using a supported format.';
-  static const feeExceedsMinimumTitle = 'Fee exceeds the minimum';
-  static const feeExceedsMinimumDetail =
-      'Vault can’t sign this request with a fee above the required minimum. Create a new request in Vizor Wallet with the minimum fee.';
   static const unreviewableMemoRefusal = 'Vault can’t review a hidden memo';
   static const unreviewableMemoRefusalDetail =
       'Vault won’t sign a request with a hidden memo. $prepareNewRequest';

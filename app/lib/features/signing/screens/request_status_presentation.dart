@@ -93,7 +93,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.consensusBranchExpiryMessage,
       const ControllerMessage(ControllerMessageCode.mainnetBlockedPendingAudit),
       const ControllerMessage(ControllerMessageCode.hybridNotSupported),
-      const ControllerMessage(ControllerMessageCode.feeExceedsMinimum),
       SharedRequestController.unreviewableMemoMessage,
       SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
@@ -199,7 +198,6 @@ bool _needsNewPreparation(SharedRequestController controller) =>
     ControllerMessageCode.unsupportedRequestVersion,
     ControllerMessageCode.mainnetBlockedPendingAudit,
     ControllerMessageCode.hybridNotSupported,
-    ControllerMessageCode.feeExceedsMinimum,
     ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {

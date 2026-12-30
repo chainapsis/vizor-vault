@@ -236,9 +236,7 @@ class SpecialRequestReview extends StatelessWidget {
           label: 'Tx fee',
           value: round.network.amount(round.feeZat),
         ),
-        warning: upgrade == null && round.feeAboveStandard
-            ? const NetworkFeeWarning()
-            : null,
+        warning: NetworkFeeWarning.forRound(round),
       ),
       if (!compact) stays,
       if (reviewExpiryWarning(spends) case final expiry?)

@@ -200,9 +200,11 @@ class SigningIntentReview extends StatelessWidget {
         recipients.length > 1 ||
         (round?.isPayment == true && round!.members.length > 1);
     final fee = round?.feeZat ?? review!.feeZat;
-    final feeAboveStandard = (round?.isPayment == true
-        ? round!.feeAboveStandard
-        : review?.feeAboveStandard ?? false);
+    final feeWarning = round != null && !round.isVoting
+        ? NetworkFeeWarning.forRound(round)
+        : review?.feeAboveStandard == true
+        ? const NetworkFeeWarning()
+        : null;
     final changeIndexUnusual = (round?.isPayment == true
         ? round!.changeIndexUnusual
         : terminalChangeIndexUnusual ?? review?.changeIndexUnusual ?? false);
@@ -317,7 +319,7 @@ class SigningIntentReview extends StatelessWidget {
               ...reviewMoveMemoRows(spends),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: network.amount(fee)),
-                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+                warning: feeWarning,
               ),
               ..._expiryAndTotalRows(
                 network: network,
@@ -403,7 +405,7 @@ class SigningIntentReview extends StatelessWidget {
                 ),
               ReviewFactWithWarning(
                 fact: DetailRow(label: 'Tx fee', value: network.amount(fee)),
-                warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+                warning: feeWarning,
               ),
               ReviewFactWithWarning(
                 fact: DetailRow(
@@ -509,7 +511,7 @@ class SigningIntentReview extends StatelessWidget {
                 label: spends.length > 1 ? 'Total fees' : 'Tx fee',
                 value: network.amount(fee),
               ),
-              warning: feeAboveStandard ? const NetworkFeeWarning() : null,
+              warning: feeWarning,
             ),
             if (internalChange > 0 ||
                 changeIndexUnusual ||

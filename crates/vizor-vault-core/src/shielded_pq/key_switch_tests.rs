@@ -48,6 +48,7 @@ fn two_splits_and_an_orchard_spend_match_the_full_transaction() {
         Options {
             extra_split: true,
             old: true,
+            fee: Some(120_000),
             ..Default::default()
         },
     );
@@ -56,24 +57,40 @@ fn two_splits_and_an_orchard_spend_match_the_full_transaction() {
     assert_eq!((s.joinsplits, s.orchard_spends), (2, 1));
     assert_eq!(s.input_value, 1_500_000);
     assert_eq!(s.moved_to_new_keys_zat, 1_380_000);
+    assert_eq!(s.fee, 120_000);
     assert_eq!(s.rule_min_fee, 260_000);
     assert_eq!(s.sighash, host.digest);
 }
 
 #[test]
-fn fee_over_rule_minimum() {
+fn key_switch_requires_a_positive_fee_but_allows_rule_deviations() {
     let a = account();
-    let host = build(
-        &a,
-        Options {
-            overpay: true,
-            ..Default::default()
-        },
-    );
-    assert_eq!(
-        a.review(&host.bytes(), 999).unwrap_err(),
-        Error::FeeExceedsMinimum
-    );
+    for payment in [false, true] {
+        for fee in [0, 119_999, 120_000, 120_001] {
+            let host = build(
+                &a,
+                Options {
+                    payment,
+                    fee: Some(fee),
+                    ..Default::default()
+                },
+            );
+            let result = a.review(&host.bytes(), 999);
+            if fee == 0 {
+                assert_eq!(result.unwrap_err(), Error::ZeroFee);
+            } else {
+                let review = result.unwrap();
+                let shown = review.summary().clone();
+                assert_eq!(shown.fee, fee as u64);
+                assert_eq!(shown.rule_min_fee, 120_000);
+                assert_eq!(
+                    shown.total_leaving_zat,
+                    shown.fee + if payment { 90_000 } else { 0 }
+                );
+                review.approve(&shown).unwrap();
+            }
+        }
+    }
 }
 
 #[test]
@@ -413,7 +430,7 @@ fn pay_and_upgrade_proves_and_cannot_be_displayed_as_self_upgrade() {
 }
 
 #[test]
-fn pay_and_upgrade_checks_address_change_memo_and_standard_fee() {
+fn pay_and_upgrade_checks_address_change_and_memo() {
     let a = account();
     for (mut options, expected) in [
         (
@@ -443,20 +460,6 @@ fn pay_and_upgrade_checks_address_change_memo_and_standard_fee() {
                 ..Default::default()
             },
             Error::NonEmptyMemo,
-        ),
-        (
-            Options {
-                overpay: true,
-                ..Default::default()
-            },
-            Error::FeeExceedsMinimum,
-        ),
-        (
-            Options {
-                underpay: true,
-                ..Default::default()
-            },
-            Error::FeeBelowMinimum,
         ),
     ] {
         options.payment = true;

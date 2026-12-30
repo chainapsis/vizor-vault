@@ -28,6 +28,7 @@ use zip32::Scope;
 
 #[derive(Default)]
 struct Options {
+    fee: Option<i64>,
     hybrid: bool,
     foreign_change: bool,
     hidden_memo: bool,
@@ -50,16 +51,20 @@ impl Host {
         let bundle = BundleId::IRONWOOD_JOINSPLIT;
         let envelope = Envelope::new(
             self.header,
-            vec![
-                ValuePoolDelta {
-                    bundle,
-                    value: self.fee.try_into().unwrap(),
-                },
-                ValuePoolDelta {
-                    bundle: BundleId::FEE,
-                    value: (-self.fee).try_into().unwrap(),
-                },
-            ],
+            if self.fee == 0 {
+                vec![]
+            } else {
+                vec![
+                    ValuePoolDelta {
+                        bundle,
+                        value: self.fee.try_into().unwrap(),
+                    },
+                    ValuePoolDelta {
+                        bundle: BundleId::FEE,
+                        value: (-self.fee).try_into().unwrap(),
+                    },
+                ]
+            },
             vec![BundleData {
                 bundle,
                 data: self.iron.clone(),
@@ -140,7 +145,7 @@ impl Host {
         } else {
             a.switched.address_at(0u32, Scope::Internal)
         };
-        let fee = if N == 2 { 64_000 } else { 80_000 };
+        let fee = opt.fee.unwrap_or(if N == 2 { 64_000 } else { 80_000 });
         self.fee += fee;
         let change_value = if j == 0 { 100_000 } else { 0 };
         let outputs = std::array::from_fn::<_, N, _>(|i| {
@@ -205,6 +210,33 @@ impl Host {
             payloads,
         )
         .unwrap()
+    }
+}
+
+#[test]
+fn payment_requires_a_positive_fee_but_allows_rule_deviations() {
+    let a = account();
+    for fee in [0, 63_999, 64_000, 64_001] {
+        let host = Host::build(
+            &a,
+            0,
+            true,
+            Options {
+                fee: Some(fee),
+                ..Default::default()
+            },
+        );
+        let result = a.review_pq_shielded(&host.bytes(), 999);
+        if fee == 0 {
+            assert_eq!(result.unwrap_err(), Error::ZeroFee);
+        } else {
+            let review = result.unwrap();
+            let shown = review.summary().clone();
+            assert_eq!(shown.fee, fee as u64);
+            assert_eq!(shown.rule_min_fee, 64_000);
+            assert_eq!(shown.total_leaving_zat, shown.amount + shown.fee);
+            review.approve(&shown, 0..shown.total_inputs).unwrap();
+        }
     }
 }
 

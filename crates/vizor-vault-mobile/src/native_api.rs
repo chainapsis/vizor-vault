@@ -78,7 +78,6 @@ pub enum VaultNativeStatus {
     UnreviewableMemo = 35,
     MainnetBlockedPendingAudit = 36,
     HybridNotSupported = 37,
-    FeeExceedsMinimum = 38,
 }
 
 impl VaultNativeStatus {
@@ -106,7 +105,6 @@ impl VaultNativeStatus {
             Self::UnreviewableMemo => "unreviewable_memo",
             Self::MainnetBlockedPendingAudit => "mainnet_blocked_pending_audit",
             Self::HybridNotSupported => "hybrid_not_supported",
-            Self::FeeExceedsMinimum => "fee_exceeds_minimum",
             Self::PqTransparentNotOwned => "pq_transparent_not_owned",
             Self::Ok
             | Self::InvalidHandle
@@ -241,7 +239,6 @@ mod tests {
         assert_eq!(VaultNativeStatus::UnreviewableMemo as u32, 35);
         assert_eq!(VaultNativeStatus::MainnetBlockedPendingAudit as u32, 36);
         assert_eq!(VaultNativeStatus::HybridNotSupported as u32, 37);
-        assert_eq!(VaultNativeStatus::FeeExceedsMinimum as u32, 38);
     }
 
     #[test]
@@ -249,7 +246,7 @@ mod tests {
         let names: Vec<_> = (0..=u32::from(u8::MAX))
             .filter_map(|value| status_from_u32(value).and_then(VaultNativeStatus::refusal_name))
             .collect();
-        assert_eq!(names.len(), 21);
+        assert_eq!(names.len(), 20);
         let mut unique = names.clone();
         unique.sort_unstable();
         unique.dedup();

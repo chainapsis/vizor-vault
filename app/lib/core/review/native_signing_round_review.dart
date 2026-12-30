@@ -295,7 +295,9 @@ final class NativeSigningRoundReview {
   bool get isVoting => purpose == NativeSigningRoundPurpose.votingDelegation;
   PaymentPresentation get presentation => _paymentContent.presentation;
   int get feeZat => shielded?.feeZat ?? _paymentContent.feeZat;
-  bool get feeAboveStandard => _paymentContent.feeAboveStandard;
+  bool get feeAboveStandard => shielded == null
+      ? _paymentContent.feeAboveStandard
+      : shielded!.feeWarning == ShieldedFeeWarning.aboveStandard;
   bool get changeIndexUnusual => _paymentContent.changeIndexUnusual;
   int get totalLeavingZat =>
       shielded?.totalLeavingZat ?? _paymentContent.totalLeavingZat;
