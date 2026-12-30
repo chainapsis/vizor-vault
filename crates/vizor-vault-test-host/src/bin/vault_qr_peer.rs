@@ -7,7 +7,7 @@ use std::{
     time::Instant,
 };
 use vizor_vault_core::{
-    SupportedConsensusBranch, signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
+    TransactionBranch, signing_round_verification::SigningRoundLimits, spend::SpendPolicy,
 };
 use vizor_vault_protocol::{
     Message, NetworkId, QrFrameEncoder as Encoder, signing_limits::*, signing_round::*,
@@ -151,7 +151,7 @@ impl Peer {
                 {
                     return Err(DENY);
                 }
-                let branch = SupportedConsensusBranch::from_pczt(
+                let branch = TransactionBranch::from_pczt(
                     req.children()[0].request().pczt(),
                     vizor_vault_core::MAX_PCZT_BYTES,
                 )
@@ -214,7 +214,7 @@ impl Peer {
                 return Err(DENY);
             }
             let first = req.children().first().ok_or(DENY)?;
-            let branch = SupportedConsensusBranch::from_pczt(
+            let branch = TransactionBranch::from_pczt(
                 first.request().pczt(),
                 vizor_vault_core::MAX_PCZT_BYTES,
             )

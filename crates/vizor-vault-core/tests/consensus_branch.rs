@@ -1,5 +1,6 @@
 use vizor_vault_core::{
-    Error, NetworkId, SupportedConsensusBranch as Branch, spend::SpendPolicy as Policy,
+    Error, NetworkId, SupportedConsensusBranch as Branch, TransactionBranch,
+    spend::SpendPolicy as Policy,
 };
 use zcash_protocol::consensus::{Network, NetworkUpgrade, Parameters as _};
 
@@ -7,7 +8,12 @@ use zcash_protocol::consensus::{Network, NetworkUpgrade, Parameters as _};
 fn signing_branch_admission_is_closed_and_policies_remain_exact() {
     assert_eq!(Branch::try_from(0x37a5_165b).unwrap(), Branch::Nu6_3);
     assert_eq!(Branch::try_from(0x7719_0ad9).unwrap(), Branch::Nu7);
-    for raw in [0, 1, u32::MAX, 0xc8e7_1055, 0xc2d6_d0b4] {
+    // Includes the future NU9 ID. Only explicitly approved IDs may sign.
+    for raw in [0, 1, u32::MAX, 0xc8e7_1055, 0xc2d6_d0b4, 0x3d9f_4c21] {
+        assert!(matches!(
+            TransactionBranch::try_from(raw),
+            Err(Error::UnsupportedConsensusBranch)
+        ));
         assert!(matches!(
             Branch::try_from(raw),
             Err(Error::UnsupportedConsensusBranch)
@@ -21,6 +27,24 @@ fn signing_branch_admission_is_closed_and_policies_remain_exact() {
         assert_ne!(
             Policy::provisional(network),
             Policy::provisional_exact(network, Branch::Nu7)
+        );
+    }
+}
+
+#[test]
+fn transaction_branches_preserve_the_exact_signing_domain_and_rules() {
+    for (raw, rules) in [
+        (0x37a5_165b, Branch::Nu6_3),
+        (0x7719_0ad9, Branch::Nu7),
+        (0x42e1_3092, Branch::Nu8),
+    ] {
+        let branch = TransactionBranch::try_from(raw).unwrap();
+        assert_eq!(branch.rules(), rules);
+        assert_eq!(branch.raw(), raw);
+        assert_eq!(branch, TransactionBranch::from(rules));
+        assert_eq!(
+            Policy::provisional_exact(NetworkId::Mainnet, branch).consensus_branch,
+            branch
         );
     }
 }
@@ -53,8 +77,9 @@ fn nu7_expiry_rejects_only_the_statically_impossible_window() {
 
 #[test]
 fn supported_upgrade_metadata_comes_from_the_closed_core_authority() {
-    assert_eq!(Branch::latest(), Branch::Nu7);
-    assert_eq!(Branch::latest().display_name(), "NU7");
+    assert_eq!(Branch::latest(), Branch::Nu8);
+    assert_eq!(Branch::latest().display_name(), "NU8");
+    assert_eq!(Branch::Nu7.display_name(), "NU7");
     assert_eq!(Branch::Nu6_3.display_name(), "NU6.3");
 }
 

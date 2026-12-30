@@ -701,12 +701,6 @@ abstract class AppLocalizations {
   /// **'This setting could not be changed. Check it again.'**
   String get thisSettingCouldNotBeChanged;
 
-  /// No description provided for @turnOnOneTimeAddressSigning.
-  ///
-  /// In en, this message translates to:
-  /// **'Turn on One-time address signing in Settings › Experimental to use this request.'**
-  String get turnOnOneTimeAddressSigning;
-
   /// No description provided for @youCanContinue.
   ///
   /// In en, this message translates to:
@@ -1168,12 +1162,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Network'**
   String get networkLabel;
-
-  /// No description provided for @verificationSetting.
-  ///
-  /// In en, this message translates to:
-  /// **'One-time address signing'**
-  String get verificationSetting;
 
   /// No description provided for @postQuantumAddress.
   ///
@@ -1768,12 +1756,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Settings'**
   String get settings;
-
-  /// No description provided for @experimentalFeatureIsOff.
-  ///
-  /// In en, this message translates to:
-  /// **'Experimental feature is off'**
-  String get experimentalFeatureIsOff;
 
   /// No description provided for @connectionQr.
   ///
@@ -2801,12 +2783,6 @@ abstract class AppLocalizations {
   /// **'Receiving request'**
   String get receivingRequestLabel;
 
-  /// No description provided for @openVaultSettings.
-  ///
-  /// In en, this message translates to:
-  /// **'Open Vault settings'**
-  String get openVaultSettings;
-
   /// No description provided for @openSettings.
   ///
   /// In en, this message translates to:
@@ -3143,12 +3119,6 @@ abstract class AppLocalizations {
   /// **'Lock Vizor Vault'**
   String get lockVault;
 
-  /// No description provided for @refusalOpenSettings.
-  ///
-  /// In en, this message translates to:
-  /// **'Open settings'**
-  String get refusalOpenSettings;
-
   /// No description provided for @howToUpdate.
   ///
   /// In en, this message translates to:
@@ -3164,13 +3134,13 @@ abstract class AppLocalizations {
   /// No description provided for @oneTimeOffRefusal.
   ///
   /// In en, this message translates to:
-  /// **'One-time addresses are off'**
+  /// **'Can’t sign this request'**
   String get oneTimeOffRefusal;
 
   /// No description provided for @oneTimeOffRefusalDetail.
   ///
   /// In en, this message translates to:
-  /// **'Turn them on in Settings › Experimental, then scan again.'**
+  /// **'One-time address signing is currently unavailable.'**
   String get oneTimeOffRefusalDetail;
 
   /// No description provided for @unreadableQrRefusal.

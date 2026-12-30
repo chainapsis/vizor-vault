@@ -556,14 +556,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     return true;
   }
 
-  Future<void> _openRequestVaultSettings() async {
-    final exitAccepted = await _requestRequestExit(
-      controller.closeRequestReview,
-    );
-    if (!exitAccepted || !mounted || controller.stage != AppStage.shell) return;
-    unawaited(controller.openSettings());
-  }
-
   Future<void> _openRequestApplicationSettings() async {
     final exitAccepted = await _requestRequestExit(
       controller.closeRequestReview,
@@ -997,7 +989,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
             onRetry: controller.retryRequestScan,
             onResponseDone: _completeResponse,
             responsePlateKey: _responsePlateKey,
-            onOpenVaultSettings: _openRequestVaultSettings,
             onOpenApplicationSettings: _openRequestApplicationSettings,
           ),
           AppStage.addressCheck when _checkingAddress => UnifiedScanScreen(

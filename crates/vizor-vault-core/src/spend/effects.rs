@@ -70,7 +70,10 @@ pub(super) struct SpendDigests {
 impl SpendDigests {
     // validate_global has already checked the tx version/group pair, network,
     // exact branch, expiry, lock time policy and modifiability.
-    pub(super) fn start(pczt: Pczt) -> Result<(Pczt, Self), SpendError> {
+    pub(super) fn start(
+        pczt: Pczt,
+        branch: crate::TransactionBranch,
+    ) -> Result<(Pczt, Self), SpendError> {
         let mut digests = Self {
             ready: None,
             pending: None,
@@ -84,8 +87,7 @@ impl SpendDigests {
             digests.ready = Some(digest(pczt.clone().into_effects().map_err(invalid)?)?);
             return Ok((pczt, digests));
         }
-        let branch = BranchId::try_from(*pczt.global().consensus_branch_id()).map_err(invalid)?;
-        if branch
+        if BranchId::from(branch.rules())
             .orchard_protocol_revision()
             .is_none_or(|r| r < OrchardProtocolRevision::V3)
         {
@@ -111,7 +113,9 @@ impl SpendDigests {
             .map_err(invalid)?
             .finish();
         digests.pending = Some(Pending {
-            branch,
+            branch: branch
+                .signing_id()
+                .map_err(|_| SpendError::UnsupportedConsensusBranch)?,
             lock_time,
             expiry,
             transparent: transparent

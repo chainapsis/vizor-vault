@@ -276,12 +276,12 @@ fn validate_inner(
     let context_bytes = value.len();
     let global = pczt.global();
     let wire = decode_global(global).map_err(|_| GovernanceValidationError::Structure)?;
-    let branch = TX1_BRANCH;
+    let branch = policy.consensus_branch;
     if !network_params(policy.network).is_nu_active(
         NetworkUpgrade::Nu6_3,
         BlockHeight::from_u32(witness.snapshot_height),
-    ) || BranchId::from(policy.consensus_branch) != branch
-        || *global.consensus_branch_id() != u32::from(branch)
+    ) || branch.raw() != u32::from(TX1_BRANCH)
+        || *global.consensus_branch_id() != branch.raw()
     {
         return Err(GovernanceValidationError::Snapshot);
     }
@@ -458,7 +458,7 @@ fn validate_inner(
         request_digest: *request.request_digest.as_bytes(),
         network: policy.network.into(),
         account_commitment: *request.account_commitment.as_bytes(),
-        consensus_branch_id: branch.into(),
+        consensus_branch_id: branch.raw(),
         round_id: witness.round_id,
         round_name: witness.round_name.clone(),
         snapshot_height: witness.snapshot_height,

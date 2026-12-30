@@ -1031,7 +1031,7 @@ mod tests {
             let identity = restore().process_viewing_identity().unwrap();
             let context = identity.signing_account();
             let policy = |req: &SigningRoundRequest| {
-                let branch = vizor_vault_core::SupportedConsensusBranch::from_pczt(
+                let branch = vizor_vault_core::TransactionBranch::from_pczt(
                     req.children()[0].request().pczt(),
                     vizor_vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
                 )
@@ -1077,7 +1077,7 @@ mod tests {
                     let request = SigningRoundRequest::decode(&bytes).unwrap();
                     let policy = policy(&request);
                     assert_eq!(
-                        policy.consensus_branch,
+                        policy.consensus_branch.rules(),
                         if built.pool == "quantum" {
                             vizor_vault_core::SupportedConsensusBranch::Nu8
                         } else {
@@ -1695,7 +1695,7 @@ mod tests {
             };
             let req_pb = hex::decode(&built.request_protobuf_hex).unwrap();
             let request = SigningRoundRequest::decode(&req_pb).unwrap();
-            let branch = vizor_vault_core::SupportedConsensusBranch::from_pczt(
+            let branch = vizor_vault_core::TransactionBranch::from_pczt(
                 request.children()[0].request().pczt(),
                 vizor_vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
             )

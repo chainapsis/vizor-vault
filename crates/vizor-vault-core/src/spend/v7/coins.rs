@@ -140,7 +140,7 @@ pub(super) fn analyze(
     .map_err(|_| SpendError::InvalidBalance)?;
     fields.value_deltas.fee = -ZatBalance::from_u64(fee).map_err(|_| SpendError::InvalidBalance)?;
     let effects = TransactionData::<Effects>::from_parts_v7_with_pq(
-        BranchId::Nu8,
+        bonsai::v7_signing_id(pczt).map_err(|_| SpendError::UnsupportedConsensusBranch)?,
         0,
         pczt.expiry_height(),
         pczt.transparent()
@@ -161,8 +161,12 @@ pub(super) fn analyze(
     effects
         .check_v7_transaction_rules()
         .map_err(|_| invalid("rules"))?;
-    let effect_hash =
-        *to_txid(TxVersion::V7, BranchId::Nu8, &effects.digest(TxIdDigester)).as_ref();
+    let effect_hash = *to_txid(
+        effects.version(),
+        effects.consensus_branch_id(),
+        &effects.digest(TxIdDigester),
+    )
+    .as_ref();
     let shielded_sighash = if bundle.is_some() {
         V7SignatureHashes::new(&effects, &pczt.pq_transparent().coins())
             .and_then(|h| h.shielded_sighashes(ShieldedBundleType::Ironwood))

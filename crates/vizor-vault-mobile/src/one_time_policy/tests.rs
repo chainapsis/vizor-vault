@@ -1,6 +1,16 @@
 use super::*;
 
 #[test]
+fn mobile_one_time_policy_rejects_direct_activation() {
+    static MOBILE: ExperimentalPolicy = mobile_policy();
+    let disabled = VaultNativeStatus::OneTimeAddressVerificationDisabled;
+    assert_eq!(MOBILE.set(1), disabled);
+    assert!(!MOBILE.enabled());
+    assert_eq!(MOBILE.capture(true), Err(disabled));
+    assert_eq!(MOBILE.capture(false).unwrap().check(), Ok(()));
+}
+
+#[test]
 fn one_time_policy_preserves_one_canonical_context_across_networks_and_hidden_identities() {
     let _guard = crate::lock_process_owner_for_test();
     let mut words = [0; vizor_vault_store::native_vault::WORD_COUNT];

@@ -24,7 +24,6 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
-import 'package:vizor_vault/core/design/widgets/pressable.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -83,9 +82,11 @@ Object _settingsNativeReply(MethodCall call) {
 
 class _Verification implements ExperimentalSettingClient {
   _Verification(this.fail);
+  int reads = 0;
   final bool fail;
   @override
   Future<ExperimentalPreference> read() async {
+    reads++;
     if (fail) {
       throw const NativeFailure(
         'one_time_address_verification_setting_unavailable',
@@ -132,11 +133,6 @@ const _groups = <String, List<(String, String, IconData?)>>{
   'Display': [('Theme', VaultSemanticIds.settingsTheme, VaultIcons.contrast)],
   'Experimental': [
     ('Testnet', VaultSemanticIds.settingsTestnet, VaultIcons.experimental),
-    (
-      'One-time address signing',
-      VaultSemanticIds.settingsOneTimeAddressVerification,
-      VaultIcons.oneTimeAddress,
-    ),
   ],
   'About': [
     (
@@ -170,6 +166,7 @@ Future<GlobalKey> _mount(
     profile: 'android-strongbox',
   );
   _displayVault = vault;
+  final verification = _Verification(fail);
   final app = AppController(
     signer,
     connections: connections,
@@ -182,7 +179,7 @@ Future<GlobalKey> _mount(
       ..selected = hidden
           ? WalletContextKind.passphrase
           : WalletContextKind.base,
-    oneTimeAddressVerificationService: _Verification(fail),
+    oneTimeAddressVerificationService: verification,
   );
   addTearDown(() {
     app.dispose();
@@ -206,6 +203,7 @@ Future<GlobalKey> _mount(
     ),
   );
   await tester.pumpAndSettle();
+  expect(verification.reads, 0);
   return boundary;
 }
 
@@ -834,7 +832,6 @@ void main() {
             VaultSemanticIds.settingsProtection,
             VaultSemanticIds.settingsAutoLock,
             VaultSemanticIds.settingsTestnet,
-            VaultSemanticIds.settingsOneTimeAddressVerification,
             VaultSemanticIds.settingsOfflineUpdate,
             VaultSemanticIds.retirementEntry,
           ];
@@ -1499,15 +1496,13 @@ void main() {
               ),
             );
           }
-          final qr = vaultControl(
-            VaultSemanticIds.settingsOneTimeAddressVerification,
-          );
-          await tester.ensureVisible(qr);
+          final testnet = vaultControl(VaultSemanticIds.settingsTestnet);
+          await tester.ensureVisible(testnet);
           await tester.pumpAndSettle();
           final toggle = tester.getRect(
-            find.descendant(of: qr, matching: find.byType(Switch)),
+            find.descendant(of: testnet, matching: find.byType(Switch)),
           );
-          final row = tester.getRect(qr);
+          final row = tester.getRect(testnet);
           if (direction == TextDirection.ltr) {
             expect(toggle.right, greaterThan(row.right - 30));
           } else {
@@ -2071,51 +2066,18 @@ void main() {
                   : ['Security', 'Experimental']) {
             await _show(tester, title);
             await capture(title.toLowerCase());
-            if (state == 'unchecked' && title == 'Experimental') {
-              final card = _section(title);
+            if (title == 'Experimental') {
               expect(
-                find.descendant(
-                  of: card,
-                  matching: find.text('Check setting again'),
-                ),
+                vaultControl(VaultSemanticIds.settingsTestnet),
                 findsOneWidget,
               );
-              final retryLabel = find.descendant(
-                of: card,
-                matching: find.text('Check setting again'),
-              );
-              final retry = tester.widget<Pressable>(
-                find
-                    .ancestor(of: retryLabel, matching: find.byType(Pressable))
-                    .first,
-              );
-              expect(retry.onPressed, isNotNull);
               expect(
-                find.descendant(
-                  of: find.byWidget(retry),
-                  matching: find.byIcon(VaultIcons.rotate),
+                vaultControl(
+                  VaultSemanticIds.settingsOneTimeAddressVerification,
                 ),
-                findsOneWidget,
+                findsNothing,
               );
-              final message = find.descendant(
-                of: card,
-                matching: find.text(
-                  title == 'Security'
-                      ? 'The setting could not be checked. Try again.'
-                      : 'This setting could not be checked. Try again.',
-                ),
-              );
-              expect(message, findsOneWidget);
-              expect(
-                tester.widget<Text>(message).style!.fontSize,
-                tester.element(message).type.callout.fontSize,
-              );
-              await Scrollable.ensureVisible(
-                tester.element(message),
-                alignment: .12,
-              );
-              await tester.pumpAndSettle();
-              await capture('${title.toLowerCase()}-retry');
+              expect(find.text('Check setting again'), findsNothing);
             }
             if (state == 'passphrase') {
               final passphrase = vaultControl(VaultSemanticIds.passphraseEntry);

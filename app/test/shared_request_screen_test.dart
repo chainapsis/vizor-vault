@@ -938,7 +938,6 @@ Future<void> _expectPaymentAccountOnlyInDetails(
 Future<void> _mountScreen(
   WidgetTester tester,
   _ScreenRig rig, {
-  Future<void> Function()? onOpenVaultSettings,
   Future<void> Function()? onOpenApplicationSettings,
   bool isPassphraseWallet = false,
   String? walletName,
@@ -951,7 +950,6 @@ Future<void> _mountScreen(
     onExit: rig.closeFromScreen,
     cameraBuilder: rig.camera.build,
     presentationService: rig.presentation,
-    onOpenVaultSettings: onOpenVaultSettings,
     onOpenApplicationSettings: onOpenApplicationSettings,
   );
   final app = MaterialApp(
@@ -1814,34 +1812,30 @@ void main() {
     }
   }
   for (final viewport in captureViewports) {
-    for (final (scenario, code, tone, title, settings) in [
+    for (final (scenario, code, tone, title) in [
       (
         'other-wallet',
         'binding_mismatch',
         ResultTone.neutral,
         ScreenCopy.otherWalletRefusal,
-        false,
       ),
       (
         'unverified-network',
         'network_mismatch',
         ResultTone.neutral,
         ScreenCopy.requestVerificationFailed,
-        false,
       ),
       (
         'unsupported-version',
         'unsupported_version',
         ResultTone.neutral,
         ScreenCopy.updateRequestRefusal,
-        false,
       ),
       (
         'one-time-off',
         'one_time_address_verification_disabled',
         ResultTone.neutral,
         ScreenCopy.oneTimeOffRefusal,
-        true,
       ),
     ]) {
       testWidgets('refusal $scenario at ${viewport.name}', (tester) async {
@@ -1859,7 +1853,6 @@ void main() {
         configureCaptureViewport(tester, viewport, safeArea: true);
         final boundary = GlobalKey();
         var exits = 0;
-        var settingsOpened = 0;
         await tester.pumpWidget(
           RepaintBoundary(
             key: boundary,
@@ -1869,7 +1862,6 @@ void main() {
               home: SharedRequestScreen(
                 controller: controller,
                 onExit: () async => exits++,
-                onOpenVaultSettings: () async => settingsOpened++,
                 presentationService: _PresentationService(),
               ),
             ),
@@ -1906,8 +1898,7 @@ void main() {
         expect(controller.approvalAttempt, 0);
         expect(service.approvals, isEmpty);
         expect(find.text(ScreenCopy.tryAgain), findsNothing);
-        final settingsButton = find.text(ScreenCopy.refusalOpenSettings);
-        expect(settingsButton, settings ? findsOneWidget : findsNothing);
+        expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
         final close = vaultControl(VaultSemanticIds.actionCloseRequest);
         expect(close.hitTestable(), findsOneWidget);
         await captureDesignSurface(
@@ -1916,7 +1907,6 @@ void main() {
           scenario: scenario,
           viewport: viewport,
           primaryControls: [
-            if (settings) ScreenCopy.refusalOpenSettings,
             if (scenario == 'unsupported-version') ScreenCopy.howToUpdate,
             code == 'unsupported_version'
                 ? ScreenCopy.backToHome
@@ -1928,7 +1918,6 @@ void main() {
             'reviewPresent': controller.review != null,
           },
         );
-        if (settings) await tester.tap(settingsButton);
         expect(find.text(ScreenCopy.lockVault), findsNothing);
         if (scenario == 'unsupported-version') {
           await tester.tap(find.text(ScreenCopy.howToUpdate));
@@ -1940,7 +1929,6 @@ void main() {
         await tester.tap(close);
         await tester.pumpAndSettle();
         expect(exits, 1);
-        expect(settingsOpened, settings ? 1 : 0);
         expect(service.approvals, isEmpty);
       });
     }
@@ -7389,14 +7377,7 @@ void main() {
     tester,
   ) async {
     final value = rig();
-    var settingsOpened = 0;
-    await _mountScreen(
-      tester,
-      value,
-      onOpenVaultSettings: () async {
-        settingsOpened++;
-      },
-    );
+    await _mountScreen(tester, value);
     await value.controller.close(
       message: SharedRequestController.wrongNetworkMessage,
     );
@@ -7407,56 +7388,37 @@ void main() {
     await tester.tap(closeButton);
     await _pumpFrames(tester);
     expect(value.exitCalls, 1);
-    expect(settingsOpened, 0);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-    'experimental refusal stays before review and opens Vault Settings',
-    (tester) async {
-      final value = rig();
-      var settingsCalls = 0;
-      await value.controller.start();
-      await _mountScreen(
-        tester,
-        value,
-        onOpenVaultSettings: () async {
-          settingsCalls++;
-          await value.closeFromScreen();
-        },
-      );
-      await value.emit(
-        _event(value.id!, 'error', {
-          'code': 'one_time_address_verification_disabled',
-        }),
-      );
-      await value.flush();
-      await _pumpFrames(tester, count: 6);
+  testWidgets('one-time refusal closes without offering a hidden setting', (
+    tester,
+  ) async {
+    final value = rig();
+    await value.controller.start();
+    await _mountScreen(tester, value);
+    await value.emit(
+      _event(value.id!, 'error', {
+        'code': 'one_time_address_verification_disabled',
+      }),
+    );
+    await value.flush();
+    await _pumpFrames(tester, count: 6);
 
-      expect(value.controller.hasCleanupFault, isFalse);
-      expect(value.controller.hasOwner, isFalse);
-      expect(find.text(ScreenCopy.oneTimeOffRefusal), findsOneWidget);
-      expect(find.text(ScreenCopy.oneTimeOffRefusalDetail), findsOneWidget);
-      expect(find.byType(SlideToApprove), findsNothing);
-      expect(find.text('Try again'), findsNothing);
-      expect(
-        find.text(ScreenCopy.refusalOpenSettings).hitTestable(),
-        findsOneWidget,
-      );
-      final settingsButton = vaultControl(VaultSemanticIds.settingsEntry);
-      final closeButton = vaultControl(VaultSemanticIds.actionCloseRequest);
-      expect(settingsButton.hitTestable(), findsOneWidget);
-      expect(closeButton.hitTestable(), findsOneWidget);
-      expect(
-        tester.getRect(settingsButton).top,
-        greaterThanOrEqualTo(tester.getRect(closeButton).bottom),
-      );
-      await tester.tap(find.text(ScreenCopy.refusalOpenSettings).hitTestable());
-      await _pumpFrames(tester, count: 6);
-      expect(settingsCalls, 1);
-      expect(value.exitCompleted, isTrue);
-    },
-  );
+    expect(value.controller.hasCleanupFault, isFalse);
+    expect(value.controller.hasOwner, isFalse);
+    expect(find.text(ScreenCopy.oneTimeOffRefusal), findsOneWidget);
+    expect(find.text(ScreenCopy.oneTimeOffRefusalDetail), findsOneWidget);
+    expect(find.byType(SlideToApprove), findsNothing);
+    expect(find.text('Try again'), findsNothing);
+    expect(vaultControl(VaultSemanticIds.settingsEntry), findsNothing);
+    expect(find.textContaining('Settings'), findsNothing);
+    final closeButton = vaultControl(VaultSemanticIds.actionCloseRequest);
+    expect(closeButton.hitTestable(), findsOneWidget);
+    await tester.tap(closeButton);
+    await _pumpFrames(tester, count: 6);
+    expect(value.exitCompleted, isTrue);
+  });
   for (final viewport in captureViewports) {
     for (final scene in [
       'scan',

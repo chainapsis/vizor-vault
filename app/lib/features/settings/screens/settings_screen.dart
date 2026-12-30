@@ -10,7 +10,6 @@ import 'security_log_screen.dart';
 import 'vault_signing_settings_screen.dart';
 import '../native/auto_lock_client.dart';
 import '../state/auto_lock_controller.dart';
-import '../state/experimental_setting_controller.dart';
 
 // Layout adapted from Nikita's lib/features/settings/settings_screen.dart and
 // settings_widgets.dart. Values and actions come from Vault's selected wallet.
@@ -32,7 +31,6 @@ import '../../../app/app_controller.dart';
 import '../../connectivity/state/connection_state_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/wallet/signer_network_client.dart';
-import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/shell_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../connectivity/widgets/home_connection_warning.dart';
@@ -223,7 +221,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void _loadPreferences() {
     if (!mounted) return;
     unawaited(controller.autoLock.load());
-    unawaited(controller.oneTimeAddressVerification.load());
     _loadUnlockSettingsWhenAvailable();
   }
 
@@ -515,48 +512,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
     ];
   }
-
-  List<Widget> _experimentalRows(
-    ExperimentalSettingController setting, {
-    required String title,
-    required IconData icon,
-    required String identifier,
-    required Color iconColor,
-    required String recheckKey,
-    required Future<void> Function(bool) onChanged,
-  }) => [
-    _BoolRow(
-      icon: icon,
-      title: title,
-      identifier: identifier,
-      value: setting.enabled,
-      available: setting.available,
-      changing: setting.changing,
-      temporarilyBusy: setting.busy,
-      iconColor: iconColor,
-      onChanged: !controller.busy && !setting.busy && setting.available
-          ? (on) => unawaited(onChanged(on))
-          : null,
-    ),
-    if (setting.message case final message?
-        when !isVaultToastCode(message.code))
-      _PreferenceNotice(text: controllerMessageText(message)),
-    if (!setting.available && !setting.busy && setting.message != null)
-      KeyedSubtree(
-        key: ValueKey(recheckKey),
-        child: _Row(
-          icon: VaultIcons.rotate,
-          title: ShellCopy.checkSettingAgain,
-          // A latched native fault requires an explicit OFF write. Enabling
-          // still takes a separate toggle after native confirmation.
-          onPressed: controller.busy
-              ? null
-              : () => unawaited(
-                  setting.needsRepair ? onChanged(false) : setting.load(),
-                ),
-        ),
-      ),
-  ];
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -871,16 +826,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         controller.walletDisplayContextToken ||
                     controller.networkSwitchFailed)
                   _PreferenceNotice(text: l10n.theNetworkCouldNotBeChanged),
-                ..._experimentalRows(
-                  controller.oneTimeAddressVerification,
-                  title: l10n.verificationSetting,
-                  icon: VaultIcons.oneTimeAddress,
-                  identifier:
-                      VaultSemanticIds.settingsOneTimeAddressVerification,
-                  iconColor: c.warnInk,
-                  recheckKey: 'one-time-address-verification-recheck',
-                  onChanged: controller.setOneTimeAddressVerification,
-                ),
               ],
             ),
             gap,

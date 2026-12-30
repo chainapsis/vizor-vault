@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 
 import 'support/design_capture.dart';
+import 'support/ime_composition.dart';
 
 TextInputClient _client(WidgetTester tester) =>
     tester.state(find.byType(VaultSecretTextField)) as TextInputClient;
@@ -88,6 +91,71 @@ void main() {
   }
 
   for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) {
+    for (final (label, steps, expected) in const [
+      ('Korean', hangulSequence, '한글'),
+      ('Japanese', japaneseSequence, '日本'),
+      ('Chinese', chineseSequence, '中文'),
+      ('accented', accentedSequence, 'éá'),
+    ]) {
+      testWidgets(
+        '$platform $label passphrase composes without editor echoes',
+        (tester) async {
+          final controller = await mount(tester, platform, 'extra');
+          await composeImeSequence(tester, () => _value(tester), steps);
+          final config = tester.testTextInput.setClientArgs!;
+          expect(config['inputType'], TextInputType.text.toJson());
+          expect(config['obscureText'], isTrue);
+          expect(config['autocorrect'], isFalse);
+          expect(config['enableSuggestions'], isFalse);
+          expect(config['enableInlinePrediction'], isFalse);
+          expect(config['enableInteractiveSelection'], isFalse);
+          expect(config['enableIMEPersonalizedLearning'], isFalse);
+          expect(config['autofill'], isNull);
+          final bytes = controller.takeBytes();
+          try {
+            expect(bytes, utf8.encode(expected));
+          } finally {
+            bytes.fillRange(0, bytes.length, 0);
+          }
+          expect(controller.isEmpty, isTrue);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+        },
+      );
+    }
+
+    testWidgets(
+      '$platform repeated edits skip rebuilds but corrections still sync',
+      (tester) async {
+        final controller = await mount(tester, platform, 'extra');
+        tester.testTextInput.enterText('한');
+        await tester.pump();
+        final mask = tester.widget<Text>(find.text('•'));
+        final initial = _sent(tester);
+        var notifications = 0;
+        controller.addListener(() => notifications++);
+        tester.testTextInput.updateEditingValue(_value(tester));
+        await tester.pump();
+        expect(notifications, 0);
+        expect(tester.widget<Text>(find.text('•')), same(mask));
+        final composing = _value(tester)
+            .copyWith(composing: const TextRange(start: 0, end: 1));
+        tester.testTextInput.updateEditingValue(composing);
+        await tester.pump();
+        expect(controller.isComposing, isTrue);
+        expect(notifications, 1);
+        expect(tester.widget<Text>(find.text('•')), same(mask));
+        expect(_sent(tester), initial);
+        _client(tester).updateEditingValue(
+          composing.copyWith(
+            selection: const TextSelection.collapsed(offset: 2),
+          ),
+        );
+        expect(_value(tester), composing);
+        expect(_sent(tester), initial + 1);
+        expect(notifications, 1);
+      },
+    );
+
     testWidgets(
       '$platform Vault keyboard keeps the caret in view without an IME',
       (tester) async {
@@ -193,7 +261,15 @@ void main() {
           tester.testTextInput.enterText(fixture);
           await tester.pump();
           expect(_sent(tester), initial);
-          tester.testTextInput.updateEditingValue(_value(tester));
+          final upstream = _value(tester).copyWith(
+            selection: _value(tester).selection
+                .copyWith(affinity: TextAffinity.upstream, isDirectional: true),
+          );
+          tester.testTextInput.updateEditingValue(upstream);
+          await tester.pump();
+          expect(_value(tester), upstream);
+          expect(_sent(tester), initial);
+          tester.testTextInput.updateEditingValue(upstream);
           await tester.pump();
           expect(_sent(tester), initial);
           await tester.sendKeyEvent(LogicalKeyboardKey.backspace);

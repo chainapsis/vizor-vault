@@ -344,10 +344,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get thisSettingCouldNotBeChanged => '未能更改此设置。请重新检查。';
 
   @override
-  String get turnOnOneTimeAddressSigning =>
-      '如需使用此请求，请在“设置”›“实验功能”中开启“一次性地址签名”。';
-
-  @override
   String get youCanContinue => '可以继续。';
 
   @override
@@ -585,9 +581,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get networkLabel => '网络';
-
-  @override
-  String get verificationSetting => '一次性地址签名';
 
   @override
   String get postQuantumAddress => '后量子地址';
@@ -897,9 +890,6 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get settings => '设置';
-
-  @override
-  String get experimentalFeatureIsOff => '实验功能已关闭';
 
   @override
   String get connectionQr => '账户二维码';
@@ -1421,9 +1411,6 @@ class AppLocalizationsZh extends AppLocalizations {
   String get receivingRequestLabel => '正在读取请求';
 
   @override
-  String get openVaultSettings => '打开 Vizor Vault 设置';
-
-  @override
   String get openSettings => '打开设置';
 
   @override
@@ -1594,19 +1581,16 @@ class AppLocalizationsZh extends AppLocalizations {
   String get lockVault => '锁定 Vizor Vault';
 
   @override
-  String get refusalOpenSettings => '打开设置';
-
-  @override
   String get howToUpdate => '查看更新方法';
 
   @override
   String get updateRequestRefusal => '请检查 Vizor Vault 更新';
 
   @override
-  String get oneTimeOffRefusal => '一次性地址已关闭';
+  String get oneTimeOffRefusal => '无法签名此请求';
 
   @override
-  String get oneTimeOffRefusalDetail => '请在“设置”›“实验功能”中开启，然后重新扫描。';
+  String get oneTimeOffRefusalDetail => '目前无法使用一次性地址签名。';
 
   @override
   String get unreadableQrRefusal => '无法读取此二维码';

@@ -187,7 +187,7 @@ void main() {
       await app.openRequestReview();
       await tester.pumpAndSettle();
       expect(find.text(ScreenCopy.requestVerificationFailed), findsOneWidget);
-      expect(find.text(ScreenCopy.refusalOpenSettings), findsNothing);
+      expect(find.text('Open settings'), findsNothing);
       expect(
         tester
             .widget<foundation.VaultButton>(

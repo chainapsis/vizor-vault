@@ -90,7 +90,7 @@ Wallet columns checked against `chainapsis/vizor-wallet` commit `eec17b7bb8ca760
 | 12 | Transparent shielding | works | works | works | **works** | `transparentShielding` on | M22 |  |
 | 13 | Donation | works | works | works | **works** | `donation` on | M1 |  |
 | 14 | Swap and Pay (ZEC deposit) | works | works | works | **works** | `swapDeposit` on | — | The deposit is an ordinary send |
-| 15 | Private swap (one-time deposit and refund addresses) | works | not supported | not supported | **works** | `privateSwap` on | — | Enable One-time address signing in Vault Settings under Experimental to spend funds from one-time addresses |
+| 15 | Private swap (one-time deposit and refund addresses) | works | not supported | not supported | **partial** | `privateSwap` on | — | Vault can sign standard inputs but refuses one-time and refund inputs while one-time signing is paused for NU9 |
 | 16 | Gift Card, single | works | works | works | **works** | `giftCard` on | — | Funding is an ordinary send |
 | 17 | Gift Card batch | works | works | works | **works** | `giftCardBatch` on | M2 | One transaction with several card outputs |
 | 18 | Several independent payments in one signing round | not supported | not supported | not supported | **partial** | — | M33 | Wallet's Vault send builds one payment or one linked TEX pair, never independent payment members. Vault still reviews an ordered batch of independent payments when a request supplies one. A single payment may carry several external outputs within the existing limits; that is one transaction/member, not this feature. Wallet parses multi-recipient ZIP 321 requests but pays none of them; a Gift Card batch is one transaction. |

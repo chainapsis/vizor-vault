@@ -39,7 +39,6 @@ abstract final class ScreenCopy {
   static String get carriesShielded => l10n.shieldedAddressKind;
   static String get carriesPostQuantumKeys => l10n.carriesPostQuantumKeys;
   static String get networkLabel => l10n.networkLabel;
-  static String get verificationSetting => l10n.verificationSetting;
   static String get postQuantumAddress => l10n.postQuantumAddress;
   static String get moveToPostQuantumFunds => l10n.moveToPostQuantumFunds;
   static String get withdrawFromPostQuantumFunds =>
@@ -65,7 +64,6 @@ abstract final class ScreenCopy {
       l10n.postQuantumFundsPaymentNote;
   static String get shieldedYours => l10n.shieldedYours;
   static String get transparentYours => l10n.transparentYours;
-  static String get settingOff => l10n.settingOff;
   static String get openControlCenterAdvice => l10n.openControlCenterAdvice;
   static String get bluetooth => l10n.bluetooth;
   static String get wifi => l10n.wifi;
@@ -231,7 +229,6 @@ abstract final class ScreenCopy {
   static String get removeThisVault => l10n.removeThisVault;
   static String get detailsForSupport => l10n.detailsForSupport;
   static String get settings => l10n.settings;
-  static String get experimentalFeatureIsOff => l10n.experimentalFeatureIsOff;
 
   // Account naming.
   static String accountNumberNonBreaking(String number) =>
@@ -482,7 +479,6 @@ abstract final class ScreenCopy {
   static String get pointCameraAtRequest => l10n.pointCameraAtRequest;
   static String get receivingRequestLabel => l10n.receivingRequestLabel;
   static String receivingRequest(int percent) => l10n.receivingRequest(percent);
-  static String get openVaultSettings => l10n.openVaultSettings;
   static String get openSettings => l10n.openSettings;
   static String get scanNewRequest => l10n.scanNewRequest;
   static String get tryAgain => l10n.tryAgain;
@@ -559,7 +555,6 @@ abstract final class ScreenCopy {
   static String get otherWalletRefusal => l10n.otherWalletRefusal;
   static String get otherWalletRefusalDetail => l10n.otherWalletRefusalDetail;
   static String get lockVault => l10n.lockVault;
-  static String get refusalOpenSettings => l10n.refusalOpenSettings;
   static String get howToUpdate => l10n.howToUpdate;
   static String get updateRequestRefusal => l10n.updateRequestRefusal;
   static String get oneTimeOffRefusal => l10n.oneTimeOffRefusal;

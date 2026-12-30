@@ -1,15 +1,15 @@
 //! Native-only selection of one supported branch before exact policy validation.
 
-use vizor_vault_core::{NetworkId, SupportedConsensusBranch, spend::SpendPolicy};
+use vizor_vault_core::{NetworkId, TransactionBranch, spend::SpendPolicy};
 
 use crate::VaultNativeStatus;
 
 pub(crate) fn branch_for_pczts<'a>(
     pczts: impl IntoIterator<Item = &'a [u8]>,
-) -> Result<SupportedConsensusBranch, vizor_vault_core::Error> {
+) -> Result<TransactionBranch, vizor_vault_core::Error> {
     let mut selected = None;
     for bytes in pczts {
-        let branch = SupportedConsensusBranch::from_pczt(
+        let branch = TransactionBranch::from_pczt(
             bytes,
             vizor_vault_core::spend::PROVISIONAL_MAX_SIGNER_PCZT_BYTES,
         )?;

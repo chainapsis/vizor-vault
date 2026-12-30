@@ -61,7 +61,20 @@ impl RoundPrepared {
         use vizor_vault_store::native_operation::SigningRoundApprovalError;
 
         let prepared = self.0;
-        let operation = prepared.approve(observed).map_err(|error| match error {
+        #[cfg(not(test))]
+        let approval = prepared.approve(observed);
+        #[cfg(test)]
+        let approval = if crate::one_time_policy::POLICY.enabled()
+            && prepared.requires_one_time_address_verification()
+        {
+            prepared.approve_one_time_fixture(observed)
+        } else {
+            prepared.approve(observed)
+        };
+        let operation = approval.map_err(|error| match error {
+            SigningRoundApprovalError::OneTimeAddressVerificationDisabled => {
+                VaultNativeStatus::OneTimeAddressVerificationDisabled
+            }
             SigningRoundApprovalError::BindingMismatch => VaultNativeStatus::BindingMismatch,
             SigningRoundApprovalError::EntropyUnavailable => VaultNativeStatus::Unavailable,
         })?;

@@ -73,7 +73,6 @@ class SharedRequestScreen extends StatefulWidget {
     this.isPassphraseWallet = false,
     this.cameraBuilder,
     this.presentationService,
-    this.onOpenVaultSettings,
     this.connectionWarning,
     this.connectionStatus,
     this.onOpenApplicationSettings,
@@ -92,7 +91,6 @@ class SharedRequestScreen extends StatefulWidget {
   final bool isPassphraseWallet;
   final CameraBuilder? cameraBuilder;
   final QrPresentationClient? presentationService;
-  final Future<void> Function()? onOpenVaultSettings;
   final Future<void> Function()? onOpenApplicationSettings;
 
   @override
@@ -333,9 +331,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         controller.busy || controller.cleanupDelayed || receiving || completing;
     final refusal =
         controller.message == SharedRequestController.unsupportedAddressMessage;
-    final experimentalFeatureOff =
-        controller.message ==
-        SharedRequestController.oneTimeAddressVerificationDisabledMessage;
     final cameraNotice = controller.message;
     final cameraSettings =
         cameraNotice?.code == ControllerMessageCode.cameraPermissionRequired;
@@ -455,7 +450,6 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
         : null;
     if (refusalPresentation != null) {
       final action = switch (refusalPresentation.action) {
-        RefusalAction.settings => widget.onOpenVaultSettings,
         RefusalAction.scanAgain
             when controller.canStart && !_needsNewPreparation(controller) =>
           retry,
@@ -477,7 +471,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
       );
     }
 
-    if (controller.message != null && !experimentalFeatureOff) {
+    if (controller.message != null) {
       final support = _requestStatusShowsSupport(controller)
           ? _supportDetails(controller)
           : null;
@@ -555,25 +549,11 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
               title: status.title,
               message: _requestStatusMessage(controller),
               supportDetails: _supportDetails(controller),
-              supplement: experimentalFeatureOff
-                  ? VaultSurface(
-                      child: VaultFactRow.request(
-                        label: ScreenCopy.verificationSetting,
-                        value: ScreenCopy.settingOff,
-                      ),
-                    )
-                  : null,
             ),
           ),
         ),
         bottomNavigationBar: Dock(
           children: [
-            if (experimentalFeatureOff && widget.onOpenVaultSettings != null)
-              VaultButton(
-                label: ScreenCopy.openVaultSettings,
-                identifier: VaultSemanticIds.settingsEntry,
-                onPressed: widget.onOpenVaultSettings,
-              ),
             if (controller.canStart && !_needsNewPreparation(controller))
               VaultButton(
                 label:
@@ -589,10 +569,7 @@ class _SharedRequestScreenState extends State<SharedRequestScreen>
             VaultButton(
               label: ScreenCopy.closeRequest,
               identifier: VaultSemanticIds.actionCloseRequest,
-              kind:
-                  _needsNewPreparation(controller) &&
-                      !(experimentalFeatureOff &&
-                          widget.onOpenVaultSettings != null)
+              kind: _needsNewPreparation(controller)
                   ? VaultButtonKind.primary
                   : VaultButtonKind.secondary,
               onPressed: widget.onExit,

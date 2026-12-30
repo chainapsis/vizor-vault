@@ -132,7 +132,7 @@ String controllerMessageText(
   ControllerMessageCode.experimentalSettingSaveFailed =>
     l10n.thisSettingCouldNotBeChanged,
   ControllerMessageCode.oneTimeAddressVerificationDisabled =>
-    l10n.turnOnOneTimeAddressSigning,
+    ScreenCopy.oneTimeOffRefusalDetail,
   ControllerMessageCode.connectionCleared => l10n.youCanContinue,
   ControllerMessageCode.connectionClearedWithLocation =>
     l10n.readyToScanConsiderTurningOff,

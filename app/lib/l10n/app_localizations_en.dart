@@ -407,10 +407,6 @@ class AppLocalizationsEn extends AppLocalizations {
       'This setting could not be changed. Check it again.';
 
   @override
-  String get turnOnOneTimeAddressSigning =>
-      'Turn on One-time address signing in Settings › Experimental to use this request.';
-
-  @override
   String get youCanContinue => 'You can continue.';
 
   @override
@@ -668,9 +664,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get networkLabel => 'Network';
-
-  @override
-  String get verificationSetting => 'One-time address signing';
 
   @override
   String get postQuantumAddress => 'Post-quantum address';
@@ -1000,9 +993,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settings => 'Settings';
-
-  @override
-  String get experimentalFeatureIsOff => 'Experimental feature is off';
 
   @override
   String get connectionQr => 'Account QR';
@@ -1550,9 +1540,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get receivingRequestLabel => 'Receiving request';
 
   @override
-  String get openVaultSettings => 'Open Vault settings';
-
-  @override
   String get openSettings => 'Open Settings';
 
   @override
@@ -1729,20 +1716,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get lockVault => 'Lock Vizor Vault';
 
   @override
-  String get refusalOpenSettings => 'Open settings';
-
-  @override
   String get howToUpdate => 'How to update';
 
   @override
   String get updateRequestRefusal => 'Check for a Vizor Vault update';
 
   @override
-  String get oneTimeOffRefusal => 'One-time addresses are off';
+  String get oneTimeOffRefusal => 'Can’t sign this request';
 
   @override
   String get oneTimeOffRefusalDetail =>
-      'Turn them on in Settings › Experimental, then scan again.';
+      'One-time address signing is currently unavailable.';
 
   @override
   String get unreadableQrRefusal => 'Vault can’t read this QR';
