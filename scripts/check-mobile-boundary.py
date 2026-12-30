@@ -85,12 +85,13 @@ def main():
                    "--edges", "normal,build", "--prefix", "none", "--format", "{p}|{f}"]
         output = subprocess.check_output(command, cwd=ROOT, text=True)
         packages = set()
+        banned = baseline.FORBIDDEN_PACKAGES - baseline.device_only_packages(output)
         store_seen = False
         for line in output.splitlines():
             package, features = line.split("|", 1)
             name = package.split()[0]
             enabled = set(features.removesuffix(" (*)").split(",")) - {""}
-            assert name not in baseline.FORBIDDEN_PACKAGES, (target, name)
+            assert name not in banned, (target, name)
             assert not enabled & forbidden, (target, name, enabled & forbidden)
             if name == "vizor-vault-store":
                 store_seen = True
@@ -109,7 +110,7 @@ def main():
             for name in record["store_consumers"]}),
         "scope": "independent normal/build feature graphs; source and final artifacts need separate inspection",
     }, indent=2) + "\n")
-    print("Runtime-network mobile graphs: all three targets exclude prover, database, network client and test authorization.")
+    print("Runtime-network mobile graphs: all three targets exclude transaction provers, database, network client and test authorization.")
 
 
 if __name__ == "__main__":

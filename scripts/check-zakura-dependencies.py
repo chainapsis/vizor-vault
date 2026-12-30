@@ -29,6 +29,7 @@ COMMON_VERSIONS = {
 }
 COMMON_VERSIONS.update({"zakura-hinoki": "0.6.0", "zakura-zcash-script": "0.0.5"})
 WALLET_VERSIONS = {
+    "zakura-transaction-wire": "0.1.0",
     "zakura-client-backend": "0.2.0-rc.14",
     "zakura-client-sqlite": "0.2.0-rc.14",
     "zakura-filters": "0.0.1-rc2",
