@@ -23,7 +23,7 @@ use zcash_primitives::transaction::{
     sighash::{SignableInput, V7SignatureHashes},
     v7::V7Fields,
 };
-use zcash_protocol::{consensus::BranchId, value::ZatBalance};
+use zcash_protocol::value::ZatBalance;
 
 use super::{
     Claim, CoinOutput, PqAccount, PqError, PqOutputKind, Signing, Spent, outputs,
@@ -171,7 +171,7 @@ pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects
     fields.value_deltas.transparent = fee;
     fields.value_deltas.fee = -fee;
     let effects = TransactionData::<Effects>::from_parts_v7_with_pq(
-        BranchId::Nu8,
+        super::v7_signing_id(pczt)?,
         0, // lock time
         pczt.expiry_height(),
         pczt.transparent()
