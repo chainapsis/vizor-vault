@@ -108,6 +108,7 @@ internal class AndroidSharedSpendCoordinator(
             response.metadata = metadata
             response.displayId = randomId()
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
+                "canonicalBytes" to metadata.canonicalBytes,
                 "frameCount" to metadata.frameCount, "coarserFrameCounts" to metadata.coarserFrameCounts,
                 "repairFrameCount" to metadata.repairFrameCount)
         } finally { packet.fill(0) }

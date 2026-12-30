@@ -133,12 +133,14 @@ final class SharedSpendResponse {
   const SharedSpendResponse._({
     required this.id,
     required this.displayId,
+    required this.canonicalBytes,
     required this.frameCount,
     required this.coarserFrameCounts,
     required this.repairFrameCount,
   });
   final String id;
   final String displayId;
+  final int canonicalBytes;
   final int frameCount;
 
   /// Rust indexes originals and parity contiguously at each density.
@@ -147,7 +149,11 @@ final class SharedSpendResponse {
 
   bool matchesProjection(NativeSigningRoundReview review) {
     if (review.purpose == NativeSigningRoundPurpose.keySwitch) {
-      return frameCount <= review.projectedResponseFragments &&
+      final packedFrames =
+          1 + (canonicalBytes - 1) ~/ ResponseLimits.responseFragmentBytes;
+      return canonicalBytes <= review.projectedResponseBytes &&
+          frameCount <= review.projectedResponseFragments &&
+          frameCount == packedFrames &&
           coarserFrameCounts.isEmpty;
     }
     return frameCount == review.projectedResponseFragments &&
@@ -527,6 +533,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           'phase',
           'ownerId',
           'displayId',
+          'canonicalBytes',
           'frameCount',
           'coarserFrameCounts',
           'repairFrameCount',
@@ -841,17 +848,19 @@ SharedSpendRevoked _revoked(String id, Object? value) {
 }
 
 SharedSpendResponse _response(String id, Object? value) {
-  // This receipt has no purpose/byte projection. The controller must match it
+  // This receipt has no purpose. The controller must match it
   // to the immutable family-bounded review before publishing any frame source.
   final reply = _exactMap(value, const {
     'version',
     'id',
     'phase',
     'displayId',
+    'canonicalBytes',
     'frameCount',
     'coarserFrameCounts',
     'repairFrameCount',
   });
+  final canonicalBytes = reply['canonicalBytes'];
   final frameCount = reply['frameCount'];
   final rawCoarser = reply['coarserFrameCounts'];
   final repair = reply['repairFrameCount'];
@@ -859,6 +868,9 @@ SharedSpendResponse _response(String id, Object? value) {
       reply['version'] != 1 ||
       reply['id'] != id ||
       reply['phase'] != 'response' ||
+      canonicalBytes is! int ||
+      canonicalBytes < 1 ||
+      canonicalBytes > ResponseLimits.maximumResponseBytes ||
       frameCount is! int ||
       frameCount < 1 ||
       frameCount > ResponseLimits.maximumFrames) {
@@ -884,6 +896,7 @@ SharedSpendResponse _response(String id, Object? value) {
   return SharedSpendResponse._(
     id: id,
     displayId: _hex64(reply['displayId']),
+    canonicalBytes: canonicalBytes,
     frameCount: frameCount,
     coarserFrameCounts: List<int>.unmodifiable(rawCoarser),
     repairFrameCount: repair,

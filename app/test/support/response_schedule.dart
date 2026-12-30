@@ -1,6 +1,7 @@
 import 'package:vizor_vault/core/qr/response_limits.dart';
 
 Map<String, Object> responseSchedule(int primary) => {
+  'canonicalBytes': (primary - 1) * ResponseLimits.responseFragmentBytes + 1,
   'frameCount': primary,
   'coarserFrameCounts': <int>[
     if (primary * 2 <= ResponseLimits.maximumCycleFrames) primary * 2,

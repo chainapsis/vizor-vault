@@ -4,5 +4,6 @@ enum IOSSigningRoundLimits {
   static let maximumResponseBytes = 131072
   static let maximumReviewBytes = 551994
   static let requestSourceParts = 256
+  static let responseFragmentBytes = 882
   static let votingUnitZat = 12500000
 }

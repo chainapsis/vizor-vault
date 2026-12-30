@@ -22,6 +22,7 @@ pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, count: usize) -> Result<()
 
 pub struct PaymentReview {
     summary: PaymentSummary,
+    funded_notes: usize,
     public: [u8; 36],
 }
 
@@ -34,6 +35,11 @@ impl std::fmt::Debug for PaymentReview {
 pub struct ApprovedPqShieldedPayment(PaymentReview);
 
 impl PaymentReview {
+    /// Display count from the reconstructed inputs, excluding zero-value padding.
+    pub fn funded_notes(&self) -> usize {
+        self.funded_notes
+    }
+
     pub fn summary(&self) -> &PaymentSummary {
         &self.summary
     }
@@ -61,6 +67,7 @@ impl ApprovedPqShieldedPayment {
 
 pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     let mut spent = BTreeSet::new();
+    let mut funded_notes = 0;
     let mut input_value = 0;
     let mut amount = 0;
     let mut change = 0;
@@ -74,6 +81,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             if !spent.insert(*nf) {
                 return Err(Error::DuplicateNullifier);
             }
+            funded_notes += usize::from(*value > 0);
             incoming += value;
         }
         for (i, output) in split.outputs.iter().enumerate() {
@@ -115,6 +123,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     }
     Ok(PaymentReview {
         public: f.public,
+        funded_notes,
         summary: PaymentSummary {
             network: f.network,
             account: f.account,

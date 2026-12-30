@@ -471,6 +471,7 @@ extension IOSSigningRoundCoordinator {
 
   private func descriptor(_ current: Operation, _ response: Response, _ displayId: String) -> [String: Any] {
     ["version": 1, "id": current.id, "phase": "response", "displayId": displayId,
+     "canonicalBytes": response.identity.canonicalBytes,
      "frameCount": response.identity.frameCount, "coarserFrameCounts": response.identity.coarserFrameCounts,
      "repairFrameCount": response.identity.repairFrameCount]
   }

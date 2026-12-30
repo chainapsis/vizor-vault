@@ -17,6 +17,7 @@ internal class SigningRoundReviewFacts(
         // The proof length is known only after signing. No other review uses an upper bound.
         return if (keySwitch) {
             metadata.canonicalBytes in 1..canonicalBytes && metadata.frameCount in 1..fragmentCount &&
+                metadata.frameCount == 1 + (metadata.canonicalBytes - 1) / ResponseLimits.responseFragmentBytes &&
                 metadata.coarserFrameCounts.isEmpty()
         } else {
             metadata.canonicalBytes == canonicalBytes && metadata.frameCount == fragmentCount

@@ -18,7 +18,7 @@ fn pin(path: &str, expected: &str) -> String {
 }
 
 /// Flutter reads the full table. Kotlin and Swift pin only what they or their tests read.
-const KOTLIN_LIMITS: [&str; 9] = [
+const KOTLIN_LIMITS: [&str; 10] = [
     "maximumEnvelopeBytes",
     "maximumFrames",
     "maximumMembers",
@@ -27,13 +27,15 @@ const KOTLIN_LIMITS: [&str; 9] = [
     "maximumSide",
     "requestSourceParts",
     "requestUniqueFragments",
+    "responseFragmentBytes",
     "votingUnitZat",
 ];
-const SWIFT_LIMITS: [&str; 5] = [
+const SWIFT_LIMITS: [&str; 6] = [
     "maximumFrames",
     "maximumResponseBytes",
     "maximumReviewBytes",
     "requestSourceParts",
+    "responseFragmentBytes",
     "votingUnitZat",
 ];
 
