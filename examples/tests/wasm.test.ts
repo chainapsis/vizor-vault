@@ -99,7 +99,9 @@ describe('Phase 2 WASM engine (live PCZT construction & cryptographic verificati
     expect(built.changeZat).toBe(built.inputZat - 42_000_000 - built.feeZat);
     expect(built.recipientAddress.startsWith('utest1')).toBe(true);
     expect(built.request.children).toHaveLength(1);
-    expect(built.request.children[0].pczt.length).toBeGreaterThan(500);
+    const child = built.request.children[0];
+    if (!('pczt' in child)) throw new Error('Expected a PCZT');
+    expect(child.pczt.length).toBeGreaterThan(500);
     expect(encodeSigningRoundRequestProtobuf(built.request).length).toBeGreaterThan(500);
   });
 

@@ -256,30 +256,54 @@ export function computeAccountCommitment(
   return domainHash(HASH_DOMAINS.ACCOUNT, preimage);
 }
 
+export enum RequestFormat {
+  Pczt = 0,
+  HwksKeySwitch = 1,
+  HwksPqShielded = 2,
+}
+
+type HwksFormat = RequestFormat.HwksKeySwitch | RequestFormat.HwksPqShielded;
+
+function validateRequestBody(body: Uint8Array, format: RequestFormat): void {
+  const hwks = bytesEqual(body.subarray(0, 4), encoder.encode('HWKS'));
+  if (format === RequestFormat.Pczt) {
+    if (hwks) throw new Error('HWKS body requires a typed request');
+    return validatePczt(body);
+  }
+  if (format !== RequestFormat.HwksKeySwitch && format !== RequestFormat.HwksPqShielded) {
+    throw new Error('Unknown HWKS request format');
+  }
+  const kind = format === RequestFormat.HwksKeySwitch ? 3 : 5;
+  if (!hwks || body.length > 16 * 1024 || body[4] !== 14 || body[5] !== kind) {
+    throw new Error('Invalid HWKS request body');
+  }
+}
+
 export function computeRequestDigest(
   requestId: Uint8Array,
   network: NetworkId,
   accountCommitment: Uint8Array,
-  pczt: Uint8Array
+  body: Uint8Array,
+  format: RequestFormat = RequestFormat.Pczt
 ): Uint8Array {
   if (requestId.length !== 32) throw new Error('requestId must be 32 bytes');
   if (accountCommitment.length !== 32) throw new Error('accountCommitment must be 32 bytes');
-  validatePczt(pczt);
+  validateRequestBody(body, format);
   const preimage = new ProtoWriter()
     .bytes(1, requestId)
     .uint32(2, network)
     .bytes(3, accountCommitment)
-    .bytes(4, pczt)
+    .bytes(4, body)
+    .uint32(5, format)
     .finish();
   return domainHash(HASH_DOMAINS.REQUEST, preimage);
 }
 
-export interface SigningRoundChild {
+export type SigningRoundChild = {
   ordinal: number;
   requestId: Uint8Array;
-  pczt: Uint8Array;
   requestDigest: Uint8Array;
-}
+} & ({ pczt: Uint8Array } | { format: HwksFormat; hwks: Uint8Array });
 
 export function computeRoundDigest(
   operationId: Uint8Array,
@@ -660,8 +684,9 @@ export function encodeSigningRoundRequestProtobuf(req: SigningRoundRequest): Uin
     const childBytes = new ProtoWriter()
       .uint32(1, child.ordinal)
       .bytes(2, child.requestId)
-      .bytes(3, child.pczt)
+      .bytes(3, 'hwks' in child ? child.hwks : child.pczt)
       .bytes(4, child.requestDigest)
+      .uint32(5, 'hwks' in child ? child.format : RequestFormat.Pczt)
       .finish();
     w.bytes(9, childBytes);
   }
@@ -723,7 +748,8 @@ export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoun
     let lastChildField = 0;
     let ordinal = 0;
     let requestId: Uint8Array | undefined;
-    let pczt: Uint8Array | undefined;
+    let format: RequestFormat = RequestFormat.Pczt;
+    let bodyBytes: Uint8Array | undefined;
     let requestDigest: Uint8Array | undefined;
 
     while (!cr.done) {
@@ -744,11 +770,19 @@ export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoun
           break;
         case 3:
           expectWire(wireType, WIRE_BYTES, 3);
-          pczt = cr.readBytes().slice();
+          bodyBytes = cr.readBytes().slice();
           break;
         case 4:
           expectWire(wireType, WIRE_BYTES, 4);
           requestDigest = expectFixed(cr.readBytes(), 32, 'request_digest');
+          break;
+        case 5:
+          expectWire(wireType, WIRE_VARINT, 5);
+          format = cr.readVarint();
+          if (rawChildren.length !== 1 ||
+              (format !== RequestFormat.HwksKeySwitch && format !== RequestFormat.HwksPqShielded)) {
+            throw new ProtoError('Invalid HWKS request format or member count');
+          }
           break;
         default:
           throw new ProtoError(`Unknown Transaction field ${fieldNumber}`);
@@ -758,16 +792,16 @@ export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoun
 
     if (ordinal !== idx) throw new Error(`Non-canonical child ordinal ${ordinal}`);
     if (!requestId) throw new Error('Missing Transaction request_id');
-    if (!pczt) throw new Error('Missing Transaction pczt');
-    validatePczt(pczt);
-    totalPcztBytes += pczt.length;
+    if (!bodyBytes) throw new Error('Missing Transaction body');
+    validateRequestBody(bodyBytes, format);
+    totalPcztBytes += bodyBytes.length;
     if (totalPcztBytes > MAX_SIGNING_TOTAL_PCZT_BYTES) {
       throw new Error(
         `Aggregate SigningRequest PCZT bytes exceed ${MAX_SIGNING_TOTAL_PCZT_BYTES}-byte limit`
       );
     }
     if (!requestDigest) throw new Error('Missing Transaction request_digest');
-    const expected = computeRequestDigest(requestId, network, accountCommitment, pczt);
+    const expected = computeRequestDigest(requestId, network, accountCommitment, bodyBytes, format);
     if (!bytesEqual(requestDigest, expected)) {
       throw new Error('Child request digest mismatch');
     }
@@ -780,7 +814,9 @@ export function decodeSigningRoundRequestProtobuf(body: Uint8Array): SigningRoun
     seenRequestIds.add(requestIdHex);
     seenRequestDigests.add(requestDigestHex);
 
-    return { ordinal, requestId, pczt, requestDigest };
+    return format === RequestFormat.Pczt
+      ? { ordinal, requestId, pczt: bodyBytes, requestDigest }
+      : { ordinal, requestId, format, hwks: bodyBytes, requestDigest };
   });
 
   const roundDigest = computeRoundDigest(operationId, network, accountCommitment, children);
@@ -810,15 +846,17 @@ export interface SigningRoundResponse {
   roundDigest: Uint8Array;
   aggregateReviewHash: Uint8Array;
   children: ActionSignature[][];
+  shieldedAuthorization?: { format: HwksFormat; bytes: Uint8Array };
   saplingProofKeys: { scope: SaplingProofKeyScope; key: Uint8Array }[];
 }
 
 export function decodeSigningRoundResponseProtobuf(
   body: Uint8Array,
-  options?: { pendingBonsai?: boolean }
+  options?: { pendingBonsai?: boolean; pendingFormat?: RequestFormat }
 ): SigningRoundResponse {
+  const format = options?.pendingFormat ?? RequestFormat.Pczt;
   const envelopeLimit =
-    options?.pendingBonsai === false
+    format === RequestFormat.Pczt && options?.pendingBonsai === false
       ? ORDINARY_RESPONSE_ENVELOPE_BYTES
       : PENDING_PQ_RESPONSE_ENVELOPE_BYTES;
   if (body.length === 0 || body.length > envelopeLimit) {
@@ -885,6 +923,30 @@ export function decodeSigningRoundResponseProtobuf(
   if (!roundDigest) throw new Error('Missing SigningResponse round_digest');
   if (!aggregateReviewHash) throw new Error('Missing SigningResponse aggregate_review_hash');
   if (rawMembers.length === 0) throw new Error('Empty response member list');
+
+  if (format !== RequestFormat.Pczt) {
+    if (format !== RequestFormat.HwksKeySwitch && format !== RequestFormat.HwksPqShielded) {
+      throw new Error('Unknown pending request format');
+    }
+    if (rawMembers.length !== 1 || rawProofKeys.length !== 0) {
+      throw new Error('Invalid HWKS response shape');
+    }
+    const member = new ProtoReader(rawMembers[0]);
+    const { fieldNumber, wireType } = member.readTag();
+    if (fieldNumber !== (format === RequestFormat.HwksKeySwitch ? 5 : 4)) {
+      throw new Error('Wrong HWKS authorization kind');
+    }
+    expectWire(wireType, WIRE_BYTES, fieldNumber);
+    const bytes = member.readBytes().slice();
+    member.expectEnd();
+    if (!bytes.length || (format === RequestFormat.HwksPqShielded && bytes.length !== 8954)) {
+      throw new Error('Invalid HWKS authorization size');
+    }
+    return {
+      operationId, network, accountCommitment, roundDigest, aggregateReviewHash,
+      children: [[]], saplingProofKeys: [], shieldedAuthorization: { format, bytes },
+    };
+  }
 
   let totalSignatures = 0;
   let pqCount = 0;
@@ -1048,6 +1110,16 @@ export function encodeSigningRoundResponseProtobuf(resp: SigningRoundResponse): 
     .bytes(7, resp.roundDigest)
     .bytes(8, resp.aggregateReviewHash);
 
+  if (resp.shieldedAuthorization) {
+    const { format, bytes } = resp.shieldedAuthorization;
+    if (resp.children.length !== 1 || resp.children[0].length || resp.saplingProofKeys.length) {
+      throw new Error('Mixed HWKS authorization');
+    }
+    const field = format === RequestFormat.HwksKeySwitch ? 5 : 4;
+    const body = w.bytes(10, new ProtoWriter().bytes(field, bytes).finish()).finish();
+    decodeSigningRoundResponseProtobuf(body, { pendingFormat: format });
+    return body;
+  }
   for (const sigs of resp.children) {
     const mw = new ProtoWriter()
       .packedUint32(
@@ -1142,6 +1214,7 @@ export function describeVerificationOutcome(result: VerificationResult): Verific
  * `SHA-256(concat(uint8(pool) || uint32_le(action_index) || signature))`.
  */
 export function computeResponseSignatureDigestHex(response: SigningRoundResponse): string {
+  if (response.shieldedAuthorization) return bytesToHex(sha256(response.shieldedAuthorization.bytes));
   const chunks: Uint8Array[] = [];
   let totalLen = 0;
   for (const member of response.children) {
@@ -1187,6 +1260,9 @@ export function verifySigningRoundResponse(
     }
   }
 
+  if (request.children.some((child) => 'hwks' in child) || response.shieldedAuthorization) {
+    throw new Error('HWKS verification requires the original wallet transaction');
+  }
   if (!bytesEqual(response.operationId, request.operationId)) {
     return {
       ok: false,

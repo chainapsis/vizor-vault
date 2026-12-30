@@ -91,6 +91,15 @@ pub enum ReviewedRequest {
 }
 
 impl ReviewedRequest {
+    /// The same member protobuf used by the independent review binding.
+    pub fn canonical_review_bytes(&self) -> Result<zeroize::Zeroizing<Vec<u8>>, KeySwitchError> {
+        protobuf::encode(super::MAX_REQUEST_BYTES, |w| match self {
+            Self::KeySwitch(review) => review.write(w),
+            Self::PqShielded(review) => review.write(w),
+        })
+        .map_err(|_| KeySwitchError::TooLarge)
+    }
+
     pub(super) fn binding(
         &self,
         request: &vizor_vault_protocol::signing_round::SigningRoundRequest,

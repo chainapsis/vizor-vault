@@ -582,6 +582,26 @@ impl VaultProcessViewingIdentity {
         &self.binding
     }
 
+    /// The offline Testnet signer has no live tip. Reject expiries at or
+    /// before the last scheduled upgrade, never taking a tip from the QR.
+    pub fn prepare_hwks_request(
+        &self,
+        request: vizor_vault_protocol::signing_round::SigningRoundRequest,
+    ) -> Result<
+        crate::native_operation::PreparedHwksRound,
+        vizor_vault_core::shielded_pq::KeySwitchError,
+    > {
+        use vizor_vault_core::shielded_pq::KeySwitchError;
+        use zcash_protocol::consensus::NetworkUpgrade;
+        if request.network() == NetworkId::Mainnet || self.binding.network == NetworkId::Mainnet {
+            return Err(KeySwitchError::MainnetBlockedPendingAudit);
+        }
+        let floor = crate::network_params(self.binding.network)
+            .activation_height(NetworkUpgrade::Nu8)
+            .ok_or(KeySwitchError::InvalidExpiry)?;
+        crate::native_operation::PreparedHwksRound::prepare(self, request, floor.into())
+    }
+
     /// Prepares one independent review from the selected process identity.
     /// This grants no signing or publication authority.
     pub fn prepare_signing_request(
@@ -841,6 +861,46 @@ impl VaultMaterial {
         passphrase: &crate::passphrase::NativePassphrase,
     ) -> Result<Box<Zeroizing<[u8; 64]>>, VaultError> {
         self.seed_with_normalized_passphrase(passphrase.normalized())
+    }
+
+    /// Consume the operation before deriving any key. Only the protected
+    /// material and selected native passphrase can supply this seed.
+    pub fn finish_hwks_authorized(
+        self,
+        operation: NativeSigningRoundOperation<crate::native_operation::PreparedHwksRound>,
+        lease: &[u8; 32],
+        passphrase: Option<&crate::passphrase::NativePassphrase>,
+        authorized: &VaultProcessViewingIdentity,
+    ) -> Result<CompletedSigningRound, VaultSigningRoundFinishError> {
+        use VaultSigningRoundFinishError::{Material, Round};
+        if !operation.matches_lease(lease) {
+            return Err(Round(SigningRoundFinishError::LeaseMismatch));
+        }
+        if self.network != NetworkId::Testnet || authorized.binding.network != self.network {
+            return Err(Round(SigningRoundFinishError::IdentityMismatch));
+        }
+        let seed = match passphrase {
+            Some(value) => self.seed_with_passphrase(value),
+            None => self.seed(),
+        }
+        .map_err(Material)?;
+        let export = self
+            .account_export_from_seed(seed.as_slice())
+            .map_err(Material)?;
+        let fresh =
+            Self::identity_from_export(TemporaryAccountExport::new(export)).map_err(Material)?;
+        if !authorized.matches(&fresh) {
+            return Err(Round(SigningRoundFinishError::IdentityMismatch));
+        }
+        let account = vizor_vault_core::shielded_pq::Account::derive(
+            vizor_vault_core::shielded_pq::Network::Testnet,
+            self.account_index.value(),
+            seed.as_slice(),
+        )
+        .map_err(|_| Round(SigningRoundFinishError::IdentityMismatch))?;
+        drop(seed);
+        drop(self);
+        operation.finish_hwks(&fresh, account).map_err(Round)
     }
 
     pub fn word_indices(&self) -> Result<Zeroizing<[u16; WORD_COUNT]>, VaultError> {

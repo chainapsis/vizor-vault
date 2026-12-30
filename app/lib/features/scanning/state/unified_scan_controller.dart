@@ -975,6 +975,15 @@ final class UnifiedScanController extends ChangeNotifier {
     'unsupported_request' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequest,
     ),
+    'mainnet_blocked_pending_audit' => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequest,
+    ),
+    'hybrid_not_supported' => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequest,
+    ),
+    'fee_exceeds_minimum' => const ControllerMessage(
+      ControllerMessageCode.unsupportedRequest,
+    ),
     'unsupported_version' => const ControllerMessage(
       ControllerMessageCode.unsupportedRequestVersion,
     ),

@@ -78,7 +78,22 @@ enum VaultNativeStatus {
     VaultNativeStatusCategory.refusal,
     'pq_transparent_not_owned',
   ),
-  unreviewableMemo(35, VaultNativeStatusCategory.refusal, 'unreviewable_memo');
+  unreviewableMemo(35, VaultNativeStatusCategory.refusal, 'unreviewable_memo'),
+  mainnetBlockedPendingAudit(
+    36,
+    VaultNativeStatusCategory.refusal,
+    'mainnet_blocked_pending_audit',
+  ),
+  hybridNotSupported(
+    37,
+    VaultNativeStatusCategory.refusal,
+    'hybrid_not_supported',
+  ),
+  feeExceedsMinimum(
+    38,
+    VaultNativeStatusCategory.refusal,
+    'fee_exceeds_minimum',
+  );
 
   const VaultNativeStatus(this.wireValue, this.category, this.refusalName);
 
@@ -119,6 +134,9 @@ const vaultUnifiedScanRefusalNames = <String>{
   'mixed_purpose',
   'expiry_out_of_range',
   'unreviewable_memo',
+  'mainnet_blocked_pending_audit',
+  'hybrid_not_supported',
+  'fee_exceeds_minimum',
 };
 
 /// Refusal codes the credential admission boundary decodes, as channels spell them.

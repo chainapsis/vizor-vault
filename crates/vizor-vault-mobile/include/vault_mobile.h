@@ -338,6 +338,9 @@ enum {
   VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
   VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33,
   VAULT_STATUS_UNREVIEWABLE_MEMO = 35,
+  VAULT_STATUS_MAINNET_BLOCKED_PENDING_AUDIT = 36,
+  VAULT_STATUS_HYBRID_NOT_SUPPORTED = 37,
+  VAULT_STATUS_FEE_EXCEEDS_MINIMUM = 38,
 };
 /* END generated VaultNativeStatus */
 
@@ -1492,6 +1495,12 @@ typedef struct VaultRoundHiddenAcknowledgeResult {
   VaultRoundResponseHandle response;
 } VaultRoundHiddenAcknowledgeResult;
 
+/* One HWKS member uses purpose "key_switch" or "pq_shielded". The first
+ * includes self_upgrade_only, moved_to_new_keys_zat and external_outputs in
+ * content. The second includes total_inputs, payment and change_zat. Both
+ * carry fee_zat and total_leaving_zat. When response_size_is_upper_bound
+ * is true, use redisplay metadata for the actual QR frame count. Key Switch
+ * offers only the primary 882-byte cycle and its repair slots. */
 typedef struct VaultRoundReviewResult {
   uint32_t status;
   VaultNativeToken review;

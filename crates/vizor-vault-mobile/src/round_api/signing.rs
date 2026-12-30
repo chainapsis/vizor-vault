@@ -198,6 +198,12 @@ fn review_request(
     limits: SigningRoundLimits,
     request_identity: RoundRequestIdentity,
 ) -> Result<ReviewedRequest, VaultNativeStatus> {
+    if request.network() != policy.network() {
+        return Err(VaultNativeStatus::NetworkMismatch);
+    }
+    if request.format() != vizor_vault_protocol::RequestFormat::Pczt {
+        return review_hwks(identity, request, limits, request_identity);
+    }
     let policy = policy.resolve(&request)?;
     let prepared = identity
         .prepare_signing_request(policy, request, limits)
@@ -267,8 +273,96 @@ fn review_request(
         review: review.binding,
     };
     Ok(ReviewedRequest {
-        prepared: RoundPrepared(Box::new(prepared)),
+        prepared: RoundPrepared::Pczt(Box::new(prepared)),
         review,
+        binding,
+    })
+}
+
+fn review_hwks(
+    identity: &VaultProcessViewingIdentity,
+    request: SigningRoundRequest,
+    limits: SigningRoundLimits,
+    request_identity: RoundRequestIdentity,
+) -> Result<ReviewedRequest, VaultNativeStatus> {
+    use vizor_vault_core::shielded_pq::{KeySwitchError as Error, ReviewedRequest as Hwks};
+    use vizor_vault_protocol::{
+        BONSAI_LITE_SIGNATURE_BYTES, ReviewHash,
+        signing_limits::PQ_RESPONSE,
+        signing_round::{SigningRoundResponse, SigningRoundResponseItem},
+    };
+    let prepared = identity
+        .prepare_hwks_request(request)
+        .map_err(|error| match error {
+            Error::MainnetBlockedPendingAudit => VaultNativeStatus::MainnetBlockedPendingAudit,
+            Error::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
+            Error::FeeExceedsMinimum => VaultNativeStatus::FeeExceedsMinimum,
+            Error::InvalidExpiry => VaultNativeStatus::ExpiryOutOfRange,
+            Error::InvalidKey | Error::ReviewChanged => VaultNativeStatus::BindingMismatch,
+            Error::TooLarge => VaultNativeStatus::ResourceLimit,
+            Error::InvalidMemo | Error::NonEmptyMemo => VaultNativeStatus::UnreviewableMemo,
+            _ => VaultNativeStatus::InvalidInput,
+        })?;
+    let (purpose, fee_zat, total_leaving_zat, bytes) = match prepared.review() {
+        Hwks::KeySwitch(r) => (
+            2,
+            r.summary().fee,
+            r.summary().total_leaving_zat,
+            PQ_RESPONSE.bytes,
+        ),
+        Hwks::PqShielded(r) => {
+            let item = SigningRoundResponseItem::pq_shielded(vec![0; BONSAI_LITE_SIGNATURE_BYTES])
+                .map_err(|_| VaultNativeStatus::ResponseLimit)?;
+            let size = SigningRoundResponse::new(
+                prepared.request(),
+                ReviewHash::new(*prepared.binding().as_bytes()),
+                vec![item],
+            )
+            .and_then(|response| response.encode_sensitive())
+            .map_err(|_| VaultNativeStatus::ResponseLimit)?
+            .len();
+            (3, r.summary().fee, r.summary().total_leaving_zat, size)
+        }
+    };
+    let geometry = review_geometry(
+        bytes,
+        bytes.div_ceil(display::SPEND_RESPONSE_FRAGMENT_BYTES),
+        PQ_RESPONSE,
+    )?;
+    let member = prepared
+        .review()
+        .canonical_review_bytes()
+        .map_err(|_| VaultNativeStatus::ResourceLimit)?;
+    let size = member
+        .len()
+        .checked_add(18)
+        .filter(|n| *n <= limits.max_review_bytes())
+        .ok_or(VaultNativeStatus::ResourceLimit)?;
+    let mut payload = Zeroizing::new(Vec::with_capacity(size));
+    payload.extend_from_slice(b"SRVW\x02");
+    payload.extend_from_slice(&1u32.to_be_bytes());
+    payload.extend_from_slice(&prepared.request().children()[0].ordinal().to_be_bytes());
+    payload.push(purpose);
+    payload.extend_from_slice(&(member.len() as u32).to_be_bytes());
+    payload.extend_from_slice(&member);
+    let review_json = spend_api::encode_hwks_review(&prepared, bytes, geometry.fragment_count)?;
+    let binding = RoundOwnerBinding {
+        experimental: crate::one_time_policy::POLICY.capture(false)?,
+        request: request_identity,
+        review: prepared.binding(),
+    };
+    Ok(ReviewedRequest {
+        review: Arc::new(RoundReviewData {
+            payload,
+            review_json,
+            binding: prepared.binding(),
+            fee_zat,
+            total_leaving_zat,
+            pools: vec![],
+            verified_intermediates: vec![],
+            geometry,
+        }),
+        prepared: RoundPrepared::Hwks(Box::new(prepared)),
         binding,
     })
 }
@@ -1050,9 +1144,16 @@ pub fn finish(
             .geometry()
             .map_err(|_| VaultNativeStatus::ResponseLimit)?,
     );
-    if geometry.canonical_bytes != marker.6.canonical_bytes
-        || geometry.fragment_count != marker.6.fragment_count
-    {
+    // Hinoki proof length varies with prover randomness. Only this format
+    // reserves a ceiling. Every other response must match its exact projection.
+    let fits = if marker.5.request.format == vizor_vault_protocol::RequestFormat::HwksKeySwitch {
+        geometry.canonical_bytes <= marker.6.canonical_bytes
+            && geometry.fragment_count <= marker.6.fragment_count
+    } else {
+        geometry.canonical_bytes == marker.6.canonical_bytes
+            && geometry.fragment_count == marker.6.fragment_count
+    };
+    if !fits {
         return Err(VaultNativeStatus::ResponseLimit);
     }
     let metadata = completed
