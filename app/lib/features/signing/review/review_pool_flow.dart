@@ -147,6 +147,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
           );
         },
       );
+      await _sheetRoute?.completed;
       _sheetRoute = null;
       _sheetNavigator = null;
     }

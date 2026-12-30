@@ -159,7 +159,7 @@ extension _SettingsSheets on _SettingsScreenState {
 
     owner.addListener(retire);
     try {
-      return await showVaultDetailsSheet<T>(
+      final result = await showVaultDetailsSheet<T>(
         context,
         title: title,
         child: Builder(
@@ -170,6 +170,9 @@ extension _SettingsSheets on _SettingsScreenState {
           },
         ),
       );
+      // Switching wallets can replace the navigator containing this sheet.
+      await route?.completed;
+      return result;
     } finally {
       owner.removeListener(retire);
     }

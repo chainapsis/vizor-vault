@@ -351,7 +351,9 @@ class _RecoveryInputScreenState extends State<RecoveryInputScreen>
     _keyboardPref =
         widget.vaultKeyboard ?? VaultKeyboardScope.preferenceOf(context);
     _reduced = VaultMotion.reduced(context);
-    final routeCurrent = ModalRoute.of(context)?.isCurrent ?? true;
+    final sheetVisible = VaultSheetActivity.visibleOf(context);
+    final routeCurrent =
+        (ModalRoute.of(context)?.isCurrent ?? true) && !sheetVisible;
     if (routeCurrent != _routeCurrent) {
       _routeCurrent = routeCurrent;
       if (!_routeCurrent) {

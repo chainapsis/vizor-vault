@@ -51,7 +51,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      result.whenComplete(() => completed = true);
+      ModalRoute.of(tester.element(find.text('Sheet body')))!.completed
+          .whenComplete(() => completed = true);
       final surface = sheetSurface();
       final start = tester.getTopLeft(surface) + const Offset(120, 12);
       final drag = method == 'drag' || method == 'fling';
@@ -73,6 +74,7 @@ void main() {
         await tester.pump();
         expect(completed, isFalse);
       }, frames: drag ? const [8, 16, 32, 48] : const [16, 48, 96, 140]);
+      expect(completed, isTrue);
       expect(await result, method == 'action' ? isTrue : isNull);
     });
   }

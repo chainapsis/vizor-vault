@@ -16,9 +16,31 @@ import '../theme/tokens.dart';
 part 'vault_row_press.dart';
 part 'vault_sheet_contents.dart';
 
+/// A panel above the navigator must stay hidden until the overlay leaves,
+/// even though the screen below becomes current as soon as the route pops.
+class VaultSheetActivity extends InheritedWidget {
+  const VaultSheetActivity({
+    super.key,
+    required this.visible,
+    required this.track,
+    required super.child,
+  });
+
+  final bool visible;
+  final ValueChanged<Future<void>> track;
+
+  static bool visibleOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<VaultSheetActivity>()
+          ?.visible ??
+      false;
+
+  @override
+  bool updateShouldNotify(VaultSheetActivity oldWidget) =>
+      visible != oldWidget.visible;
+}
+
 /// One route policy for floating sheets and the edge-attached private sheet.
-/// Resolve only when the overlay leaves. A pop result can change the wallet,
-/// replace the page, or bring a keyboard back above the outgoing sheet.
 Future<T?> showVaultSheetRoute<T>(
   BuildContext context, {
   required WidgetBuilder builder,
@@ -65,8 +87,11 @@ Future<T?> showVaultSheetRoute<T>(
           )
         : builder,
   );
-  unawaited(navigator.push(route));
-  return route.completed;
+  final activity = context.getInheritedWidgetOfExactType<VaultSheetActivity>();
+  final result = navigator.push(route);
+  activity?.track(route.completed);
+  // Setup cancellation must retire its draft immediately on confirmation.
+  return result;
 }
 
 /// Details retain their content and warnings without nesting another card.
