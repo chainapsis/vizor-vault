@@ -183,7 +183,7 @@ fn other_vault() -> Zeroizing<Vec<u8>> {
 }
 
 #[test]
-fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
+fn both_account_modes_share_the_signed_shielded_extension() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     let shown = account_qr(&selection.payload).unwrap();
@@ -199,7 +199,18 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
     let shielded = shielded_export();
     let bytes = shown_bytes(&shown, &shielded, derived(None));
     let account = decoded(&bytes);
-    // The same account as the account QR without keys, which keeps its bytes.
+    assert!(account.shielded_pq_keys.is_some());
+    assert!(decoded(&shielded).shielded_pq_keys.is_some());
+    for (body, body_len, frame_len) in [(&shielded[..], 748, 772), (&bytes[..], 862, 886)] {
+        let message = Message::AccountExport(decoded(body));
+        let mut encoder = vizor_vault_protocol::QrFrameEncoder::for_account(&message).unwrap();
+        assert_eq!(encoder.fragment_count(), 1);
+        assert!(body.len() <= vizor_vault_protocol::MAX_ACCOUNT_BODY_BYTES);
+        assert!(body.len() <= vizor_vault_protocol::MAX_FRAGMENT_DATA_BYTES);
+        assert_eq!(body.len(), body_len);
+        assert_eq!(encoder.next_frame().unwrap().len(), frame_len);
+    }
+    // Removing only ZIP 333 preserves the complete shielded disclosure.
     assert!(account.same_account_and_fingerprint(&decoded(&shielded)));
     assert_eq!(
         Message::AccountExport(account.clone().with_pq_keys(None))
