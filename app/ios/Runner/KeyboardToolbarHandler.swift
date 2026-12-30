@@ -1,5 +1,37 @@
 import Flutter
+import ObjectiveC.runtime
 import UIKit
+
+/// Keeps text typed into Vault off the system pasteboard. Hangul input needs
+/// Flutter's text view to accept keyboard replacement ranges, and that view's
+/// own `copy:` and `cut:` would otherwise export selected text in the clear.
+enum VaultTextExportGuard {
+  /// Replaces the engine export actions once; false means the engine changed shape.
+  static let installed: Bool = {
+    guard let view = NSClassFromString("FlutterTextInputView") else { return false }
+    let copy = #selector(UIResponderStandardEditActions.copy(_:))
+    let cut = #selector(UIResponderStandardEditActions.cut(_:))
+    let selectAll = #selector(UIResponderStandardEditActions.selectAll(_:))
+    let canPerform = #selector(UIResponder.canPerformAction(_:withSender:))
+    guard let copyMethod = class_getInstanceMethod(view, copy),
+          let cutMethod = class_getInstanceMethod(view, cut),
+          let canPerformMethod = class_getInstanceMethod(view, canPerform),
+          // An inherited method would change UIKit's class instead of Flutter's.
+          [(copy, copyMethod), (cut, cutMethod), (canPerform, canPerformMethod)].allSatisfy({
+            class_getInstanceMethod(class_getSuperclass(view), $0.0) != $0.1
+          }) else { return false }
+    let ignore: @convention(block) (AnyObject, AnyObject?) -> Void = { _, _ in }
+    method_setImplementation(copyMethod, imp_implementationWithBlock(ignore))
+    method_setImplementation(cutMethod, imp_implementationWithBlock(ignore))
+    typealias CanPerform = @convention(c) (AnyObject, Selector, Selector, AnyObject?) -> Bool
+    let original = unsafeBitCast(method_getImplementation(canPerformMethod), to: CanPerform.self)
+    let filtered: @convention(block) (AnyObject, Selector, AnyObject?) -> Bool = { target, action, sender in
+      action != copy && action != cut && action != selectAll && original(target, canPerform, action, sender)
+    }
+    method_setImplementation(canPerformMethod, imp_implementationWithBlock(filtered))
+    return true
+  }()
+}
 
 /// Reports OS keyboard geometry and prepares secure input traits. Flutter
 /// owns dismiss-control rendering, layout, accessibility and focus changes.

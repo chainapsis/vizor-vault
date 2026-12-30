@@ -197,6 +197,49 @@ final class VaultKeyboardToolbarHandlerTests: XCTestCase {
     await fixture.drain()
     XCTAssertEqual(fixture.messenger.keyboardFrames.last, ["startInset": 0, "endInset": 0])
   }
+
+  func testFlutterTextInputViewBlocksCopyCutAndSelectAllMenuExport() throws {
+    XCTAssertTrue(VaultTextExportGuard.installed)
+    let cls: AnyClass = try XCTUnwrap(NSClassFromString("FlutterTextInputView"))
+    let initSelector = NSSelectorFromString("initWithOwner:")
+    let method = try XCTUnwrap(class_getInstanceMethod(cls, initSelector))
+    typealias InitWithOwner = @convention(c) (AnyObject, Selector, AnyObject?) -> Unmanaged<UIView>?
+    let initFn = unsafeBitCast(method_getImplementation(method), to: InitWithOwner.self)
+    let raw = try XCTUnwrap((cls as? NSObject.Type)?.perform(NSSelectorFromString("alloc"))?.takeUnretainedValue())
+    let input = try XCTUnwrap(initFn(raw, initSelector, nil)?.takeRetainedValue())
+    let textInput = try XCTUnwrap(input as? (UIView & UITextInput))
+    textInput.configureIfSupported()
+    textInput.insertText("한글패스프레이즈")
+    if let range = textInput.textRange(from: textInput.beginningOfDocument, to: textInput.endOfDocument) {
+      textInput.selectedTextRange = range
+    }
+    let previous = UIPasteboard.general.string
+    defer { UIPasteboard.general.string = previous }
+    UIPasteboard.general.string = "sentinel"
+    XCTAssertFalse(input.canPerformAction(#selector(UIResponderStandardEditActions.copy(_:)), withSender: nil))
+    XCTAssertFalse(input.canPerformAction(#selector(UIResponderStandardEditActions.cut(_:)), withSender: nil))
+    XCTAssertFalse(input.canPerformAction(#selector(UIResponderStandardEditActions.selectAll(_:)), withSender: nil))
+    input.perform(#selector(UIResponderStandardEditActions.copy(_:)), with: nil)
+    input.perform(#selector(UIResponderStandardEditActions.cut(_:)), with: nil)
+    XCTAssertEqual(UIPasteboard.general.string, "sentinel")
+  }
+}
+
+private extension UITextInput {
+  func configureIfSupported() {
+    let selector = NSSelectorFromString("configureWithDictionary:")
+    guard let object = self as? NSObject, object.responds(to: selector) else { return }
+    let config: NSDictionary = [
+      "inputType": ["name": "TextInputType.text"],
+      "inputAction": "TextInputAction.done",
+      "obscureText": false,
+      "enableDeltaModel": false,
+      "enableInteractiveSelection": true,
+      "textCapitalization": "TextCapitalization.none",
+      "keyboardAppearance": "Brightness.light",
+    ]
+    _ = object.perform(selector, with: config)
+  }
 }
 
 @MainActor

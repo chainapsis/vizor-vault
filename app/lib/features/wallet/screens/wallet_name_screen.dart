@@ -114,13 +114,20 @@ class _WalletNamePageState extends State<WalletNamePage> {
 
   Widget _protectClipboard(Widget field) {
     if (!_ios) return field;
-    return Actions(
-      actions: {
-        CopySelectionTextIntent: DoNothingAction(),
-        PasteTextIntent: DoNothingAction(),
-        SelectAllTextIntent: DoNothingAction(),
-      },
-      child: field,
+    return Theme(
+      data: Theme.of(context).copyWith(
+        textSelectionTheme: const TextSelectionThemeData(
+          selectionColor: Color(0x00000000),
+        ),
+      ),
+      child: Actions(
+        actions: {
+          CopySelectionTextIntent: DoNothingAction(),
+          PasteTextIntent: DoNothingAction(),
+          SelectAllTextIntent: DoNothingAction(),
+        },
+        child: field,
+      ),
     );
   }
 
