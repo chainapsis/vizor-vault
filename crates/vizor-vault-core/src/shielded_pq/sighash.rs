@@ -2,7 +2,7 @@
 //! hashes. Mirror the JoinSplit effect digest and empty-input v7 prefix here,
 //! and check against full upstream Effects in the host tests.
 use super::{
-    Account, Error,
+    Account, KeySwitchError as Error,
     wire::{IRON, OLD, TAG},
 };
 use blake2b_simd::{Params, State};

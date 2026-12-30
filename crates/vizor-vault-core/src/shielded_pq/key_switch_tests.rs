@@ -1,15 +1,8 @@
-mod account_export;
-mod host;
-mod hybrid;
-mod payment;
-use super::*;
-use crate::Network;
-use host::{Options, build};
+use super::{
+    Account, KeySwitchError as Error, KeySwitchMode, MAX_REQUEST_BYTES, Network,
+    test_host::{NOTE, OUTPUT, Options, SEALED, account, build, ua},
+};
 use orchard::circuit::{KeySwitchAuthKey, KeySwitchAuthProof};
-
-fn account() -> Account {
-    Account::derive(Network::Regtest, 0, &[7; 32]).unwrap()
-}
 
 #[test]
 fn device_proof_round_trip() {
@@ -18,20 +11,20 @@ fn device_proof_round_trip() {
     let bytes = host.bytes();
     let review = account.review(&bytes, 999).unwrap();
     let shown = review.summary().clone();
+    assert!(shown.self_upgrade_only);
+    assert_eq!(shown.mode(), KeySwitchMode::SelfUpgrade);
+    assert!(shown.external_outputs.is_empty());
+    assert_eq!(shown.total_leaving_zat, shown.fee);
     assert_eq!(shown.fee, 120_000);
     assert_eq!(shown.fee, shown.rule_min_fee);
-    assert_eq!(shown.switched_value, 380_000);
+    assert_eq!(shown.moved_to_new_keys_zat, 380_000);
     assert_eq!(shown.sighash, host.digest);
     let approved = review.approve(&shown).unwrap();
     let proof = account.authorize(approved).unwrap();
-    println!(
-        "request={} proof={} prove_ns={} synthesize_and_prove_ns={}",
-        bytes.len(),
-        proof.bytes.len(),
-        proof.proving_time.as_nanos(),
-        proof.synthesis_and_proving_time.as_nanos()
-    );
+
     let verifier = KeySwitchAuthKey::new().unwrap();
+    let truncated = KeySwitchAuthProof::from_bytes(proof.bytes[..proof.bytes.len() - 1].to_vec());
+    assert!(!verifier.verify(&host.commitment, &host.digest, &truncated));
     let proof = KeySwitchAuthProof::from_bytes(proof.bytes);
     assert!(verifier.verify(&host.commitment, &host.digest, &proof));
     let mut wrong = host.digest;
@@ -62,7 +55,7 @@ fn two_splits_and_an_orchard_spend_match_the_full_transaction() {
     let s = r.summary();
     assert_eq!((s.joinsplits, s.orchard_spends), (2, 1));
     assert_eq!(s.input_value, 1_500_000);
-    assert_eq!(s.switched_value, 1_380_000);
+    assert_eq!(s.moved_to_new_keys_zat, 1_380_000);
     assert_eq!(s.rule_min_fee, 260_000);
     assert_eq!(s.sighash, host.digest);
 }
@@ -84,7 +77,7 @@ fn fee_over_rule_minimum() {
 }
 
 #[test]
-fn external_recipient_can_only_receive_zero() {
+fn unlabelled_external_recipient_can_only_receive_zero() {
     let a = account();
     let host = build(
         &a,
@@ -196,9 +189,6 @@ fn only_key_switch_bundles_and_proof_budget() {
     );
 }
 
-const NOTE: usize = 43 + 8 + 32 + 32;
-const OUTPUT: usize = 43 + 8 + 32 + 4 + 1 + 4;
-const SEALED: usize = 32 + 32 + 580 + 80;
 const FIRST_OUTPUT: usize = 1 + 2 + 320 + 8;
 
 #[test]
@@ -359,9 +349,134 @@ fn wrong_account_cannot_prove_an_approved_statement() {
 fn changed_anchor_requires_confirmation_even_with_identical_sighash() {
     let a = account();
     let mut host = build(&a, Options::default());
-    let shown = a.review(&host.bytes(), 999).unwrap().summary().clone();
+    let original = a.review(&host.bytes(), 999).unwrap();
+    let shown = original.summary().clone();
     host.auth[0].data[0] ^= 1;
     let changed = a.review(&host.bytes(), 999).unwrap();
     assert_eq!(changed.summary().sighash, shown.sighash);
+    assert_ne!(
+        original.review_hash().unwrap(),
+        changed.review_hash().unwrap()
+    );
     assert!(matches!(changed.approve(&shown), Err(Error::ReviewChanged)));
+}
+
+#[test]
+fn pay_and_upgrade_proves_and_cannot_be_displayed_as_self_upgrade() {
+    let a = account();
+    let host = build(
+        &a,
+        Options {
+            payment: true,
+            memo: Some(1),
+            extra_split: true,
+            old: true,
+            ..Default::default()
+        },
+    );
+    let bytes = host.bytes();
+    let review = || a.review(&bytes, 999).unwrap();
+    let shown = review().summary().clone();
+    assert_eq!(shown.mode(), KeySwitchMode::PayAndUpgrade);
+    assert!(!shown.self_upgrade_only);
+    assert_eq!(shown.sighash, host.digest);
+    assert_eq!(shown.total_leaving_zat, 180_001 + 260_000);
+    assert_eq!(shown.moved_to_new_keys_zat, 1_059_999);
+    assert_eq!(shown.external_outputs.len(), 2);
+    let first = orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_bytes([19; 32]).unwrap(),
+    )
+    .address_at(0u32, zip32::Scope::External);
+    for (i, expected) in [first, a.legacy.address_at(5u32, zip32::Scope::External)]
+        .into_iter()
+        .enumerate()
+    {
+        let output = &shown.external_outputs[i];
+        assert_eq!(output.address, ua(expected));
+        assert_eq!(output.amount_zat, 90_000 + i as u64);
+        assert_eq!(output.memo.as_deref(), Some("hidden"));
+    }
+    let mut disguised = shown.clone();
+    disguised.self_upgrade_only = true;
+    disguised.external_outputs.clear();
+    disguised.total_leaving_zat = shown.fee;
+    assert!(matches!(
+        review().approve(&disguised),
+        Err(Error::ReviewChanged)
+    ));
+    let proof = a.authorize(review().approve(&shown).unwrap()).unwrap();
+    assert!(KeySwitchAuthKey::new().unwrap().verify(
+        &host.commitment,
+        &host.digest,
+        &KeySwitchAuthProof::from_bytes(proof.bytes)
+    ));
+}
+
+#[test]
+fn pay_and_upgrade_checks_address_change_memo_and_standard_fee() {
+    let a = account();
+    for (mut options, expected) in [
+        (
+            Options {
+                missing_change: true,
+                ..Default::default()
+            },
+            Error::MissingChange,
+        ),
+        (
+            Options {
+                wrong_address: true,
+                ..Default::default()
+            },
+            Error::OutputMismatch,
+        ),
+        (
+            Options {
+                oversized_address: true,
+                ..Default::default()
+            },
+            Error::HybridNotSupported,
+        ),
+        (
+            Options {
+                memo: Some(0),
+                ..Default::default()
+            },
+            Error::NonEmptyMemo,
+        ),
+        (
+            Options {
+                overpay: true,
+                ..Default::default()
+            },
+            Error::FeeExceedsMinimum,
+        ),
+        (
+            Options {
+                underpay: true,
+                ..Default::default()
+            },
+            Error::FeeBelowMinimum,
+        ),
+    ] {
+        options.payment = true;
+        assert_eq!(
+            a.review(&build(&a, options).bytes(), 999).unwrap_err(),
+            expected
+        );
+    }
+    let mut host = build(
+        &a,
+        Options {
+            payment: true,
+            ..Default::default()
+        },
+    );
+    let review = a.review(&host.bytes(), 999).unwrap();
+    assert!(review.summary().external_outputs[0].memo.is_none());
+    host.effects[0].data[FIRST_OUTPUT + 64] ^= 1;
+    assert_eq!(
+        a.review(&host.bytes(), 999).unwrap_err(),
+        Error::HybridNotSupported
+    );
 }

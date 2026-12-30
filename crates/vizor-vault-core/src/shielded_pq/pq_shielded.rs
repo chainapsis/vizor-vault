@@ -1,11 +1,16 @@
 //! Only this module can issue a payment approval. HWKS carries no input
 //! selection, so the only admissible range covers all reconstructed notes.
-use crate::{KeySwitchError as Error, PaymentSummary, facts::PaymentFacts};
+use super::{KeySwitchError as Error, PaymentSummary, facts::PaymentFacts};
 use std::{collections::BTreeSet, ops::Range};
 
-pub(crate) const MAX_ADDRESS_BYTES: usize = 512;
+pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
+    if bytes.is_empty() || !bytes.iter().all(|c| matches!(c, b'\n' | b' '..=b'~')) {
+        return Err(Error::InvalidMemo);
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| Error::InvalidMemo)
+}
 
-pub(crate) fn shape(nu9: bool, expiry: u32, tip: u32, count: usize) -> Result<(), Error> {
+pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, count: usize) -> Result<(), Error> {
     if !nu9 || !(1..=3).contains(&count) {
         return Err(Error::InvalidShape);
     }
@@ -49,12 +54,12 @@ impl PaymentReview {
 }
 
 impl ApprovedPqShieldedPayment {
-    pub(crate) fn statement(&self) -> (&PaymentSummary, &[u8; 36]) {
+    pub(super) fn statement(&self) -> (&PaymentSummary, &[u8; 36]) {
         (&self.0.summary, &self.0.public)
     }
 }
 
-pub(crate) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
+pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     let mut spent = BTreeSet::new();
     let mut input_value = 0;
     let mut amount = 0;
@@ -76,13 +81,10 @@ pub(crate) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
                 return Err(Error::HybridNotSupported);
             }
             if let Some(bytes) = &output.memo {
-                if (j, i) != (0, 0)
-                    || bytes.is_empty()
-                    || !bytes.iter().all(|c| matches!(c, b'\n' | b' '..=b'~'))
-                {
+                if (j, i) != (0, 0) {
                     return Err(Error::InvalidMemo);
                 }
-                memo = Some(String::from_utf8(bytes.clone()).map_err(|_| Error::InvalidMemo)?);
+                memo = Some(memo_text(bytes)?);
             }
             if i == 0 {
                 let to = output.recipient.as_ref().ok_or(Error::OutputMismatch)?;
@@ -124,6 +126,7 @@ pub(crate) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             amount,
             memo,
             change,
+            total_leaving_zat: amount + f.fee,
             fee: f.fee,
             request_id: f.request_id,
             sighash: f.sighash,

@@ -1,7 +1,9 @@
-use crate::facts::{Facts, Group, KeySwitchError as Error, Network, Output, Summary};
+use super::facts::{
+    ExternalOutput, Facts, Group, KeySwitchError as Error, Network, Output, Summary,
+};
 use std::collections::BTreeSet;
 
-pub(crate) fn network(network: Network) -> Result<(), Error> {
+pub(super) fn network(network: Network) -> Result<(), Error> {
     if network == Network::Mainnet {
         return Err(Error::MainnetBlockedPendingAudit);
     }
@@ -9,7 +11,7 @@ pub(crate) fn network(network: Network) -> Result<(), Error> {
 }
 
 // The v7 decoder already checks the version, group ID and ordered maps.
-pub(crate) fn shape(
+pub(super) fn shape(
     nu9: bool,
     expiry: u32,
     tip: u32,
@@ -26,32 +28,37 @@ pub(crate) fn shape(
 }
 
 /// Cannot be constructed or edited by the caller. Drop to cancel.
-#[derive(Debug)]
-pub struct Review {
+pub struct KeySwitchReview {
     summary: Summary,
     first: [u8; 32],
     commitment: [u8; 64],
 }
 
-/// Single-use authorization of the exact reviewed statement.
-pub struct Approved(Review);
+impl std::fmt::Debug for KeySwitchReview {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeySwitchReview").finish_non_exhaustive()
+    }
+}
 
-impl Review {
+/// Single-use authorization of the exact reviewed statement.
+pub struct ApprovedKeySwitch(KeySwitchReview);
+
+impl KeySwitchReview {
     pub fn summary(&self) -> &Summary {
         &self.summary
     }
 
     /// Compare with the displayed review, including its digest, at confirmation.
-    pub fn approve(self, displayed: &Summary) -> Result<Approved, Error> {
+    pub fn approve(self, displayed: &Summary) -> Result<ApprovedKeySwitch, Error> {
         if &self.summary != displayed {
             return Err(Error::ReviewChanged);
         }
-        Ok(Approved(self))
+        Ok(ApprovedKeySwitch(self))
     }
 }
 
-impl Approved {
-    pub(crate) fn statement(&self) -> (&Summary, &[u8; 32], &[u8; 64]) {
+impl ApprovedKeySwitch {
+    pub(super) fn statement(&self) -> (&Summary, &[u8; 32], &[u8; 64]) {
         (&self.0.summary, &self.0.first, &self.0.commitment)
     }
 }
@@ -61,6 +68,8 @@ struct Totals {
     spent: BTreeSet<[u8; 32]>,
     inputs: u64,
     outputs: u64,
+    moved: u64,
+    external: Vec<ExternalOutput>,
 }
 
 impl Totals {
@@ -71,16 +80,31 @@ impl Totals {
             }
         }
         for o in outputs {
-            if !o.empty_memo {
-                return Err(Error::NonEmptyMemo);
-            }
-            if o.value > 0 && !o.internal {
-                return Err(Error::ExternalRecipient);
-            }
             // HWKS has no explicit hybrid flag. Reject any encryption outside
             // the deterministic random-payload construction, including hybrid.
             if !o.random_encryption_matches {
                 return Err(Error::HybridNotSupported);
+            }
+            // Only the switched internal FVK can establish change. A label
+            // cannot turn a payment into change or hide a positive output.
+            if o.internal || o.value == 0 {
+                if o.memo.is_some() {
+                    return Err(Error::NonEmptyMemo);
+                }
+                if o.recipient.is_some() {
+                    return Err(Error::OutputMismatch);
+                }
+                self.moved += o.value;
+            } else {
+                self.external.push(ExternalOutput {
+                    address: o.recipient.clone().ok_or(Error::ExternalRecipient)?,
+                    amount_zat: o.value,
+                    memo: o
+                        .memo
+                        .as_deref()
+                        .map(super::pq_shielded::memo_text)
+                        .transpose()?,
+                });
             }
         }
         // At most 30 checked money amounts per request.
@@ -96,7 +120,7 @@ impl Totals {
     }
 }
 
-pub(crate) fn review(f: Facts) -> Result<Review, Error> {
+pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
     network(f.network)?;
     if f.commitment != f.declared_commitment {
         return Err(Error::CommitmentMismatch);
@@ -119,7 +143,13 @@ pub(crate) fn review(f: Facts) -> Result<Review, Error> {
     if f.fee > f.rule_min_fee {
         return Err(Error::FeeExceedsMinimum);
     }
-    Ok(Review {
+    if totals.moved == 0 {
+        return Err(Error::MissingChange);
+    }
+    if !totals.external.is_empty() && f.fee < f.rule_min_fee {
+        return Err(Error::FeeBelowMinimum);
+    }
+    Ok(KeySwitchReview {
         first: f.splits.first().ok_or(Error::InvalidShape)?.0.nullifiers[0],
         commitment: f.commitment,
         summary: Summary {
@@ -129,7 +159,10 @@ pub(crate) fn review(f: Facts) -> Result<Review, Error> {
             joinsplits: f.splits.len(),
             orchard_spends: f.spends.len(),
             input_value: totals.inputs,
-            switched_value: totals.outputs,
+            self_upgrade_only: totals.external.is_empty(),
+            external_outputs: totals.external,
+            moved_to_new_keys_zat: totals.moved,
+            total_leaving_zat: totals.inputs - totals.moved,
             fee: f.fee,
             rule_min_fee: f.rule_min_fee,
             request_id: f.request_id,

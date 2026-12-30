@@ -2,7 +2,7 @@
 //!
 //! Account-bound validators derive immutable member and round reviews.
 //! Viewing-only contexts grant no approval or signing authority.
-//! The crate has no database, network, proving, finalization, or broadcast dependency.
+//! The crate has no database, network, transaction proving (except Key Switch device authorization), finalization, or broadcast dependency.
 
 #![cfg_attr(not(test), deny(unsafe_code))]
 
@@ -172,7 +172,7 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
-    // Only address_check consults this key. Spending and review retain the canonical UFVK.
+    // Verified switched address checks and HWKS account binding. PCZT retains the canonical UFVK.
     switched_fvk: Option<Arc<FullViewingKey>>,
     sapling_dfvk: sapling::zip32::DiversifiableFullViewingKey,
     transparent_account_pubkey: [u8; 65],

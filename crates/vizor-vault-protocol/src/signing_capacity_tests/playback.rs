@@ -40,7 +40,7 @@ fn playback<T: PartialEq>(
         };
         let mut rx = BoundedQrReassembler::new(ReassemblyLifetime::Timed, STANDARD_QR_ADMISSION)
             .with_family(family);
-        rx.pending_bonsai = has_bonsai;
+        rx.pending_pq = has_bonsai;
         let mut attempts = 0;
         let mut spent = 0;
         let mut misses = 0;

@@ -136,6 +136,21 @@ class CrateBoundaryTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(report["violations"], [])
 
+    def test_halo2_requires_the_complete_device_only_graph(self):
+        tree = (
+            "zakura-halo2-proofs v8|unstable-hinoki (*)\n"
+            "zakura-halo2-gadgets v8|unstable-hinoki\n"
+            "zakura-hinoki v0.6|device-prover\n"
+            "zakura-orchard-legacy v8|device-prover,std\n"
+            "zakura-orchard v8|backend-halo2,hardware-wallet,key-switch-device,std,wallet,zip32-addresses\n"
+        )
+        self.assertEqual(core.device_only_packages(tree), {"zakura-halo2-gadgets", "zakura-halo2-proofs"})
+        for extra in ("batch", "circuit", "prover", "std"):
+            self.assertFalse(core.device_only_packages(tree.replace("unstable-hinoki", f"unstable-hinoki,{extra}")))
+        for line in tree.splitlines(keepends=True):
+            self.assertFalse(core.device_only_packages(tree.replace(line, "")))
+        self.assertFalse(core.device_only_packages(tree + "zakura-halo2-proofs v8|std\n"))
+
     def test_mobile_requires_the_direct_store_edge(self):
         for dependencies in [[], ["vizor-vault-core"]]:
             with self.subTest(dependencies=dependencies), self.assertRaises(AssertionError):

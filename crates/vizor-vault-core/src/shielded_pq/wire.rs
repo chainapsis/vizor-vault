@@ -1,15 +1,17 @@
 //! HWKS v14 as emitted by wallet-libraries pq_shielded/keystone.rs.
-use super::{Error, key_switch};
+use super::{KeySwitchError as Error, Network, key_switch};
 use orchard::{
     Address, Note, NoteVersion,
     hardware_wallet::{KEY_SWITCH_INPUTS, KEY_SWITCH_ORCHARD_INPUTS, KEY_SWITCH_OUTPUTS},
     note::{RandomSeed, Rho},
     value::NoteValue,
 };
+use zcash_address::unified::{Address as UnifiedAddress, Container, Encoding, Receiver};
 use zcash_primitives::transaction::v7::{BundleId, BundleType, Envelope};
+use zcash_protocol::consensus::NetworkType;
 use zcash_protocol::{consensus::BranchId, memo::MemoBytes, value::Zatoshis};
 
-pub const MAX_REQUEST_BYTES: usize = 16 * 1024;
+pub const MAX_REQUEST_BYTES: usize = vizor_vault_protocol::MAX_HWKS_BYTES;
 pub(super) const IRON: BundleId = BundleId::IRONWOOD_JOINSPLIT;
 pub(super) const OLD: BundleId = BundleId::ORCHARD_KEY_SWITCH;
 pub(super) const TAG: u8 = 3;
@@ -68,15 +70,7 @@ impl<'a> Reader<'a> {
         notes.try_into().map_err(|_| Error::InvalidShape)
     }
 
-    fn switch_output(&mut self) -> Result<OpenOutput, Error> {
-        let output = self.output()?;
-        if !self.prefixed()?.is_empty() {
-            return Err(Error::InvalidWire);
-        }
-        Ok(output)
-    }
-
-    pub(super) fn output(&mut self) -> Result<OpenOutput, Error> {
+    pub(super) fn output(&mut self, network: Network) -> Result<OpenOutput, Error> {
         let (to, value) = self.recipient()?;
         let seed = self.array()?;
         let bytes = self.prefixed()?;
@@ -87,13 +81,39 @@ impl<'a> Reader<'a> {
         Ok(OpenOutput {
             parts: (to, value, seed),
             memo,
+            address: review_address(network, self.prefixed()?, to.to_raw_address_bytes())?,
         })
     }
+}
+
+fn review_address(network: Network, bytes: &[u8], to: [u8; 43]) -> Result<Option<String>, Error> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    if bytes.len() > crate::MAX_REVIEW_ADDRESS_BYTES {
+        return Err(Error::HybridNotSupported);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidWire)?;
+    let (chain, _, ua) = UnifiedAddress::decode(text).map_err(|_| Error::InvalidWire)?;
+    let expected = match network {
+        Network::Mainnet => return Err(Error::MainnetBlockedPendingAudit),
+        Network::Testnet => NetworkType::Test,
+        Network::Regtest => NetworkType::Regtest,
+    };
+    if chain != expected
+        || !ua.metadata_items().is_empty()
+        || ua.encode(&chain) != text
+        || !ua.contains_receiver(&Receiver::Orchard(to))
+    {
+        return Err(Error::OutputMismatch);
+    }
+    Ok(Some(text.to_owned()))
 }
 
 pub(super) struct OpenOutput {
     pub parts: (Address, NoteValue, [u8; 32]),
     pub memo: MemoBytes,
+    pub address: Option<String>,
 }
 
 pub(super) struct Split {
@@ -122,7 +142,7 @@ pub(super) fn envelope<'a>(
     Ok((tx, r))
 }
 
-pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
+pub(super) fn parse(bytes: &[u8], tip: u32, network: Network) -> Result<Request, Error> {
     let (tx, mut r) = envelope(bytes, b"HWKS\x0e\x03")?;
     let header = tx.header();
     let n = usize::from(r.byte()?);
@@ -137,7 +157,7 @@ pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
         None => 0,
     };
     key_switch::shape(
-        header.consensus_branch_id == BranchId::Nu9.into(),
+        header.consensus_branch_id == u32::from(BranchId::Nu9),
         header.expiry_height,
         tip,
         n,
@@ -172,7 +192,7 @@ pub(super) fn parse(bytes: &[u8], tip: u32) -> Result<Request, Error> {
         }
         splits.push(Split {
             inputs: r.inputs(NoteVersion::V3)?,
-            outputs: [r.switch_output()?, r.switch_output()?],
+            outputs: [r.output(network)?, r.output(network)?],
         });
     }
     if usize::from(r.byte()?) != m {

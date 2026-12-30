@@ -21,7 +21,7 @@ owner = ROOT / "crates/vizor-vault-protocol/src/hash_domains.rs"
 expected = {
     "ACCOUNT", "ACCOUNT_PQ_KEYS", "ACCOUNT_SHIELDED_PQ_KEYS", "REQUEST",
     "INDEPENDENT_REQUEST", "SPEND_REVIEW", "INDEPENDENT_REVIEW",
-    "VOTING_REVIEW", "TEX_ACCOUNT",
+    "VOTING_REVIEW", "TEX_ACCOUNT", "KEY_SWITCH_REVIEW", "PQ_SHIELDED_REVIEW",
 }
 definitions = re.findall(r'pub const (\w+): &\[u8\] = b"([^"\n]+)";', owner.read_text())
 assert {name for name, _ in definitions} == expected
@@ -34,4 +34,4 @@ for _, domain in definitions:
         if f'b"{domain}"' in path.read_text()
     ]
     assert matches == [owner], (domain, matches)
-print("Nine Vault hash domains are defined once; no retired namespace remains.")
+print(f"{len(expected)} Vault hash domains are defined once; no retired namespace remains.")

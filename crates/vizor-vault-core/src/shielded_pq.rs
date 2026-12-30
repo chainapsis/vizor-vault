@@ -1,4 +1,36 @@
-//! Bonsai Lite account disclosure. The switched key is for address checks only.
+//! Bonsai Lite account export and independent HWKS review/authorization.
+//!
+//! Mainnet stays blocked pending independent Hinoki audit. In Common b0631d3
+//! device.rs:204-224 wipes preimage bits, but prover advice containing sk and
+//! working memory still need verified erasure on completion, cancellation and
+//! failure. Upstream SpendingKey is Copy, so transient copies need review too.
+mod authorize;
+mod facts;
+mod key_switch;
+mod keys;
+mod payment;
+mod pq_shielded;
+mod rebuild;
+mod review_hash;
+mod sighash;
+mod wire;
+
+#[cfg(test)]
+mod account_tests;
+#[cfg(test)]
+mod key_switch_tests;
+#[cfg(test)]
+mod payment_tests;
+#[cfg(test)]
+mod test_host;
+
+pub use authorize::{PaymentSignature, Proof};
+pub use facts::{ExternalOutput, KeySwitchError, KeySwitchMode, Network, PaymentSummary, Summary};
+pub use key_switch::{ApprovedKeySwitch, KeySwitchReview};
+pub use keys::Account;
+pub use pq_shielded::{ApprovedPqShieldedPayment, PaymentReview};
+pub use review_hash::ReviewedRequest;
+pub use wire::MAX_REQUEST_BYTES;
 
 use bonsai_lite::{KeyMode, SigningKey};
 use orchard::{
@@ -9,12 +41,23 @@ use secp256k1::{Message, ecdsa};
 use transparent::keys::{
     AccountPrivKey, AccountPubKey, NonHardenedChildIndex, TransparentKeyScope,
 };
-use vizor_vault_protocol::{AccountExport, pq_keys::ShieldedPqKeys};
+use vizor_vault_protocol::{
+    AccountExport, NetworkId, RequestFormat, ReviewHash, pq_keys::ShieldedPqKeys,
+    signing_round::SigningRoundRequest,
+};
 use zcash_keys::keys::UnifiedFullViewingKey;
 use zeroize::Zeroizing;
 use zip32::fingerprint::SeedFingerprint;
 
 use crate::{AccountContext, Error, network_params};
+
+fn signer(secrets: &mut DeviceSecrets) -> SigningKey {
+    SigningKey::from_seed(
+        KeyMode::Regular,
+        &mut secrets.bonsai_secret,
+        secrets.bonsai_public_seed,
+    )
+}
 
 /// Only the worker holding the Orchard spending key constructs this value.
 /// The spending key and the Bonsai signing key never leave that worker.
@@ -26,12 +69,7 @@ pub struct PreparedShieldedKeys {
 impl PreparedShieldedKeys {
     pub fn derive(sk: &SpendingKey) -> Self {
         let mut secrets = DeviceSecrets::derive(sk);
-        let public_key = SigningKey::from_seed(
-            KeyMode::Regular,
-            &mut secrets.bonsai_secret,
-            secrets.bonsai_public_seed,
-        )
-        .public_key();
+        let public_key = signer(&mut secrets).public_key();
         Self {
             orchard: Zeroizing::new(FullViewingKey::from(sk).to_bytes()),
             keys: Box::new(ShieldedPqKeys {
@@ -111,141 +149,49 @@ pub(crate) fn switched_fvk(
     bonsai_viewing_key(&account.orchard_fvk, &keys.public_key).ok_or(Error::InvalidQuantumSafeKey)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        NetworkId,
-        address_check::{AddressVerdict, verify_address},
-        orchard_only_address,
-    };
-    use orchard::keys::Scope;
-    use sha2::{Digest, Sha256};
-    use zcash_protocol::consensus::NetworkConstants;
-
-    fn fixture(network: NetworkId, label: &str, seed: &[u8]) -> AccountExport {
-        let mut export = crate::public_test_contexts::export(network, label);
-        let params = network_params(network);
-        let sk =
-            SpendingKey::from_zip32_seed(seed, params.coin_type(), zip32::AccountId::ZERO).unwrap();
-        let transparent = AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO).unwrap();
-        PreparedShieldedKeys::derive(&sk)
-            .bind(seed, &transparent, &mut export)
-            .unwrap();
-        let keys = export.shielded_pq_keys.as_ref().unwrap();
-        assert_eq!(keys.public_key.len() + keys.trapdoor_secret.len(), 68);
-        assert!(
-            keys.trapdoor_secret[..]
-                == orchard::hardware_wallet::TrapdoorSecret::from_spending_key(&sk).to_bytes()
-        );
-        export
-    }
-
-    #[test]
-    fn switched_addresses_check_both_scopes_and_reject_other_keys() {
-        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
-            let export = fixture(network, "address", &[0x51; 64]);
-            let account = AccountContext::from_account_export(&export).unwrap();
-            let other = fixture(network, "foreign-address", &[0x72; 64]);
-            let foreign = AccountContext::from_account_export(&other).unwrap();
-            let switched = bonsai_viewing_key(
-                &account.orchard_fvk,
-                &export.shielded_pq_keys.as_ref().unwrap().public_key,
-            )
-            .unwrap();
-            let wrong = bonsai_viewing_key(
-                &account.orchard_fvk,
-                &other.shielded_pq_keys.as_ref().unwrap().public_key,
-            )
-            .unwrap();
-            for (scope, verdict) in [
-                (Scope::External, AddressVerdict::OwnedReceive),
-                (Scope::Internal, AddressVerdict::OwnedChange),
-            ] {
-                for index in [0u32, 9] {
-                    let check = |key: &FullViewingKey| {
-                        let addr = orchard_only_address(network, &key.address_at(index, scope));
-                        verify_address(&account, &addr, |_| true).unwrap().verdict()
-                    };
-                    assert_eq!(check(&account.orchard_fvk), verdict);
-                    assert_eq!(check(&switched), verdict);
-                    assert_eq!(check(&wrong), AddressVerdict::Foreign);
-                    assert_eq!(
-                        check(foreign.switched_fvk.as_ref().unwrap()),
-                        AddressVerdict::Foreign
-                    );
-                }
-            }
+impl Account {
+    /// Bind one typed HWKS member to the local export and IndependentReview.
+    /// Regtest has no Vault QR network ID and is exercised via raw HWKS.
+    pub fn review_request(
+        &self,
+        context: &crate::AccountContext,
+        request: &SigningRoundRequest,
+        tip: u32,
+    ) -> Result<(ReviewedRequest, ReviewHash), KeySwitchError> {
+        if request.network() == NetworkId::Mainnet {
+            return Err(KeySwitchError::MainnetBlockedPendingAudit);
         }
-    }
-
-    #[test]
-    fn shielded_binding_rejects_substitutions_wrong_domain_and_high_s() {
-        let export = fixture(NetworkId::Testnet, "address", &[0x51; 64]);
-        let account = AccountContext::from_account_export(&export).unwrap();
-        let public = AccountPubKey::deserialize(&account.transparent_account_pubkey()).unwrap();
-        let keys = export.shielded_pq_keys.as_ref().unwrap();
-        // Independent v1 transcript, including its single separator and profile.
-        let digest = |domain: &[u8]| {
-            Message::from_digest(
-                Sha256::new()
-                    .chain_update(domain)
-                    .chain_update(export.account_commitment.as_bytes())
-                    .chain_update(export.seed_fingerprint.as_bytes())
-                    .chain_update([1, 0])
-                    .chain_update(keys.public_key)
-                    .chain_update(&keys.trapdoor_secret[..])
-                    .finalize()
-                    .into(),
-            )
+        if self.network != Network::Testnet
+            || context.network() != request.network()
+            || context.account_index().value() != self.index
+            || context.account_commitment() != request.account_commitment()
+            || context.orchard_fvk.to_bytes() != self.legacy.to_bytes()
+            || !context
+                .switched_fvk
+                .as_ref()
+                .is_some_and(|key| key.to_bytes() == self.switched.to_bytes())
+        {
+            return Err(KeySwitchError::InvalidKey);
+        }
+        let [child] = request.children() else {
+            return Err(KeySwitchError::InvalidShape);
         };
-        verify(
-            keys,
-            digest(concat!("vizor-vault/", "account-shielded-pq-keys/v1\0").as_bytes()),
-            &public,
-        )
-        .unwrap();
-        assert!(
-            verify(
-                keys,
-                digest(b"vizor-vault/account-shielded-pq-keys/v1"),
-                &public
-            )
-            .is_err()
-        );
-        assert!(
-            verify(
-                keys,
-                digest(vizor_vault_protocol::hash_domains::ACCOUNT_PQ_KEYS),
-                &public
-            )
-            .is_err()
-        );
-        for change in 0..5 {
-            let mut altered = export.clone();
-            let k = altered.shielded_pq_keys.as_mut().unwrap();
-            match change {
-                0 => k.public_key[0] ^= 1,
-                1 => k.trapdoor_secret[31] ^= 1,
-                2 => altered.account_commitment.0[0] ^= 1,
-                3 => altered.seed_fingerprint.0[0] ^= 1,
-                _ => {
-                    let s = secp256k1::SecretKey::from_secret_bytes(
-                        k.binding_signature[32..].try_into().unwrap(),
-                    )
-                    .unwrap();
-                    k.binding_signature[32..].copy_from_slice(&s.negate().to_secret_bytes());
-                }
+        let bytes = child.request().body();
+        let review = match request.format() {
+            RequestFormat::HwksKeySwitch => ReviewedRequest::KeySwitch(self.review(bytes, tip)?),
+            RequestFormat::HwksPqShielded => {
+                ReviewedRequest::PqShielded(self.review_pq_shielded(bytes, tip)?)
             }
-            assert!(
-                switched_fvk(
-                    &account,
-                    &altered,
-                    altered.shielded_pq_keys.as_ref().unwrap()
-                )
-                .is_err()
-            );
-            assert!(AccountContext::from_account_export(&altered).is_err());
-        }
+            RequestFormat::Pczt => return Err(KeySwitchError::InvalidWire),
+        };
+        let binding = review.binding(request)?;
+        Ok((review, binding))
+    }
+
+    /// Supply the trusted local chain tip. HWKS carries neither network nor tip.
+    pub fn review(&self, request: &[u8], tip: u32) -> Result<KeySwitchReview, KeySwitchError> {
+        key_switch::network(self.network)?;
+        let parsed = wire::parse(request, tip, self.network)?;
+        key_switch::review(rebuild::facts(self, parsed)?)
     }
 }

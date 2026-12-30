@@ -37,11 +37,18 @@ message SigningRequest {
   repeated Transaction children = 9;
 }
 
+enum RequestFormat {
+  PCZT = 0; // proto3 default, omitted on the wire
+  HWKS_KEY_SWITCH = 1;
+  HWKS_PQ_SHIELDED = 2;
+}
+
 message Transaction {
   uint32 ordinal = 1;
   bytes request_id = 2;
-  bytes pczt = 3;
+  bytes body = 3;
   bytes request_digest = 4;
+  RequestFormat format = 5;
 }
 
 message SigningResponse {
@@ -54,12 +61,17 @@ message SigningResponse {
   repeated ProofKey sapling_proof_keys = 11;
 }
 
-// The three lists are nonempty and equal in length. Entry i in each
+// Exactly one of the action triple or a shielded authorization is present.
+// The three action lists are nonempty and equal in length. Entry i in each
 // describes the same action. Both integer lists use one packed field.
 message Member {
   repeated uint32 pools = 1 [packed = true];
   repeated uint32 action_indices = 2 [packed = true];
   repeated bytes signatures = 3;
+  oneof shielded_authorization {
+    bytes bonsai_lite_signature = 4; // 8,954 bytes
+    bytes key_switch_auth_proof = 5; // nonempty, bounded by the entire response
+  }
 }
 
 message ProofKey {
@@ -78,7 +90,8 @@ message RequestPreimage {
   bytes request_id = 1;
   uint32 network = 2;
   bytes account_commitment = 3;
-  bytes pczt = 4;
+  bytes body = 4;
+  RequestFormat format = 5;
 }
 message RoundPreimage {
   bytes operation_id = 1;

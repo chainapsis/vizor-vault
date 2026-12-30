@@ -1,18 +1,20 @@
 //! Synthetic counterpart of the wallet's private HWKS payment encoder.
 //! Keep the full payloads for Common's independent Effects::sighash.
 use super::{
-    Account, Error, MAX_REQUEST_BYTES, NOTE, SEALED, account,
-    host::{inputs, prefix},
-    hybrid,
+    Account, KeySwitchError as Error, MAX_REQUEST_BYTES, Network, ReviewedRequest,
+    account_tests::fixture,
+    test_host::{NOTE, OUTPUT, SEALED, account, build, inputs, prefix, ua},
 };
 use orchard::{
-    Address, NoteVersion,
+    NoteVersion,
     hardware_wallet::{BONSAI_V2, JoinSplitNotes, payment_message},
     keys::{FullViewingKey, SpendingKey},
-    note_encryption::JoinSplitOutput,
     value::NoteValue,
 };
-use zcash_address::unified::{self, Encoding, Receiver, Revision, Uitem};
+use vizor_vault_test_host::hwks_fixture::{
+    hybrid_output, ironwood_opaque_payload_hash, random_output,
+};
+use zcash_address::unified::{self, Encoding};
 use zcash_primitives::transaction::v7::{
     BundleData, BundleId, Envelope, Header, ValuePoolDelta,
     ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind},
@@ -41,17 +43,6 @@ struct Host {
     notes: Vec<u8>,
     recipient: String,
     digest: [u8; 32],
-}
-
-fn ua(address: Address) -> String {
-    unified::Address::try_from_items(
-        Revision::R0,
-        vec![Uitem::Data(Receiver::Orchard(
-            address.to_raw_address_bytes(),
-        ))],
-    )
-    .unwrap()
-    .encode(&NetworkType::Regtest)
 }
 
 impl Host {
@@ -138,6 +129,12 @@ impl Host {
         let other = FullViewingKey::from(&SpendingKey::from_bytes([19; 32]).unwrap());
         let to = other.address_at(0u32, Scope::External);
         self.recipient = ua(to);
+        if a.network == Network::Testnet {
+            self.recipient = unified::Address::decode(&self.recipient)
+                .unwrap()
+                .2
+                .encode(&NetworkType::Test);
+        }
         let change = if opt.foreign_change {
             to
         } else {
@@ -187,18 +184,15 @@ impl Host {
                 Scope::External
             });
             let (output, payload) = if opt.hybrid && i == 0 {
-                hybrid::output(*note, memo.into_bytes(), &ovk)
+                hybrid_output(*note, memo.into_bytes(), &ovk)
             } else {
-                JoinSplitOutput::encrypt(Some(&ovk), *note, memo.into_bytes(), &mut rand::rng())
-                    .unwrap()
+                random_output(*note, memo.into_bytes(), &ovk)
             };
             self.iron.extend(output.cmx().to_bytes());
             self.iron.extend(output.ephemeral_key().0);
             self.iron.extend(output.enc_ciphertext());
             self.iron.extend(output.out_ciphertext());
-            hashes.extend(transaction_wire::ironwood_opaque_payload_hash(
-                payload.as_bytes(),
-            ));
+            hashes.extend(ironwood_opaque_payload_hash(payload.as_bytes()));
             sealed.push(output);
             payloads.push(payload);
         }
@@ -220,7 +214,15 @@ fn payment_signature_round_trip() {
     let host = Host::build(&a, 1, true, Options::default());
     let bytes = host.bytes();
     let review = a.review_pq_shielded(&bytes, 999).unwrap();
+    assert_eq!(
+        review.review_hash().unwrap(),
+        a.review_pq_shielded(&bytes, 999)
+            .unwrap()
+            .review_hash()
+            .unwrap()
+    );
     let summary = review.summary().clone();
+    assert_eq!(summary.total_leaving_zat, 900_000);
     assert_eq!(summary.sighash, host.digest);
     assert_eq!(summary.recipient, host.recipient);
     assert_eq!(summary.memo.as_deref(), Some("invoice 7"));
@@ -238,14 +240,9 @@ fn payment_signature_round_trip() {
         .sign_pq_shielded(review.approve(&summary, 0..7).unwrap())
         .unwrap();
     assert_eq!(signed.bytes.len(), 8954);
-    println!(
-        "request={} signature={} sign_ns={}",
-        bytes.len(),
-        signed.bytes.len(),
-        signed.signing_time.as_nanos()
-    );
+
     let verify = |digest, range| {
-        bonsai::verify(
+        bonsai_lite::verify(
             a.public_key(),
             &payment_message(&digest, &range),
             BONSAI_V2.context,
@@ -285,7 +282,7 @@ fn approval_requires_full_range_account_and_displayed_digest() {
             Err(Error::InvalidInputRange)
         ));
     }
-    let other = Account::derive(crate::Network::Regtest, 0, &[3; 32]).unwrap();
+    let other = Account::derive(Network::Regtest, 0, &[3; 32]).unwrap();
     assert!(matches!(
         other.sign_pq_shielded(review().approve(&shown, 0..7).unwrap()),
         Err(Error::ReviewChanged)
@@ -329,7 +326,7 @@ fn checks_late_inputs_and_padding_across_splits() {
         .legacy
         .address_at(0u32, Scope::External)
         .to_raw_address_bytes();
-    let last = host.notes.len() - 2 * super::OUTPUT - host.recipient.len() - NOTE;
+    let last = host.notes.len() - 2 * OUTPUT - host.recipient.len() - NOTE;
     host.notes[last..last + 43].copy_from_slice(&legacy);
     assert_eq!(
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
@@ -439,4 +436,77 @@ fn bounded_v7_payment_only() {
     host.header.expiry_height = 1000;
     host.header.consensus_branch_id = BranchId::Nu8.into();
     assert_eq!(bad(&host.bytes()), Error::InvalidShape);
+}
+
+#[test]
+fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
+    use vizor_vault_protocol::{
+        NetworkId, RequestFormat, RequestId, SigningRequest,
+        logical_manifest::LogicalOperationId,
+        signing_round::{
+            SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+            SigningRoundResponseItem,
+        },
+    };
+    let network = NetworkId::Testnet;
+    let seed = &[0x51; 64];
+    let export = fixture(network, "address", seed);
+    let ctx = crate::AccountContext::from_account_export(&export).unwrap();
+    let a = Account::derive(Network::Testnet, 0, seed).unwrap();
+    let other = Account::derive(Network::Testnet, 0, &[0x72; 64]).unwrap();
+    for (format, body) in [
+        (
+            RequestFormat::HwksKeySwitch,
+            build(&a, Default::default()).bytes(),
+        ),
+        (
+            RequestFormat::HwksPqShielded,
+            Host::build(&a, 0, true, Options::default()).bytes(),
+        ),
+    ] {
+        let build = |op| {
+            let member = SigningRequest::with_format(
+                RequestId::new([4; 32]),
+                network,
+                ctx.account_commitment(),
+                format,
+                body.clone(),
+            )
+            .unwrap();
+            SigningRoundRequest::new(
+                LogicalOperationId::new([op; 32]),
+                network,
+                ctx.account_commitment(),
+                vec![SigningRoundRequestChild::new(0, member)],
+            )
+            .unwrap()
+        };
+        let request = build(1);
+        assert!(matches!(
+            other.review_request(&ctx, &request, 999),
+            Err(Error::InvalidKey)
+        ));
+        let (review, binding) = a.review_request(&ctx, &request, 999).unwrap();
+        assert_ne!(binding, a.review_request(&ctx, &build(2), 999).unwrap().1);
+        let item = match review {
+            ReviewedRequest::KeySwitch(r) => {
+                let shown = r.summary().clone();
+                let proof = a.authorize(r.approve(&shown).unwrap()).unwrap();
+                SigningRoundResponseItem::key_switch(proof.bytes).unwrap()
+            }
+            ReviewedRequest::PqShielded(r) => {
+                let shown = r.summary().clone();
+                let signature = a
+                    .sign_pq_shielded(r.approve(&shown, 0..shown.total_inputs).unwrap())
+                    .unwrap();
+                SigningRoundResponseItem::pq_shielded(signature.bytes.to_vec()).unwrap()
+            }
+        };
+        let response = SigningRoundResponse::new(&request, binding, vec![item]).unwrap();
+        let wire = response.encode_sensitive().unwrap();
+        let decoded = SigningRoundResponse::decode_for_request(&wire, &request, false).unwrap();
+        decoded.verify_binding(&request, binding).unwrap();
+        assert_eq!(decoded, response);
+        assert!(SigningRoundResponse::decode_for_request(&wire, &build(2), false).is_err());
+    }
 }
