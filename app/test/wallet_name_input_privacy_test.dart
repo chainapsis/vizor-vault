@@ -14,7 +14,7 @@ import 'account_name_product_test.dart' as product;
 import 'support/vault_semantic_finders.dart';
 import 'support/visual_capture_helpers.dart';
 import 'support/keyboard_geometry_fixture.dart';
-import 'support/korean_ime.dart';
+import 'support/ime_composition.dart';
 
 void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
@@ -129,7 +129,7 @@ void main() {
       );
       await tester.showKeyboard(input);
       final controller = tester.widget<TextField>(input).controller!;
-      await composeHangul(tester, () => controller.value);
+      await composeImeSequence(tester, () => controller.value, hangulSequence);
       await tester.tap(vaultControl(VaultSemanticIds.settingsNameSave));
       await product.pumpProductFrames(tester);
       expect(names.saves, 1);
