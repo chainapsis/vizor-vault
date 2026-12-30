@@ -712,7 +712,6 @@ pub(crate) fn validate_response_shape(value: &SigningRoundResponse) -> Result<()
 }
 
 #[cfg(test)]
-#[path = "hwks_tests.rs"]
 mod hwks_tests;
 
 #[cfg(test)]
