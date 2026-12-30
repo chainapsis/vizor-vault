@@ -78,9 +78,9 @@ pub const ZIP317_REV2_MARGINAL_FEE_ZAT: u64 = 1_000;
 const fn marginal_fee(branch: crate::SupportedConsensusBranch) -> u64 {
     match branch {
         crate::SupportedConsensusBranch::Nu6_3 => ZIP317_REV0_MARGINAL_FEE_ZAT,
-        crate::SupportedConsensusBranch::Nu7 | crate::SupportedConsensusBranch::Nu8 => {
-            ZIP317_REV2_MARGINAL_FEE_ZAT
-        }
+        crate::SupportedConsensusBranch::Nu7
+        | crate::SupportedConsensusBranch::Nu8
+        | crate::SupportedConsensusBranch::Nu9 => ZIP317_REV2_MARGINAL_FEE_ZAT,
     }
 }
 const ZIP317_REV0_GRACE_ACTIONS: u32 = 2;
@@ -1309,7 +1309,9 @@ fn validate_global_fields(
     if !version_ok {
         return Err(SpendError::UnsupportedTransactionVersion);
     }
-    if *global.consensus_branch_id() != policy.consensus_branch.raw() {
+    if policy.consensus_branch.rules() == crate::SupportedConsensusBranch::Nu9
+        || *global.consensus_branch_id() != policy.consensus_branch.raw()
+    {
         return Err(SpendError::UnsupportedConsensusBranch);
     }
     let wire = decode_global(global).map_err(|e| SpendError::Parse(e.to_string()))?;
@@ -2293,7 +2295,7 @@ pub enum SpendError {
     UnsupportedConsensusBranch,
     #[error("transaction expires before its network upgrade can activate")]
     ConsensusBranchExpiry,
-    #[error("NU8 transaction expiry height is zero or above the node maximum")]
+    #[error("transaction expiry height is zero or above the node maximum")]
     ExpiryOutOfRange,
     #[error("network mismatch")]
     NetworkMismatch,
@@ -2895,7 +2897,7 @@ mod tests {
     #[test]
     fn zip317_revision_zero_is_a_fixed_comparison_without_fee_admission() {
         use crate::SupportedConsensusBranch::*;
-        for (branch, unit) in [(Nu6_3, 5_000), (Nu7, 1_000), (Nu8, 1_000)] {
+        for (branch, unit) in [(Nu6_3, 5_000), (Nu7, 1_000), (Nu8, 1_000), (Nu9, 1_000)] {
             assert_eq!(conventional_fee(branch, 0).unwrap(), 2 * unit);
             assert_eq!(conventional_fee(branch, 18).unwrap(), 18 * unit);
             assert_eq!(

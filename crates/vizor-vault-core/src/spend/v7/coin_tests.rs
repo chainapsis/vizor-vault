@@ -869,7 +869,9 @@ fn false_spent_value_signs_only_the_claimed_digest_and_fails_wallet_verification
     let mut pczt = V3Pczt::parse(
         &unsigned.pczt,
         &params,
-        params.activation_height(NetworkUpgrade::Nu8).unwrap(),
+        params
+            .activation_height(zcash_protocol::consensus::NetworkUpgrade::Nu8)
+            .unwrap(),
     )
     .unwrap();
     let mut fields = V7Fields::default();
@@ -884,7 +886,7 @@ fn false_spent_value_signs_only_the_claimed_digest_and_fails_wallet_verification
         None,
         None,
         fields,
-        pczt.pq_transparent().extract_effects(),
+        pczt.pq_transparent().extract_effects().unwrap(),
     )
     .unwrap();
     let real = zcash_primitives::transaction::v7::PqTxOut::new(

@@ -58,6 +58,7 @@ pub(super) fn pczt(bytes: &[u8], coin_type: u32) -> Result<Preflight<'_>, PqErro
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) struct RoundPreflight {
     pub(crate) consensus_branch_id: u32,
+    pub(crate) expiry_height: u32,
     /// Offsets of the absent viewing-key options of unsigned Ironwood spends.
     keyless_spends: Vec<usize>,
 }
@@ -103,7 +104,7 @@ pub(crate) fn round_payment(
     if r.option()? && r.varint()? != 0 {
         return Err(PqError::Unsupported); // fallback_lock_time
     }
-    r.varint()?; // expiry_height
+    let expiry_height = u32::try_from(r.varint()?).map_err(|_| PqError::ExpiryOutOfRange)?;
     r.varint()?; // fee
     if r.varint()? != 0 {
         return Err(PqError::Unsupported); // zip233_amount
@@ -128,6 +129,7 @@ pub(crate) fn round_payment(
         parse_coin_member(bytes, coin_type, None)?;
         return Ok(RoundPreflight {
             consensus_branch_id,
+            expiry_height,
             keyless_spends: Vec::new(),
         });
     }
@@ -180,6 +182,7 @@ pub(crate) fn round_payment(
     }
     Ok(RoundPreflight {
         consensus_branch_id,
+        expiry_height,
         keyless_spends,
     })
 }

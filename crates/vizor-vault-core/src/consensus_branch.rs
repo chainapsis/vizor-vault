@@ -1,6 +1,6 @@
 //! Closed rule eras and the exact consensus branch each transaction commits to.
 
-use zcash_protocol::consensus::{BranchId, NetworkUpgrade, Parameters as _};
+use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameters};
 
 use crate::{Error, NetworkId, bounded, network_params};
 
@@ -12,10 +12,12 @@ pub enum SupportedConsensusBranch {
     Nu6_3,
     Nu7,
     Nu8,
+    Nu9,
 }
 
 impl SupportedConsensusBranch {
-    /// The latest supported upgrade for public metadata. Admission uses the PCZT.
+    /// Latest signable upgrade on both public networks. Common 8 recognizes
+    /// NU9 but publishes no activation height for either network yet.
     pub const fn latest() -> Self {
         Self::Nu8
     }
@@ -25,6 +27,7 @@ impl SupportedConsensusBranch {
             Self::Nu6_3 => "NU6.3",
             Self::Nu7 => "NU7",
             Self::Nu8 => "NU8",
+            Self::Nu9 => "NU9",
         }
     }
 
@@ -37,21 +40,38 @@ impl SupportedConsensusBranch {
                 return Err(Error::ConsensusBranchExpiry);
             }
         }
-        if self == Self::Nu8 {
-            // Zero (no expiry) and anything above the node's maximum are refused as
-            // out of range. An expiry below NU8 activation expires before NU8 starts.
-            if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
-                return Err(Error::ExpiryOutOfRange);
-            }
-            let params = network_params(network);
-            let floor = params
-                .activation_height(NetworkUpgrade::Nu8)
-                .ok_or(Error::UnsupportedConsensusBranch)?;
-            if expiry < u32::from(floor) {
-                return Err(Error::ConsensusBranchExpiry);
-            }
+        if self.supports_v7() {
+            self.v7_target(&network_params(network), expiry)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn supports_v7(self) -> bool {
+        matches!(self, Self::Nu8 | Self::Nu9)
+    }
+
+    /// Use the exact branch's first possible mining height. A missing schedule
+    /// cannot be inferred from an untrusted PCZT or the previous upgrade.
+    pub(crate) fn v7_target(
+        self,
+        params: &impl Parameters,
+        expiry: u32,
+    ) -> Result<BlockHeight, Error> {
+        let upgrade = match self {
+            Self::Nu8 => NetworkUpgrade::Nu8,
+            Self::Nu9 => NetworkUpgrade::Nu9,
+            _ => return Err(Error::UnsupportedConsensusBranch),
+        };
+        if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
+            return Err(Error::ExpiryOutOfRange);
+        }
+        let floor = params
+            .activation_height(upgrade)
+            .ok_or(Error::UnsupportedConsensusBranch)?;
+        if expiry < u32::from(floor) {
+            return Err(Error::ConsensusBranchExpiry);
+        }
+        Ok(floor)
     }
 }
 
@@ -63,6 +83,7 @@ impl TryFrom<u32> for SupportedConsensusBranch {
             Ok(BranchId::Nu6_3) => Ok(Self::Nu6_3),
             Ok(BranchId::Nu7) => Ok(Self::Nu7),
             Ok(BranchId::Nu8) => Ok(Self::Nu8),
+            Ok(BranchId::Nu9) => Ok(Self::Nu9),
             _ => Err(Error::UnsupportedConsensusBranch),
         }
     }
@@ -74,6 +95,7 @@ impl From<SupportedConsensusBranch> for BranchId {
             SupportedConsensusBranch::Nu6_3 => Self::Nu6_3,
             SupportedConsensusBranch::Nu7 => Self::Nu7,
             SupportedConsensusBranch::Nu8 => Self::Nu8,
+            SupportedConsensusBranch::Nu9 => Self::Nu9,
         }
     }
 }
@@ -113,7 +135,12 @@ impl TransactionBranch {
             crate::spend::v7::preflight_any_network(bytes, max_bytes)?
         } else {
             let pczt = bounded::inspect(bytes, max_bytes)?.into_legacy()?;
-            *pczt.global().consensus_branch_id()
+            let raw = *pczt.global().consensus_branch_id();
+            // NU9 admission is limited to the v7 payment path.
+            if raw == u32::from(BranchId::Nu9) {
+                return Err(Error::UnsupportedConsensusBranch);
+            }
+            raw
         };
         Self::try_from(raw)
     }

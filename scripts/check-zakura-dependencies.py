@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Require one coordinated Zakura source family across the workspace and WASM example."""
+"""Require one coordinated Zakura source family in the workspace and WASM example.
+
+The nu9 branch uses exact Git revisions until the Common 8 crates.io RC.
+Check both Cargo's requested rev and resolved commit in each source ID.
+"""
 
 from pathlib import Path
 import json
@@ -8,25 +12,42 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-VERSIONS = {
+COMMON_REV = "b0631d3bf4192176595a420bff1d8daa218bc4c7"
+WALLET_REV = "22eb4e6d74d4ce739c1935fae7413b0a8d467b69"
+COMMON = f"git+https://github.com/zakura-core/common.git?rev={COMMON_REV}#{COMMON_REV}"
+WALLET = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={WALLET_REV}#{WALLET_REV}"
+
+COMMON_VERSIONS = {
+    f"zakura-{name}": "8.0.0-alpha.10"
+    for name in (
+        "address", "bellman", "bls12-381", "equihash", "halo2-gadgets",
+        "halo2-poseidon", "halo2-proofs", "jubjub", "keys", "note-encryption",
+        "orchard", "orchard-legacy", "pairing", "pasta-curves", "primitives",
+        "proofs", "protocol", "reddsa", "redjubjub", "sapling-crypto",
+        "sinsemilla", "transparent", "zip321",
+    )
+}
+COMMON_VERSIONS.update({"zakura-hinoki": "0.6.0", "zakura-zcash-script": "0.0.5"})
+WALLET_VERSIONS = {
     "zakura-client-backend": "0.2.0-rc.14",
     "zakura-client-sqlite": "0.2.0-rc.14",
+    "zakura-filters": "0.0.1-rc2",
     "zakura-one-time-ivk": "0.2.0-rc.7",
     "zakura-pczt": "0.2.0-rc.9",
     "zakura-pir-protocol": "0.2.0-rc.7",
     "zakura-pq-keys": "0.2.0-rc.11",
-    "zakura-zcash-script": "0.0.4",
-    "zpq-blake2-160": "0.4.0",
-    # Independently versioned transitive dependencies.
-    "zakura-bento": "0.1.0",
-    "zakura-bento-core": "0.1.0",
-    "zakura-bento-macros": "0.1.0",
-    "zakura-filters": "0.0.1-rc2",
-    "zakura-sensei": "0.2.0-rc.1",
-    "zakura-sensei-artifacts": "0.3.0-rc.1",
-    "zakura-sensei-macros": "0.1.2-rc.1",
-    "zakura-sensei-shared": "0.3.0-rc.1",
-    "zakura-udon": "0.4.0-rc.1",
+}
+REGISTRY_VERSIONS = {
+    "zpq-blake2-144": "0.1.0-alpha.1",
+    "zpq-blake2-160": "0.5.0-alpha.2",
+    "zpq-blake2-core": "0.1.0-alpha.1",
+}
+EXPECTED = {
+    name: (source, version)
+    for source, versions in (
+        (COMMON, COMMON_VERSIONS), (WALLET, WALLET_VERSIONS), (CRATES_IO, REGISTRY_VERSIONS),
+    )
+    for name, version in versions.items()
 }
 
 
@@ -42,10 +63,13 @@ def violations(lock, third_party_exists):
         if name in seen:
             errors.append(f"duplicate family member: {name}")
         seen.add(name)
-        if package.get("source") != CRATES_IO:
+        if name not in EXPECTED:
+            errors.append(f"unknown family member: {name}")
+            continue
+        source, version = EXPECTED[name]
+        if package.get("source") != source:
             errors.append(f"uncoordinated source: {name} {package['version']}")
-        common = "7.0.1-rc.3" if name.startswith("zakura-") else None
-        if package["version"] != VERSIONS.get(name, common):
+        if package["version"] != version:
             errors.append(f"unexpected version: {name} {package['version']}")
     for required in ("zakura-protocol", "zakura-primitives", "zakura-pczt", "zakura-keys"):
         if required not in seen:
