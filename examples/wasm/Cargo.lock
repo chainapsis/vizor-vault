@@ -160,7 +160,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3560a7b1951efe814fcd721938313adc56753ca39f4b23847d7e9a2402f5dbff"
 dependencies = [
  "arrayvec",
- "constant_time_eq",
+ "constant_time_eq 0.4.2",
 ]
 
 [[package]]
@@ -170,7 +170,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2380c0236432f7b22a70229df30f218f5293870c056beb76f5ca068e3273a366"
 dependencies = [
  "arrayvec",
- "constant_time_eq",
+ "constant_time_eq 0.4.2",
+]
+
+[[package]]
+name = "blake3"
+version = "1.8.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68fe79e887dd9b3d00ffb29973ff39df3d99b81e6fefbde49636989bd56264d6"
+dependencies = [
+ "arrayvec",
+ "cc",
+ "cfg-if",
+ "constant_time_eq 0.6.2",
+ "cpufeatures 0.3.2",
 ]
 
 [[package]]
@@ -322,6 +335,15 @@ name = "constant_time_eq"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
+
+[[package]]
+name = "constant_time_eq"
+version = "0.6.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "144e7f1de087984240b7816d47f698b414979faa6f40839c5b86d6bd47db57b7"
+dependencies = [
+ "rustversion",
+]
 
 [[package]]
 name = "core_detect"
@@ -604,6 +626,9 @@ name = "hex"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "hmac"
@@ -956,6 +981,15 @@ dependencies = [
 
 [[package]]
 name = "rand_core"
+version = "0.6.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec0be4795e2f6a28069bec0b5ff3e2ac9bafc99e6a9a7dc3547996c5c816922c"
+dependencies = [
+ "getrandom 0.2.17",
+]
+
+[[package]]
+name = "rand_core"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76afc826de14238e6e8c374ddcc1fa19e374fd8dd986b0d2af0d02377261d83c"
@@ -1001,6 +1035,12 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "ruzstd"
+version = "0.9.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
 
 [[package]]
 name = "secp256k1"
@@ -1134,6 +1174,12 @@ name = "slab"
 version = "0.4.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
+
+[[package]]
+name = "spin"
+version = "0.9.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3763264f6b73151db08c50ff20d7d8a0b8796e021cdea7ceedad07b80155fa0e"
 
 [[package]]
 name = "static_assertions"
@@ -1335,6 +1381,7 @@ version = "0.1.0"
 dependencies = [
  "blake2b_simd",
  "postcard",
+ "rand_core 0.6.4",
  "secp256k1",
  "secrecy",
  "serde",
@@ -1503,12 +1550,59 @@ dependencies = [
 ]
 
 [[package]]
+name = "zakura-halo2-gadgets"
+version = "8.0.0-alpha.10"
+source = "git+https://github.com/zakura-core/common.git?rev=b0631d3bf4192176595a420bff1d8daa218bc4c7#b0631d3bf4192176595a420bff1d8daa218bc4c7"
+dependencies = [
+ "arrayvec",
+ "bitvec",
+ "blake2b_simd",
+ "blake3",
+ "ff",
+ "group",
+ "num-bigint 0.5.1",
+ "zakura-halo2-poseidon",
+ "zakura-halo2-proofs",
+ "zakura-hinoki",
+ "zakura-pasta-curves",
+ "zakura-sinsemilla",
+]
+
+[[package]]
 name = "zakura-halo2-poseidon"
 version = "8.0.0-alpha.10"
 source = "git+https://github.com/zakura-core/common.git?rev=b0631d3bf4192176595a420bff1d8daa218bc4c7#b0631d3bf4192176595a420bff1d8daa218bc4c7"
 dependencies = [
  "ff",
  "group",
+ "zakura-pasta-curves",
+]
+
+[[package]]
+name = "zakura-halo2-proofs"
+version = "8.0.0-alpha.10"
+source = "git+https://github.com/zakura-core/common.git?rev=b0631d3bf4192176595a420bff1d8daa218bc4c7#b0631d3bf4192176595a420bff1d8daa218bc4c7"
+dependencies = [
+ "ff",
+ "group",
+ "rand_core 0.10.1",
+ "zakura-pasta-curves",
+]
+
+[[package]]
+name = "zakura-hinoki"
+version = "0.6.0"
+source = "git+https://github.com/zakura-core/common.git?rev=b0631d3bf4192176595a420bff1d8daa218bc4c7#b0631d3bf4192176595a420bff1d8daa218bc4c7"
+dependencies = [
+ "blake2s_simd",
+ "blake3",
+ "ff",
+ "postcard",
+ "rand 0.10.5",
+ "ruzstd",
+ "serde",
+ "spin",
+ "zakura-halo2-proofs",
  "zakura-pasta-curves",
 ]
 
@@ -1583,9 +1677,11 @@ dependencies = [
  "nonempty",
  "once_cell",
  "rand 0.10.5",
+ "ruzstd",
  "serde",
  "subtle",
  "tracing",
+ "zakura-hinoki",
  "zakura-note-encryption",
  "zakura-orchard-legacy",
  "zcash_spec",
@@ -1600,7 +1696,9 @@ source = "git+https://github.com/zakura-core/common.git?rev=b0631d3bf4192176595a
 dependencies = [
  "ff",
  "group",
+ "zakura-halo2-gadgets",
  "zakura-halo2-poseidon",
+ "zakura-halo2-proofs",
  "zakura-pasta-curves",
  "zakura-reddsa",
  "zakura-sinsemilla",
@@ -1612,10 +1710,13 @@ version = "8.0.0-alpha.10"
 source = "git+https://github.com/zakura-core/common.git?rev=b0631d3bf4192176595a420bff1d8daa218bc4c7#b0631d3bf4192176595a420bff1d8daa218bc4c7"
 dependencies = [
  "blake2b_simd",
+ "cc",
  "ff",
  "group",
+ "hex",
  "once_cell",
  "rand 0.10.5",
+ "serde",
  "static_assertions",
  "subtle",
 ]

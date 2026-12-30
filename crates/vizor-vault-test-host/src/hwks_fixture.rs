@@ -34,7 +34,7 @@ fn digest(personal: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
     hash.finalize().as_bytes().try_into().unwrap()
 }
 
-pub(super) fn output(
+pub fn hybrid_output(
     note: Note,
     memo: [u8; 512],
     ovk: &OutgoingViewingKey,
@@ -73,4 +73,14 @@ pub(super) fn output(
         seal(&out_key, &outgoing),
     );
     (sealed, payload)
+}
+
+pub use transaction_wire::ironwood_opaque_payload_hash;
+
+pub fn random_output(
+    note: Note,
+    memo: [u8; 512],
+    ovk: &OutgoingViewingKey,
+) -> (JoinSplitOutput, OpaquePayload) {
+    JoinSplitOutput::encrypt(Some(ovk), note, memo, &mut rand::rng()).unwrap()
 }

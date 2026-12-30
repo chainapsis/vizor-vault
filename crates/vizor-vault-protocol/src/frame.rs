@@ -156,21 +156,19 @@ pub struct QrFrameEncoder {
     cycle: Mutex<Cycle>,
     packing: usize,
     emitted: usize,
+    require_dense: bool,
 }
 impl QrFrameEncoder {
     pub fn new(message: &Message, piece: usize) -> Result<Self, Error> {
-        if message.message_type() == MessageKind::Account {
-            return Self::for_account(message);
+        match message {
+            Message::AccountExport(_) => Self::for_account(message),
+            Message::SigningRoundRequest(request) => {
+                Self::for_signing_round_request(request, piece)
+            }
+            Message::SigningRoundResponse(response) => {
+                Self::for_signing_round_response(response, piece)
+            }
         }
-        if let Message::SigningRoundRequest(request) = message {
-            return Self::for_signing_round_request(request, piece);
-        }
-        Self::build(
-            message.message_type(),
-            &message.encode_sensitive()?,
-            piece,
-            None,
-        )
     }
     pub fn from_encoded_message(
         kind: MessageKind,
@@ -229,12 +227,31 @@ impl QrFrameEncoder {
         response: &signing_round::SigningRoundResponse,
         piece: usize,
     ) -> Result<Self, Error> {
-        Self::build(
-            MessageKind::RoundResponse,
-            &response.encode_sensitive()?,
-            piece,
-            None,
-        )
+        let body = response.encode_sensitive()?;
+        let key_switch = matches!(
+            response.children()[0].authorization(),
+            Some(signing_round::ShieldedAuthorization::KeySwitch(_))
+        );
+        let require_dense = key_switch && body.len() > MAX_COARSE_RESPONSE_BYTES;
+        if key_switch && piece == signing_limits::COARSER_PIECE_BYTES[0] {
+            if require_dense {
+                return Err(Error::FragmentDataLimit(piece));
+            }
+            // Keep the primary shard IDs and checksum when changing density.
+            return Self::build(
+                MessageKind::RoundResponse,
+                &body,
+                signing_limits::RESPONSE_FRAGMENT_BYTES,
+                None,
+            )?
+            .with_packing(1);
+        }
+        let mut encoder = Self::build(MessageKind::RoundResponse, &body, piece, None)?;
+        if require_dense && is_coarse(encoder.meta.size() * encoder.packing) {
+            return Err(Error::FragmentDataLimit(piece));
+        }
+        encoder.require_dense = require_dense;
+        Ok(encoder)
     }
     fn build(
         kind: MessageKind,
@@ -313,13 +330,18 @@ impl QrFrameEncoder {
             }),
             packing,
             emitted: 0,
+            require_dense: false,
         })
     }
     pub fn packing(&self) -> usize {
         self.packing
     }
     pub fn with_packing(mut self, packing: usize) -> Result<Self, Error> {
-        if packing == 0 || packing > self.packing || !self.meta.k.is_multiple_of(packing) {
+        if (self.require_dense && packing == 1)
+            || packing == 0
+            || packing > self.packing
+            || !self.meta.k.is_multiple_of(packing)
+        {
             return Err(Error::InvalidQrFrame);
         }
         self.packing = packing;
@@ -439,6 +461,15 @@ pub fn is_primary_frame(bytes: &[u8], kind: MessageKind, index: usize, count: us
     index < count && count.checked_mul(packing) == Some(meta.k) && first == index * packing
 }
 
+// Mobile offers the half-density cycle only up to 64 primary frames.
+const MAX_COARSE_RESPONSE_BYTES: usize =
+    MAX_FRAGMENT_COUNT as usize / 2 * signing_limits::RESPONSE_FRAGMENT_BYTES;
+
+// A 441-byte slot can round to 442 bytes for even erasure shards.
+fn is_coarse(bytes: usize) -> bool {
+    bytes <= signing_limits::COARSER_PIECE_BYTES[0] + 1
+}
+
 impl BoundedQrReassembler {
     pub(super) fn ingest<T>(
         &mut self,
@@ -447,6 +478,12 @@ impl BoundedQrReassembler {
         decode: impl FnOnce(Bytes) -> Result<T, Error>,
     ) -> Result<BoundedReceiveStatus<T>, Error> {
         let (meta, first, payload) = parse(fragment, family, self.limits)?;
+        if self.pending_format == RequestFormat::HwksKeySwitch
+            && meta.len > MAX_COARSE_RESPONSE_BYTES
+            && is_coarse(payload.len())
+        {
+            return Err(Error::FragmentDataLimit(payload.len()));
+        }
         if self.metadata.is_some_and(|m| m != meta) {
             return Err(Error::MixedSession);
         }

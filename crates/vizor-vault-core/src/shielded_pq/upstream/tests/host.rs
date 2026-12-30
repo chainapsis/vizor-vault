@@ -6,10 +6,12 @@ use orchard::{
     hardware_wallet::{JoinSplitNotes, KeyCommitment, KeyCommitmentExtra, OrchardRecoveryNotes},
     keys::{FullViewingKey, SpendingKey},
     note::{RandomSeed, Rho},
-    note_encryption::JoinSplitOutput,
     value::NoteValue,
 };
 use std::num::NonZeroI64;
+use vizor_vault_test_host::hwks_fixture::{
+    hybrid_output, ironwood_opaque_payload_hash, random_output,
+};
 use zcash_primitives::transaction::v7::{
     BundleData, BundleId, Envelope, Header, ValuePoolDelta,
     ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind, OrchardSpend},
@@ -78,6 +80,11 @@ pub struct Options {
     pub extra_split: bool,
     pub old: bool,
     pub external: bool,
+    pub payment: bool,
+    pub missing_change: bool,
+    pub underpay: bool,
+    pub wrong_address: bool,
+    pub oversized_address: bool,
     pub memo: Option<usize>,
     pub overpay: bool,
     pub hybrid: bool,
@@ -89,7 +96,12 @@ pub fn build(a: &Account, options: Options) -> Host {
         expiry_height: 1000,
     };
     let count = 1 + u8::from(options.extra_split);
-    let fee = 120_000 + i64::from(options.overpay);
+    let fee = if options.payment {
+        120_000 + 72_000 * i64::from(options.extra_split) + 68_000 * i64::from(options.old)
+    } else {
+        120_000
+    } + i64::from(options.overpay)
+        - i64::from(options.underpay);
     let released = if options.old { 500_000 } else { 0 };
     let internal = a.switched.address_at(0u32, Scope::Internal);
     let other = FullViewingKey::from(&SpendingKey::from_bytes([19; 32]).unwrap())
@@ -106,14 +118,34 @@ pub fn build(a: &Account, options: Options) -> Host {
         } else {
             500_000
         };
-        let outputs = [
+        let pay = if options.payment {
+            if options.missing_change {
+                amount as u64
+            } else {
+                90_000 + u64::from(j)
+            }
+        } else {
+            0
+        };
+        let payee = if j == 0 {
+            other
+        } else {
+            a.legacy.address_at(5u32, Scope::External)
+        };
+        let mut outputs = [
             (
                 if options.external { other } else { internal },
-                NoteValue::from_raw(amount as u64),
+                NoteValue::from_raw(amount as u64 - pay),
                 [7 + j; 32],
             ),
-            (other, NoteValue::ZERO, [9 + j; 32]),
+            (payee, NoteValue::from_raw(pay), [9 + j; 32]),
         ];
+        // First payee matches wallet-libraries' position. The second split
+        // swaps positions so review cannot infer ownership from the index.
+        let recipient_index = usize::from(j != 0);
+        if options.payment && recipient_index == 0 {
+            outputs.swap(0, 1);
+        }
         let js = JoinSplitNotes::new(&a.legacy, spent, outputs).unwrap();
         iron.extend([10, 2]);
         iron.extend(js.nullifiers().into_iter().flat_map(|nf| nf.to_bytes()));
@@ -121,7 +153,12 @@ pub fn build(a: &Account, options: Options) -> Host {
         let mut sealed = vec![];
         let mut payloads = vec![];
         for (i, note) in js.outputs().iter().enumerate() {
-            let memo = if options.memo == Some(i) {
+            let memo_slot = if options.payment {
+                usize::from(i == recipient_index)
+            } else {
+                i
+            };
+            let memo = if options.memo == Some(memo_slot) {
                 MemoBytes::from_bytes(b"hidden").unwrap()
             } else {
                 MemoBytes::empty()
@@ -130,7 +167,18 @@ pub fn build(a: &Account, options: Options) -> Host {
             notes.extend(note.value().inner().to_le_bytes());
             notes.extend(note.rseed().as_bytes());
             prefix(&mut notes, memo.as_slice());
-            prefix(&mut notes, &[]);
+            let address = if options.payment && i == recipient_index {
+                if options.oversized_address {
+                    "x".repeat(513)
+                } else if options.wrong_address {
+                    super::payment::ua(internal)
+                } else {
+                    super::payment::ua(payee)
+                }
+            } else {
+                String::new()
+            };
+            prefix(&mut notes, address.as_bytes());
             let scope = if note.recipient() == internal {
                 Scope::Internal
             } else {
@@ -138,18 +186,15 @@ pub fn build(a: &Account, options: Options) -> Host {
             };
             let ovk = a.switched.to_ovk(scope);
             let (output, payload) = if options.hybrid && i == 0 {
-                super::hybrid::output(*note, memo.into_bytes(), &ovk)
+                hybrid_output(*note, memo.into_bytes(), &ovk)
             } else {
-                JoinSplitOutput::encrypt(Some(&ovk), *note, memo.into_bytes(), &mut rand::rng())
-                    .unwrap()
+                random_output(*note, memo.into_bytes(), &ovk)
             };
             iron.extend(output.cmx().to_bytes());
             iron.extend(output.ephemeral_key().0);
             iron.extend(output.enc_ciphertext());
             iron.extend(output.out_ciphertext());
-            hashes.extend(transaction_wire::ironwood_opaque_payload_hash(
-                payload.as_bytes(),
-            ));
+            hashes.extend(ironwood_opaque_payload_hash(payload.as_bytes()));
             sealed.push(output);
             payloads.push(payload);
         }

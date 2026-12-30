@@ -10,6 +10,8 @@ pub const INDEPENDENT_REQUEST: &[u8] = b"vizor-vault/independent-request/v1\0";
 pub const SPEND_REVIEW: &[u8] = b"vizor-vault/spend-review/v1\0";
 pub const INDEPENDENT_REVIEW: &[u8] = b"vizor-vault/independent-review/v1\0";
 pub const VOTING_REVIEW: &[u8] = b"vizor-vault/voting-delegation-review/v1\0";
+pub const KEY_SWITCH_REVIEW: &[u8] = b"vizor-vault/key-switch-review/v1\0";
+pub const PQ_SHIELDED_REVIEW: &[u8] = b"vizor-vault/pq-shielded-review/v1\0";
 pub const TEX_ACCOUNT: &[u8] = b"vizor-vault/tex-account/v1\0";
 
 #[cfg(test)]
@@ -56,6 +58,8 @@ mod tests {
             (SPEND_REVIEW, "spend-review"),
             (INDEPENDENT_REVIEW, "independent-review"),
             (VOTING_REVIEW, "voting-delegation-review"),
+            (KEY_SWITCH_REVIEW, "key-switch-review"),
+            (PQ_SHIELDED_REVIEW, "pq-shielded-review"),
             (TEX_ACCOUNT, "tex-account"),
         ] {
             assert_eq!(

@@ -426,6 +426,10 @@ pub(crate) fn prepare_round(
     limits: SigningRoundLimits,
     custody_free: bool,
 ) -> Result<PreparedRoundState, SigningRoundPrepareError> {
+    // HWKS has distinct approval types and never enters the PCZT signer.
+    if request.format() != vizor_vault_protocol::RequestFormat::Pczt {
+        return Err(SigningRoundPrepareError::Binding);
+    }
     if request.network() != policy.network || request.network() != context.account_export().network
     {
         return Err(SigningRoundPrepareError::NetworkMismatch);
