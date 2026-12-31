@@ -4535,6 +4535,23 @@ final class VaultTests: XCTestCase {
     XCTAssertNil(handle?.withBytes { $0.count })
   }
 
+  func testAccountRevealCancellationWhileInactiveRetiresWithoutResume() throws {
+    let sessions = FaultVaultSessions()
+    let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    onMain {
+      coordinator.installSelectedVerification { [weak coordinator] _, completion in
+        coordinator?.suspend()
+        completion(.failure(.cancelled))
+      }
+      coordinator.didBecomeActive()
+    }
+    XCTAssertNil(export(coordinator, expected: .cancelled))
+    awaitCleanup(coordinator)
+    XCTAssertEqual(sessions.pairingRenders, 0)
+    XCTAssertEqual(sessions.pairingCancelledLeases, sessions.pairingExportLeases)
+  }
+
   func testActualAccountRevealCancellationProducesNoQRAndRetiresExactLease() throws {
     let sessions = FaultVaultSessions()
     let (coordinator, _, directory) = try actualMultiWalletCoordinator(sessions: sessions)

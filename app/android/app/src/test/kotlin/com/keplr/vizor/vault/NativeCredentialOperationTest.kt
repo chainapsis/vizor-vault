@@ -1497,7 +1497,7 @@ class NativeCredentialOperationTest {
         owner.close()
     }
 
-    @Test fun unlockBiometricRetryReportsThreeDistinctFeedbacksAndNeedsFreshPin() {
+    @Test fun unlockBiometricRetryReportsThreeDistinctFeedbacksAndReusesProof() {
         val cases = listOf(
             CredentialBiometric.CANCELLED to
                 (CredentialFeedback.BIOMETRIC_CANCELLED to "biometricCancelled"),
@@ -1508,7 +1508,8 @@ class NativeCredentialOperationTest {
         )
         for ((outcome, expected) in cases) {
             val f = Fixture()
-            val owner = f.owner()
+            var focused = true
+            val owner = f.owner(safe = { focused })
             f.start(owner)
             f.backend.submitBehavior = { ticket, _, _ ->
                 f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 2, CredentialOutcome.NONE)
@@ -1531,6 +1532,22 @@ class NativeCredentialOperationTest {
             assertEquals("unlock", retry.purpose)
             assertEquals(WalletCredentialMethod.PIN, retry.method)
             assertEquals(expected.second, retry.feedback)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 4, CredentialOutcome.NONE)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+            }
+            val token = retry.fields()["token"] as ByteArray
+            focused = outcome != CredentialBiometric.CANCELLED
+            owner.retryBiometric(token) { retries += it }
+            if (!focused) {
+                f.drain()
+                assertEquals(1, f.effects.biometricPrompts)
+                assertTrue(f.terminals.isEmpty())
+                focused = true
+                owner.resume()
+            }
+            assertEquals(2, f.effects.biometricPrompts)
+            assertTrue(directBufferIsZero(owner, "credential"))
             assertTrue(f.terminals.isEmpty())
             owner.retire("background")
             f.drain()

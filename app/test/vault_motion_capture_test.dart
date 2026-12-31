@@ -19,6 +19,7 @@ void main() {
     testWidgets('sample public Home paper reveal at ${viewport.name}', (
       tester,
     ) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       configureCaptureViewport(tester, viewport);
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures();

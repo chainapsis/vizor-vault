@@ -1,6 +1,26 @@
 import Flutter
 import Foundation
 
+enum IOSBiometricRetry {
+  static func feedback(_ code: UInt32) -> String? {
+    switch code {
+    case VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED: return "biometricCancelled"
+    case VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT: return "biometricsLockedOut"
+    case VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE: return "biometricsUnavailable"
+    default: return nil
+    }
+  }
+
+  static func submit(_ fields: [String: IOSCredentialWirePacket.Value], packet: IOSCredentialWirePacket,
+                     perform: (UnsafePointer<UInt8>) -> VaultLifecycleResult) -> VaultLifecycleResult? {
+    guard Set(fields.keys) == ["version", "operation", "token"] else { return nil }
+    return packet.withInput(fields["token"]) { bytes -> VaultLifecycleResult? in
+      guard bytes.count == 32, let base = bytes.baseAddress else { return nil }
+      return perform(base)
+    }
+  }
+}
+
 /// Thin Swift relay over the `vault_credential_*` C ABI.
 /// Rust owns every decision (admission, one-use token, retry/delay/deadline,
 /// policy/biometric rules, commit/ACK order, outcome). Swift owns only OS
@@ -35,6 +55,7 @@ final class IOSRustCredentialRelay {
     let selectedSession: () -> String?
     let clock: () throws -> Data
     let safe: () -> Bool
+    var showBiometric: (String) -> (() -> Void) = { _ in {} }
     let sendRevoked: (String, String) -> Void
     let applyResult: (VaultLifecycleResult) -> Void
     let wake: () -> Void
@@ -79,6 +100,7 @@ final class IOSRustCredentialRelay {
     var revocationNotified = false
     var deferredPromptRevision: UInt32?
     var resumePrompt = false
+    var biometricRetry = false
     var dispatchedRevision: UInt32 = 0
     var lastPromptPurpose: UInt32 = 0
     var settling = false
@@ -821,6 +843,24 @@ final class IOSRustCredentialRelay {
       applyResultOnMain(vault_credential_prompt_done(flow.ticket, VAULT_CREDENTIAL_PROMPT_DONE_BACK, nowMs()))
       return
     }
+    if method == "retryBiometric" || flow.biometricRetry {
+      guard flow.pendingReply == nil else {
+        reply(IOSCredentialOperationOwner.failure(id, "busy")); return
+      }
+      guard method == "retryBiometric", flow.biometricRetry else {
+        reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
+      }
+      flow.pendingReply = reply
+      guard effects.safe() else { flow.resumePrompt = true; return }
+      flow.biometricRetry = false
+      guard let result = IOSBiometricRetry.submit(fields, packet: packet, perform: {
+        vault_credential_submit(flow.ticket, $0, 32, nowMs())
+      }), result.status == 0, result.reply == VAULT_CREDENTIAL_OUTCOME_NONE else {
+        cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER); return
+      }
+      applyResultOnMain(result)
+      return
+    }
     let isSetup = flow.kind == VAULT_CREDENTIAL_KIND_SETUP
     let isChange = flow.kind == VAULT_CREDENTIAL_KIND_CHANGE
     let isCommitPhase = isSetup || (isChange && (
@@ -975,7 +1015,10 @@ final class IOSRustCredentialRelay {
       publishPrompt(flow, revision: flow.dispatchedRevision)
       return
     }
-    if flow.deferredPromptRevision != nil { sync() }
+    if flow.deferredPromptRevision != nil {
+      flow.deferredPromptRevision = nil
+      sync()
+    }
   }
 
   // MARK: - Rust snapshot driver
@@ -1000,6 +1043,8 @@ final class IOSRustCredentialRelay {
         finishOnWorker(flow, outcome: snap.outcome, revision: snap.revision)
       },
       ready: { flow, snap in
+        // Admission can dirty this same revision asynchronously. Only resume may retry it.
+        if flow.deferredPromptRevision == snap.revision { return false }
         if Self.mustDefer(snap.action, safe: effects.safe) {
           flow.deferredPromptRevision = snap.revision
           return false
@@ -1151,7 +1196,9 @@ final class IOSRustCredentialRelay {
         }
         return
       }
+      let dismiss = effects.showBiometric(flow.id)
       biometricQueue.async { [weak self] in
+        defer { DispatchQueue.main.async { dismiss() } }
         guard let self else { return }
         let outcome = self.effects.evaluateBiometric(identity) { [weak self] in
           self?.cancelReason(for: ticket) == nil
@@ -1223,6 +1270,7 @@ final class IOSRustCredentialRelay {
       cancel(ticket: flow.ticket, reason: VAULT_CREDENTIAL_REASON_USER)
       return
     }
+    flow.biometricRetry = IOSBiometricRetry.feedback(prompt.feedback) != nil
     flow.pendingReply = nil
     reply([
       "version": 1, "operation": flow.id, "next": "needCredential",

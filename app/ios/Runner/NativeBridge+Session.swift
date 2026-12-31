@@ -172,7 +172,13 @@ extension NativeBridge {
   private func beginBackgroundHold() {
     precondition(Thread.isMainThread)
     guard session.backgroundRetirementTask == .invalid else { return }
-    let expire: () -> Void = { [weak self] in self?.endBackgroundHold() }
+    let expire: () -> Void = { [weak self] in
+      if Thread.isMainThread {
+        self?.endBackgroundHold()
+      } else {
+        DispatchQueue.main.async { [weak self] in self?.endBackgroundHold() }
+      }
+    }
     #if DEBUG
     let task = testBeginBackgroundTask?(expire) ?? UIApplication.shared.beginBackgroundTask(
       withName: "VaultBackgroundRetirement", expirationHandler: expire)
@@ -275,12 +281,20 @@ extension NativeBridge {
     session.schedulePrivacyInventoryObservation()
     session.securityLogObserver.flushPending()
     session.connectionPath.didBecomeActive()
-    session.rustCredentialRelay.resume()
-    session.rustSettingsRelay.resume()
+    resumeCredentialPromptsIfSafe()
     session.recoveryPresenter?.resume()
     session.multiWalletForegroundResumePending = true
     resumeCustodyIfReady(self.session.call, protectedOnBind: protectedOnBind)
     return !session.multiWalletForegroundResumePending
+  }
+
+  // Capture, protected data and the background lock can settle in any order.
+  // Each relay rechecks its own safety gate and consumes only deferred work.
+  func resumeCredentialPromptsIfSafe() {
+    precondition(Thread.isMainThread)
+    guard session.protectedDataAvailable, !session.sessionLockPending else { return }
+    session.rustCredentialRelay.resume()
+    session.rustSettingsRelay.resume()
   }
 
   func resumeCustodyIfReady(_: SessionCall, protectedOnBind: Bool = false) {
@@ -301,6 +315,7 @@ extension NativeBridge {
     if !protectedOnBind { session.privacyCover.require(republish: true) }
     session.schedulePrivacyInventoryObservation()
     resolveAccountActivation()
+    resumeCredentialPromptsIfSafe()
     if lifecycleGate.ticketIfActive() != nil, accountDisplayIsSafe {
       unifiedScans.didBecomeActive()
       unifiedScans.restoreSelectedRequestKeepAwake {

@@ -383,6 +383,77 @@ final class LifecycleDriverTests: XCTestCase {
     XCTAssertFalse(owner.draining)
   }
 
+  func testInactiveAndStaleTicketsSkipAdmission() throws {
+    var calls = 0
+    let gate = IOSLifecycleGate { calls += 1; return true }
+    XCTAssertNil(gate.ticketIfActive())
+    gate.didBecomeActive()
+    let ticket = try XCTUnwrap(gate.ticketIfActive())
+    gate.didBecomeInactive()
+    XCTAssertFalse(gate.isCurrent(ticket))
+    gate.didBecomeActive()
+    XCTAssertFalse(gate.isCurrent(ticket))
+    XCTAssertEqual(calls, 1)
+  }
+
+  @MainActor func testDeferredBiometricAdmissionStopsAfterOneDirtyWake() throws {
+    let owner = driver()
+    var result = VaultLifecycleResult()
+    result.dirty_owners = VAULT_DIRTY_CREDENTIAL
+    result.wake_ms = 17
+    script[VAULT_LIFECYCLE_ADMISSION] = result
+    let storage = IOSVaultStorageGate()
+    let reservation = try storage.reserveOwner()
+    let use = try reservation.acquireUse()
+    let workEffects = IOSPrivateWorkEffects { _ in IOSTestPrivateWork() }
+    let work = try XCTUnwrap(workEffects.begin(VAULT_WORK_CREDENTIAL) { _ in })
+    defer { work.end(confirmed: true); use.close(); reservation.close() }
+    var revision: UInt32 = 1
+    let relay = IOSRustCredentialRelay(
+      worker: .main, workEffects: workEffects, storageGate: storage,
+      effects: .init(
+        readRoot: { _ in }, readPolicy: { _ in (false, VAULT_CREDENTIAL_SIGNING_POLICY_CREDENTIAL) },
+        evaluateBiometric: { _, _ in XCTFail("Unsafe biometric prompt"); return VAULT_CREDENTIAL_BIOMETRIC_STORAGE },
+        retireBiometric: { _ in }, ensureSecurityLog: { true }, onDeleteCompleted: {},
+        biometryDisplayName: { "Face ID" }, lockAfterCancelledUnlock: {},
+        unlockCompletedPayload: { nil }, selectedSession: { nil }, clock: { Data() },
+        safe: owner.admitsProtectedWork, sendRevoked: { _, _ in }, applyResult: { _ in }, wake: {}
+      ),
+      readSnapshot: { ticket in
+        VaultCredentialSnapshot(ticket: ticket, action: VAULT_CREDENTIAL_ACTION_BIOMETRIC,
+                                revision: revision, outcome: 0, flags: 0, retry_delay_ms: 0)
+      }
+    )
+    var deliveries = 0
+    owner.dirtyOwner = { [weak relay] bit in
+      XCTAssertEqual(bit, VAULT_DIRTY_CREDENTIAL)
+      deliveries += 1
+      if deliveries <= 4 { relay?.sync() } // Bound even a regressed loop.
+    }
+    func drainTwoTurns() {
+      let done = expectation(description: "main queue drained")
+      DispatchQueue.main.async { DispatchQueue.main.async { done.fulfill() } }
+      wait(for: [done], timeout: 2)
+    }
+    relay.testSyncSynthetic(id: String(repeating: "a", count: 64), ticket: work.ticket,
+                            work: work, storageOwner: reservation, storageUse: use, reply: nil)
+    XCTAssertEqual(deliveries, 0)
+    drainTwoTurns()
+    XCTAssertEqual(sent.map(\.event), [VAULT_LIFECYCLE_ADMISSION])
+    XCTAssertEqual(deliveries, 1)
+    XCTAssertEqual(timers.map(\.0), [0.017])
+
+    // Dirty notifications without a timer must still reach a newer revision.
+    result.wake_ms = 0
+    script[VAULT_LIFECYCLE_ADMISSION] = result
+    revision += 1
+    XCTAssertFalse(owner.admitsProtectedWork())
+    drainTwoTurns()
+    XCTAssertEqual(deliveries, 3)
+    XCTAssertEqual(sent.count, 3)
+    XCTAssertEqual(timers.count, 1)
+  }
+
   func testAnAdmissionCheckOffTheMainThreadReturnsAtOnceAndAppliesItsEffectsOnMain() {
     let owner = driver()
     let applied = expectation(description: "effect ran on main")

@@ -159,6 +159,42 @@ _buildRecordingPadlock() {
 }
 
 void main() {
+  setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized()
+        .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+  });
+
+  testWidgets('preload waits for resume and abandons a retired wait', (
+    tester,
+  ) async {
+    PadlockPreload.debugReset();
+    final previous = PadlockPreload.debugLoad;
+    addTearDown(() {
+      PadlockPreload.debugLoad = previous;
+      PadlockPreload.debugReset();
+    });
+    var loads = 0;
+    final lock = _Lock();
+    PadlockPreload.debugLoad = () async {
+      loads++;
+      return lock;
+    };
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final cancel = PadlockPreload.start();
+    await tester.pump();
+    expect(loads, 0);
+    cancel();
+    final taken = PadlockPreload.take();
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    await tester.pump();
+    expect(loads, 0);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(await taken, same(lock));
+    expect(loads, 1);
+  });
+
   testWidgets('discard serializes late loads and cannot retire a taken lock', (
     tester,
   ) async {
@@ -549,6 +585,17 @@ void main() {
       await tester.pumpAndSettle();
       expect(rig.scene.renderCount, greaterThan(0));
       expect(tester.binding.hasScheduledFrame, isFalse);
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump();
+      expect(find.byType(_HeadlessSceneView), findsNothing);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(find.byType(_HeadlessSceneView), findsOneWidget);
+      // Stop acknowledgements settle before the gyro subscription reopens.
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(effects.listens, 2);
 
       // 1. Idle Home schedules zero 3D renders across elapsed seconds and
       //    stationary MEMS gyroscope jitter.

@@ -65,6 +65,45 @@ final class CredentialToken {
   String toString() => 'CredentialToken';
 }
 
+/// Public presentation signal. Only the native operation can verify a factor.
+final class BiometricStarted {
+  const BiometricStarted(this.operation, this.name);
+  final String operation;
+  final String name;
+
+  static BiometricStarted? parse(Object? value) {
+    if (value is! Map ||
+        !credentialKeys(value, {'version', 'operation', 'biometricName'}) ||
+        value['version'] is! int ||
+        value['version'] != 1 ||
+        !credentialOperationId(value['operation']) ||
+        !const {
+          'Face ID',
+          'Touch ID',
+          'Optic ID',
+          'Biometrics',
+          'Fingerprint',
+        }.contains(value['biometricName'])) {
+      return null;
+    }
+    return BiometricStarted(
+      value['operation'] as String,
+      value['biometricName'] as String,
+    );
+  }
+}
+
+extension BiometricFeedback on CredentialFeedback {
+  bool get isBiometric => switch (this) {
+    CredentialFeedback.biometricCancelled ||
+    CredentialFeedback.faceIDUnavailable ||
+    CredentialFeedback.touchIDUnavailable ||
+    CredentialFeedback.biometricsUnavailable ||
+    CredentialFeedback.biometricsLockedOut => true,
+    _ => false,
+  };
+}
+
 sealed class CredentialStep {
   const CredentialStep(this.operation);
   final String operation;

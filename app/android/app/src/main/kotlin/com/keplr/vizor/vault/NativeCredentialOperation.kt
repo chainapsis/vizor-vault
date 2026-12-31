@@ -209,6 +209,8 @@ internal interface NativeCredentialEffects {
     fun readRoot(profile: AndroidVaultProfile?): ByteArray
     fun readPolicy(identity: ByteArray): ByteArray
     fun selectedSession(): ByteArray
+    fun showBiometric(operation: String): AutoCloseable = AutoCloseable {}
+    fun clearBiometricIdentity() = Unit
     fun presentBiometric(completed: (Int) -> Unit): AutoCloseable?
     fun retireBiometric(): Boolean
     fun ensureSecurityLog(): Boolean
@@ -385,6 +387,7 @@ internal class NativeCredentialOperation(
     private var biometricPrompt: AutoCloseable? = null
     private var heldSuccess: Int? = null
     private var biometricRevision: Int? = null
+    private var reportingBiometric: Int? = null
     private var nativeBiometricRetired = false
     private var cleanupFailed = false
     private var completedFact = false
@@ -458,6 +461,23 @@ internal class NativeCredentialOperation(
         dispatch()
     }
 
+    fun retryBiometric(token: ByteArray, reply: (CredentialOperationStep) -> Unit) {
+        if (disposed || retiring || terminalDelivered || pending != null || !current() ||
+            issuedToken?.contentEquals(token) != true ||
+            runCatching { biometricRetryFeedback(backend.prompt(ticket).feedback) }.getOrNull() == null) {
+            reply(failed(CredentialOperationFailure.STALE_OPERATION)); return
+        }
+        pending = reply
+        issuedToken?.fill(0); issuedToken = null
+        // Consume only the retry token. presentBiometric waits for focus on the live revision.
+        val result = try { backend.submit(ticket, token, effects.now()) }
+        catch (_: Exception) { LifecycleResult.lost }
+        if (result.status != VaultStatusCode.OK || result.reply != CredentialOutcome.NONE) {
+            relay.apply(result)
+            failFlow()
+        } else applyAndDispatch(result)
+    }
+
     fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
         issuedToken?.fill(0); issuedToken = null
         try {
@@ -471,6 +491,9 @@ internal class NativeCredentialOperation(
             }
             val prompt = try { backend.prompt(ticket) } catch (_: Exception) {
                 reply(failed(CredentialOperationFailure.STALE_OPERATION)); return
+            }
+            if (biometricRetryFeedback(prompt.feedback) != null) {
+                denyWithoutComparison(reply); return
             }
             val purpose = prompt.purpose
             val expectedCommit = purpose == CredentialPurpose.SET || purpose == CredentialPurpose.CONFIRM
@@ -798,10 +821,7 @@ internal class NativeCredentialOperation(
             CredentialFeedback.MISMATCH -> "mismatch"
             CredentialFeedback.CONFIRMATION_MISMATCH -> "confirmationMismatch"
             CredentialFeedback.DUPLICATE -> "duplicate"
-            CredentialFeedback.BIOMETRIC_CANCELLED -> "biometricCancelled"
-            CredentialFeedback.BIOMETRICS_UNAVAILABLE -> "biometricsUnavailable"
-            CredentialFeedback.BIOMETRICS_LOCKED_OUT -> "biometricsLockedOut"
-            else -> { failFlow(); return }
+            else -> biometricRetryFeedback(prompt.feedback) ?: run { failFlow(); return }
         }
         if (prompt.delayMs !in 0L..3_600_000L) {
             failFlow(); return
@@ -833,17 +853,24 @@ internal class NativeCredentialOperation(
             biometricCompleted(revision, CredentialBiometric.SUCCESS)
             return
         }
-        if (biometricPrompt != null || biometricRevision == revision) return
+        if (biometricPrompt != null || biometricRevision == revision || reportingBiometric == revision) return
+        credential.clear(); candidate.clear()
         biometricRevision = revision
+        val backdrop = effects.showBiometric(operation)
         val prompt = try {
-            effects.presentBiometric { outcome -> biometricCompleted(revision, outcome) }
+            val signal = effects.presentBiometric { outcome ->
+                backdrop.close()
+                biometricCompleted(revision, outcome)
+            }
+            AutoCloseable { backdrop.close(); signal?.close() }
         } catch (_: Exception) {
+            backdrop.close()
             biometricCompleted(revision, CredentialBiometric.STORAGE)
             return
         }
-        if (biometricRevision == revision && prompt != null && !terminalDelivered)
+        if (biometricRevision == revision && !terminalDelivered)
             biometricPrompt = prompt
-        else runCatching { prompt?.close() }
+        else runCatching { prompt.close() }
     }
 
     private fun biometricCompleted(revision: Int, outcome: Int) {
@@ -857,6 +884,8 @@ internal class NativeCredentialOperation(
             biometricPrompt = null
             return
         }
+        // Keep the revision claimed until Rust has consumed this result.
+        reportingBiometric = revision
         biometricRevision = null
         biometricPrompt = null
         if (!submitWorker {
@@ -864,6 +893,7 @@ internal class NativeCredentialOperation(
                 backend.biometricDone(ticket, revision, outcome, effects.now())
             } catch (_: Exception) { LifecycleResult.lost }
             effects.main {
+                if (reportingBiometric == revision) reportingBiometric = null
                 if (!disposed && !terminalDelivered) applyAndDispatch(result)
             }
         }) refusedDispatch()
@@ -1006,6 +1036,7 @@ internal class NativeCredentialOperation(
     private fun deliverTerminal(active: NativeCredentialRequest, outcome: Int, grant: ByteArray?) {
         if (terminalDelivered) { releaseUndeliveredGrant(grant); return }
         terminalDelivered = true
+        effects.clearBiometricIdentity()
         cleanupFailed = cleanupFailed || outcome == CredentialOutcome.CLEANUP_UNCERTAIN
         nativeBiometricRetired = credentialBiometricRetired(outcome)
         issuedToken?.fill(0); issuedToken = null

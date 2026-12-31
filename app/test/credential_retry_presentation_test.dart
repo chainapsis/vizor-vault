@@ -466,11 +466,11 @@ void main() {
   for (final (feedback, message) in [
     (
       CredentialFeedback.faceIDUnavailable,
-      'Face ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
+      'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
     ),
     (
       CredentialFeedback.touchIDUnavailable,
-      'Touch ID is unavailable. Check access for Vizor Vault in Settings, then try again.',
+      'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
     ),
     (
       CredentialFeedback.biometricsUnavailable,
@@ -478,12 +478,12 @@ void main() {
     ),
     (
       CredentialFeedback.biometricsLockedOut,
-      'Biometrics are locked for now. Unlock your device with its passcode, then try again.',
+      'Unlock your device with its passcode, then try again.',
     ),
   ]) {
     for (final brightness in Brightness.values) {
       testWidgets(
-        '${feedback.name} ${brightness.name} explains the retry on the PIN screen',
+        '${feedback.name} ${brightness.name} explains the retry without a PIN screen',
         (tester) async {
           final (native, _) = await mount(
             tester,
@@ -494,12 +494,9 @@ void main() {
           expect(find.text(message), findsOneWidget);
           expect(find.text('That PIN didn’t open a vault.'), findsNothing);
           expect(native.comparisons, 0);
-          expect(
-            tester.widget<VaultPinDots>(find.byType(VaultPinDots)).length,
-            0,
-          );
-          await digit(tester);
-          expect(find.text(message), findsNothing);
+          expect(find.byType(VaultPinDots), findsNothing);
+          expect(find.byType(VaultPinKeypad), findsNothing);
+          expect(find.text('Use PIN instead'), findsNothing);
           expect(native.comparisons, 0);
           expect(tester.takeException(), isNull);
         },

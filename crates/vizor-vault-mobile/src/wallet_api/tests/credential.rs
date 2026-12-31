@@ -3256,6 +3256,15 @@ fn credential_actions_are_one_use_and_policy_precedes_biometric() {
         snap_after_policy.action, VAULT_CREDENTIAL_ACTION_BIOMETRIC,
         "checkpoint readback and policy precede biometric"
     );
+    biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW);
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+    let retry = token(ticket);
+    assert_ne!(retry, issued);
+    assert_eq!(
+        submit(ticket, &retry, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_BIOMETRIC);
     let success = biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW);
     assert_eq!(success.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
     assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
@@ -4397,21 +4406,19 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
         );
         end_ticket(ticket);
     }
-    // Non-unlock cancellation/unavailable/lockout ends the action without
-    // retiring the enrollment or renewing the original deadline; the ticket
-    // cannot be restarted after that terminal result.
-    for (outcome, expected) in [
+    // Retrying never repeats the credential probe or extends its deadline.
+    for (outcome, feedback) in [
         (
             VAULT_CREDENTIAL_BIOMETRIC_CANCELLED,
-            VAULT_CREDENTIAL_OUTCOME_CANCELLED,
+            VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED,
         ),
         (
             VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE,
-            VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE,
+            VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE,
         ),
         (
             VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT,
-            VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE,
+            VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT,
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
@@ -4431,11 +4438,48 @@ fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected
             complete_policy(ticket, &policy(true, 2), NOW).action,
             VAULT_CREDENTIAL_ACTION_BIOMETRIC
         );
-        let result = biometric_done(ticket, outcome, NOW);
-        assert_eq!(result.reply, expected);
-        let snap = snapshot(ticket);
-        assert_eq!(snap.outcome, expected);
-        assert_eq!(snap.action, 0);
+        let old = snapshot(ticket).revision;
+        assert_eq!(
+            biometric_done(ticket, outcome, NOW + 1).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+        assert_eq!(prompt(ticket).feedback, feedback);
+        let retry = token(ticket);
+        assert_eq!(
+            biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_SUCCESS, NOW + 2).reply,
+            VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+        );
+        assert_eq!(
+            submit(ticket, &retry, NOW + 3).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_BIOMETRIC);
+        assert_eq!(
+            submit(ticket, &retry, NOW + 4).reply,
+            VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+        );
+        assert_eq!(
+            crate::vault_credential_biometric_done(
+                ticket,
+                old,
+                VAULT_CREDENTIAL_BIOMETRIC_SUCCESS,
+                NOW + 5
+            )
+            .reply,
+            VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION
+        );
+        assert_eq!(
+            biometric_done(ticket, outcome, NOW + 6).reply,
+            VAULT_CREDENTIAL_OUTCOME_NONE
+        );
+        let next = token(ticket);
+        assert_ne!(retry, next);
+        assert_eq!(
+            submit(ticket, &next, NOW + 300_000).reply,
+            VAULT_CREDENTIAL_OUTCOME_EXPIRED
+        );
+        assert_eq!(snapshot(ticket).outcome, VAULT_CREDENTIAL_OUTCOME_EXPIRED);
         assert!(!crate::wallet_api::gate_entry_present_for_test());
         end_ticket(ticket);
     }
@@ -5645,9 +5689,14 @@ fn ended_unlock_keeps_cancelled_after_a_clean_biometric_retry_release() {
         VAULT_CREDENTIAL_ACTION_BIOMETRIC
     );
     crate::wallet_api::steps::reset_cancel_records();
+    assert_eq!(
+        biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
     crate::viewing_api::operation::test_hooks::arm_before_cancel_wallet();
     let worker = std::thread::spawn(move || {
-        biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW)
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW)
     });
     crate::viewing_api::operation::test_hooks::wait_before_cancel_wallet_reached();
     assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
@@ -5864,9 +5913,14 @@ fn cancel_during_paused_unlock_retry_release_ends_cancelled_not_prompt() {
         complete_policy(ticket, &policy(true, 1), NOW).action,
         VAULT_CREDENTIAL_ACTION_BIOMETRIC
     );
+    assert_eq!(
+        biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW).reply,
+        VAULT_CREDENTIAL_OUTCOME_NONE
+    );
+    assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
     crate::viewing_api::operation::test_hooks::arm_before_cancel_wallet();
     let worker = std::thread::spawn(move || {
-        biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW)
+        crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW)
     });
     crate::viewing_api::operation::test_hooks::wait_before_cancel_wallet_reached();
     let canceled = crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW + 1);

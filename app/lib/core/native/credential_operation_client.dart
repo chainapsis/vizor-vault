@@ -19,6 +19,11 @@ abstract interface class CredentialOperationRunner {
 }
 
 abstract interface class CredentialOperationClient {
+  Stream<BiometricStarted> get biometricStarts;
+  Future<CredentialStep> retryBiometric(
+    String operation,
+    CredentialToken token,
+  );
   Stream<PrivacyCover> get privacyCovers;
   Stream<OperationRevoked> get revocations;
   Future<void> attach();
@@ -48,6 +53,9 @@ final class PlatformCredentialOperationClient
   static final _owners = Expando<PlatformCredentialOperationClient>();
   static const _codec = StandardMethodCodec();
   final BinaryMessenger _messenger;
+  final _biometrics = StreamController<BiometricStarted>.broadcast(sync: true);
+  @override
+  Stream<BiometricStarted> get biometricStarts => _biometrics.stream;
   final _covers = StreamController<PrivacyCover>.broadcast(sync: true);
   final _revocations = StreamController<OperationRevoked>.broadcast(sync: true);
   bool _disposed = false;
@@ -113,6 +121,30 @@ final class PlatformCredentialOperationClient
       capability?.fillRange(0, capability.length, 0);
     }
     return _step(_send(packet), operation);
+  }
+
+  @override
+  Future<CredentialStep> retryBiometric(
+    String operation,
+    CredentialToken token,
+  ) {
+    if (_disposed || !credentialOperationId(operation)) {
+      token.dispose();
+      throw const CredentialFailure(CredentialFailureCode.staleOperation);
+    }
+    final bytes = token.take();
+    try {
+      return _step(
+        _call('retryBiometric', {
+          'version': 1,
+          'operation': operation,
+          'token': bytes,
+        }),
+        operation,
+      );
+    } finally {
+      bytes.fillRange(0, bytes.length, 0);
+    }
   }
 
   @override
@@ -278,6 +310,9 @@ final class PlatformCredentialOperationClient
             }
             _covers.add(cover);
           }
+        } else if (call.method == 'biometricStarted') {
+          final event = BiometricStarted.parse(call.arguments);
+          if (event != null) _biometrics.add(event);
         } else if (call.method == 'operationRevoked') {
           final revoked = OperationRevoked.parse(call.arguments);
           if (revoked != null) _revocations.add(revoked);
@@ -296,6 +331,7 @@ final class PlatformCredentialOperationClient
       _owners[_messenger] = null;
       _messenger.setMessageHandler(credentialChannelName, null);
     }
+    unawaited(_biometrics.close());
     unawaited(_covers.close());
     unawaited(_revocations.close());
   }

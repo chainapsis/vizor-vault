@@ -85,6 +85,17 @@ final class NativeBridge {
   private var credentialChannel: IOSCredentialChannel?
   private var credentialMessenger: FlutterBinaryMessenger?
   private weak var privacyWindow: UIWindow?
+
+  private func showBiometric(_ operation: String) -> () -> Void {
+    credentialChannel?.invoke("biometricStarted", fields: [
+      "version": 1, "operation": operation, "biometricName": IOSVaultBiometrics.displayName(),
+    ]) { _ in }
+    guard let window = privacyWindow else { return {} }
+    let backdrop = IOSBiometricBackdrop(frame: window.bounds)
+    window.addSubview(backdrop)
+    return { [weak backdrop] in backdrop?.removeFromSuperview() }
+  }
+
   private var observedPrivacyInventory: IOSAppPrivacyCover.Inventory = .deferred
   private var privacyInventoryRefreshGeneration: UInt64 = 0
   private var privacyInventoryRefreshInFlight = false
@@ -118,8 +129,9 @@ final class NativeBridge {
       clock: { try IOSWalletNative.clock() },
       safe: { [weak self] in
         guard let self else { return false }
-        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+        return self.accountDisplayIsSafe && self.lifecycleGate.ticketIfActive() != nil
       },
+      showBiometric: { [weak self] operation in self?.showBiometric(operation) ?? {} },
       sendRevoked: { [weak self] operation, reason in
         self?.credentialChannel?.invoke("operationRevoked",
           fields: ["version": 1, "operation": operation, "reason": reason]) { _ in }
@@ -186,8 +198,9 @@ final class NativeBridge {
       clock: { try IOSWalletNative.clock() },
       safe: { [weak self] in
         guard let self else { return false }
-        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+        return self.accountDisplayIsSafe && self.lifecycleGate.ticketIfActive() != nil
       },
+      showBiometric: { [weak self] operation in self?.showBiometric(operation) ?? {} },
       sendRevoked: { [weak self] operation, reason in
         self?.credentialChannel?.invoke("operationRevoked",
           fields: ["version": 1, "operation": operation, "reason": reason]) { _ in }
@@ -941,6 +954,7 @@ final class NativeBridge {
         }
         self.schedulePrivacyInventoryObservation()
         self.resumeCustodyIfReady(SessionCall())
+        self.resumeCredentialPromptsIfSafe()
       }
   }
 

@@ -48,6 +48,7 @@ class SceneDelegate: FlutterSceneDelegate {
   }
 
   override func sceneDidDisconnect(_ scene: UIScene) {
+    screenshotShield.detach()
     if let window { AppThemePreferences.shared.unregister(window) }
     super.sceneDidDisconnect(scene)
   }
@@ -105,6 +106,7 @@ class SceneDelegate: FlutterSceneDelegate {
     setCaptureNotice(false)
     Self.ensureProtection(alreadyProtected, needed: activating || nativeBridge.privacyCoverHeld,
                           protect: nativeBridge.resumeCredentialVisualProtectionIfSafe)
+    nativeBridge.resumeCredentialPromptsIfSafe()
     removePrivacyCoverIfSafe()
   }
 

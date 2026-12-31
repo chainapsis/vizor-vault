@@ -143,6 +143,19 @@ internal class CredentialOperationRegistry(
         when (command) {
             CredentialOperationCommand.PrivacyAttach -> attachPrivacy(completed)
             is CredentialOperationCommand.PrivacyReady -> completed(readyPrivacy(command.tuple))
+            is CredentialOperationCommand.RetryBiometric -> {
+                val owner = native?.takeIf { it.operation == command.operation }
+                val settings = (slot as? NativeSettingsOperation)?.takeIf { it.operationId == command.operation }
+                val reply = { step: CredentialOperationStep -> completed(CredentialOperationReply.Step(step)) }
+                try {
+                    when {
+                        detached -> completed(stale(command.operation))
+                        owner != null -> owner.retryBiometric(command.token, reply)
+                        settings != null -> settings.retryBiometric(command.token, reply)
+                        else -> completed(stale(command.operation))
+                    }
+                } finally { command.token.fill(0) }
+            }
             is CredentialOperationCommand.Submit -> {
                 val modern = native?.takeIf { it.operation == command.operation }
                 val extra = slot?.takeIf { it.slotOperation == command.operation }

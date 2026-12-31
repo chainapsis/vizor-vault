@@ -21,10 +21,18 @@ internal data class AppPrivacyTuple(val coverEpoch: Long, val selectionEpoch: Lo
 internal sealed interface CredentialOperationCommand {
     data object PrivacyAttach : CredentialOperationCommand
     class PrivacyReady(val tuple: AppPrivacyTuple) : CredentialOperationCommand
+    class RetryBiometric(val operation: String, val token: ByteArray) : CredentialOperationCommand
     class Revoke(val operation: String, val changeBack: Boolean = false) : CredentialOperationCommand
     /** The channel wipes decoded buffers after synchronous adoption by the owner. */
     class Submit(val operation: String, val token: ByteArray, val method: WalletCredentialMethod,
         val primary: ByteArray, val confirmation: ByteArray?, val commit: Boolean) : CredentialOperationCommand
+}
+
+internal fun biometricRetryFeedback(code: Int): String? = when (code) {
+    CredentialFeedback.BIOMETRIC_CANCELLED -> "biometricCancelled"
+    CredentialFeedback.BIOMETRICS_UNAVAILABLE -> "biometricsUnavailable"
+    CredentialFeedback.BIOMETRICS_LOCKED_OUT -> "biometricsLockedOut"
+    else -> null
 }
 
 internal sealed class CredentialOperationStep(val operation: String) {
@@ -117,6 +125,8 @@ internal object CredentialOperationProtocol {
         if (method == "privacyReady") return privacy(fields)?.let { CredentialOperationCommand.PrivacyReady(it) }
         if (!operation(fields["operation"])) return null
         val operation = fields["operation"] as String
+        if (method == "retryBiometric") return if (fields.keys == setOf("version", "operation", "token") &&
+            token(fields["token"])) CredentialOperationCommand.RetryBiometric(operation, fields["token"] as ByteArray) else null
         if (method == "revoke" || method == "changeBack") return if (fields.keys == setOf("version", "operation")) CredentialOperationCommand.Revoke(operation, method == "changeBack") else null
         if (method !in setOf("verify", "commit") || fields.keys != submissionKeys || !token(fields["token"])) return null
         val credentialMethod = when (fields["method"]) {

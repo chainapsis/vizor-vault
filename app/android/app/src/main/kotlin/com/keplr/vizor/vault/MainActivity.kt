@@ -577,6 +577,15 @@ open class MainActivity : FlutterActivity() {
     private var credentialFlutterEngine: FlutterEngine? = null
     private var credentialOperations: CredentialOperationRegistry? = null
     private var credentialOperationChannel: CredentialOperationChannel? = null
+    internal fun showBiometric(operation: String): AutoCloseable {
+        credentialOperationChannel?.biometricStarted(operation, AndroidVaultBiometrics.displayName(this))
+        val parent = window.decorView.findViewById<ViewGroup>(android.R.id.content)
+        val backdrop = nativeVizorPrivacyCover(this)
+        parent.addView(backdrop, ViewGroup.LayoutParams(-1, -1))
+        addBiometricBrand(backdrop)
+        return AutoCloseable { if (backdrop.parent === parent) parent.removeView(backdrop) }
+    }
+
     private val windowActivity = WindowActivity()
     private val nativeWindowFocused get() = windowActivity.focused
     private var transientWordCover = false

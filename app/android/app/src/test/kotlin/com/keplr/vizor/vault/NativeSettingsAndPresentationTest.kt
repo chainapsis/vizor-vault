@@ -406,6 +406,61 @@ class NativeSettingsAndPresentationTest {
         assertTrue(backend.actionsAcked.contains(4))
     }
 
+    @Test fun policyRetryWaitsForFocusAndPresentsTheLiveRevisionOnce() {
+        val effects = FakeEffects()
+        val backend = FakeSettingsBackend()
+        var focused = true
+        var prompts = 0
+        var terminal: Int? = null
+        val steps = mutableListOf<CredentialOperationStep>()
+        val settings = object : NativeSettingsEffects {
+            override fun writePolicy(identity: ByteArray, target: Int) = error("unexpected write")
+            override fun bindBiometric(identity: ByteArray) = error("unexpected bind")
+            override fun retireBiometric(identity: ByteArray) = error("unexpected retirement")
+            override fun presentSettingsBiometric(operation: Int, identity: ByteArray, completed: (Int) -> Unit): AutoCloseable? {
+                assertTrue(focused)
+                prompts++
+                return effects.presentBiometric(completed)
+            }
+        }
+        fun snap(action: Int, revision: Int, outcome: Int = SettingsOutcome.NONE) =
+            NativeSettingsSnapshot(17, SettingsOperation.POLICY, action, 0, revision, outcome)
+        backend.lastPrompt = NativeSettingsPrompt(CredentialMethod.PIN, CredentialFeedback.BIOMETRIC_CANCELLED, 0L)
+        backend.enqueue(snap(SettingsAction.CREDENTIAL_PROMPT, 1))
+        val op = NativeSettingsOperation(
+            workEffects = fakeWork(17), operationId = opId(17), initialReply = { steps.add(it) },
+            current = { true }, safe = { focused }, protect = {}, settingsFinished = { _, _ -> },
+            cancelParent = {}, settled = {}, effects = effects, settingsEffects = settings,
+            backend = backend, onTerminal = { terminal = it },
+        )
+        op.start(SettingsOperation.POLICY, SettingsPolicy.THEN_BIOMETRICS, ByteArray(8) { 2 })
+        val need = steps.single() as CredentialOperationStep.Need
+        assertEquals("biometricCancelled", need.feedback)
+        val token = need.fields()["token"] as ByteArray
+        backend.enqueue(snap(SettingsAction.BIOMETRIC_PROMPT, 2))
+        focused = false
+        op.retryBiometric(token) { steps.add(it) }
+        token.fill(0)
+        op.resume()
+        effects.drain()
+        assertEquals(0, prompts)
+        assertTrue(backend.cancelReasons.isEmpty())
+        assertEquals(listOf(1), backend.actionsAcked)
+        assertEquals(1, steps.size)
+
+        effects.delayBiometric = true
+        focused = true
+        repeat(2) { op.resume() }
+        assertEquals(1, prompts)
+        backend.enqueue(snap(0, 3, SettingsOutcome.COMPLETED))
+        checkNotNull(effects.biometricCallback)(SettingsBiometric.SUCCESS)
+        effects.drain()
+        assertEquals(SettingsOutcome.COMPLETED, terminal)
+        assertEquals(2, steps.size)
+        assertEquals("completed", (steps.last() as CredentialOperationStep.Done).outcome)
+        assertTrue(backend.probeLengths.isEmpty() && backend.cancelReasons.isEmpty())
+    }
+
     @Test fun disableFallsBackToPinAfterUnfocusedBiometricLockout() {
         val effects = FakeEffects()
         val backend = FakeSettingsBackend()
@@ -746,7 +801,8 @@ class NativeSettingsAndPresentationTest {
     }
 
     @Test
-    fun policyReadFailureAndBackgroundDuringPromptCancelCleanly() {
+    fun unfocusedPromptCancelsOnlyWhenOperationIsNoLongerCurrent() {
+        var current = true
         val effects = FakeEffects()
         val backend = FakeSettingsBackend()
         var terminal: Int? = null
@@ -758,13 +814,12 @@ class NativeSettingsAndPresentationTest {
         }
         backend.enqueue(
             NativeSettingsSnapshot(14, SettingsOperation.ENABLE, SettingsAction.BIOMETRIC_PROMPT, 0, 1, SettingsOutcome.NONE, 0, 0L),
-            NativeSettingsSnapshot(14, SettingsOperation.ENABLE, 0, 0, 2, SettingsOutcome.CANCELLED, 0, 0L),
         )
         val op = NativeSettingsOperation(
             workEffects = fakeWork(14),
             operationId = opId(20),
             initialReply = {},
-            current = { true },
+            current = { current },
             safe = { false },
             protect = {},
             settingsFinished = { _, _ -> },
@@ -776,6 +831,14 @@ class NativeSettingsAndPresentationTest {
             onTerminal = { terminal = it },
         )
         op.start(SettingsOperation.ENABLE, 0, ByteArray(8) { 2 })
+        effects.drain()
+        assertTrue(backend.cancelReasons.isEmpty())
+        assertEquals(null, terminal)
+        current = false
+        op.resume()
+        backend.enqueue(
+            NativeSettingsSnapshot(14, SettingsOperation.ENABLE, 0, 0, 2, SettingsOutcome.CANCELLED, 0, 0L),
+        )
         effects.drain()
         assertEquals(listOf(SettingsReason.BACKGROUND), backend.cancelReasons)
         assertEquals(SettingsOutcome.CANCELLED, terminal)

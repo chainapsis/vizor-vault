@@ -7,6 +7,29 @@ import 'package:vizor_vault/core/native/secret_payload.dart';
 
 /// Synthetic native actor: one-use capability admission and durable terminal truth.
 class CredentialOperationActor implements CredentialOperationClient {
+  final biometrics = StreamController<BiometricStarted>.broadcast(sync: true);
+  @override
+  Stream<BiometricStarted> get biometricStarts => biometrics.stream;
+  int biometricRetries = 0;
+  Future<CredentialStep> Function(String)? onBiometricRetry;
+  @override
+  Future<CredentialStep> retryBiometric(
+    String operation,
+    CredentialToken token,
+  ) {
+    final bytes = token.take();
+    final capability = bytes.join(',');
+    bytes.fillRange(0, bytes.length, 0);
+    if (!consumed.add(capability)) {
+      return Future.value(
+        CredentialFailed(operation, CredentialFailureCode.staleOperation),
+      );
+    }
+    biometricRetries++;
+    return onBiometricRetry?.call(operation) ??
+        Future.value(CredentialDone(operation, terminal));
+  }
+
   final covers = StreamController<PrivacyCover>.broadcast(sync: true);
   final revoked = StreamController<OperationRevoked>.broadcast(sync: true);
   final submissions = <String>[];
@@ -99,6 +122,7 @@ class CredentialOperationActor implements CredentialOperationClient {
   }
 
   Future<void> dispose() async {
+    await biometrics.close();
     await covers.close();
     await revoked.close();
   }

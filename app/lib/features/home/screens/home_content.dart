@@ -178,7 +178,11 @@ class _HomeContentState extends State<HomeContent>
   Future<void> _effectsStopTask = Future.value();
   int _effectsEpoch = 0;
   bool _effectsStopping = false;
-  bool _shown = false;
+  // Keep the scene mounted under Settings while its ticker sleeps. Remove
+  // it entirely when the app loses the foreground.
+  bool get _shown =>
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+  bool _active = false;
   bool _arrivalFinished = false;
   bool _scanOpening = false;
   bool _relocking = false;
@@ -269,7 +273,7 @@ class _HomeContentState extends State<HomeContent>
   ]);
 
   bool get _shouldTickScene =>
-      _shown &&
+      _active &&
       !_reduceMotion &&
       (_tiltTicking || (_intro && !_arrival.isCompleted));
 
@@ -349,7 +353,7 @@ class _HomeContentState extends State<HomeContent>
   /// The first home's lock did not come in time: home arrives as it does
   /// every other time, and the lock comes when it can.
   void _lockLate() {
-    if (!mounted || !_shown || _entranceStarted) return;
+    if (!mounted || !_active || _entranceStarted) return;
     _intro = false;
     _entrance.duration = _entranceTotal;
     setState(_beginEntrance);
@@ -361,7 +365,7 @@ class _HomeContentState extends State<HomeContent>
     if (_entranceStarted || !mounted) return;
     _entranceStarted = true;
     _introTimer?.cancel();
-    if (_shown) _entrance.forward();
+    if (_active) _entrance.forward();
     if (!_loaded && _loadError == null) {
       _skeletonTimer = Timer(_skeletonDelay, _showSkeleton);
     }
@@ -417,7 +421,7 @@ class _HomeContentState extends State<HomeContent>
         ? HomeIntroMotion.fade
         : HomeMotion.page;
     _lockFade.value = 0;
-    if (_shown) {
+    if (_active) {
       _lockFade.forward();
       if (_intro) _arrival.forward(from: 0);
     }
@@ -425,7 +429,7 @@ class _HomeContentState extends State<HomeContent>
 
   /// The lock lands: felt, once.
   void _onArrivalTick() {
-    if (!_shown ||
+    if (!_active ||
         _reduceMotion ||
         _landed ||
         _arrivalTime < HomeIntroMotion.land) {
@@ -458,12 +462,10 @@ class _HomeContentState extends State<HomeContent>
         HomeVisibility.activeOf(context) &&
         (ModalRoute.isCurrentOf(context) ?? true) &&
         TickerMode.valuesOf(context).enabled &&
-        (WidgetsBinding.instance.lifecycleState == null ||
-            WidgetsBinding.instance.lifecycleState ==
-                AppLifecycleState.resumed);
+        _shown;
     final reduced = VaultMotion.reduced(context);
-    final wasShown = _shown;
-    _shown = visible;
+    final wasShown = _active;
+    _active = visible;
     _reduceMotion = reduced;
     if (!visible) {
       _introTimer?.cancel();
@@ -531,7 +533,7 @@ class _HomeContentState extends State<HomeContent>
   void _completeArrivalAfterPaint() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted ||
-          !_shown ||
+          !_active ||
           _arrivalFinished ||
           (!_entrance.isCompleted && !_reduceMotion)) {
         return;
@@ -597,7 +599,7 @@ class _HomeContentState extends State<HomeContent>
   /// Loads the unlock sound up front so it starts without a delay. Ambient
   /// on iOS: it respects the silent switch and doesn't stop the user's music.
   Future<void> _prepareEffects() async {
-    if (!_shown || _preparingEffects || _effectsPrepared) return;
+    if (!_active || _preparingEffects || _effectsPrepared) return;
     _preparingEffects = true;
     try {
       final gyro = await _effects.prepare();
@@ -617,7 +619,7 @@ class _HomeContentState extends State<HomeContent>
   void _listenToTilt() {
     if (_gyroscope != null ||
         _effectsStopping ||
-        !_shown ||
+        !_active ||
         _reduceMotion ||
         !_tiltWanted) {
       return;
@@ -678,7 +680,7 @@ class _HomeContentState extends State<HomeContent>
         .whenComplete(() {
           if (epoch != _effectsEpoch) return;
           _effectsStopping = false;
-          if (mounted && _shown) _listenToTilt();
+          if (mounted && _active) _listenToTilt();
         });
   }
 
@@ -702,7 +704,7 @@ class _HomeContentState extends State<HomeContent>
   void _presentKey() {
     if (_stage != _Stage.home ||
         widget.onScan == null ||
-        !_shown ||
+        !_active ||
         (_intro && _arrivalTime < HomeIntroMotion.land)) {
       return;
     }
@@ -794,7 +796,7 @@ class _HomeContentState extends State<HomeContent>
     }
     final simulation = SpringSimulation(_spring, _insert.value, to, velocity);
     _insert.animateWith(simulation).then((_) {
-      if (!mounted || !_shown || _stage != _Stage.locked) return;
+      if (!mounted || !_active || _stage != _Stage.locked) return;
       _insert.value = to;
       if (to == 1) _startUnlock();
     });
@@ -803,7 +805,7 @@ class _HomeContentState extends State<HomeContent>
   // ---- Stage 2: turn and pop ------------------------------------------------
 
   void _startUnlock() {
-    if (_stage != _Stage.locked || !_shown || widget.onScan == null) return;
+    if (_stage != _Stage.locked || !_active || widget.onScan == null) return;
     _insert.stop();
     _insert.value = 1;
     // The key seating: a full-power knock.
@@ -818,7 +820,7 @@ class _HomeContentState extends State<HomeContent>
     _soundFired = false;
     _shackleHapticFired = false;
     _unlock.forward().then((_) {
-      if (!mounted || !_shown || _stage != _Stage.unlocking) return;
+      if (!mounted || !_active || _stage != _Stage.unlocking) return;
       setState(() => _stage = _Stage.unlocked);
       _scanTimer = Timer(UnlockMotion.scanDelay, _openScanner);
     });
@@ -830,7 +832,7 @@ class _HomeContentState extends State<HomeContent>
         !_soundFired &&
         t >= UnlockMotion.soundCuePoint) {
       _soundFired = true;
-      if (_shown && _soundAvailable) {
+      if (_active && _soundAvailable) {
         unawaited(
           _effects.playUnlock().catchError((Object _) {
             _soundAvailable = false;
@@ -853,14 +855,14 @@ class _HomeContentState extends State<HomeContent>
   /// Fades the scanner up over the open lock. When it's dismissed, home is
   /// already back underneath, so its fade-out reveals home.
   Future<void> _openScanner() async {
-    if (!mounted || !_shown || widget.onScan == null || _scanOpening) return;
+    if (!mounted || !_active || widget.onScan == null || _scanOpening) return;
     _scanOpening = true;
     final epoch = ++_scanEpoch;
     try {
       await widget.onScan!.call();
     } finally {
       await WidgetsBinding.instance.endOfFrame;
-      if (mounted && _shown && epoch == _scanEpoch) {
+      if (mounted && _active && epoch == _scanEpoch) {
         _scanOpening = false;
         _returnToHome();
       }
@@ -884,7 +886,7 @@ class _HomeContentState extends State<HomeContent>
   }
 
   void _returnToHome() {
-    if (!_shown || _reduceMotion) {
+    if (!_active || _reduceMotion) {
       _resetToHome();
       return;
     }
@@ -904,7 +906,8 @@ class _HomeContentState extends State<HomeContent>
         present: _present,
         keyExit: _keyExit,
         duration: _presentOut,
-        isCurrent: () => mounted && _shown && _relocking && epoch == _scanEpoch,
+        isCurrent: () =>
+            mounted && _active && _relocking && epoch == _scanEpoch,
       ).then((_) {
         if (mounted && epoch == _scanEpoch) _relocking = false;
       }),
@@ -930,7 +933,7 @@ class _HomeContentState extends State<HomeContent>
       canPop: _stage == _Stage.home,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (_shown && _stage == _Stage.home && !_scanOpening && !_relocking) {
+        if (_active && _stage == _Stage.home && !_scanOpening && !_relocking) {
           widget.onHomeBack?.call();
         } else {
           _dismissKey();
@@ -983,7 +986,7 @@ class _HomeContentState extends State<HomeContent>
                         if (_ready) _keyLane(),
                         // Fades in once loaded and warmed up, rather than
                         // popping in. The scene clears to transparent.
-                        if (_ready)
+                        if (_ready && _shown)
                           Positioned.fill(
                             child: FadeTransition(
                               opacity: _lockOpacity,
@@ -992,7 +995,7 @@ class _HomeContentState extends State<HomeContent>
                               // with it.
                               child: RepaintBoundary(
                                 child: TickerMode(
-                                  enabled: _shown && !_reduceMotion,
+                                  enabled: _active && !_reduceMotion,
                                   // Repaint on scroll, pose, or intro progress
                                   // while keeping the 3D ticker asleep at rest.
                                   child: AnimatedBuilder(

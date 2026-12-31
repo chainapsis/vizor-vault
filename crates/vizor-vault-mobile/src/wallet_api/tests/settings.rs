@@ -1990,6 +1990,62 @@ fn cleanup_worker_start_failure_and_panic_report_cleanup_uncertain() {
 }
 
 #[test]
+fn policy_retry_keeps_the_original_deadline_and_requires_biometrics() {
+    let _guard = crate::lock_process_owner_for_test();
+    let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));
+    let ticket = new_ticket();
+    begin_settings(
+        ticket,
+        VAULT_SETTINGS_OPERATION_POLICY,
+        VAULT_SETTINGS_POLICY_CREDENTIAL,
+        &h.session,
+        NOW,
+    );
+    let first = h.drive_until_action(ticket, VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT, NOW);
+    for outcome in [
+        VAULT_SETTINGS_BIOMETRIC_CANCELLED,
+        VAULT_SETTINGS_BIOMETRIC_LOCKOUT,
+        VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE,
+    ] {
+        let revision = snapshot(ticket).revision;
+        biometric_done(ticket, revision, outcome, NOW + 10);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT
+        );
+        let issued = token(ticket);
+        submit(ticket, &issued, NOW + 11);
+        assert_eq!(
+            snapshot(ticket).action,
+            VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT
+        );
+        assert_eq!(
+            biometric_done(
+                ticket,
+                first.revision,
+                VAULT_SETTINGS_BIOMETRIC_SUCCESS,
+                NOW + 12
+            )
+            .reply,
+            VAULT_SETTINGS_OUTCOME_STALE_OPERATION
+        );
+    }
+    let last = snapshot(ticket);
+    biometric_done(
+        ticket,
+        last.revision,
+        VAULT_SETTINGS_BIOMETRIC_SUCCESS,
+        NOW + 300_000,
+    );
+    assert_eq!(
+        h.drive_to_terminal(ticket, NOW + 300_000).outcome,
+        VAULT_SETTINGS_OUTCOME_EXPIRED
+    );
+    assert_eq!(h.policy_writes, 0);
+    assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+}
+
+#[test]
 fn settings_wait_for_foreground_before_issuing_the_policy_write() {
     let _guard = crate::lock_process_owner_for_test();
     let mut h = NativeHarness::new(record_true(true, VAULT_SETTINGS_POLICY_THEN_BIOMETRICS));

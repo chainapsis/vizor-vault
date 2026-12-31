@@ -18,7 +18,7 @@ final class ScreenshotShieldTests: XCTestCase {
     return (host, window)
   }
 
-  func testWaitsForWindowSizeAndKeepsSecureContainerFullSized() throws {
+  func testWaitsForWindowSizeAndKeepsSecureContainerFullSized() async throws {
     let notifications = NotificationCenter()
     let (host, window) = hostedWindow(width: 0, height: 0)
     let canvas = CALayer()
@@ -38,6 +38,8 @@ final class ScreenshotShieldTests: XCTestCase {
 
     let full = CGRect(x: 0, y: 0, width: 375, height: 812)
     window.frame = full
+    XCTAssertNil(field)
+    await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
     let secure = try XCTUnwrap(field)
     secure.layoutIfNeeded()
     window.layoutIfNeeded()
@@ -48,6 +50,7 @@ final class ScreenshotShieldTests: XCTestCase {
 
     let landscape = CGRect(x: 0, y: 0, width: 812, height: 375)
     window.frame = landscape
+    await withCheckedContinuation { next in DispatchQueue.main.async { next.resume() } }
     secure.layoutIfNeeded()
     XCTAssertEqual(window.bounds.size, landscape.size)
     XCTAssertEqual(secure.bounds.size, landscape.size)
@@ -202,6 +205,16 @@ final class ScreenshotShieldTests: XCTestCase {
     host.addSublayer(window.layer)
     XCTAssertFalse(shield.isConfirmedAttached(to: window), "A window layer moved off the canvas fails closed")
     XCTAssertFalse(shield.isConfirmedAttached(to: nil))
+    shield.reassert()
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+    shield.detach()
+    shield.reassert()
+    XCTAssertTrue(window.layer.superlayer === host)
+    XCTAssertFalse(shield.isConfirmedAttached(to: window))
+    XCTAssertEqual(host.sublayers?.count, 1)
+    shield.setEnabled(true)
+    XCTAssertTrue(shield.isConfirmedAttached(to: window))
+    shield.detach()
   }
 
   func testAppliesInlineOnMainThread() {

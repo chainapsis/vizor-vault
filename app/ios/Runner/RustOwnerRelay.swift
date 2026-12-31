@@ -122,7 +122,11 @@ final class RustOwnerRelay {
         return
       }
       clearRetry()
-      guard flow.dispatchedRevision != snap.revision, ready(flow, snap) else { return }
+      guard flow.dispatchedRevision != snap.revision else { return }
+      guard ready(flow, snap) else {
+        pending = 0
+        return
+      }
       flow.dispatchedRevision = snap.revision
       work(flow, snap)
     }

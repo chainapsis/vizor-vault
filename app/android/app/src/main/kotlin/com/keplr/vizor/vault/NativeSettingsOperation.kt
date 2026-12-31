@@ -159,6 +159,24 @@ internal class NativeSettingsOperation(
         startCancel(cancelReasonFor(reason))
     }
 
+    fun retryBiometric(token: ByteArray, reply: (CredentialOperationStep) -> Unit) {
+        val issued = issuedToken
+        if (disposed || terminalDone || issued == null || !issued.contentEquals(token) ||
+            lastOperation != SettingsOperation.POLICY || pendingStepReply != null ||
+            runCatching { biometricRetryFeedback(backend.prompt(ticket).feedback) }.getOrNull() == null) {
+            reply(CredentialOperationStep.Failed(operationId, CredentialOperationFailure.STALE_OPERATION)); return
+        }
+        pendingStepReply = reply
+        clearToken()
+        if (!current()) { retire("background"); return }
+        // Consume the one-use retry now. Rust holds the prompt until the window is safe.
+        val result = try { backend.submit(ticket, token, effects.now()) }
+        catch (_: Exception) { LifecycleResult.lost }
+        relay.apply(result)
+        if (result.status != VaultStatusCode.OK || result.reply != SettingsOutcome.NONE) retire("user")
+        else dispatch()
+    }
+
     override fun submit(command: CredentialOperationCommand.Submit, reply: (CredentialOperationStep) -> Unit) {
         val tok = issuedToken
         if (disposed || terminalDone || tok == null || !tok.contentEquals(command.token)) {
@@ -166,7 +184,8 @@ internal class NativeSettingsOperation(
             reply(CredentialOperationStep.Failed(operationId, CredentialOperationFailure.STALE_OPERATION)); return
         }
         command.token.fill(0); command.confirmation?.fill(0)
-        if (!safe() || !current() || command.primary.size > 64) {
+        if (!safe() || !current() || command.primary.size > 64 ||
+            runCatching { biometricRetryFeedback(backend.prompt(ticket).feedback) != null }.getOrDefault(true)) {
             clearToken(); command.primary.fill(0)
             reply(CredentialOperationStep.Failed(operationId, CredentialOperationFailure.STALE_OPERATION))
             retire("background"); return
@@ -275,20 +294,34 @@ internal class NativeSettingsOperation(
     }, ::completeWorker)
 
     private fun runBiometricPrompt(revision: Int) {
-        if (promptRevision == revision && promptOpen != null) return
-        if (!safe() || !current()) { startCancel(SettingsReason.BACKGROUND); return }
+        if (promptRevision == revision) return
+        if (!current()) { startCancel(SettingsReason.BACKGROUND); return }
+        if (!safe()) return
         val identity = lastIdentity?.copyOf() ?: ByteArray(0)
         promptRevision = revision
-        promptOpen = settingsEffects.presentSettingsBiometric(lastOperation, identity) { outcome ->
-            effects.main {
-                identity.fill(0)
-                if (promptRevision == revision) { promptOpen = null; promptRevision = -1 }
-                if (disposed || terminalDone) return@main
-                val res = try { backend.biometricDone(ticket, revision, outcome, effects.now()) }
-                catch (_: Exception) { LifecycleResult.lost }
-                relay.apply(res); dispatch()
+        val backdrop = effects.showBiometric(operationId)
+        val signal = try {
+            settingsEffects.presentSettingsBiometric(lastOperation, identity) { outcome ->
+                effects.main {
+                    backdrop.close()
+                    identity.fill(0)
+                    if (disposed || terminalDone || promptRevision != revision) return@main
+                    promptOpen = null
+                    promptRevision = -1
+                    val res = try { backend.biometricDone(ticket, revision, outcome, effects.now()) }
+                    catch (_: Exception) { LifecycleResult.lost }
+                    relay.apply(res); dispatch()
+                }
             }
+        } catch (_: Exception) {
+            backdrop.close()
+            identity.fill(0)
+            startCancel(SettingsReason.USER)
+            return
         }
+        if (promptRevision == revision && !terminalDone) {
+            promptOpen = AutoCloseable { backdrop.close(); identity.fill(0); signal?.close() }
+        } else runCatching { signal?.close() }
     }
 
     private fun issueCredentialPrompt(revision: Int) {
@@ -301,7 +334,7 @@ internal class NativeSettingsOperation(
         val feedback = when (prompt.feedback) {
             SettingsFeedback.MISMATCH -> "mismatch"
             SettingsFeedback.DUPLICATE -> "duplicate"
-            else -> "none"
+            else -> biometricRetryFeedback(prompt.feedback) ?: "none"
         }
         val step = CredentialOperationStep.Need(operationId, "authorize", method, prompt.delayMs, tok.copyOf(), feedback)
         val ack = try { backend.ackAction(ticket, revision, effects.now()) } catch (_: Exception) { LifecycleResult.lost }

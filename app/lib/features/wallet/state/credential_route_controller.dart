@@ -20,6 +20,8 @@ final class _CredentialRun {
   final terminal = Completer<CredentialResult>();
   NeedCredential? challenge;
   CredentialMethod? localMethod;
+  String? biometricName;
+  bool retry = false;
   CredentialFeedback feedback = CredentialFeedback.none;
   bool revoked = false, revoking = false;
   bool returningToSet = false;
@@ -38,6 +40,22 @@ final class CredentialRouteController extends ChangeNotifier
        _contextFor = contextFor ?? CredentialContext.new,
        _now =
            now ?? (() => Duration(microseconds: _clock.elapsedMicroseconds)) {
+    _biometricSubscription = client.biometricStarts.listen((event) {
+      final run = _current;
+      if (run == null ||
+          event.operation != run.operation ||
+          run.revoked ||
+          run.retry ||
+          _phase != CredentialRoutePhase.checking ||
+          _disposed ||
+          _cleanupUncertain) {
+        return;
+      }
+      run.biometricName = event.name;
+      _frame = null;
+      _checkingCover = true;
+      _changed();
+    });
     _subscription = client.revocations.listen((event) {
       final run = _current;
       if (run?.operation == event.operation) unawaited(_revoke(run!));
@@ -48,6 +66,23 @@ final class CredentialRouteController extends ChangeNotifier
   final CredentialOperationClient client;
   final CredentialContext Function(CredentialFlow) _contextFor;
   final Duration Function() _now;
+  late final StreamSubscription<BiometricStarted> _biometricSubscription;
+  String? _retainedBiometricName;
+  String? get biometricName =>
+      _current?.biometricName ?? _retainedBiometricName;
+  CredentialFeedback? get biometricRetry {
+    final run = _current;
+    return run != null &&
+            run.retry &&
+            !_privacyCovered &&
+            !run.revoked &&
+            _foreground &&
+            !_cleanupUncertain &&
+            !_disposed
+        ? run.feedback
+        : null;
+  }
+
   late final StreamSubscription<OperationRevoked> _subscription;
   _CredentialRun? _current;
   CredentialFormState? _frame;
@@ -58,14 +93,18 @@ final class CredentialRouteController extends ChangeNotifier
   int _presentationGeneration = 0;
   int _concealmentGeneration = 0;
   bool _checkingCover = false;
+  bool _privacyCovered = false;
 
   /// Invalidates value-free submitted-count paint; it grants no input authority.
   int get concealmentGeneration => _concealmentGeneration;
   CredentialRoutePhase get phase => _phase;
   CredentialFormState? get frame => _frame;
+  CredentialFlow? get activeFlow => _current?.context.flow;
   bool get showsCheckingCover =>
       _checkingCover &&
-      (_phase == CredentialRoutePhase.checking || !_foreground);
+      (biometricName != null ||
+          _phase == CredentialRoutePhase.checking ||
+          !_foreground);
   bool get paintsCredential => _frame != null && !showsCheckingCover;
   bool get hasOpaquePresentation => paintsCredential || showsCheckingCover;
 
@@ -100,6 +139,7 @@ final class CredentialRouteController extends ChangeNotifier
     }
     final run = _current = _CredentialRun(operation, _contextFor(flow));
     ++_presentationGeneration;
+    _retainedBiometricName = null;
     _checkingCover = false;
     _phase = CredentialRoutePhase.checking;
     _changed();
@@ -161,6 +201,20 @@ final class CredentialRouteController extends ChangeNotifier
       unawaited(_revoke(run));
       return;
     }
+    if (step.feedback.isBiometric) {
+      run.biometricName ??= switch (step.feedback) {
+        CredentialFeedback.faceIDUnavailable => 'Face ID',
+        CredentialFeedback.touchIDUnavailable => 'Touch ID',
+        _ => 'Biometrics',
+      };
+      run.retry = true;
+      _frame = null;
+      _checkingCover = true;
+      _changed();
+      return;
+    }
+    run.biometricName = null;
+    run.retry = false;
     final inputMethod = method ?? run.localMethod ?? step.method;
     if (inputMethod == CredentialMethod.password) {
       vaultKeyboard?.call().prepareForPrompt();
@@ -192,7 +246,12 @@ final class CredentialRouteController extends ChangeNotifier
       }
       switch (step) {
         case NeedCredential():
-          if (run.revoked || !_legal(run, step)) {
+          if (run.revoked ||
+              !_legal(run, step) ||
+              (step.feedback.isBiometric &&
+                  (step.remainingDelayMs != 0 ||
+                      step.purpose == CredentialPurpose.set ||
+                      step.purpose == CredentialPurpose.confirm))) {
             step.token.dispose();
             await _revoke(run);
             return;
@@ -202,7 +261,9 @@ final class CredentialRouteController extends ChangeNotifier
           run.feedback = step.feedback;
           _challengedAt = _now();
           _phase = CredentialRoutePhase.active;
-          if (_foreground && !_disposed) _show(run, step);
+          if ((_foreground || step.feedback.isBiometric) && !_disposed) {
+            _show(run, step);
+          }
         case CredentialDone():
           _finish(run, step.result);
         case CredentialFailed():
@@ -286,6 +347,7 @@ final class CredentialRouteController extends ChangeNotifier
         : null;
     final retain = presentation != null && (_frame != null || _checkingCover);
     final retainedFrame = retain ? _frame : null;
+    _retainedBiometricName = retain ? run.biometricName : null;
     _current = null;
     _frame = retainedFrame;
     _checkingCover = retain && _checkingCover;
@@ -313,6 +375,7 @@ final class CredentialRouteController extends ChangeNotifier
           return;
         }
         _frame = null;
+        _retainedBiometricName = null;
         _checkingCover = false;
         _phase = CredentialRoutePhase.absent;
         _changed();
@@ -360,15 +423,31 @@ final class CredentialRouteController extends ChangeNotifier
     await _observe(run, pending);
   }
 
+  Future<void> retryBiometric() async {
+    final run = _current;
+    final step = run?.challenge;
+    if (run == null || step == null || biometricRetry == null) return;
+    run.retry = false;
+    _phase = CredentialRoutePhase.checking;
+    _changed();
+    await _observe(
+      run,
+      Future.sync(() => client.retryBiometric(run.operation, step.token)),
+    );
+  }
+
   bool canPerform(CredentialAction action) =>
+      (action == CredentialAction.cancel &&
+          biometricRetry != null &&
+          activeFlow != CredentialFlow.unlock) ||
       !_disposed &&
-      !_cleanupUncertain &&
-      _foreground &&
-      _current != null &&
-      (_frame?.actions.contains(action) ?? false) &&
-      (action == CredentialAction.back ||
-          action == CredentialAction.cancel ||
-          inputEnabled);
+          !_cleanupUncertain &&
+          _foreground &&
+          _current != null &&
+          (_frame?.actions.contains(action) ?? false) &&
+          (action == CredentialAction.back ||
+              action == CredentialAction.cancel ||
+              inputEnabled);
   Future<void> perform(CredentialAction action) async {
     final run = _current;
     if (run == null || !canPerform(action)) return;
@@ -431,10 +510,10 @@ final class CredentialRouteController extends ChangeNotifier
     // paint while native drains, then only for its actual rewind receipt.
     run.returningToSet = returningToSet && _foreground && !_cleanupUncertain;
     if (!run.returningToSet) _frame = null;
-    _checkingCover = false;
+    _checkingCover = run.biometricName != null && !_cleanupUncertain;
     _phase = _cleanupUncertain
         ? CredentialRoutePhase.faulted
-        : run.returningToSet
+        : run.returningToSet || run.biometricName != null
         ? CredentialRoutePhase.checking
         : CredentialRoutePhase.absent;
     _changed();
@@ -488,6 +567,7 @@ final class CredentialRouteController extends ChangeNotifier
   }
 
   void clearForPrivacy() {
+    _privacyCovered = true;
     ++_concealmentGeneration;
     if (!_clearInput()) {
       throw const CredentialFailure(CredentialFailureCode.cleanupUncertain);
@@ -497,6 +577,7 @@ final class CredentialRouteController extends ChangeNotifier
   }
 
   void restoreAfterPrivacy() {
+    _privacyCovered = false;
     final run = _current;
     if (!_disposed &&
         _foreground &&
@@ -518,6 +599,7 @@ final class CredentialRouteController extends ChangeNotifier
     _frame = null;
     _checkingCover = false;
     _disposed = true;
+    unawaited(_biometricSubscription.cancel());
     unawaited(_subscription.cancel());
     super.dispose();
   }

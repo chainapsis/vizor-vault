@@ -28,6 +28,55 @@ protocol IOSPrivacyCoverAnimating: AnyObject {
 
 extension UIViewPropertyAnimator: IOSPrivacyCoverAnimating {}
 
+/// The native sheet may suspend Flutter before it can repaint.
+final class IOSBiometricBackdrop: UIView {
+  private let glow = CAGradientLayer()
+
+  override init(frame: CGRect) {
+    super.init(frame: frame)
+    autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    backgroundColor = IOSRecoveryStyle.ground
+    isOpaque = true
+    accessibilityViewIsModal = true
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: IOSBiometricBackdrop, _: UITraitCollection) in
+        view.setNeedsLayout()
+      }
+    }
+    glow.type = .radial
+    glow.startPoint = CGPoint(x: 0.5, y: 0)
+    glow.endPoint = CGPoint(x: 1, y: 0.5)
+    layer.addSublayer(glow)
+    let mark = UIImageView()
+    if let frameworks = Bundle.main.privateFrameworksURL {
+      mark.image = UIImage(contentsOfFile: frameworks.appendingPathComponent(
+        "App.framework/flutter_assets/assets/marks/vault-lock.webp").path)
+    }
+    mark.layer.cornerRadius = 20
+    mark.clipsToBounds = true
+    mark.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(mark)
+    NSLayoutConstraint.activate([
+      mark.centerXAnchor.constraint(equalTo: centerXAnchor),
+      mark.centerYAnchor.constraint(equalTo: centerYAnchor),
+      mark.widthAnchor.constraint(equalToConstant: 88),
+      mark.heightAnchor.constraint(equalToConstant: 88),
+    ])
+  }
+
+  required init?(coder: NSCoder) { nil }
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    let dark = traitCollection.userInterfaceStyle == .dark
+    let color = IOSRecoveryStyle.role(0xA83861, 0xC4476F).resolvedColor(with: traitCollection)
+    let radius = min(bounds.width * 0.9, bounds.height * 0.65)
+    glow.frame = CGRect(x: bounds.midX - radius, y: 0, width: radius * 2, height: radius * 2)
+    glow.colors = [color.withAlphaComponent(dark ? 0.20 : 0.14).cgColor,
+                   color.withAlphaComponent(0).cgColor]
+  }
+}
+
 /// Owns only the appearance transition for the already-authorized privacy cover.
 final class IOSPrivacyCoverAppearance {
   static let removalDuration: TimeInterval = 0.14
@@ -68,7 +117,11 @@ final class IOSPrivacyCoverAppearance {
       window.addSubview(cover)
       // Conceal synchronously before loading the public decoration.
       restoreOpaque(cover, in: window)
-      Self.installMark(in: cover)
+      if window.subviews.contains(where: { $0 is IOSBiometricBackdrop }) {
+        cover.addSubview(IOSBiometricBackdrop(frame: cover.bounds))
+      } else {
+        Self.installMark(in: cover)
+      }
     }
     restoreOpaque(cover, in: window)
   }
@@ -202,6 +255,7 @@ final class IOSScanPreviewHost: UIView {
   // Decoration never owns installation, opacity or release of the cover.
   static func setCaptureNotice(in window: UIWindow, detected: Bool) {
     guard let cover = window.viewWithTag(privacyCoverTag), cover.superview === window else { return }
+    cover.subviews.first { $0 is IOSBiometricBackdrop }?.isHidden = detected
     let notice = cover.subviews.first { $0 is UIStackView }
     cover.accessibilityElementsHidden = !detected
     cover.accessibilityViewIsModal = detected
