@@ -844,6 +844,10 @@ void main() {
 
       final retired = Completer<void>();
       rig.request.onTerminate = (_) => retired.future;
+      // Native admits a close only in the foreground.
+      rig.passphrase.onClose = () async {
+        if (!app.isActive) throw const NativeFailure('vault_inactive');
+      };
       final returning = app.closePassphraseWallet();
       await _settle();
       expect(rig.request.terminated, [id]);
@@ -852,7 +856,10 @@ void main() {
       // Dismissing the confirmation can briefly take focus from the app.
       app.onLifecycle(AppLifecycleState.inactive);
       retired.complete();
-      await _settleUntil(() => rig.passphrase.closures.isNotEmpty);
+      await _settleUntil(() => !app.requests.hasOwner);
+      await _settle();
+      expect(rig.passphrase.closures, isEmpty);
+      expect(app.hasPassphraseWallet, isTrue);
       app.onLifecycle(AppLifecycleState.resumed);
       await returning;
 

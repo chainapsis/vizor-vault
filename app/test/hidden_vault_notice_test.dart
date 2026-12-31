@@ -22,6 +22,7 @@ import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -261,6 +262,58 @@ void main() {
     await tester.pumpAndSettle();
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(find.text('Return'), findsNothing);
+  });
+
+  testWidgets('Return survives focus loss while a signing owner retires', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await rig.dispose();
+    });
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapHiddenVault(tester);
+    expect(rig.app.hasPassphraseWallet, isTrue);
+    await tapHiddenVault(tester);
+    // Settings offers Return only without private work, so the signing
+    // owner arrives while the confirmation is already open.
+    await rig.app.requests.start();
+    await tester.pump();
+    final id = rig.app.requests.operationId;
+    expect(rig.app.requests.hasOwner, isTrue);
+    final action = find.widgetWithText(VaultButton, 'Return');
+    expect(tester.widget<VaultButton>(action).onPressed, isNotNull);
+
+    final retired = Completer<void>();
+    rig.request.onTerminate = (_) => retired.future;
+    // Native admits a close only in the foreground.
+    rig.passphrase.onClose = () async {
+      if (!rig.app.isActive) throw const NativeFailure('vault_inactive');
+    };
+    await tester.tap(find.text('Return'));
+    await tester.pump();
+    expect(rig.request.terminated, [id]);
+    expect(rig.passphrase.closures, isEmpty);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    retired.complete();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.passphrase.closures, isEmpty);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(rig.passphrase.closures, hasLength(1));
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(rig.app.passphraseMessage, isNull);
     expect(find.text('Return'), findsNothing);
   });
 

@@ -99,11 +99,20 @@ final class _WalletContextChange {
         // An explicit context change terminally retires accepted round
         // prefixes too.
         await _app.requests.close(terminal: true);
+        // Native admits a close only in the foreground. A confirmed Return
+        // waits there. An unstarted opening is dropped as before.
+        while (close &&
+            !_app._disposed &&
+            epoch == _passphraseEpoch &&
+            !_app._active) {
+          _app._resume ??= Completer<void>();
+          await _app._resume!.future;
+        }
         // The lease already keeps other work out. Repeat only what this
-        // cleanup or a native transition can change. Opening still needs
-        // the foreground; closing does not.
+        // cleanup or a native transition can change.
         if (_app._disposed ||
             epoch != _passphraseEpoch ||
+            !_app._active ||
             !_app._operationIsCurrent(lease) ||
             _app.requests.hasCleanupFault ||
             _app.custodyFault != null ||
@@ -111,7 +120,7 @@ final class _WalletContextChange {
             _app.stage != AppStage.shell ||
             _app._walletContext == WalletContextKind.unavailable ||
             close != _app.hasPassphraseWallet ||
-            (!close && (!_app._active || _app.homeConnectionBlocked))) {
+            (!close && _app.homeConnectionBlocked)) {
           return;
         }
       }
@@ -131,11 +140,7 @@ final class _WalletContextChange {
       _app.networkSwitchFailed = false;
       _app._newPrivateRoute();
       _notify();
-      if (_app._disposed ||
-          epoch != _passphraseEpoch ||
-          (!close && !_app._active)) {
-        return;
-      }
+      if (_app._disposed || epoch != _passphraseEpoch || !_app._active) return;
       var opened = false;
       if (close) {
         await _app._passphrase.close(id);
