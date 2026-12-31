@@ -250,6 +250,7 @@ extension _SetupShell on _ProductShellPageState {
           controller: controller,
           connections: widget.connectionState ?? controller.connections,
           checking: controller.stage == AppStage.protection,
+          onBack: () => unawaited(_goBack()),
         ),
       ),
     ),

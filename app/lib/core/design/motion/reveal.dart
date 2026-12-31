@@ -60,9 +60,10 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduced = VaultMotion.reduced(context);
-    _allowed = VaultRevealScope.enabledOf(context);
     final onStage = TickerMode.valuesOf(context).enabled;
-    final cameBack = onStage && !_onStage && widget.replayOnReturn;
+    // A page settled while covered must stay settled when uncovered.
+    final cameBack = _allowed && onStage && !_onStage && widget.replayOnReturn;
+    _allowed = VaultRevealScope.enabledOf(context);
     _onStage = onStage;
     if (!_allowed || (!widget.replayOnReturn && !onStage)) {
       _reduced = reduced;

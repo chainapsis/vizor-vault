@@ -327,6 +327,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   bool _backRunning = false;
+  bool _backLanding = false;
   BuildContext? _setupExitPromptContext;
   SetupFlowSnapshot? _setupExitFrame;
   bool Function()? _restoreHasProgress;
@@ -455,9 +456,18 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           };
       if (confirmsSetup && !await _confirmSetupExit(frame)) return;
       _retireWords?.call();
+      // A button, reduced motion or a native cancellation can return without
+      // an interactive preview. Settle the destination on its first frame too.
+      _backLanding = true;
       await _performBack(resetSetup: confirmsSetup);
     } finally {
       _backRunning = false;
+      if (_backLanding) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_backRunning) setState(() => _backLanding = false);
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
     }
   }
 
@@ -662,7 +672,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   bool get _allowsPageBack => controller.passphraseAccounts.presented
       ? controller.passphraseAccounts.inputEnabled
-      : controller.setupFlow.publicFrame != null
+      : controller.setupFlow.active
       ? _setupBackAvailable
       : switch (controller.stage) {
           AppStage.retirement => !controller.retirementBusy,
@@ -709,14 +719,17 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       case AppStage.protection:
         return _preparePreview;
       case AppStage.welcome:
-        // Only the introduction came directly from Settings. Back from
-        // the addition welcome skips that introduction or locks the wallet.
-        return controller.showingAdditionIntroduction &&
-                controller.hasViewingContext
+      case AppStage.walletFull:
+        // Before transfer, both addition pages skip directly to Settings.
+        // Once transfer starts, only native cancellation or re-entry can
+        // establish a destination. Never preview the old wallet then.
+        return controller.hasWalletAdditionRoute &&
+                controller.walletEntryState == WalletEntryState.opened &&
+                controller.hasViewingContext &&
+                !controller.preparingAdditionFromWelcome &&
+                !controller.busy
             ? _settingsPreview
             : null;
-      case AppStage.walletFull:
-        return null;
       case AppStage.retirement:
       case AppStage.recoveryGuide:
         switch (controller.supportReturnStage) {
@@ -805,7 +818,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           controller: controller,
           connectionState: widget.connectionState,
         ),
-        child: _buildShell(context),
+        child: VaultRevealScope(
+          enabled: !_backLanding && VaultRevealScope.enabledOf(context),
+          child: _buildShell(context),
+        ),
       ),
     );
   }
@@ -845,7 +861,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       canPop:
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
-      onSlideStart: () {
+      onSlideStart: (_) {
         final keyboard = VaultKeyboardScope.maybeOf(context);
         if (keyboard?.closing == true) keyboard!.settle();
       },

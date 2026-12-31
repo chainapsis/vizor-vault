@@ -57,7 +57,8 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   CredentialFormState? _previous;
   bool _previousCovered = false;
   bool _returning = false;
-  double? _swipeExit;
+  Animation<double> _drag = kAlwaysDismissedAnimation;
+  VaultBackRelease? _swipeExit;
 
   /// A concealed page comes back as it was. Only a new request enters.
   bool _restoring = false;
@@ -112,6 +113,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     // A form retired in this frame asks the keyboard to leave after the build.
     WidgetsBinding.instance.addPostFrameCallback((_) => _keyboard?.settle());
     _transition.stop();
+    _drag = kAlwaysDismissedAnimation;
     _swipeExit = null;
     _opacity = const AlwaysStoppedAnimation(1);
     _offset = const AlwaysStoppedAnimation(0);
@@ -159,9 +161,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           credentials.canPerform(back) &&
           _active &&
           !(_privacy?.covered ?? false);
-      void goBack([double? progress]) {
+      void goBack([VaultBackRelease? release]) {
         if (!canGoBack()) return;
-        _swipeExit = progress;
+        _swipeExit = release;
         unawaited(credentials.perform(back!));
       }
 
@@ -204,16 +206,11 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
         // Native retirement has already cleared input. Match the native return:
         // reveal the destination through public ground, never a rebuilt form.
         _returning = true;
-        if (_swipeExit == 1) {
+        if (_swipeExit?.progress == 1) {
           _finish();
-        } else if (_swipeExit case final progress?) {
-          _transition.stop();
-          _transition.value = 0;
-          _transition.animateTo(
-            1,
-            duration: VaultMotion.base * (1 - progress),
-            curve: Curves.easeOutCubic,
-          );
+        } else if (_swipeExit case final release?) {
+          _transition.value = release.progress;
+          release.animate(_transition);
         } else {
           _fade(
             1,
@@ -230,6 +227,10 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
         _restoring = false;
         _swipeExit = null;
       }
+      if (frame != _previous || !canGoBack()) {
+        _drag = kAlwaysDismissedAnimation;
+      }
+      final swipe = _returning && _swipeExit != null ? _transition : _drag;
       _previous = frame;
       _previousCovered = covered;
       _destination = destination;
@@ -237,23 +238,28 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       final page = Stack(
         fit: StackFit.expand,
         children: [
-          ExcludeSemantics(
-            excluding: frame != null || covered,
-            child: IgnorePointer(
-              ignoring: frame != null || covered,
-              child: ExcludeFocus(
-                excluding: frame != null || covered,
-                child: VaultRevealScope(
-                  enabled:
-                      !((frame != null && !covered) ||
-                          ordinaryReturn ||
-                          _returning ||
-                          interruptedDestination),
-                  child: VaultBodyReveal(
-                    // Preserve the established unlock-to-Home reveal. The
-                    // covering credential page suppresses entrance below it.
-                    identity: covered,
-                    child: widget.child,
+          AnimatedBuilder(
+            animation: swipe,
+            builder: (context, child) =>
+                vaultBackSlide(context, 0, child!, uncover: swipe.value),
+            child: ExcludeSemantics(
+              excluding: frame != null || covered,
+              child: IgnorePointer(
+                ignoring: frame != null || covered,
+                child: ExcludeFocus(
+                  excluding: frame != null || covered,
+                  child: VaultRevealScope(
+                    enabled:
+                        !((frame != null && !covered) ||
+                            ordinaryReturn ||
+                            _returning ||
+                            interruptedDestination),
+                    child: VaultBodyReveal(
+                      // Preserve the established unlock-to-Home reveal. The
+                      // covering credential page suppresses entrance below it.
+                      identity: covered,
+                      child: widget.child,
+                    ),
                   ),
                 ),
               ),
@@ -286,6 +292,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                   frame.purpose != CredentialPurpose.confirm,
               identity: frame.identity,
               onBack: goBack,
+              onSlideStart: (progress) => setState(() => _drag = progress),
               onOverlayCommit: goBack,
               child: _entry(
                 child: BlockSemantics(
@@ -335,16 +342,14 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       key: const ValueKey('credential-return-ground'),
       color: Theme.of(context).scaffoldBackgroundColor,
     );
-    final from = _swipeExit;
-    if (from == null) return FadeTransition(opacity: _opacity, child: ground);
+    if (_swipeExit == null) {
+      return FadeTransition(opacity: _opacity, child: ground);
+    }
     return AnimatedBuilder(
       animation: _transition,
       child: ground,
-      builder: (context, child) => VaultIosEdgeBack.overlaySlide(
-        context,
-        from + (1 - from) * _transition.value,
-        child!,
-      ),
+      builder: (context, child) =>
+          vaultBackSlide(context, _transition.value, child!),
     );
   }
 

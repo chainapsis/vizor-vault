@@ -36,6 +36,7 @@ class SetupPreparationScreen extends StatelessWidget {
     required this.controller,
     required this.connections,
     this.checking = false,
+    this.onBack,
     this.preview = false,
     this.screenLockAdvice = const PlatformScreenLockAdviceClient(),
   });
@@ -43,6 +44,7 @@ class SetupPreparationScreen extends StatelessWidget {
   final AppController controller;
   final ConnectionStateController? connections;
   final bool checking;
+  final VoidCallback? onBack;
   final bool preview;
   final ScreenLockAdviceClient screenLockAdvice;
 
@@ -56,6 +58,7 @@ class SetupPreparationScreen extends StatelessWidget {
       controller: controller,
       connections: connections,
       checking: checking,
+      onBack: onBack,
       preview: preview,
       screenLockAdvice: screenLockAdvice,
     ),
@@ -68,12 +71,14 @@ class _Preparation extends StatefulWidget {
     required this.controller,
     required this.connections,
     required this.checking,
+    required this.onBack,
     required this.preview,
     required this.screenLockAdvice,
   });
   final AppController controller;
   final ConnectionStateController? connections;
   final bool checking;
+  final VoidCallback? onBack;
   final bool preview;
   final ScreenLockAdviceClient screenLockAdvice;
 
@@ -197,6 +202,14 @@ class _PreparationState extends State<_Preparation>
         !controller.setupConfirmationsComplete(checks.manual);
   }
 
+  void _goBack() {
+    if (widget.onBack case final back?) {
+      back();
+    } else {
+      unawaited(controller.goBack());
+    }
+  }
+
   void _returnToPreparation() {
     if (_manualReturnScheduled || !_foreground || !_onStage) return;
     _manualReturnScheduled = true;
@@ -213,7 +226,7 @@ class _PreparationState extends State<_Preparation>
           !_needsManualConfirmation) {
         return;
       }
-      unawaited(controller.goBack());
+      _goBack();
     });
   }
 
@@ -319,7 +332,7 @@ class _PreparationState extends State<_Preparation>
           title: 'Prepare this phone',
           subtitle:
               'Vizor Vault keeps your keys on a phone that stays offline.',
-          onBack: () => unawaited(controller.goBack()),
+          onBack: _goBack,
           handlesSystemBack: false,
           content: [
             ...SetupDeviceCheckGroups(
@@ -370,7 +383,7 @@ class _PreparationState extends State<_Preparation>
       return StepScaffold(
         progress: SetupStage.prepare.at(1),
         centered: true,
-        onBack: () => unawaited(controller.goBack()),
+        onBack: _goBack,
         handlesSystemBack: false,
         hero: Column(
           children: [
@@ -492,7 +505,7 @@ class _PreparationState extends State<_Preparation>
   Widget _unconfirmedResult(DeviceCheckProjection checks) => ResultScaffold(
     progress: SetupStage.prepare.at(1),
     showBack: true,
-    onBack: () => unawaited(controller.goBack()),
+    onBack: _goBack,
     handlesSystemBack: false,
     hero: const ResultBadge(tone: ResultTone.warn),
     title: 'Protection could not be confirmed',
@@ -529,7 +542,7 @@ class _PreparationState extends State<_Preparation>
       VaultButton.secondary(
         label: ScreenCopy.close,
         identifier: VaultSemanticIds.actionClose,
-        onPressed: () => unawaited(controller.goBack()),
+        onPressed: _goBack,
       ),
     ],
   );

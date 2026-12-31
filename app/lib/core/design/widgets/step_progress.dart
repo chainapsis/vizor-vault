@@ -2,6 +2,7 @@
 // Source SHA-256: ec3e77211719a2ec99cf6f573ae7c00646b2e5fae7477826b4c739d412bb491a.
 import 'package:flutter/widgets.dart';
 
+import '../motion/reveal.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 
@@ -113,10 +114,13 @@ class _StepProgressState extends State<StepProgress> {
     final c = context.colors;
     final target = widget.position.value;
     final count = widget.position.count;
-    final history = context
-        .getInheritedWidgetOfExactType<_SetupProgressHistory>()
-        ?.owner;
-    final from = _from ??= history?.progress ?? 0;
+    // A frozen preview shows its own step and cannot advance the live flow.
+    final history = TickerMode.valuesOf(context).enabled
+        ? context.getInheritedWidgetOfExactType<_SetupProgressHistory>()?.owner
+        : null;
+    final from = _from ??= VaultRevealScope.enabledOf(context)
+        ? history?.progress ?? 0
+        : target;
     return Semantics(
       container: true,
       label:
