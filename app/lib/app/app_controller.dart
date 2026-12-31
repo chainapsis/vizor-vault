@@ -346,6 +346,15 @@ class AppController extends ChangeNotifier {
   final AppState _state;
   AppStage get stage => _state.stage;
 
+  /// Captures the route and wallet on screen now. A deferred presentation
+  /// callback asks it before acting, so it cannot leave a later page.
+  bool Function() captureRoute() {
+    final route = _state.stamp;
+    final wallet = _walletEntryEpoch;
+    return () =>
+        !_disposed && route == _state.stamp && wallet == _walletEntryEpoch;
+  }
+
   CredentialContext credentialContext(CredentialFlow flow) =>
       _credentialContext(flow);
 

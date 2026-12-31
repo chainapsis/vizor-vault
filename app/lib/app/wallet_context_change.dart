@@ -81,41 +81,61 @@ final class _WalletContextChange {
         (!close && _app.homeConnectionBlocked)) {
       return;
     }
-    if (_app.requests.hasOwner) {
-      await _app.requests.close(terminal: true);
-      if (!_app.canManagePassphraseWallet ||
-          close != _app.hasPassphraseWallet ||
-          (!close && _app.homeConnectionBlocked)) {
-        return;
-      }
-    }
+    // Own the change before the first wait. Retiring a signing owner can
+    // outlast a brief focus loss, which must not drop a confirmed Return.
     final lease = _app._beginOperation(PrivateOperationKind.passphrase);
     if (lease == null) return;
     if (close) {
       _app.displayOwner.retainHomePresentationForForegroundRefresh();
       _closingPassphrasePresentation = true;
     }
-    if (!close) {
-      _app.displayOwner.rememberReturnTarget();
-    }
     final epoch = ++_passphraseEpoch;
-    _app.displayOwner.invalidateLookup();
     final id = newPrivateOperationId();
-    _passphraseId = id;
     var readReturn = ProtectedReadReturn.notAttempted;
     Timer? presentationDeadline;
-
-    _app.displayOwner.discardSettingsName();
-    // The native result may return to this same base selection. Retain only
-    // its confirmed paint; `allowed` hides it while the context is unavailable
-    // or hidden, and selection retirement still clears it unconditionally.
-    _app.accountAvatars.invalidate(preservePresentation: true);
-    passphraseMessage = null;
-    _app.networkSwitchFailed = false;
-    _app._newPrivateRoute();
-    _notify();
     try {
-      if (_app._disposed || epoch != _passphraseEpoch || !_app._active) return;
+      if (_app.requests.hasOwner) {
+        _notify();
+        // An explicit context change terminally retires accepted round
+        // prefixes too.
+        await _app.requests.close(terminal: true);
+        // The lease already keeps other work out. Repeat only what this
+        // cleanup or a native transition can change. Opening still needs
+        // the foreground; closing does not.
+        if (_app._disposed ||
+            epoch != _passphraseEpoch ||
+            !_app._operationIsCurrent(lease) ||
+            _app.requests.hasCleanupFault ||
+            _app.custodyFault != null ||
+            !_app.hasLockedVault ||
+            _app.stage != AppStage.shell ||
+            _app._walletContext == WalletContextKind.unavailable ||
+            close != _app.hasPassphraseWallet ||
+            (!close && (!_app._active || _app.homeConnectionBlocked))) {
+          return;
+        }
+      }
+      if (!close) {
+        _app.displayOwner.rememberReturnTarget();
+      }
+      _app.displayOwner.invalidateLookup();
+      _passphraseId = id;
+
+      _app.displayOwner.discardSettingsName();
+      // The native result may return to this same base selection. Retain only
+      // its confirmed paint; `allowed` hides it while the context is
+      // unavailable or hidden, and selection retirement still clears it
+      // unconditionally.
+      _app.accountAvatars.invalidate(preservePresentation: true);
+      passphraseMessage = null;
+      _app.networkSwitchFailed = false;
+      _app._newPrivateRoute();
+      _notify();
+      if (_app._disposed ||
+          epoch != _passphraseEpoch ||
+          (!close && !_app._active)) {
+        return;
+      }
       var opened = false;
       if (close) {
         await _app._passphrase.close(id);

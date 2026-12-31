@@ -1,5 +1,7 @@
 import 'support/wallet_display_lookup_fake.dart';
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
@@ -255,6 +258,44 @@ void main() {
     rig.app.onLifecycle(AppLifecycleState.inactive);
     await tester.pump(const Duration(milliseconds: 250));
     rig.app.onLifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(rig.passphrase.closures, hasLength(1));
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(find.text('Return'), findsNothing);
+  });
+
+  testWidgets('Return stays put while a pending read keeps the vault busy', (
+    tester,
+  ) async {
+    final rig = await mountSettings(tester);
+    await tapHiddenVault(tester);
+    await tapHiddenVault(tester);
+    final action = find.widgetWithText(VaultButton, 'Return');
+    expect(tester.widget<VaultButton>(action).onPressed, isNotNull);
+
+    final read = Completer<void>();
+    final inventory = await rig.vault.inventory();
+    rig.vault.onInventory = () async {
+      await read.future;
+      return inventory;
+    };
+    final pending = rig.app.refreshInventory();
+    await tester.pump();
+    expect(rig.app.busy, isTrue);
+    expect(rig.app.hasPassphraseWallet, isTrue);
+    expect(action, findsOneWidget);
+    expect(tester.widget<VaultButton>(action).onPressed, isNull);
+    await tester.tap(find.text('Return'));
+    await tester.pumpAndSettle();
+    expect(find.text('Return'), findsOneWidget);
+    expect(rig.passphrase.closures, isEmpty);
+
+    read.complete();
+    await pending;
+    await tester.pumpAndSettle();
+    expect(rig.app.busy, isFalse);
+    expect(tester.widget<VaultButton>(action).onPressed, isNotNull);
+    await tester.tap(find.text('Return'));
     await tester.pumpAndSettle();
     expect(rig.passphrase.closures, hasLength(1));
     expect(rig.app.hasPassphraseWallet, isFalse);

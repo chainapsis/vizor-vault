@@ -495,7 +495,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         }.contains(controller.stage) &&
         controller.section != AppSection.home) {
       if (controller.busy || controller.accountNames.busy) return;
-      FocusManager.instance.primaryFocus?.unfocus();
+      // Focus above this route belongs to whatever covered it.
+      if (ModalRoute.isCurrentOf(context) != false) {
+        FocusManager.instance.primaryFocus?.unfocus();
+      }
       controller.selectSection(AppSection.home);
       return;
     }
@@ -869,13 +872,30 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         }
       };
     }
-    if (controller.stage != AppStage.accountReveal) return null;
-    final display = controller.accountDisplay;
+    // Setup and a checking passphrase account never slide away.
+    if (accounts.presented || controller.setupFlow.active) return null;
+    if (controller.stage == AppStage.accountReveal) {
+      final display = controller.accountDisplay;
+      return () async {
+        if (mounted &&
+            controller.stage == AppStage.accountReveal &&
+            identical(controller.accountDisplay, display)) {
+          await controller.closeAccountReveal();
+        }
+      };
+    }
+    // Every other page leaves through its ordinary Back, which keeps the
+    // task, busy and removal fences. The stage alone cannot tell a reopened
+    // route, another section or a step inside the stage from this page.
+    final onRoute = controller.captureRoute();
+    final section = controller.section;
+    final identity = _pageIdentity;
     return () async {
       if (mounted &&
-          controller.stage == AppStage.accountReveal &&
-          identical(controller.accountDisplay, display)) {
-        await controller.closeAccountReveal();
+          onRoute() &&
+          section == controller.section &&
+          identity == _pageIdentity) {
+        await _goBack();
       }
     };
   }
