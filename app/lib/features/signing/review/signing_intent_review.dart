@@ -380,18 +380,13 @@ class SigningIntentReview extends StatelessWidget {
                   // The card names a claimed own address; signing proves the claim.
                   : recipient.claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
-                  : recipient.addressKind == SpendAddressKind.quantumSafe
-                  ? ScreenCopy.postQuantumAddress
-                  : recipient.addressKind == SpendAddressKind.tex
-                  ? ScreenCopy.texAddress
-                  : recipient.public
-                  ? ScreenCopy.transparentAddress
-                  : ScreenCopy.shieldedAddress,
+                  : reviewRecipientKind(
+                      addressKind: recipient.addressKind,
+                      transparent: recipient.public,
+                    ),
               address: recipient.address,
               transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
-              postQuantum:
-                  recipient.addressKind == SpendAddressKind.quantumSafe,
               addressKey: const ValueKey('verified-value-output-address-0'),
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(0),
             ),
@@ -472,18 +467,13 @@ class SigningIntentReview extends StatelessWidget {
                   // The card names a claimed own address; signing proves the claim.
                   : recipient.claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
-                  : recipient.addressKind == SpendAddressKind.quantumSafe
-                  ? ScreenCopy.postQuantumAddress
-                  : recipient.addressKind == SpendAddressKind.tex
-                  ? ScreenCopy.texAddress
-                  : recipient.public
-                  ? ScreenCopy.transparentAddress
-                  : ScreenCopy.shieldedAddress,
+                  : reviewRecipientKind(
+                      addressKind: recipient.addressKind,
+                      transparent: recipient.public,
+                    ),
               address: recipient.address,
               transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
-              postQuantum:
-                  recipient.addressKind == SpendAddressKind.quantumSafe,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
               amount: switch (recipient.amountZat) {
                 null => null,
@@ -560,7 +550,7 @@ String _addressType(SpendAddressKind kind) => switch (kind) {
   SpendAddressKind.transparent => ScreenCopy.transparentAddress,
   SpendAddressKind.tex => ScreenCopy.texAddress,
   SpendAddressKind.sapling => ScreenCopy.saplingAddress,
-  SpendAddressKind.quantumSafe => ScreenCopy.postQuantumAddress,
+  SpendAddressKind.quantumSafe => ScreenCopy.postQuantumAddressKind,
 };
 
 class _Recipient {

@@ -168,8 +168,9 @@ class _AddressPagesState extends State<_AddressPages> {
   );
 }
 
-/// Two equal choices; the selected one sits on the raised surface. When a
-/// label cannot fit on one line beside the other, the choices stack instead.
+/// Two equal choices, each led by its pool sign; the selected one sits on the
+/// raised surface. When a choice cannot fit on one line beside the other, the
+/// choices stack instead.
 class _AddressKindSwitch extends StatelessWidget {
   const _AddressKindSwitch({
     required this.postQuantum,
@@ -179,10 +180,12 @@ class _AddressKindSwitch extends StatelessWidget {
   final bool postQuantum;
   final ValueChanged<bool>? onChanged;
 
+  // The second address is post-quantum; its owner line below says so.
   static const _labels = [
     ScreenCopy.shieldedAddressKind,
-    ScreenCopy.postQuantumAddressKind,
+    ScreenCopy.transparent,
   ];
+  static const _icon = 18.0, _iconGap = 6.0;
 
   @override
   Widget build(BuildContext context) {
@@ -212,108 +215,111 @@ class _AddressKindSwitch extends StatelessWidget {
           // In a row one shared thumb slides under the choices instead.
           decoration: BoxDecoration(
             color: selected && !sliding ? colors.surface : null,
-            borderRadius: BorderRadius.circular(10),
-            border: selected && !sliding
-                ? Border.all(color: colors.hairline)
+            borderRadius: BorderRadius.circular(999),
+            boxShadow: selected && !sliding
+                ? VaultShadows.raised(colors)
                 : null,
           ),
-          child: AnimatedDefaultTextStyle(
-            duration: VaultMotion.reduced(context)
-                ? Duration.zero
-                : VaultMotion.shortFade,
-            curve: Curves.easeOut,
-            style: styleFor(selected),
-            child: Text(label, textAlign: TextAlign.center),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PoolIcon(shielded: !value, size: _icon),
+              const SizedBox(width: _iconGap),
+              Flexible(
+                child: AnimatedDefaultTextStyle(
+                  duration: VaultMotion.reduced(context)
+                      ? Duration.zero
+                      : VaultMotion.shortFade,
+                  curve: Curves.easeOut,
+                  style: styleFor(selected),
+                  child: Text(label, textAlign: TextAlign.center),
+                ),
+              ),
+            ],
           ),
         ),
       );
     }
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceSunken,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(4),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final scaler = MediaQuery.textScalerOf(context);
-            final widest = _labels
-                .map((label) {
-                  final painter = TextPainter(
-                    text: TextSpan(text: label, style: styleFor(true)),
-                    textScaler: scaler,
-                    textDirection: Directionality.of(context),
-                    maxLines: 1,
-                  )..layout();
-                  final width = painter.width;
-                  painter.dispose();
-                  return width;
-                })
-                .reduce(math.max);
-            final side = (constraints.maxWidth - 4) / 2;
-            final shielded = option(
-              false,
-              VaultSemanticIds.receiveAddressShielded,
-            );
-            final postQuantumOption = option(
-              true,
-              VaultSemanticIds.receiveAddressPostQuantum,
-            );
-            if (widest + 24 > side) {
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  shielded,
-                  const SizedBox(height: 4),
-                  postQuantumOption,
-                ],
-              );
-            }
-            return Stack(
-              children: [
-                AnimatedPositioned(
-                  duration: VaultMotion.reduced(context)
-                      ? Duration.zero
-                      : VaultMotion.shortFade,
-                  curve: Curves.easeOut,
-                  top: 0,
-                  bottom: 0,
-                  left: postQuantum ? side + 4 : 0,
-                  width: side,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surface,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: colors.hairline),
-                    ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scaler = MediaQuery.textScalerOf(context);
+        final widest = _labels
+            .map((label) {
+              final painter = TextPainter(
+                text: TextSpan(text: label, style: styleFor(true)),
+                textScaler: scaler,
+                textDirection: Directionality.of(context),
+                maxLines: 1,
+              )..layout();
+              final width = painter.width;
+              painter.dispose();
+              return width;
+            })
+            .reduce(math.max);
+        // The track's 4pt padding on each side, then the gap between choices.
+        final side = (constraints.maxWidth - 8 - 4) / 2;
+        final stacked = widest + _icon + _iconGap + 24 > side;
+        return DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceSunken,
+            // A pill around one row; stacked choices keep their own pills.
+            borderRadius: BorderRadius.circular(stacked ? 24 : 999),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      option(false, VaultSemanticIds.receiveAddressShielded),
+                      const SizedBox(height: 4),
+                      option(true, VaultSemanticIds.receiveAddressPostQuantum),
+                    ],
+                  )
+                : Stack(
+                    children: [
+                      AnimatedPositioned(
+                        duration: VaultMotion.reduced(context)
+                            ? Duration.zero
+                            : VaultMotion.shortFade,
+                        curve: Curves.easeOut,
+                        top: 0,
+                        bottom: 0,
+                        left: postQuantum ? side + 4 : 0,
+                        width: side,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.surface,
+                            borderRadius: BorderRadius.circular(999),
+                            boxShadow: VaultShadows.raised(colors),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: option(
+                              false,
+                              VaultSemanticIds.receiveAddressShielded,
+                              sliding: true,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Expanded(
+                            child: option(
+                              true,
+                              VaultSemanticIds.receiveAddressPostQuantum,
+                              sliding: true,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: option(
-                        false,
-                        VaultSemanticIds.receiveAddressShielded,
-                        sliding: true,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Expanded(
-                      child: option(
-                        true,
-                        VaultSemanticIds.receiveAddressPostQuantum,
-                        sliding: true,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }

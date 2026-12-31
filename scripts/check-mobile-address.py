@@ -31,7 +31,7 @@ class AddressResult(ctypes.Structure):
     _fields_ = [(name, ctypes.c_uint32) for name in
                 ("status", "verdict", "address_kind", "active_network", "detected_network",
                  "receiver_mask", "orchard_state", "sapling_state", "transparent_state", "unsupported_mask",
-                 "search_limit", "address_len")]
+                 "search_limit", "orchard_keys", "address_len")]
     _fields_.append(("original_address", ctypes.c_uint8 * 2628))
 
 
@@ -82,7 +82,7 @@ def main():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(AddressClassification) == 20
-    assert ctypes.sizeof(AddressResult) == 2676 and AddressResult.original_address.offset == 48
+    assert ctypes.sizeof(AddressResult) == 2680 and AddressResult.original_address.offset == 52
     assert ctypes.sizeof(LeaseResult) == 36
 
     def bytes_array(data):
@@ -226,6 +226,8 @@ def main():
                     result.detected_network, result.receiver_mask, result.orchard_state,
                     result.sapling_state, result.transparent_state, result.unsupported_mask,
                     result.search_limit) == (0, verdict, 1, 2, 2, 1, state, 0, 0, 0, 0)
+            # These vectors come from the canonical UFVK key, never the switched one.
+            assert result.orchard_keys == (0 if state == 3 else 1)
             assert bytes(result.original_address[:result.address_len]) == encoded
             assert not any(result.original_address[result.address_len:])
             assert not call({"op":"verifyaddress","handle":"00" * 32,"address":case["address"]})["ok"]
@@ -311,7 +313,7 @@ def main():
     output.write_text(json.dumps({"schema":"vault.mobile-address-abi.v3","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
         "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
-        "checks":["fixed C2676 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
+        "checks":["fixed C2680 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
                   "confirmed public vault, exact returned address and external/internal/not-owned distinction",
                   "one-use address ownership with no exported handle","draft exclusion and forbidden JSON command",
                   "process viewing unavailable and staged-not-ready rejection",

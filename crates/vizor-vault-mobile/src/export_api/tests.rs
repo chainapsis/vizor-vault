@@ -347,6 +347,53 @@ fn decode(kind: u32) -> Message {
 }
 
 #[test]
+fn testnet_receive_disclosure_is_an_address_of_the_switched_key() {
+    let _guard = crate::global_c_abi_test_guard();
+    select_restored(material(102));
+    let payload = material(102).protected_payload().unwrap();
+    let generation = [1u8; 32];
+    // SAFETY: All fixture buffers remain live for each bounded call.
+    assert_eq!(
+        unsafe { crate::vault_network_bind_current(generation.as_ptr(), 32) },
+        VaultNativeStatus::Ok
+    );
+    let switch = crate::network_api::begin_with_verified_fixture(2, &generation);
+    assert_eq!(switch.status, VaultNativeStatus::Ok);
+    assert_eq!(
+        unsafe {
+            crate::vault_network_switch_prepare(
+                switch.token.clone(),
+                payload.as_ptr(),
+                payload.len(),
+            )
+        },
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(
+        crate::vault_network_switch_commit(switch.token),
+        VaultNativeStatus::Ok
+    );
+    assert_eq!(selected_network(), NetworkId::Testnet);
+    let selected = viewing_api::snapshot().unwrap();
+    let account = selected.identity.signing_account().account_context();
+    let bytes = copied(export_for_test(RECEIVE_ADDRESS_EXPORT_KIND));
+    let (display, _) = crate::display::split_display(&bytes);
+    assert_eq!(display["network"], "testnet");
+    let address = display["address"].as_str().unwrap();
+    let owner =
+        vizor_vault_core::address_check::verify_address(account, address, |_| true).unwrap();
+    assert_eq!(
+        owner.verdict(),
+        vizor_vault_core::address_check::AddressVerdict::OwnedReceive
+    );
+    // Only the switched key receives, as on Mainnet.
+    assert_eq!(
+        owner.evidence().orchard_keys,
+        vizor_vault_core::address_check::OrchardKeys::Switched
+    );
+}
+
+#[test]
 fn receive_disclosure_uses_the_selected_viewing_context_and_plain_qr() {
     let _guard = crate::global_c_abi_test_guard();
     let network = selected_network();
@@ -376,6 +423,11 @@ fn receive_disclosure_uses_the_selected_viewing_context_and_plain_qr() {
         assert_eq!(
             owner.verdict(),
             vizor_vault_core::address_check::AddressVerdict::OwnedReceive
+        );
+        // Only the switched key receives, whichever network is selected.
+        assert_eq!(
+            owner.evidence().orchard_keys,
+            vizor_vault_core::address_check::OrchardKeys::Switched
         );
         assert_ne!(address, account.orchard_receive_address([0; 11]));
         for entry in [&display, &display["quantumSafe"]] {

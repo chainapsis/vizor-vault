@@ -218,7 +218,7 @@ class SpecialRequestReview extends StatelessWidget {
           crossAxisAlignment: WrapCrossAlignment.center,
           valueContent: upgrade == null
               ? ReviewPoolFlow(reviews: spends)
-              : ReviewPoolFlow.shielded(upgrade, compact: true),
+              : ReviewPoolFlow.shielded(upgrade),
         ),
         warning: upgrade == null && round.changeIndexUnusual
             ? const ChangeIndexUnusualWarning()

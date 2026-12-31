@@ -20,6 +20,18 @@ String reviewPoolName(SpendPool pool) => switch (pool) {
   SpendPool.ironwood => ScreenCopy.ironwood,
 };
 
+/// A recipient's entry in the label table. A TEX address keeps its own name,
+/// and a shielded recipient carries no qualifier on either network.
+String reviewRecipientKind({
+  required SpendAddressKind? addressKind,
+  required bool transparent,
+}) => switch (addressKind) {
+  SpendAddressKind.quantumSafe => ScreenCopy.postQuantumAddressKind,
+  SpendAddressKind.tex => ScreenCopy.texAddress,
+  _ when transparent => ScreenCopy.transparent,
+  _ => ScreenCopy.shieldedAddressKind,
+};
+
 String reviewSourceName(SpendPool pool, CoinFunding? funding) =>
     pool == SpendPool.transparent
     ? switch (funding) {
@@ -60,10 +72,13 @@ class ReviewPoolFlow extends StatefulWidget {
   });
 
   /// HWKS projects a single shielded flow without per-pool PCZT balances.
-  static Widget shielded(ShieldedRoundReview review, {bool compact = false}) {
-    final destination = compact ? 'Post-quantum' : 'Post-quantum shielded';
+  /// Only a key upgrade names its two sides; a payment stays on the new keys.
+  static Widget shielded(ShieldedRoundReview review) {
+    final destination = review.keySwitch
+        ? ScreenCopy.shieldedNewKeysKind
+        : ScreenCopy.shieldedAddressKind;
     final source = review.keySwitch
-        ? (compact ? 'Legacy' : 'Legacy shielded')
+        ? ScreenCopy.shieldedOldKeysKind
         : destination;
     return Wrap(
       spacing: 4,

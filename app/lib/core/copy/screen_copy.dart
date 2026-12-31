@@ -25,24 +25,29 @@ abstract final class ScreenCopy {
   static const checkAnAddress = 'Check an address';
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
   static String postQuantumReceiveWallet(String wallet) =>
-      '$wallet · transparent';
+      '$wallet · transparent · post-quantum';
+
+  // The one table that names an address or its funds. Shielded funds on new
+  // keys and standard transparent ones carry no qualifier; the other two do.
   static const shieldedAddressKind = 'Shielded';
-  static const postQuantumAddressKind = 'Post-quantum';
-  static const postQuantumKeys = 'Shielded + post-quantum keys';
-  static const postQuantumPublic = 'Post-quantum payments are public on chain.';
+  static const shieldedOldKeysKind = 'Shielded · old keys';
+  static const postQuantumAddressKind = 'Transparent · Post-quantum';
+
+  /// Only where a key upgrade names both sides of its move.
+  static const shieldedNewKeysKind = 'Shielded · new keys';
+  static const postQuantumTransparent = 'Post-quantum transparent';
+  static const postQuantumTransparentDetail =
+      'Public on chain. Add only if you need a post-quantum transparent address.';
   static const showQr = 'Show QR';
-  static const shieldedOnly = 'Shielded only';
-  static const addKeysLater = 'You can add post-quantum keys later.';
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
-  static const carriesShielded = 'Shielded';
-  static const carriesPostQuantumKeys = 'Post-quantum keys';
   static const networkLabel = 'Network';
-  static const postQuantumAddress = 'Post-quantum address';
-  static const moveToPostQuantumFunds = 'Move to post-quantum funds';
+  static const moveToPostQuantumFunds =
+      'Move to post-quantum transparent funds';
   static const withdrawFromPostQuantumFunds =
-      'Withdraw from post-quantum funds';
-  static const sendFromPostQuantumFunds = 'Send from post-quantum funds';
+      'Withdraw from post-quantum transparent funds';
+  static const sendFromPostQuantumFunds =
+      'Send from post-quantum transparent funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
   static const sendFromMixedFunds = 'Send from mixed funds';
   static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
@@ -50,11 +55,11 @@ abstract final class ScreenCopy {
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
   static const postQuantumOwnPaymentCheckedAtSigning =
-      'Vault checks that payments to your own post-quantum addresses use your keys when you sign.';
+      'Vault checks that payments to your own post-quantum transparent addresses use your keys when you sign.';
   static const postQuantumAddressNotOwnedTitle =
-      "Post-quantum address doesn't match";
+      "Post-quantum transparent address doesn't match";
   static const postQuantumFundsMoveInNote =
-      'Post-quantum funds are public. Moving them out costs a higher fee.';
+      'These funds will be public on chain.';
   static const postQuantumFundsShieldNote =
       'This move is public. Once shielded, your funds stay private.';
   static const postQuantumFundsMoveOutNote =

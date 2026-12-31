@@ -149,6 +149,14 @@ fn contract_discriminants_and_masks_are_fixed() {
         ],
         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     );
+    assert_eq!(
+        [
+            OrchardKeys::Absent as u32,
+            OrchardKeys::Legacy as u32,
+            OrchardKeys::Switched as u32
+        ],
+        [0, 1, 2]
+    );
     assert_eq!([ORCHARD, P2PKH, SAPLING, P2SH, OTHER], [1, 2, 4, 8, 16]);
 }
 #[test]
@@ -261,14 +269,15 @@ fn orchard_receive_change_foreign_and_transparent_foreign_is_inconclusive() {
             (Scope::External, AddressVerdict::OwnedReceive),
             (Scope::Internal, AddressVerdict::OwnedChange),
         ] {
-            assert_eq!(f.check(&f.ua(vec![f.o(scope)])).verdict(), expected);
+            let owned = f.check(&f.ua(vec![f.o(scope)]));
+            assert_eq!(owned.verdict(), expected);
+            // The canonical UFVK key owns it; this context has no switched key.
+            assert_eq!(owned.evidence().orchard_keys, OrchardKeys::Legacy);
         }
         let foreign = Fixture::new(f.account.network(), "foreign-address");
-        assert_eq!(
-            f.check(&foreign.ua(vec![foreign.o(Scope::External)]))
-                .verdict(),
-            AddressVerdict::Foreign
-        );
+        let unowned = f.check(&foreign.ua(vec![foreign.o(Scope::External)]));
+        assert_eq!(unowned.verdict(), AddressVerdict::Foreign);
+        assert_eq!(unowned.evidence().orchard_keys, OrchardKeys::Absent);
         assert_eq!(
             f.check(&foreign.t(0, 0)).verdict(),
             AddressVerdict::Inconclusive
@@ -716,8 +725,16 @@ fn evidence_rejects_impossible_states_and_never_verifies_unsupported_coverage() 
         ComponentState::NotFoundInWindow,
         ComponentState::NotChecked,
     ];
+    let generations = [
+        OrchardKeys::Absent,
+        OrchardKeys::Legacy,
+        OrchardKeys::Switched,
+    ];
     for mask in 0..64 {
-        for o in states {
+        for (o, keys) in states
+            .into_iter()
+            .flat_map(|o| generations.map(|keys| (o, keys)))
+        {
             for s in states {
                 for t in states {
                     for bound in [0, 1, 255, 256] {
@@ -727,12 +744,15 @@ fn evidence_rejects_impossible_states_and_never_verifies_unsupported_coverage() 
                             detected_network: AddressNetwork::Mainnet,
                             receiver_mask: mask,
                             orchard_state: o,
+                            orchard_keys: keys,
                             sapling_state: s,
                             transparent_state: t,
                             unsupported_mask: mask & UNSUPPORTED,
                             search_limit: bound,
                         };
                         if let Ok(v) = e.verdict() {
+                            // A key generation is named for an owned Orchard receiver only.
+                            assert_eq!(keys != OrchardKeys::Absent, o.owned());
                             assert_ne!(mask & (P2PKH | P2SH), P2PKH | P2SH);
                             assert_ne!(t, ComponentState::Foreign);
                             assert_ne!(o, ComponentState::NotFoundInWindow);
@@ -766,6 +786,9 @@ fn evidence_rejects_impossible_states_and_never_verifies_unsupported_coverage() 
     e.detected_network = AddressNetwork::Testnet;
     assert_eq!(e.verdict(), Err(AddressCheckError::InvalidEvidence));
     e.orchard_state = ComponentState::NotChecked;
+    // An unchecked receiver cannot keep the key generation of an owned one.
+    assert_eq!(e.verdict(), Err(AddressCheckError::InvalidEvidence));
+    e.orchard_keys = OrchardKeys::Absent;
     assert_eq!(e.verdict().unwrap(), AddressVerdict::WrongNetwork);
     e.search_limit = 256;
     assert_eq!(e.verdict(), Err(AddressCheckError::InvalidEvidence));
@@ -1052,7 +1075,12 @@ fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
     let res_ext0 = verify_hybrid_address(&testnet.account, &ext0_ua, |_| true).unwrap();
     assert_eq!(res_ext0.verdict(), AddressVerdict::OwnedReceive);
     assert_eq!(res_ext0.evidence().receiver_mask, PQ_HYBRID_IRONWOOD);
+    assert_eq!(res_ext0.evidence().orchard_keys, OrchardKeys::Switched);
     assert_eq!(res_ext0.original_address(), ext0_ua);
+    // The canonical key never owns a hybrid receiver.
+    let mut legacy = *res_ext0.evidence();
+    legacy.orchard_keys = OrchardKeys::Legacy;
+    assert_eq!(legacy.verdict(), Err(AddressCheckError::InvalidEvidence));
 
     let res_ext5 =
         verify_hybrid_address(&testnet.account, &ext5.encode(NetworkType::Test), |_| true).unwrap();
@@ -1061,6 +1089,7 @@ fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
     let res_int0 =
         verify_hybrid_address(&testnet.account, &int0.encode(NetworkType::Test), |_| true).unwrap();
     assert_eq!(res_int0.verdict(), AddressVerdict::OwnedChange);
+    assert_eq!(res_int0.evidence().orchard_keys, OrchardKeys::Switched);
 
     // Foreign hybrid address -> Foreign
     let res_foreign = verify_hybrid_address(
@@ -1070,6 +1099,7 @@ fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
     )
     .unwrap();
     assert_eq!(res_foreign.verdict(), AddressVerdict::Foreign);
+    assert_eq!(res_foreign.evidence().orchard_keys, OrchardKeys::Absent);
 
     // Tampered ML-KEM-1024 encapsulation key paired with Vault's own Ironwood half MUST be Foreign!
     let mut spliced_raw = ext0.to_bytes();
@@ -1100,6 +1130,14 @@ fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
         );
         let checked = verify_hybrid_address(&mainnet.account, &ua, |_| true).unwrap();
         assert_eq!(checked.verdict(), verdict);
+        assert_eq!(
+            checked.evidence().orchard_keys,
+            if verdict == AddressVerdict::Foreign {
+                OrchardKeys::Absent
+            } else {
+                OrchardKeys::Switched
+            }
+        );
         assert_eq!(checked.original_address(), ua);
     }
     assert_eq!(

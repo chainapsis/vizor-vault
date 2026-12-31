@@ -16,18 +16,18 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/address_check/state/address_controller.dart';
 import 'package:vizor_vault/features/address_check/screens/address_screen.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/result_scaffold.dart';
 import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/vault_window_layout.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show AddressBlock;
+    show AddressBlock, DetailRow;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -62,6 +62,7 @@ AddressVerification _verification(
   String addressKind = 'UA',
   int receiverMask = 1,
   String orchardState = 'ownedReceive',
+  String? orchardKeys,
   String saplingState = 'absent',
   String transparentState = 'absent',
   int unsupportedMask = 0,
@@ -70,7 +71,7 @@ AddressVerification _verification(
   String? address,
 }) => AddressVerification.fromReply(
   {
-    'version': 2,
+    'version': 3,
     'id': id,
     'verification': {
       'handle': handle,
@@ -81,6 +82,15 @@ AddressVerification _verification(
       'detectedNetwork': detectedNetwork ?? kSignerNetwork,
       'receiverMask': receiverMask,
       'orchardState': orchardState,
+      // The default fixture address comes from the canonical UFVK keys, and
+      // only the switched key owns a hybrid one.
+      'orchardKeys':
+          orchardKeys ??
+          (!const {'ownedReceive', 'ownedChange'}.contains(orchardState)
+              ? 'absent'
+              : receiverMask == 0x40
+              ? 'switched'
+              : 'legacy'),
       'saplingState': saplingState,
       'transparentState': transparentState,
       'unsupportedMask': unsupportedMask,
@@ -253,23 +263,28 @@ void main() {
           ),
           throwsA(isA<NativeFailure>()),
         );
+        // Only the switched key can own a hybrid receiver.
+        expect(
+          () => _verification(
+            'scan',
+            'handle',
+            receiverMask: 0x40,
+            address: address,
+            orchardKeys: 'legacy',
+          ),
+          throwsA(isA<NativeFailure>()),
+        );
         final viewport = captureViewports[1];
         configureCaptureViewport(tester, viewport, safeArea: true);
         final boundary = GlobalKey();
         await _showVerification(tester, result: result, boundaryKey: boundary);
-        expect(find.text('Hybrid PQ shielded'), findsOneWidget);
-        expect(
-          find.byWidgetPredicate(
-            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolShield,
-          ),
-          findsOneWidget,
-        );
-        expect(
-          find.byWidgetPredicate(
-            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolPostQuantum,
-          ),
-          findsNothing,
-        );
+        final type = tester
+            .widgetList<DetailRow>(find.byType(DetailRow))
+            .singleWhere((row) => row.label == ScreenCopy.addressResultType);
+        expect(type.value, 'Hybrid PQ shielded');
+        // A hybrid address is shielded: the shielded sign and no warning ink.
+        expect((type.valueLeading! as PoolIcon).shielded, isTrue);
+        expect(type.valueColor, isNull);
         expect(_fullAddress(address), findsOneWidget);
         await captureDesignSurface(
           tester,
@@ -284,26 +299,88 @@ void main() {
       },
     );
   }
-  testWidgets('owned post-quantum address shows its own pool icon', (
+
+  // The Type row names an owned address from the one label table. Shielded
+  // funds on new keys and standard transparent ones carry no qualifier.
+  for (final (name, build, label, shielded)
+      in <(String, AddressVerification Function(String, String), String, bool)>[
+        (
+          'new shielded keys',
+          (id, handle) => _verification(id, handle, orchardKeys: 'switched'),
+          'Shielded',
+          true,
+        ),
+        (
+          'old shielded keys',
+          (id, handle) => _verification(id, handle, orchardKeys: 'legacy'),
+          'Shielded · old keys',
+          true,
+        ),
+        (
+          'standard transparent',
+          (id, handle) => _verification(
+            id,
+            handle,
+            addressKind: 'P2PKH',
+            receiverMask: 2,
+            orchardState: 'absent',
+            transparentState: 'ownedReceive',
+            searchLimit: 256,
+            address: 'tmSyntheticPresentationAddressAAAAAA',
+          ),
+          'Transparent',
+          false,
+        ),
+        (
+          'post-quantum transparent',
+          (id, handle) => _verification(
+            id,
+            handle,
+            receiverMask: 0x20,
+            orchardState: 'absent',
+            transparentState: 'ownedReceive',
+            address: postQuantumAddressFixture(),
+          ),
+          'Transparent · Post-quantum',
+          false,
+        ),
+      ]) {
+    testWidgets('owned address with $name is typed "$label"', (tester) async {
+      await _showVerification(tester, result: build);
+      expect(find.text(_externalTitle), findsOneWidget);
+      final type = tester
+          .widgetList<DetailRow>(find.byType(DetailRow))
+          .singleWhere((row) => row.label == ScreenCopy.addressResultType);
+      expect(type.value, label);
+      // Every transparent kind shares the transparent sign and warning ink.
+      expect((type.valueLeading! as PoolIcon).shielded, shielded);
+      final colors = tester.element(find.byType(AddressScreen)).colors;
+      expect(type.valueColor, shielded ? isNull : colors.warnInk);
+      // An owned address has nothing to add under its title.
+      final heading = find.ancestor(
+        of: find.text(_externalTitle),
+        matching: find.byType(Column),
+      );
+      expect(
+        find.descendant(of: heading.first, matching: find.byType(Text)),
+        findsOneWidget,
+      );
+      for (final disclosure in ['Public on chain', 'new shielded address']) {
+        expect(find.textContaining(disclosure), findsNothing);
+      }
+    });
+  }
+
+  testWidgets('an unconfirmed shielded address names no key generation', (
     tester,
   ) async {
     await _showVerification(
       tester,
-      result: (id, handle) => _verification(
-        id,
-        handle,
-        receiverMask: 0x20,
-        orchardState: 'absent',
-        address: postQuantumAddressFixture(),
-      ),
+      result: (id, handle) => addressResult(id, handle, name: 'other_account'),
     );
-    expect(find.text(ScreenCopy.postQuantumAddress), findsOneWidget);
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is VaultIcon && w.glyph == VaultGlyph.poolPostQuantum,
-      ),
-      findsOneWidget,
-    );
+    expect(find.text(ScreenCopy.addressNotConfirmed), findsOneWidget);
+    expect(find.text('Shielded'), findsOneWidget);
+    expect(find.textContaining('old keys'), findsNothing);
   });
 
   for (final hasReason in [false, true]) {
@@ -702,7 +779,8 @@ void main() {
         boundaryKey: boundary,
       );
       expect(find.text(_externalTitle), findsOneWidget);
-      expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
+      // Sapling keys are never the upgraded ones.
+      expect(find.text(ScreenCopy.shieldedOldKeysKind), findsOneWidget);
       expect(_fullAddress(address), findsOneWidget);
       expect(find.text(ScreenCopy.addressNotConfirmed), findsNothing);
       await captureDesignSurface(
@@ -869,7 +947,7 @@ void main() {
               ),
       );
 
-      expect(find.text(ScreenCopy.transparentAddress), findsOneWidget);
+      expect(find.text('Transparent'), findsOneWidget);
       expect(find.text(ScreenCopy.texAddress), findsNothing);
       await controller.close();
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1005,7 +1083,8 @@ void main() {
           find.byKey(const ValueKey('address-account-network')),
           findsNothing,
         );
-        expect(find.text(ScreenCopy.addressResultShielded), findsOneWidget);
+        // The public vector comes from the canonical UFVK keys.
+        expect(find.text(ScreenCopy.shieldedOldKeysKind), findsOneWidget);
         expect(find.text('Vault 1'), findsOneWidget);
         expect(find.text('Orchard'), findsNothing);
         final badge = find.byType(ResultBadge);
@@ -1023,7 +1102,7 @@ void main() {
         expect(tester.getTopLeft(card).dy - tester.getBottomLeft(title).dy, 28);
         expect(
           tester
-              .widget<Text>(find.text(ScreenCopy.addressResultShielded))
+              .widget<Text>(find.text(ScreenCopy.shieldedOldKeysKind))
               .style!
               .fontSize,
           16,

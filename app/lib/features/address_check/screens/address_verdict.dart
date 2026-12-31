@@ -165,15 +165,33 @@ bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
     result.receiverMask == 1 &&
     result.orchardState == AddressComponentState.foreign;
 
+/// Rust names the keys that own a shielded receiver. Only the switched key is
+/// new; the canonical key and every Sapling key are the old ones. An address
+/// Rust could not match has no keys to name and stays unmarked.
+String _shieldedKind(AddressVerification result) {
+  final owned = const {
+    AddressComponentState.ownedReceive,
+    AddressComponentState.ownedChange,
+  };
+  final oldKeys = switch (result.orchardKeys) {
+    AddressOrchardKeys.legacy => true,
+    AddressOrchardKeys.switched => false,
+    AddressOrchardKeys.absent => owned.contains(result.saplingState),
+  };
+  return oldKeys
+      ? ScreenCopy.shieldedOldKeysKind
+      : ScreenCopy.addressResultShielded;
+}
+
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
   AddressKind.ua when result.isHybrid => 'Hybrid PQ shielded',
-  AddressKind.ua when result.isPqTransparent => ScreenCopy.postQuantumAddress,
-  AddressKind.ua when result.receiverMask & ~0x05 == 0 =>
-    ScreenCopy.addressResultShielded,
+  AddressKind.ua when result.isPqTransparent =>
+    ScreenCopy.postQuantumAddressKind,
+  AddressKind.ua when result.receiverMask & ~0x05 == 0 => _shieldedKind(result),
   AddressKind.ua => ScreenCopy.unifiedAddress,
-  AddressKind.p2pkh || AddressKind.p2sh => ScreenCopy.transparentAddress,
+  AddressKind.p2pkh || AddressKind.p2sh => ScreenCopy.transparent,
   AddressKind.tex => ScreenCopy.texAddress,
-  AddressKind.sapling => ScreenCopy.addressResultShielded,
+  AddressKind.sapling => _shieldedKind(result),
   AddressKind.sprout => ScreenCopy.shieldedAddress,
 };
 
@@ -181,14 +199,14 @@ class _AddressWell extends StatelessWidget {
   const _AddressWell({
     required this.address,
     required this.kind,
-    this.pqTransparent = false,
     this.wallet,
     this.shielded,
   });
   final String address;
   final String kind;
-  final bool pqTransparent;
   final String? wallet;
+
+  /// False for every transparent kind, which shares one sign and warning ink.
   final bool? shielded;
 
   @override
@@ -204,11 +222,10 @@ class _AddressWell extends StatelessWidget {
             label: ScreenCopy.addressResultType,
             textStyle: context.type.callout,
             value: kind,
-            valueLeading: pqTransparent
-                ? const PostQuantumPoolIcon()
-                : shielded == null
+            valueLeading: shielded == null
                 ? null
                 : PoolIcon(shielded: shielded!),
+            valueColor: shielded == false ? context.colors.warnInk : null,
           ),
           DetailRow(
             label: ScreenCopy.addressResultWallet,

@@ -35,3 +35,5 @@ enum AddressComponentState {
   notFoundInWindow,
   notChecked,
 }
+
+enum AddressOrchardKeys { absent, legacy, switched }

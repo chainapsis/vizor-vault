@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    address_check::{AddressVerdict, verify_address},
+    address_check::{AddressVerdict, OrchardKeys, verify_address},
     orchard_only_address,
 };
 use orchard::keys::Scope;
@@ -138,17 +138,50 @@ fn switched_addresses_check_both_scopes_and_reject_other_keys() {
             for index in [0u32, 9] {
                 let check = |key: &FullViewingKey| {
                     let addr = orchard_only_address(network, &key.address_at(index, scope));
-                    verify_address(&account, &addr, |_| true).unwrap().verdict()
+                    let checked = verify_address(&account, &addr, |_| true).unwrap();
+                    (checked.verdict(), checked.evidence().orchard_keys)
                 };
-                assert_eq!(check(&account.orchard_fvk), verdict);
-                assert_eq!(check(&switched), verdict);
-                assert_eq!(check(&wrong), AddressVerdict::Foreign);
+                assert_eq!(check(&account.orchard_fvk), (verdict, OrchardKeys::Legacy));
+                assert_eq!(check(&switched), (verdict, OrchardKeys::Switched));
+                assert_eq!(
+                    check(&wrong),
+                    (AddressVerdict::Foreign, OrchardKeys::Absent)
+                );
                 assert_eq!(
                     check(foreign.switched_fvk.as_ref().unwrap()),
-                    AddressVerdict::Foreign
+                    (AddressVerdict::Foreign, OrchardKeys::Absent)
                 );
             }
         }
+    }
+}
+
+#[test]
+fn receive_address_is_of_the_switched_key_on_both_networks() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let export = fixture(network, "address", &[0x51; 64]);
+        let account = AccountContext::from_account_export(&export).unwrap();
+        let switched = account.switched_fvk.as_ref().unwrap();
+        let addresses =
+            [[0x37; 11], [0xa2; 11]].map(|index| account.shielded_receive_address(index).unwrap());
+        assert_ne!(addresses[0], addresses[1]);
+        for (index, address) in [[0x37; 11], [0xa2; 11]].into_iter().zip(&addresses) {
+            // Exactly the switched key's external address at that index.
+            let expected =
+                switched.address_at(zip32::DiversifierIndex::from(index), Scope::External);
+            assert_eq!(address, &orchard_only_address(network, &expected));
+            assert_ne!(address, &account.orchard_receive_address(index));
+            let checked = verify_address(&account, address, |_| true).unwrap();
+            assert_eq!(checked.verdict(), AddressVerdict::OwnedReceive);
+            assert_eq!(checked.evidence().orchard_keys, OrchardKeys::Switched);
+        }
+
+        // A context without the verified switched key has no address to
+        // show. It never falls back to one of the canonical key.
+        let mut plain = export.clone();
+        plain.shielded_pq_keys = None;
+        let plain = AccountContext::from_account_export(&plain).unwrap();
+        assert_eq!(plain.shielded_receive_address([0x37; 11]), None);
     }
 }
 

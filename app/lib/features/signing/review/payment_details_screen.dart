@@ -270,7 +270,7 @@ class PaymentDetailsScreen extends StatelessWidget {
             const DetailRow(label: 'Encryption', value: 'Hybrid PQ'),
           DetailRow(
             crossAxisAlignment: WrapCrossAlignment.start,
-            label: switching ? 'Legacy inputs' : 'Post-quantum inputs',
+            label: switching ? 'Inputs · old keys' : 'Inputs',
             valueContent: value(
               review.inputZat,
               notes == 1 ? '1 note' : '$notes notes',
@@ -316,9 +316,7 @@ class PaymentDetailsScreen extends StatelessWidget {
         children: [
           DetailRow(
             label: 'Request',
-            value: switching
-                ? 'NU9 Key Switch (v7)'
-                : 'Post-quantum shielded payment (v7)',
+            value: switching ? 'NU9 Key Switch (v7)' : 'Shielded payment (v7)',
           ),
           DetailRow(label: 'JoinSplits', value: '${review.joinSplits}'),
           DetailRow(

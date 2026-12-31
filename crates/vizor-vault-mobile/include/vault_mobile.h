@@ -2086,6 +2086,8 @@ typedef struct VaultAddressVerificationResult {
   uint32_t transparent_state;
   uint32_t unsupported_mask;
   uint32_t search_limit;
+  /* 1 legacy or 2 switched for an owned Orchard receiver, otherwise 0. */
+  uint32_t orchard_keys;
   uint32_t address_len;
   uint8_t original_address[2628];
 } VaultAddressVerificationResult;

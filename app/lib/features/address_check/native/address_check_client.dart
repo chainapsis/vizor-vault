@@ -46,6 +46,7 @@ class AddressVerification {
     required this.detectedNetwork,
     required this.receiverMask,
     required this.orchardState,
+    required this.orchardKeys,
     required this.saplingState,
     required this.transparentState,
     required this.unsupportedMask,
@@ -59,6 +60,10 @@ class AddressVerification {
   final AddressNetwork detectedNetwork;
   final int receiverMask;
   final AddressComponentState orchardState;
+
+  /// Which of the account's keys owns the shielded receiver. Rust names one
+  /// exactly when [orchardState] is owned.
+  final AddressOrchardKeys orchardKeys;
   final AddressComponentState saplingState;
   final AddressComponentState transparentState;
   final int unsupportedMask;
@@ -81,13 +86,13 @@ class AddressVerification {
         value.length != 3 ||
         !value.keys.every(const {'version', 'id', 'verification'}.contains) ||
         value['version'] is! int ||
-        value['version'] != 2 ||
+        value['version'] != 3 ||
         value['id'] != id) {
       throw const NativeFailure('invalid_address_result');
     }
     final result = value['verification'];
     if (result is! Map ||
-        result.length != 13 ||
+        result.length != 14 ||
         !result.keys.every(
           const {
             'handle',
@@ -98,6 +103,7 @@ class AddressVerification {
             'detectedNetwork',
             'receiverMask',
             'orchardState',
+            'orchardKeys',
             'saplingState',
             'transparentState',
             'unsupportedMask',
@@ -121,6 +127,7 @@ class AddressVerification {
       AddressComponentState.values,
       result['orchardState'],
     );
+    final keys = _enumValue(AddressOrchardKeys.values, result['orchardKeys']);
     final sapling = _enumValue(
       AddressComponentState.values,
       result['saplingState'],
@@ -138,6 +145,10 @@ class AddressVerification {
         active == null ||
         detected == null ||
         orchard == null ||
+        keys == null ||
+        (keys != AddressOrchardKeys.absent) !=
+            (orchard == AddressComponentState.ownedReceive ||
+                orchard == AddressComponentState.ownedChange) ||
         sapling == null ||
         transparent == null ||
         receivers is! int ||
@@ -168,6 +179,8 @@ class AddressVerification {
               _ => false,
             };
       if (!validVerdict ||
+          // Only the switched key can own a hybrid receiver.
+          keys == AddressOrchardKeys.legacy ||
           kind != AddressKind.ua ||
           !isHybridAddress(address, detected.name) ||
           unsupported != 0 ||
@@ -185,6 +198,7 @@ class AddressVerification {
       detectedNetwork: detected,
       receiverMask: receivers,
       orchardState: orchard,
+      orchardKeys: keys,
       saplingState: sapling,
       transparentState: transparent,
       unsupportedMask: unsupported,

@@ -24,7 +24,6 @@ import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/task_components.dart' show VaultQrPlate;
 import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/pool_badge.dart';
-import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/widgets/review_parts.dart' show DetailRow;
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
@@ -190,6 +189,7 @@ class _AccountScreenState extends State<AccountScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       const SizedBox(height: 8),
+                      // A QR without the optional keys has nothing to name.
                       if (display.carriesPostQuantumKeys) ...[
                         const _CarriesPools(),
                         SizedBox(height: roomy ? 12 : 8),
@@ -348,8 +348,9 @@ class _AccountQrContentBox extends RenderBox
       defaultHitTestChildren(result, position: position);
 }
 
-/// What this account QR hands to Vizor Wallet, as the pools it carries. Shown
-/// only when the QR carries post-quantum keys.
+/// What an account QR with the optional keys hands to Vizor Wallet, named
+/// from the label table: the shielded keys, then the post-quantum transparent
+/// ones.
 class _CarriesPools extends StatelessWidget {
   const _CarriesPools();
 
@@ -387,17 +388,11 @@ class _CarriesPools extends StatelessWidget {
       children: [
         pill(
           const PoolIcon(shielded: true, size: 16),
-          ScreenCopy.carriesShielded,
+          ScreenCopy.shieldedAddressKind,
         ),
         pill(
-          ExcludeSemantics(
-            child: VaultIcon(
-              VaultGlyph.poolPostQuantum,
-              size: 16,
-              color: c.ink,
-            ),
-          ),
-          ScreenCopy.carriesPostQuantumKeys,
+          const PoolIcon(shielded: false, size: 16),
+          ScreenCopy.postQuantumAddressKind,
         ),
       ],
     );

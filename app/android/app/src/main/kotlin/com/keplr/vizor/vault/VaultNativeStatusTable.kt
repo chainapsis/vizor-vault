@@ -73,6 +73,12 @@ internal val addressComponentStateLabels = mapOf(
     5 to "notChecked",
 )
 
+internal val addressOrchardKeysLabels = mapOf(
+    0 to "absent",
+    1 to "legacy",
+    2 to "switched",
+)
+
 internal enum class VaultNativeStatusCategory {
     SUCCESS,
     REFUSAL,

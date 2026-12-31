@@ -218,7 +218,7 @@ internal class CredentialReviewHarness(
                 body()
                 timings.put(JSONObject().put("kind", kind).put("run", index).put("seconds", seconds(ms(started))))
             }
-            // Account QR with post-quantum keys; default Connect Wallet choice.
+            // Account QR with the post-quantum transparent keys switched on.
             repeat(2) { index ->
                 stepRecord("account-qr-quantum-safe", index + 1) {
                     awaitHome()
@@ -239,16 +239,17 @@ internal class CredentialReviewHarness(
                     awaitHome()
                 }
             }
-            // Plain account reveal ("Shielded only").
+            // Plain account reveal, with the post-quantum transparent keys switched off.
             repeat(2) { index ->
                 stepRecord("account-reveal-shielded-only", index + 1) {
                     awaitHome()
                     clickId("vault.home.connect_wallet")
                     await(15_000, "account export plain") { node("vault.screen.account_export") != null &&
                         node("vault.account_export.approve") != null }
-                    clickId("vault.account_export.shielded_only")
+                    if (node("vault.account_export.quantum_safe")?.isChecked == true)
+                        clickId("vault.account_export.quantum_safe")
                     await(10_000, "account plain choice") {
-                        node("vault.account_export.shielded_only")?.isChecked == true
+                        node("vault.account_export.quantum_safe")?.isChecked == false
                     }
                     clickId("vault.account_export.approve")
                     await(15_000, "account plain credential") { ui.isVisible() }

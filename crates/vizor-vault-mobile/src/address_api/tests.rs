@@ -129,6 +129,59 @@ fn switched_receivers_follow_the_selected_vault() {
     }
 }
 
+#[test]
+fn hybrid_address_fills_the_result_and_packet_beside_the_key_field() {
+    let _process_owner = crate::global_c_abi_test_guard();
+    // The recipient of the shared hybrid payment review, which is not this vault's.
+    let (fixture, length): (&[u8], _) = match selected_network() {
+        NetworkId::Mainnet => (
+            include_bytes!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json"),
+            MAINNET_HYBRID_ADDRESS_BYTES,
+        ),
+        NetworkId::Testnet => (
+            include_bytes!("../../../../fixtures/app/nu9/hybrid_payment.json"),
+            TESTNET_HYBRID_ADDRESS_BYTES,
+        ),
+    };
+    let fixture: serde_json::Value = serde_json::from_slice(fixture).unwrap();
+    let address = fixture["content"]["payment"]["address"].as_str().unwrap();
+    assert_eq!(address.len(), length);
+    candidate(address.as_bytes()).unwrap();
+    let result = compute_payload(payload().as_slice(), address).unwrap();
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    assert_eq!(result.receiver_mask, 0x40);
+    // Foreign: no key of this vault owns it, so none is named.
+    assert_eq!(
+        (result.verdict, result.orchard_state, result.orchard_keys),
+        (4, 3, 0)
+    );
+    assert_eq!(result.address_len as usize, length);
+    assert_eq!(&result.original_address[..length], address.as_bytes());
+    assert!(
+        result.original_address[length..]
+            .iter()
+            .all(|byte| *byte == 0)
+    );
+    let delivered = deliver_address_result(
+        result,
+        VaultNativeToken { bytes: [7; 32] },
+        |status, bytes| {
+            assert_eq!(status, VaultNativeStatus::Ok);
+            // Twelve big-endian words, then the address in its own field.
+            let word =
+                |index: usize| u32::from_be_bytes(bytes[index * 4..][..4].try_into().unwrap());
+            assert_eq!(word(4), 0x40);
+            assert_eq!(word(10), 0);
+            assert_eq!(word(11) as usize, length);
+            assert_eq!(&bytes[48..48 + length], address.as_bytes());
+            assert!(bytes[48 + length..].iter().all(|byte| *byte == 0));
+            Ok(())
+        },
+        |_| VaultNativeStatus::Internal,
+    );
+    assert_eq!(delivered, Ok(()));
+}
+
 fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
     let mut words = Zeroizing::new([0u16; WORD_COUNT]);
     words[23] = 102;
@@ -309,11 +362,11 @@ fn corrupted_protected_payload_is_terminal_and_failure_shape_is_zero() {
     assert_eq!(result.verdict, 0);
     assert_eq!(result.address_len, 0);
     assert!(result.original_address.iter().all(|byte| *byte == 0));
-    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 2676);
+    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 2680);
     assert_eq!(std::mem::align_of::<VaultAddressVerificationResult>(), 4);
     assert_eq!(
         std::mem::offset_of!(VaultAddressVerificationResult, original_address),
-        48
+        52
     );
 }
 
@@ -343,7 +396,7 @@ fn failed_result_packaging_cancels_only_a_successfully_completed_address() {
             result,
             handle.clone(),
             |_, bytes| {
-                assert_eq!(bytes.len(), 2672);
+                assert_eq!(bytes.len(), 2676);
                 Err(VaultNativeStatus::Internal)
             },
             |exact| {

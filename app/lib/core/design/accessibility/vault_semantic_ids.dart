@@ -144,7 +144,6 @@ abstract final class VaultSemanticIds {
 
   static const accountExportApprove = 'vault.account_export.approve';
   static const accountExportPostQuantum = 'vault.account_export.quantum_safe';
-  static const accountExportShieldedOnly = 'vault.account_export.shielded_only';
   static const accountExportHide = 'vault.account_export.hide';
   static const accountExportHowToConnect =
       'vault.account_export.how_to_connect';

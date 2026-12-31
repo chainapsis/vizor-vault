@@ -38,11 +38,11 @@ class ReviewInputAddressBadge extends StatelessWidget {
         VaultGlyph.clock,
         scheme.secondary,
       ),
-      // Public on chain like transparent, but in primary ink with its pool sign.
+      // Public on chain like every transparent address, and marked the same.
       ReviewInputAddressKind.postQuantum => (
-        ScreenCopy.postQuantumAddress,
-        VaultGlyph.poolPostQuantum,
-        c.ink,
+        ScreenCopy.postQuantumAddressKind,
+        VaultGlyph.poolTransparent,
+        c.warnInk,
       ),
     };
     return ReviewAddressBadge(

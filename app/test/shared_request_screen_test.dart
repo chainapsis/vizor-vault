@@ -2117,8 +2117,11 @@ void main() {
         expect(amount.caption, '1 note in one transaction');
         expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
         expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
-        expect(find.text('Legacy'), findsOneWidget);
-        expect(find.text('Post-quantum'), findsOneWidget);
+        // Only a key upgrade names both sides of its move.
+        expect(find.text('Shielded · old keys'), findsOneWidget);
+        expect(find.text('Shielded · new keys'), findsOneWidget);
+        expect(find.textContaining('Legacy'), findsNothing);
+        expect(find.textContaining('Post-quantum'), findsNothing);
         expect(find.byIcon(VaultIcons.arrowForward), findsWidgets);
         expect(find.text('Main Vault'), findsOneWidget);
         expect(find.text('0.0012 $unit'), findsNWidgets(2));
@@ -2170,14 +2173,25 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Main Vault'), findsOneWidget);
+      // A payment stays on the new keys, which carry no qualifier.
       expect(
-        find.text('Post-quantum shielded'),
-        findsNWidgets(isPayment ? 2 : 1),
+        find.text('Shielded'),
+        isPayment ? findsNWidgets(2) : findsNothing,
       );
+      for (final side in ['Shielded · old keys', 'Shielded · new keys']) {
+        expect(
+          find.text(side),
+          isPayment ? findsNothing : findsOneWidget,
+          reason: side,
+        );
+      }
       expect(
-        find.text('Legacy shielded'),
-        isPayment ? findsNothing : findsOneWidget,
+        find.text(isPayment ? 'Inputs' : 'Inputs · old keys'),
+        findsOneWidget,
       );
+      for (final gone in ['Legacy', 'Post-quantum']) {
+        expect(find.textContaining(gone), findsNothing, reason: gone);
+      }
       expect(
         find.text(
           mode == 'self'
@@ -2966,7 +2980,10 @@ void main() {
         await showTexRecipient();
       }
       if (name == 'move_out_send') {
-        expect(find.text('Inputs · Post-quantum'), findsOneWidget);
+        expect(
+          find.text('Inputs · Transparent · Post-quantum'),
+          findsOneWidget,
+        );
       }
       if (round.members.length > 1) {
         final flow = find.byType(ReviewPoolFlow);
@@ -3627,8 +3644,8 @@ void main() {
                   output.role == SpendOutputRole.ownedExternalPayment
                       ? ScreenCopy.verifiedThisAccount
                       : output.pool == SpendPool.transparent
-                      ? ScreenCopy.transparentAddress
-                      : ScreenCopy.shieldedAddress,
+                      ? ScreenCopy.transparent
+                      : ScreenCopy.shieldedAddressKind,
                 ),
                 findsOneWidget,
               );
@@ -3684,14 +3701,16 @@ void main() {
             final spend = frozen.review.members.single.review.review;
             final output = spend.paymentDestinations.single;
             final outputType = output.pool == SpendPool.transparent
-                ? ScreenCopy.transparentAddress
-                : ScreenCopy.shieldedAddress;
+                ? ScreenCopy.transparent
+                : ScreenCopy.shieldedAddressKind;
             expect(find.text(title), findsOneWidget);
+            // The card names the recipient; a pool tag may repeat the word.
             expect(
-              find.text(outputType),
-              scenario == 'payment-owned-transparent'
-                  ? findsNothing
-                  : findsOneWidget,
+              tester
+                  .widgetList<PayeeCard>(find.byType(PayeeCard))
+                  .map((card) => card.kind),
+              // An owned move has no recipient card.
+              scenario == 'payment-owned-transparent' ? isEmpty : [outputType],
             );
             expect(spend.externalPaymentZat, output.amountZat);
             expect(
@@ -4133,7 +4152,7 @@ void main() {
         final frozen = value.controller.review! as SharedRoundReviewReady;
         final review = frozen.review.members.single.review.review;
         final recipient = review.payments.single;
-        expect(find.text(ScreenCopy.shieldedAddress), findsOneWidget);
+        expect(find.text(ScreenCopy.shieldedAddressKind), findsOneWidget);
         expect(find.text(ScreenCopy.unifiedAddress), findsNothing);
         expect(
           tester.widget<AddressBlock>(find.byType(AddressBlock)).address,
@@ -6879,8 +6898,8 @@ void main() {
             formatReviewZecAmount(expected.amountZat),
           );
           final label = expected.pool == SpendPool.transparent
-              ? ScreenCopy.transparentAddress
-              : ScreenCopy.shieldedAddress;
+              ? ScreenCopy.transparent
+              : ScreenCopy.shieldedAddressKind;
           expect(find.text(label), findsOneWidget);
           if (expected.pool == SpendPool.transparent) {
             final type = find.text(label);

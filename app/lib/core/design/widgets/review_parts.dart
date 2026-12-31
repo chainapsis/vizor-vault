@@ -12,7 +12,6 @@ import 'grouped.dart';
 import 'balanced_text.dart';
 import 'pool_badge.dart';
 import 'pressable.dart';
-import 'vault_icon.dart';
 
 enum ChipTone { neutral, warn }
 
@@ -260,14 +259,12 @@ class PayeeCard extends StatelessWidget {
     this.addressKey,
     this.amount,
     this.message,
-    this.postQuantum = false,
   });
   final String kind, address;
   final String? transparentAlias;
-  final bool transparent;
 
-  /// A post-quantum address: transparent on chain, marked with the pool icon.
-  final bool postQuantum;
+  /// Public on chain, whichever transparent kind [kind] names.
+  final bool transparent;
   final String? addressIdentifier;
   final Key? addressKey;
 
@@ -283,12 +280,8 @@ class PayeeCard extends StatelessWidget {
       DetailRow(
         label: ScreenCopy.to,
         value: kind,
-        valueLeading: postQuantum
-            ? const ExcludeSemantics(
-                child: VaultIcon(VaultGlyph.poolPostQuantum, size: 18),
-              )
-            : PoolIcon(shielded: !transparent),
-        valueColor: transparent && !postQuantum ? context.colors.warnInk : null,
+        valueLeading: PoolIcon(shielded: !transparent),
+        valueColor: transparent ? context.colors.warnInk : null,
         below: VaultIdentifiedSemantics(
           key: addressKey,
           identifier: addressIdentifier,

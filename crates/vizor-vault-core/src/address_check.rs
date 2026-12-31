@@ -100,6 +100,15 @@ impl ComponentState {
         matches!(self, Self::OwnedReceive | Self::OwnedChange)
     }
 }
+/// Which of the account's keys owns a matched Orchard receiver. The canonical
+/// UFVK key is checked first, then the switched key of a verified export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum OrchardKeys {
+    Absent = 0,
+    Legacy = 1,
+    Switched = 2,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AddressVerdict {
@@ -148,6 +157,8 @@ pub struct AddressEvidence {
     pub detected_network: AddressNetwork,
     pub receiver_mask: u32,
     pub orchard_state: ComponentState,
+    /// Present exactly when the Orchard receiver is owned.
+    pub orchard_keys: OrchardKeys,
     pub sapling_state: ComponentState,
     pub transparent_state: ComponentState,
     pub unsupported_mask: u32,
@@ -159,6 +170,9 @@ impl AddressEvidence {
         use AddressVerdict as V;
         use ComponentState as S;
         let invalid = AddressCheckError::InvalidEvidence;
+        if (self.orchard_keys != OrchardKeys::Absent) != self.orchard_state.owned() {
+            return Err(invalid);
+        }
         if self.receiver_mask == PQ_RECEIVE {
             return if self.kind == AddressKind::Ua
                 && self.active_network != AddressNetwork::Regtest
@@ -175,8 +189,10 @@ impl AddressEvidence {
             };
         }
         if self.receiver_mask == PQ_HYBRID_IRONWOOD {
+            // Only the switched key can own a hybrid receiver.
             return if self.kind == AddressKind::Ua
                 && self.active_network != AddressNetwork::Regtest
+                && self.orchard_keys != OrchardKeys::Legacy
                 && self.sapling_state == S::Absent
                 && self.transparent_state == S::Absent
                 && self.unsupported_mask == 0
@@ -685,6 +701,11 @@ pub fn verify_hybrid_address(
         detected_network: detected_net,
         receiver_mask: PQ_HYBRID_IRONWOOD,
         orchard_state,
+        orchard_keys: if orchard_state.owned() {
+            OrchardKeys::Switched
+        } else {
+            OrchardKeys::Absent
+        },
         sapling_state: ComponentState::Absent,
         transparent_state: ComponentState::Absent,
         unsupported_mask: 0,
@@ -744,6 +765,7 @@ pub fn verify_address_with_prepared_pq(
         } else {
             ComponentState::Absent
         },
+        orchard_keys: OrchardKeys::Absent,
         sapling_state: if parsed.mask & SAPLING != 0 {
             ComponentState::NotChecked
         } else {
@@ -764,15 +786,23 @@ pub fn verify_address_with_prepared_pq(
             evidence.transparent_state = ComponentState::OwnedReceive;
         }
         if let Some(receiver) = parsed.orchard {
-            let scope = account
+            let owned = account
                 .orchard_fvk
                 .scope_for_address(&receiver)
-                .or_else(|| account.switched_fvk.as_ref()?.scope_for_address(&receiver));
-            evidence.orchard_state = match scope {
-                Some(Scope::External) => ComponentState::OwnedReceive,
-                Some(Scope::Internal) => ComponentState::OwnedChange,
+                .map(|scope| (scope, OrchardKeys::Legacy))
+                .or_else(|| {
+                    let scope = account
+                        .switched_fvk
+                        .as_ref()?
+                        .scope_for_address(&receiver)?;
+                    Some((scope, OrchardKeys::Switched))
+                });
+            evidence.orchard_state = match owned {
+                Some((Scope::External, _)) => ComponentState::OwnedReceive,
+                Some((Scope::Internal, _)) => ComponentState::OwnedChange,
                 None => ComponentState::Foreign,
             };
+            evidence.orchard_keys = owned.map_or(OrchardKeys::Absent, |(_, keys)| keys);
         }
         if let Some(receiver) = parsed.sapling {
             evidence.sapling_state = match sapling_scope(account.sapling_dfvk(), &receiver) {

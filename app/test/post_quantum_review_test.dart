@@ -101,9 +101,14 @@ void main() {
           own ? findsOneWidget : findsNothing,
         );
         expect(
-          find.text(ScreenCopy.postQuantumAddress, skipOffstage: false),
+          find.text('Transparent · Post-quantum', skipOffstage: false),
           own ? findsNothing : findsOneWidget,
         );
+        // Either card carries the transparent sign and its warning ink.
+        final card = tester.widget<PayeeCard>(
+          find.byType(PayeeCard, skipOffstage: false),
+        );
+        expect(card.transparent, isTrue);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,

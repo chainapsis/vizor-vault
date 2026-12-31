@@ -241,7 +241,12 @@ fn prepare_disclosure(
             if index == [0; 11] {
                 return Err(VaultNativeStatus::Unavailable);
             }
-            let address = Zeroizing::new(account.orchard_receive_address(index));
+            // Only the switched key receives; without it there is no address.
+            let address = Zeroizing::new(
+                account
+                    .shielded_receive_address(index)
+                    .ok_or(VaultNativeStatus::Unavailable)?,
+            );
             let quantum_safe = identity
                 .prepared_pq_receive_address()
                 .ok_or(VaultNativeStatus::Unavailable)?;
