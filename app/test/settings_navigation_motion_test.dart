@@ -28,7 +28,7 @@ void main() {
 
   for (final reduced in [false, true]) {
     testWidgets(
-      'Settings reopens in reading order and Connect follows it, reduced=$reduced',
+      'Settings staggers only from Home and stays still on return, reduced=$reduced',
       (tester) async {
         tester.view.physicalSize = const Size(375, 812);
         tester.view.devicePixelRatio = 1;
@@ -80,7 +80,7 @@ void main() {
             rig.app.selectSection(AppSection.home);
             await tester.pumpAndSettle();
           }
-          rig.app.selectSection(AppSection.settings);
+          await rig.app.openSettings();
           await checkEntry(
             vaultControl(VaultSemanticIds.settingsName),
             connect,
@@ -96,6 +96,45 @@ void main() {
         await tester.pump();
         expect(opacity(connect), 1);
         await tester.pumpAndSettle();
+
+        final remove = vaultControl(VaultSemanticIds.retirementEntry);
+        await tester.ensureVisible(remove);
+        await tester.pumpAndSettle();
+        final restingY = tester.getCenter(remove).dy;
+        for (final swipe in [false, true]) {
+          await tester.tap(remove);
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.retirement);
+          if (swipe) {
+            final drag = await tester.startGesture(const Offset(2, 360));
+            await drag.moveBy(const Offset(160, 0));
+            await tester.pump();
+            if (!reduced) {
+              expect(
+                find.descendant(
+                  of: find.byType(SettingsScreen),
+                  matching: find.text('Main'),
+                ),
+                findsOneWidget,
+              );
+              expect(opacity(remove), 1);
+              expect(tester.getCenter(remove).dy, restingY);
+            }
+            await drag.up();
+          } else {
+            await tester.tap(vaultControl(VaultSemanticIds.retirementKeep));
+          }
+          for (var frame = 0; frame < 32; frame++) {
+            await tester.pump(
+              frame == 0 ? Duration.zero : const Duration(milliseconds: 16),
+            );
+            expect(opacity(remove), 1);
+            expect(tester.getCenter(remove).dy, restingY);
+          }
+          expect(rig.app.stage, AppStage.shell);
+          expect(rig.app.section, AppSection.settings);
+          await tester.pumpAndSettle();
+        }
       },
     );
   }
