@@ -14,15 +14,15 @@ crate-type = ["cdylib", "rlib"]
 vizor-vault-protocol = { path = "../../crates/vizor-vault-protocol" }
 
 # Exact Zakura / Zcash crates pinned to match the root workspace.
-orchard = { package = "zakura-orchard", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false, features = ["backend-halo2", "zip32-addresses", "std"] }
-pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3", default-features = false, features = ["signer", "v3-signer", "io-finalizer", "zcp-builder"] }
-transparent = { package = "zakura-transparent", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false, features = ["transparent-inputs"] }
-zcash_address = { package = "zakura-address", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
-zcash_keys = { package = "zakura-keys", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false, features = ["orchard", "std", "transparent-inputs"] }
-zcash_note_encryption = { package = "zakura-note-encryption", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
-zcash_primitives = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false }
-zcash_protocol = { package = "zakura-protocol", git = "https://github.com/zakura-core/common.git", rev = "083e57e692feafe8e07011faf296d0e7ba94ece2", default-features = false, features = ["std"] }
-zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries.git", rev = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3", default-features = false }
+orchard = { package = "zakura-orchard", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false, features = ["backend-halo2", "zip32-addresses", "std"] }
+pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries.git", rev = "4a7650dda0feced2c85f29f597eb831e7c3875ac", default-features = false, features = ["signer", "v3-signer", "io-finalizer", "zcp-builder"] }
+transparent = { package = "zakura-transparent", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false, features = ["transparent-inputs"] }
+zcash_address = { package = "zakura-address", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false }
+zcash_keys = { package = "zakura-keys", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false, features = ["orchard", "std", "transparent-inputs"] }
+zcash_note_encryption = { package = "zakura-note-encryption", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false }
+zcash_primitives = { package = "zakura-primitives", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false }
+zcash_protocol = { package = "zakura-protocol", git = "https://github.com/zakura-core/common.git", rev = "fa9e332383cece96fbb13eec4e7efc852eaf5334", default-features = false, features = ["std"] }
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries.git", rev = "4a7650dda0feced2c85f29f597eb831e7c3875ac", default-features = false }
 incrementalmerkletree = "0.8"
 shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }
 zip32 = { version = "=0.2.1", default-features = false }

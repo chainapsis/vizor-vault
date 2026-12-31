@@ -15,8 +15,8 @@ SPEC.loader.exec_module(CHECK)
 
 class DependencyFamilyTests(unittest.TestCase):
     def setUp(self):
-        common = "083e57e692feafe8e07011faf296d0e7ba94ece2"
-        wallet = "6dcfc04a89b4454edd38d52660cdabb39a27dbf3"
+        common = "fa9e332383cece96fbb13eec4e7efc852eaf5334"
+        wallet = "4a7650dda0feced2c85f29f597eb831e7c3875ac"
         common_source = f"git+https://github.com/zakura-core/common.git?rev={common}#{common}"
         wallet_source = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={wallet}#{wallet}"
         self.graph = {"packages": [
