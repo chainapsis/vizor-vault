@@ -99,13 +99,15 @@ final class _WalletRetirement {
       try {
         _record(attempt, await _client.launch(attempt.id));
       } catch (error) {
-        // A busy, inactive or native proved refusal means the removal never
-        // began. Only an exact absent query may release that refusal; every
-        // other failure retains the unconfirmed-removal recovery path.
+        // Credential expiry or cancellation can precede native removal.
+        // Still reconcile the exact receipt. Unavailability alone cannot
+        // establish that removal never began.
         attempt.launchRefused =
             error is CustodyFault ||
             (error is NativeFailure &&
                 (NativeFailureInfo(error).deferred ||
+                    error.code == 'vault_expired' ||
+                    error.code == 'vault_cancelled' ||
                     error.code == 'retirement_refused'));
         _retainFailure(attempt, error);
         await _query(attempt);

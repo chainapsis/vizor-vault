@@ -243,6 +243,24 @@ void main() {
     expect(find.text('Opening cancelled.'), findsNothing);
   });
 
+  testWidgets('Return starts before focus is lost during sheet exit', (
+    tester,
+  ) async {
+    final rig = await mountSettings(tester);
+    await tapHiddenVault(tester);
+    await tapHiddenVault(tester);
+    await tester.tap(find.text('Return'));
+    await tester.pump();
+    expect(rig.passphrase.closures, hasLength(1));
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await tester.pump(const Duration(milliseconds: 250));
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(rig.passphrase.closures, hasLength(1));
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(find.text('Return'), findsNothing);
+  });
+
   testWidgets('Settings returns quietly after explicit hidden-vault closure', (
     tester,
   ) async {

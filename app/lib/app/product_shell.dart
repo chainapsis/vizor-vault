@@ -857,6 +857,29 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         : ScreenCopy.connectedToNetwork;
   }
 
+  // An interrupted slide can finish underneath a sheet. Retire only the
+  // original page, without popping the sheet or backing out of its successor.
+  Future<void> Function()? get _interruptedBack {
+    final accounts = controller.passphraseAccounts;
+    if (accounts.inputEnabled) {
+      final revision = accounts.revision;
+      return () async {
+        if (accounts.inputEnabled && accounts.revision == revision) {
+          await accounts.cancel();
+        }
+      };
+    }
+    if (controller.stage != AppStage.accountReveal) return null;
+    final display = controller.accountDisplay;
+    return () async {
+      if (mounted &&
+          controller.stage == AppStage.accountReveal &&
+          identical(controller.accountDisplay, display)) {
+        await controller.closeAccountReveal();
+      }
+    };
+  }
+
   Widget _buildShell(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (context, _) => VaultIosEdgeBack(
@@ -877,6 +900,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       },
       holdLanding: controller.passphraseAccounts.cancelling,
       onSystemBack: _systemBack,
+      onInterruptedBack: _interruptedBack,
       onBack: _goBack,
       child: VaultPageTransition(
         key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),

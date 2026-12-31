@@ -424,8 +424,9 @@ pub(super) unsafe fn credential_submit_impl(
             flow.deadline_ms = now_ms.saturating_add(FLOW_TIMEOUT_MS);
             flow.deadline_started = true;
         }
-        // The root is read only after the user submitted the credential. No
-        // unwrapped root outlives the prompt or a Lock.
+        // Only a fresh credential submission reaches the root read. A
+        // biometric retry cannot restore eligibility after an interruption.
+        flow.uninterrupted_credential = true;
         flow.generation = flow.generation.wrapping_add(1);
         flow.advance(Phase::Root, VAULT_CREDENTIAL_ACTION_ROOT_READ);
         attempt_result(&mut owner, ticket, now_ms)
@@ -566,17 +567,6 @@ pub(super) fn biometric_done_inner(
                 // Only a proven enrollment change retires the factor. The
                 // native work deletes the binding/record before an outcome is
                 // published; unknown/unreadable policy never reaches here.
-                let continue_with_credential = matches!(
-                    flow.biometric_purpose,
-                    VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
-                        | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE
-                );
-                flow.retire_continue = continue_with_credential;
-                flow.prepared_outcome = Some(if continue_with_credential {
-                    VAULT_CREDENTIAL_OUTCOME_COMPLETED_RETIRED
-                } else {
-                    VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED
-                });
                 flow.advance(
                     Phase::RetireBiometric,
                     VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC,
@@ -595,7 +585,8 @@ pub(super) fn biometric_done_inner(
                     }
                     _ => VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE,
                 };
-                // Do not reset the deadline or release the verified reservation.
+                // Retain the reservation for a successful biometric retry only.
+                flow.uninterrupted_credential = false;
                 flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
                 result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
             }

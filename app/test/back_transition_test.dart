@@ -17,7 +17,11 @@ import 'package:vizor_vault/features/setup/screens/how_it_works_screen.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/account/screens/account_screen.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 
+import 'account_service_test.dart' show fixture;
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
@@ -651,6 +655,68 @@ void main() {
       await commit(true);
       await tester.pumpAndSettle();
       expect(nav.currentState!.canPop(), isFalse);
+    });
+
+    testWidgets('$platform sheet cannot undo committed account QR back', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      final rig = RetirementRig();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await rig.dispose();
+      });
+      await rig.app.refreshInventory();
+      final display = AccountDisplay.fromNative(fixture());
+      rig.account.onReveal = () async => display;
+      rig.app.openAccountReveal();
+      rig.app.acknowledgeAccount(true);
+      await rig.app.revealAccount();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformCapabilityClient.channel,
+        (call) async => {
+          'version': 1,
+          'id': call.arguments['id'],
+          'status': switch (call.method) {
+            'beginQrPresentation' => 'active',
+            'endQrPresentation' => 'ended',
+            _ => throw MissingPluginException(call.method),
+          },
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: platform),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final page = find.byType(AccountScreen);
+      expect(rig.app.accountDisplay, same(display));
+      final commit = await _drag(tester, platform);
+      await commit(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(
+        tester.getTopLeft(page).dx,
+        inExclusiveRange(156, viewport.size.width),
+      );
+      unawaited(
+        showModalBottomSheet<void>(
+          context: tester.element(page),
+          builder: (_) => const Text('Notice'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Notice'), findsOneWidget);
+      expect(display.isClosed, isTrue);
+      expect(rig.account.cancellations, hasLength(1));
+      Navigator.pop(tester.element(find.text('Notice')));
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(page, findsNothing);
     });
 
     testWidgets('$platform Settings reveals Home and returns only on commit', (

@@ -544,7 +544,12 @@ pub(super) unsafe fn credential_work_done_impl(
                     let _ = lock_wallet();
                     return result;
                 }
-                if flow.retire_continue {
+                let allows_credential = matches!(
+                    flow.biometric_purpose,
+                    VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
+                        | VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_DELETE
+                );
+                if allows_credential && flow.uninterrupted_credential {
                     flow.biometric_retired = true;
                     if flow.expired(now_ms) {
                         cleanup_requested = true;
@@ -556,9 +561,13 @@ pub(super) unsafe fn credential_work_done_impl(
                     }
                 } else {
                     cleanup_requested = true;
-                    cleanup_outcome = flow
-                        .prepared_outcome
-                        .unwrap_or(VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED);
+                    // Cancel the interrupted attempt before commit. In particular,
+                    // removal needs an exact cancellation to allow a fresh attempt.
+                    cleanup_outcome = if allows_credential {
+                        VAULT_CREDENTIAL_OUTCOME_CANCELLED
+                    } else {
+                        VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE_RETIRED
+                    };
                     result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
                 }
             }

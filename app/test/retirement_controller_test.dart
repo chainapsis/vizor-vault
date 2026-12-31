@@ -311,7 +311,13 @@ void main() {
   }
 
   for (final (code, blocked) in [
-    for (final code in ['vault_busy', 'vault_inactive', 'retirement_refused'])
+    for (final code in [
+      'vault_busy',
+      'vault_inactive',
+      'retirement_refused',
+      'vault_expired',
+      'vault_cancelled',
+    ])
       for (final blocked in [false, true]) (code, blocked),
   ]) {
     test(
@@ -326,6 +332,7 @@ void main() {
         rig.app.openRetirement();
         await rig.app.launchRetirement();
         expect(rig.app.retirementBusy, isFalse);
+        expect(rig.app.retirementMessage, AppMessage.removalCancelled);
         expect(rig.vault.inspections, reads);
         expect(rig.retirement.cancellations, rig.retirement.launches);
 
