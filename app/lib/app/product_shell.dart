@@ -331,7 +331,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   SetupFlowSnapshot? _setupExitFrame;
   bool Function()? _restoreHasProgress;
   VoidCallback? _retireWords;
-  bool _settingsHasEntered = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -359,7 +358,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       oldWidget.controller.removeListener(_observeSetup);
       _seenSetupSerial = controller.setupCompletionSerial;
       _entrySerial = 0;
-      _settingsHasEntered = false;
       _showHomeIntroduction = controller.homeIntroductionPending;
       controller.addListener(_observeSetup);
     }
@@ -697,15 +695,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         controller.waitingForReceiveAddress) {
       return null;
     }
-    final frame = controller.setupFlow.publicFrame;
-    if (frame != null) {
-      if (frame.phase == SetupFlowPhase.lockChoice ||
-          frame.phase == SetupFlowPhase.backupIntroduction ||
-          frame.phase == SetupFlowPhase.restoreInput) {
-        return (_) => _preparePreview(checking: true);
-      }
-      return null;
-    }
+    // Setup Back cancels a native owner. Its destination depends on the
+    // receipt, addition state and discard decision, not a fixed prior page.
+    if (controller.setupFlow.active) return null;
     if (controller.passphraseAccounts.presented) return _settingsPreview;
     switch (controller.stage) {
       case AppStage.checklist:
@@ -715,19 +707,26 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         }
         return (_) => HowItWorksScreen(onBack: () {}, onContinue: () {});
       case AppStage.protection:
-        return (_) => _preparePreview(checking: false);
+        return _preparePreview;
       case AppStage.welcome:
+        // Only the introduction came directly from Settings. Back from
+        // the addition welcome skips that introduction or locks the wallet.
+        return controller.showingAdditionIntroduction &&
+                controller.hasViewingContext
+            ? _settingsPreview
+            : null;
       case AppStage.walletFull:
-        return controller.hasViewingContext ? _settingsPreview : null;
+        return null;
       case AppStage.retirement:
       case AppStage.recoveryGuide:
         switch (controller.supportReturnStage) {
           case AppStage.storageBlocked:
             return (_) => StorageScreen(controller: controller);
           case AppStage.welcome:
-            return _welcomePreview;
           case AppStage.protection:
-            return (_) => _preparePreview(checking: true);
+            // These routes opened the guide from an exposure notice.
+            // A fresh welcome or readiness check would omit its state.
+            return null;
           case AppStage.recoveryGuide:
             return (_) => RecoveryGuide(controller: controller);
           case AppStage.retirement:
@@ -765,17 +764,15 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     onBack: controller.hasWalletAdditionRoute ? () {} : null,
   );
 
-  Widget _preparePreview({required bool checking}) => SetupPreparationScreen(
+  Widget _preparePreview(BuildContext context) => SetupPreparationScreen(
     controller: controller,
     connections: widget.connectionState ?? controller.connections,
-    checking: checking,
     preview: true,
   );
 
   Widget _settingsPreview(BuildContext context) => SettingsScreen(
     controller: controller,
     connectionState: widget.connectionState,
-    revealFirstEntry: false,
     preview: true,
   );
 
@@ -820,8 +817,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       homeKey: _homeKey,
       controller: controller,
       connectionState: widget.connectionState,
-      revealSettings: !_settingsHasEntered,
-      onSettingsEntered: () => _settingsHasEntered = true,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -847,12 +842,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           !controller.passphraseAccounts.presented &&
           controller.section == AppSection.settings,
       backdrop: _backdrop,
-      dismissImmediately: controller.setupFlow.active,
-      // Typing need not rebuild the shell. Read progress at gesture start.
-      canPreview: () =>
-          controller.setupFlow.publicFrame?.phase !=
-              SetupFlowPhase.restoreInput ||
-          _restoreHasProgress?.call() != true,
       canPop:
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
@@ -868,6 +857,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         identity: _pageIdentity,
         fadePage:
             !widget.fromLaunch &&
+            !(controller.stage == AppStage.accountReveal &&
+                !controller.showingReceiveAddress &&
+                controller.accountDisplay == null) &&
             controller.stage != AppStage.checklist &&
             controller.stage != AppStage.protection &&
             !controller.showingAdditionIntroduction &&
@@ -1035,16 +1027,12 @@ class MainShell extends StatelessWidget {
     this.firstRun = false,
     this.onDismissIntroduction,
     this.homeKey,
-    this.revealSettings = true,
-    this.onSettingsEntered,
     this.onSettingsBack,
     this.settingsBackIdentifier = VaultSemanticIds.actionBack,
   });
   final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
-  final bool revealSettings;
-  final VoidCallback? onSettingsEntered;
   final VoidCallback? onSettingsBack;
   final String settingsBackIdentifier;
 
@@ -1071,8 +1059,6 @@ class MainShell extends StatelessWidget {
           SettingsScreen(
             controller: controller,
             connectionState: connectionState,
-            revealFirstEntry: revealSettings,
-            onFirstEntry: onSettingsEntered,
             onBack: onSettingsBack,
             backIdentifier: settingsBackIdentifier,
           ),

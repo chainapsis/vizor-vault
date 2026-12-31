@@ -8,7 +8,6 @@ import '../../copy/screen_copy.dart';
 import '../../copy/shell_copy.dart';
 import '../accessibility/vault_semantic_ids.dart';
 import '../motion/vault_motion.dart';
-import '../theme/design_tokens.dart' show VaultMotion;
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
@@ -166,7 +165,15 @@ class StepScaffold extends StatelessWidget {
     var revealIndex = 0;
     final header = <Widget>[
       if (hero != null) ...[
-        heading(hero!),
+        if (pushedBody == null)
+          heading(hero!)
+        else
+          Reveal(
+            index: revealIndex++,
+            enabled: pushedBody && animateHeading,
+            replayOnReturn: false,
+            child: heading(hero!),
+          ),
         const SizedBox(height: VaultSpace.lg),
       ],
       if (eyebrow != null)
@@ -309,19 +316,12 @@ class StepScaffold extends StatelessWidget {
                                                 Reveal(
                                                   replayOnReturn:
                                                       pushedBody == null,
-                                                  index: pushedBody == null
-                                                      ? contentRevealStart +
-                                                            index
-                                                      : 0,
+                                                  index:
+                                                      contentRevealStart +
+                                                      index,
                                                   enabled:
                                                       (pushedBody ?? true) &&
                                                       animateContent,
-                                                  duration: pushedBody == null
-                                                      ? VaultMotion.entrance
-                                                      : VaultMotion.page,
-                                                  offset: pushedBody == null
-                                                      ? 10
-                                                      : 12,
                                                   child: child,
                                                 ),
                                             ],

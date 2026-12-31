@@ -9,6 +9,10 @@ import 'package:vizor_vault/core/native/app_version_client.dart';
 import 'package:vizor_vault/core/design/motion/vault_motion.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
+import 'package:vizor_vault/features/setup/screens/how_it_works_screen.dart';
+import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
+import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
+import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
@@ -117,6 +121,95 @@ void main() {
     expect(slow, greaterThan(140));
     expect(fast, greaterThan(slow + 10));
   });
+
+  for (final addition in [false, true]) {
+    testWidgets(
+      'setup Back previews only the preceding public step, addition=$addition',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final rig = RetirementRig();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          await rig.dispose();
+        });
+        if (!addition) rig.empty();
+        await rig.app.refreshInventory();
+        if (addition) rig.app.selectSection(AppSection.settings);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Future<void> preview(Type current, Type? previous) async {
+          final end = await _drag(tester, TargetPlatform.iOS);
+          expect(
+            tester.getTopLeft(find.byType(current).last).dx,
+            previous == null ? 0 : closeTo(156, .01),
+          );
+          if (previous != null) {
+            expect(find.byType(previous), findsOneWidget);
+          } else {
+            expect(find.byKey(const ValueKey('vault-back-veil')), findsNothing);
+          }
+          await end(false);
+          await tester.pumpAndSettle();
+          expect(find.byType(current), findsOneWidget);
+        }
+
+        if (addition) {
+          await rig.app.addWallet();
+          await tester.pumpAndSettle();
+          await preview(HowItWorksScreen, SettingsScreen);
+          rig.app.continueAdditionIntroduction();
+          await tester.pumpAndSettle();
+        }
+        await preview(WelcomeScreen, null);
+        await rig.app.begin();
+        await tester.pumpAndSettle();
+        if (!addition) {
+          await preview(HowItWorksScreen, WelcomeScreen);
+          rig.app.continueSetupIntroduction();
+          await tester.pumpAndSettle();
+        }
+        await preview(
+          SetupPreparationScreen,
+          addition ? WelcomeScreen : HowItWorksScreen,
+        );
+        await rig.app.inspectProtection();
+        await tester.pump();
+        final end = await _drag(tester, TargetPlatform.iOS);
+        final steps = tester.widgetList<SetupPreparationScreen>(
+          find.byType(SetupPreparationScreen),
+        );
+        expect(steps.map((step) => (step.checking, step.preview)), [
+          (false, true),
+          (true, false),
+        ]);
+        await end(false);
+        await tester.pumpAndSettle();
+        final run = rig.app.launchRecovery(rig.app.setupMode);
+        await tester.pumpAndSettle();
+        await preview(SetupLockScreen, null);
+        final leave = await _drag(tester, TargetPlatform.iOS);
+        await leave(true);
+        await tester.pumpAndSettle();
+        await run;
+        expect(rig.app.setupFlow.active, isFalse);
+        expect(
+          rig.app.stage,
+          addition ? AppStage.welcome : AppStage.protection,
+        );
+      },
+    );
+  }
 
   testWidgets('a settings preview makes no version channel request', (
     tester,
