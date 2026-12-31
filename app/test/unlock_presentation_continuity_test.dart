@@ -335,6 +335,7 @@ void main() {
         final privacy = PrivacyCoverController(
           native,
           clearInput: credentials.clearForPrivacy,
+          released: credentials.restoreAfterPrivacy,
         );
         addTearDown(privacy.dispose);
         privacy.addListener(() => app.onNativePrivacyCover(privacy.current!));
