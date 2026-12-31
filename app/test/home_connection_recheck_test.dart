@@ -916,25 +916,19 @@ void main() {
                 findsNothing,
               );
               expect(find.text('Check manually'), findsNothing);
-              expect(find.text('Turn on Airplane Mode.'), findsOneWidget);
+              expect(find.text('Vizor Vault checks'), findsNothing);
+              expect(find.byType(ConnectionSignalPanel), findsNothing);
+            } else if (ios) {
+              expect(find.text('No network detected.'), findsOneWidget);
               expect(
-                find.text('Turn off Wi-Fi and Bluetooth.'),
+                find.text('Wi-Fi and Bluetooth can still be on.'),
                 findsOneWidget,
               );
-              final advice = find.text(
-                'For extra privacy, turn off Location Services in Settings › Privacy & Security.',
-              );
-              if (viewport.textScale == 1) {
-                expect(
-                  tester.getRect(advice).bottom,
-                  lessThan(tester.getRect(find.text('Check again')).top),
-                );
-              }
-              await tester.ensureVisible(advice);
-              await tester.pumpAndSettle();
-              expect(advice.hitTestable(), findsOneWidget);
-              expect(find.text('Check again').hitTestable(), findsOneWidget);
-              expect(find.byType(ConnectionSignalPanel), findsNothing);
+              expect(find.text('Vizor Vault checks'), findsOneWidget);
+              final path = tester.widget<StatusRow>(find.byType(StatusRow));
+              expect(path.label, 'Network');
+              expect(path.value, 'Not detected');
+              expect(path.state, CheckState.ok);
             } else {
               expect(
                 find.text('Some connection settings could not be checked.'),
@@ -959,44 +953,27 @@ void main() {
               expect(incomplete.bottom, lessThan(facts.top));
               expect(find.byType(ConnectionSignalPanel), findsOneWidget);
             }
-            if (ios && partial) {
-              expect(find.text('No network detected.'), findsOneWidget);
+            if (ios) {
+              expect(find.text('You confirm'), findsOneWidget);
+              expect(find.byType(ConfirmRow), findsNothing);
+              expect(find.text('Airplane Mode'), findsOneWidget);
+              expect(find.text('Wi-Fi'), findsOneWidget);
+              expect(find.text('Bluetooth'), findsOneWidget);
+              final location = find.text('Location Services');
+              await Scrollable.ensureVisible(
+                tester.element(location),
+                alignment: .5,
+              );
+              await tester.pumpAndSettle();
+              await tester.tap(location);
+              await tester.pumpAndSettle();
               expect(
-                find.text('Open Control Center and turn on Airplane Mode.'),
+                find.text('Open Settings › Privacy & Security').hitTestable(),
                 findsOneWidget,
               );
-              expect(
-                find.text(
-                  'Location Services is in Settings › Privacy & Security.',
-                ),
-                findsOneWidget,
-              );
-              expect(
-                find.text('Location Services: system location settings.'),
-                findsNothing,
-              );
-              expect(
-                find.text(
-                  'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.',
-                ),
-                findsNothing,
-              );
-            } else {
-              expect(
-                find.text('Open Control Center and turn on Airplane Mode.'),
-                findsNothing,
-              );
-              expect(
-                find.text(
-                  'Airplane Mode, Wi-Fi & Bluetooth: system connection settings.',
-                ),
-                findsNothing,
-              );
-              expect(
-                find.text('Location Services: system location settings.'),
-                findsNothing,
-              );
+              expect(find.text('Check again').hitTestable(), findsOneWidget);
             }
+            expect(find.text(ScreenCopy.ignoreAndProceed), findsNothing);
             expect(find.text('Set this phone offline'), findsNothing);
             expect(connections.observation.homeBlockingCauses, isEmpty);
             expect(rig.app.homeConnectionBlocked, isFalse);

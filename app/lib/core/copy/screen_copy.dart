@@ -63,21 +63,23 @@ abstract final class ScreenCopy {
       'Your recipient and amount are public.';
   static const shieldedYours = 'Shielded · yours';
   static const transparentYours = 'Transparent · yours';
-  static const openControlCenterAdvice =
-      'Open Control Center and turn on Airplane Mode.';
+  static const openControlCenter = 'Open Control Center';
+  static const shouldBeOn = 'Should be on';
+  static const shouldBeOff = 'Should be off';
+  static const openWifiSettings = 'Open Settings › Wi-Fi';
+  static const openBluetoothSettings = 'Open Settings › Bluetooth';
+  static const openLocationSettings = 'Open Settings › Privacy & Security';
   static const bluetooth = 'Bluetooth';
   static const wifi = 'Wi-Fi';
   static const airplaneMode = 'Airplane Mode';
   static const homeTurnOnAirplaneMode = 'Turn on Airplane Mode';
   static const homeTurnOffLocationServices = 'Turn off Location Services';
   static const homeCheckingConnection = 'Checking…';
-  static const networkConnection = 'Network connection';
+  static const network = 'Network';
   static const connectedToNetwork = 'Connected to a network';
   static const online = 'Online';
   static const ignored = 'Ignored';
   static const onlineIgnored = '$online · $ignored';
-  static const locationSettingsAdvice =
-      'Location Services is in Settings › Privacy & Security.';
   static const ignoreAndProceed = 'Ignore until Vizor Vault closes';
   static const locationServices = 'Location Services';
   static const checkAgain = 'Check again';
