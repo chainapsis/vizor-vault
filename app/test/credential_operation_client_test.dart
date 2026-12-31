@@ -33,7 +33,7 @@ void main() {
     client = null;
     messenger.setMockMessageHandler(credentialChannelName, null);
   });
-  test('PIN and one-use token seal synchronously; encoded allocation clears on terminal reply', () async {
+  test('PIN, token and packet clear before reply', () async {
     final native = Completer<ByteData?>();
     ByteData? sent;
     messenger.setMockMessageHandler(credentialChannelName, (packet) {
@@ -65,8 +65,8 @@ void main() {
     expect(input.isDisposed, isTrue);
     expect(bytes, everyElement(0));
     expect(() => capability.take(), throwsA(isA<CredentialFailure>()));
-    await Future<void>.delayed(Duration.zero);
-    expect(sent!.buffer.asUint8List().any((b) => b != 0), isTrue);
+    expect(native.isCompleted, isFalse);
+    expect(sent!.buffer.asUint8List(), everyElement(0));
     native.complete(codec.encodeSuccessEnvelope(done()));
     expect(await pending, isA<CredentialDone>());
     expect(sent!.buffer.asUint8List(), everyElement(0));
