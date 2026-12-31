@@ -467,6 +467,9 @@ extension NativeBridge {
         self.flowContext.activeSetupTicket = setupWork.ticket
         self.flowContext.setupFlow = owner
         transferred = true
+        // begin() published the choice before this owner was registered. Acknowledge
+        // it now so a queued admission cannot answer the next credential request.
+        owner.drain()
         result(owner.snapshot)
       }
     }
