@@ -71,7 +71,7 @@ final class _LifecycleRig {
     app = AppController(
       signer,
       accountDisplayNameStore: names,
-      passphraseService: PassphraseFake(sessions: vault.sessions),
+      passphraseService: passphrase,
       vaultService: vault,
 
       accountService: account,
@@ -92,6 +92,7 @@ final class _LifecycleRig {
   final account = RecordingAccountService();
   final address = RecordingAddressService();
   late final walletSelections = vault.sessions;
+  late final passphrase = PassphraseFake(sessions: vault.sessions);
   late final RecordingSharedSpendService request;
   Future<void> Function()? onHiddenFrame;
   late final AppController app;
@@ -828,6 +829,71 @@ void main() {
     expect(rig.request.starts, [id]);
     expect(rig.request.cancellations, isEmpty);
     expect(rig.vault.inspections, 1);
+  });
+
+  test(
+    'confirmed Return survives focus loss while a signing owner retires',
+    () async {
+      final app = rig.app;
+      await app.openPassphraseWallet();
+      await app.requests.start();
+      final id = app.requests.operationId;
+      expect(app.stage, AppStage.shell);
+      expect(app.requests.hasOwner, isTrue);
+      expect(app.canManagePassphraseWallet, isTrue);
+
+      final retired = Completer<void>();
+      rig.request.onTerminate = (_) => retired.future;
+      // Native admits a close only in the foreground.
+      rig.passphrase.onClose = () async {
+        if (!app.isActive) throw const NativeFailure('vault_inactive');
+      };
+      final returning = app.closePassphraseWallet();
+      await _settle();
+      expect(rig.request.terminated, [id]);
+      expect(rig.passphrase.closures, isEmpty);
+
+      // Dismissing the confirmation can briefly take focus from the app.
+      app.onLifecycle(AppLifecycleState.inactive);
+      retired.complete();
+      await _settleUntil(() => !app.requests.hasOwner);
+      await _settle();
+      expect(rig.passphrase.closures, isEmpty);
+      expect(app.hasPassphraseWallet, isTrue);
+      app.onLifecycle(AppLifecycleState.resumed);
+      await returning;
+
+      expect(rig.passphrase.closures, hasLength(1));
+      expect(app.hasPassphraseWallet, isFalse);
+      expect(app.sessionProjection.context.kind, WalletContextKind.base);
+      expect(app.requests.hasOwner, isFalse);
+      expect(app.passphraseMessage, isNull);
+      expect(app.stage, AppStage.shell);
+      expect(app.busy, isFalse);
+    },
+  );
+
+  test('opening a passphrase account still needs focus after a signing owner retires', () async {
+    final app = rig.app;
+    await app.requests.start();
+    final retired = Completer<void>();
+    rig.request.onTerminate = (_) => retired.future;
+    final opening = app.openPassphraseWallet();
+    await _settle();
+    expect(rig.request.terminated, hasLength(1));
+
+    app.onLifecycle(AppLifecycleState.inactive);
+    retired.complete();
+    await _settle();
+    app.onLifecycle(AppLifecycleState.resumed);
+    await opening;
+
+    expect(rig.passphrase.launches, isEmpty);
+    expect(app.hasPassphraseWallet, isFalse);
+    expect(app.passphraseMessage, isNull);
+    expect(app.requests.hasOwner, isFalse);
+    expect(app.busy, isFalse);
+    expect(app.canManagePassphraseWallet, isTrue);
   });
 
   test('Done retires the round before another custody route opens', () async {

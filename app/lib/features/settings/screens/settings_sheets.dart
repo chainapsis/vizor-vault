@@ -216,10 +216,12 @@ extension _SettingsSheets on _SettingsScreenState {
   );
 
   Future<void> _confirmReturn() async {
-    final token = controller.walletDisplayContextToken;
-    final name = controller.returnVaultName;
+    final owner = controller;
+    final token = owner.walletDisplayContextToken;
+    final name = owner.returnVaultName;
     final baseName = name == null || name.isEmpty ? 'Vault' : name;
-    final confirmed = await _showBoundSheet<bool>(
+    var confirmed = false;
+    await _showBoundSheet<void>(
       title: 'Return to $baseName?',
       content: (sheetContext) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -231,23 +233,42 @@ extension _SettingsSheets on _SettingsScreenState {
             ),
           ),
           const SizedBox(height: 16),
-          VaultButton(
-            label: 'Return',
-            onPressed: () => Navigator.of(sheetContext).pop(true),
+          // The close refuses to start while other work is pending. Keep the
+          // question open then, instead of dismissing it without returning.
+          ListenableBuilder(
+            listenable: owner,
+            builder: (_, _) => VaultButton(
+              label: 'Return',
+              // The accepted close is busy too. Do not dim its own exit.
+              onPressed:
+                  !confirmed &&
+                      (!owner.canManagePassphraseWallet ||
+                          !owner.hasPassphraseWallet)
+                  ? null
+                  : () {
+                      if (confirmed ||
+                          !mounted ||
+                          !identical(owner, controller) ||
+                          token != owner.walletDisplayContextToken ||
+                          ModalRoute.isCurrentOf(sheetContext) != true ||
+                          !owner.canManagePassphraseWallet ||
+                          !owner.hasPassphraseWallet) {
+                        return;
+                      }
+                      confirmed = true;
+                      Navigator.of(sheetContext).pop();
+                      unawaited(owner.closePassphraseWallet());
+                    },
+            ),
           ),
           const SizedBox(height: 8),
           VaultButton.secondary(
             label: 'Cancel',
-            onPressed: () => Navigator.of(sheetContext).pop(false),
+            onPressed: () => Navigator.of(sheetContext).pop(),
           ),
         ],
       ),
     );
-    if (mounted &&
-        confirmed == true &&
-        token == controller.walletDisplayContextToken) {
-      await controller.closePassphraseWallet();
-    }
   }
 
   Future<void> _showConnectionWarning() async {

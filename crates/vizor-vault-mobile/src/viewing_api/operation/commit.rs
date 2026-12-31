@@ -599,8 +599,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
                     flow.identity = None;
                     flow.policy = None;
                     flow.biometric_required = false;
-                    flow.retire_continue = false;
-                    flow.prepared_outcome = None;
+                    flow.uninterrupted_credential = false;
                     flow.settlement_changed = false;
                     flow.commit_sent = false;
                     flow.commit_in_flight = false;
@@ -721,8 +720,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
                 flow.identity = None;
                 flow.policy = None;
                 flow.biometric_required = false;
-                flow.retire_continue = false;
-                flow.prepared_outcome = None;
+                flow.uninterrupted_credential = false;
                 flow.settlement_changed = false;
                 flow.commit_sent = false;
                 flow.commit_in_flight = false;
@@ -763,8 +761,7 @@ pub(super) fn credential_acknowledge_impl(ticket: u64, now_ms: u64) -> VaultLife
             flow.identity = None;
             flow.policy = None;
             flow.biometric_required = false;
-            flow.retire_continue = false;
-            flow.prepared_outcome = None;
+            flow.uninterrupted_credential = false;
             flow.settlement_changed = false;
             flow.commit_sent = false;
             flow.commit_in_flight = false;

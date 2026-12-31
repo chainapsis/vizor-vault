@@ -267,8 +267,8 @@ pub(super) struct CredentialFlow {
     pub(super) biometric_purpose: u32,
     pub(super) biometric_required: bool,
     pub(super) biometric_retired: bool,
-    pub(super) retire_continue: bool,
-    pub(super) prepared_outcome: Option<u32>,
+    /// Only an uninterrupted credential attempt may survive enrollment retirement.
+    pub(super) uninterrupted_credential: bool,
     pub(super) settlement_changed: bool,
     pub(super) commit_sent: bool,
     pub(super) commit_in_flight: bool,
@@ -331,8 +331,7 @@ impl CredentialFlow {
             biometric_purpose,
             biometric_required: false,
             biometric_retired: false,
-            retire_continue: false,
-            prepared_outcome: None,
+            uninterrupted_credential: false,
             settlement_changed: false,
             commit_sent: false,
             commit_in_flight: false,
@@ -660,6 +659,9 @@ impl CredentialOperations {
             return;
         };
         flow.clear_due_retry(now_ms);
+        if event == AutoLockEvent::Inactive {
+            flow.uninterrupted_credential = false;
+        }
         if event == AutoLockEvent::Wake && !lock && flow.release.on_wake(now_ms) {
             flow.unacked = true;
         }

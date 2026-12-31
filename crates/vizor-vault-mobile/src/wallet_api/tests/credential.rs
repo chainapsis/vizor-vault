@@ -4342,6 +4342,91 @@ fn failed_biometric_retirement_releases_the_reservation_before_ending() {
 }
 
 #[test]
+fn enrollment_change_requires_a_fresh_credential_after_retry_or_inactivity() {
+    use crate::viewing_api::admission::VAULT_FACT_DEVICE_SAFE;
+    use crate::viewing_api::lifecycle::LIFECYCLE_INACTIVE;
+
+    for (kind, purpose) in [
+        (
+            VAULT_CREDENTIAL_KIND_UNLOCK,
+            VAULT_CREDENTIAL_PURPOSE_UNLOCK,
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_DELETE,
+            VAULT_CREDENTIAL_PURPOSE_DELETE,
+        ),
+        (
+            VAULT_CREDENTIAL_KIND_CHANGE,
+            VAULT_CREDENTIAL_PURPOSE_CURRENT,
+        ),
+    ] {
+        for (retry, inactive) in [(false, false), (true, false), (false, true)] {
+            let _guard = crate::lock_process_owner_for_test();
+            let (root, _session) = open_account_wallet(NetworkId::Mainnet);
+            if kind == VAULT_CREDENTIAL_KIND_UNLOCK {
+                assert_eq!(call(6, [&[]; 8]).code, OK);
+            }
+            let (ticket, began) = begin(kind, purpose, 0, VAULT_CREDENTIAL_METHOD_PIN, &[], &[]);
+            assert_eq!(began.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+            drive_to_prompt(ticket, &root, &[]);
+            drive_to_counter_write(ticket, &root, NOW);
+            assert_eq!(
+                probe(ticket, PIN, &[], NOW).reply,
+                VAULT_CREDENTIAL_OUTCOME_NONE
+            );
+            assert_eq!(
+                complete_policy(ticket, &policy(true, 1), NOW).action,
+                VAULT_CREDENTIAL_ACTION_BIOMETRIC
+            );
+
+            if inactive {
+                crate::vault_lifecycle_event(
+                    LIFECYCLE_INACTIVE,
+                    NOW + 1,
+                    VAULT_FACT_DEVICE_SAFE,
+                    0,
+                );
+                crate::vault_lifecycle_event(
+                    LIFECYCLE_ACTIVE,
+                    NOW + 2,
+                    FOREGROUND | VAULT_FACT_DEVICE_SAFE,
+                    0,
+                );
+            } else if retry {
+                biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_CANCELLED, NOW + 1);
+                let retry = token(ticket);
+                assert_eq!(
+                    submit(ticket, &retry, NOW + 2).reply,
+                    VAULT_CREDENTIAL_OUTCOME_NONE
+                );
+            }
+            assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_BIOMETRIC);
+            biometric_done(ticket, VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED, NOW + 3);
+            assert_eq!(
+                snapshot(ticket).action,
+                VAULT_CREDENTIAL_ACTION_RETIRE_BIOMETRIC
+            );
+            let retired = work_done(
+                ticket,
+                VAULT_CREDENTIAL_WORK_BIOMETRIC_RETIRE,
+                VAULT_CREDENTIAL_WORK_RESULT_OK,
+                &[],
+                NOW + 4,
+            );
+            if retry || inactive {
+                assert_eq!(retired.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+                assert_eq!(snapshot(ticket).action, 0);
+                assert!(!crate::wallet_api::gate_entry_present_for_test());
+            } else {
+                assert_eq!(snapshot(ticket).action, VAULT_CREDENTIAL_ACTION_STEP);
+                crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW + 5);
+            }
+            end_ticket(ticket);
+        }
+    }
+}
+
+#[test]
 fn confirmed_biometric_invalidation_retires_only_through_work_and_ends_protected_action_unavailable()
  {
     // Account reveal follows the signing policy and ends unavailable after a

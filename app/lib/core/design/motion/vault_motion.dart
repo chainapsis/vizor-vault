@@ -176,6 +176,7 @@ class VaultIosEdgeBack extends StatefulWidget {
     this.canPreview,
     this.onSlideStart,
     this.onOverlayCommit,
+    this.onInterruptedBack,
     this.holdLanding = false,
     this.allowEdgeBack = true,
   });
@@ -188,6 +189,10 @@ class VaultIosEdgeBack extends StatefulWidget {
   /// A local overlay already has a live destination underneath. Hand its
   /// position to the owner on release so it can retire input synchronously.
   final ValueChanged<VaultBackRelease>? onOverlayCommit;
+
+  /// Completes an accepted exit if the slide loses its route or focus.
+  /// The callback must be bound to the page that accepted the gesture.
+  final Future<void> Function()? onInterruptedBack;
   final bool holdLanding;
   final bool allowEdgeBack;
   final bool canPop;
@@ -458,14 +463,29 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
       unawaited(_finish(commit, system));
       return;
     }
-    release.animate(_progress).then((_) => _finish(commit, system));
+    final interrupted = commit ? widget.onInterruptedBack : null;
+    final attempt = _attempt;
+    release.animate(_progress).whenCompleteOrCancel(() {
+      if (!mounted) return;
+      if (attempt != _attempt) {
+        // A cover or lifecycle reset cancels the ticker, not the accepted exit.
+        unawaited(interrupted?.call());
+        return;
+      }
+      unawaited(_finish(commit, system, interrupted: interrupted));
+    });
   }
 
-  Future<void> _finish(bool commit, bool system) async {
+  Future<void> _finish(
+    bool commit,
+    bool system, {
+    Future<void> Function()? interrupted,
+  }) async {
     if (!mounted) return;
     _committing = false;
     if (!commit || !_current || (!system && !_canStart())) {
       _reset();
+      await interrupted?.call();
       return;
     }
     final route = _route;

@@ -17,7 +17,14 @@ import 'package:vizor_vault/features/setup/screens/how_it_works_screen.dart';
 import 'package:vizor_vault/features/setup/screens/setup_lock_screen.dart';
 import 'package:vizor_vault/features/setup/screens/setup_screens.dart';
 import 'package:vizor_vault/features/setup/screens/welcome_screen.dart';
+import 'package:vizor_vault/features/account/native/account_client.dart';
+import 'package:vizor_vault/features/account/screens/account_screen.dart';
+import 'package:vizor_vault/features/address_check/screens/address_screen.dart';
+import 'package:vizor_vault/features/settings/screens/offline_update_screen.dart';
+import 'package:vizor_vault/features/wallet/screens/retirement_screen.dart';
+import 'package:vizor_vault/core/native/native_client.dart';
 
+import 'account_service_test.dart' show fixture;
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
 import 'support/vault_semantic_finders.dart';
@@ -652,6 +659,341 @@ void main() {
       await tester.pumpAndSettle();
       expect(nav.currentState!.canPop(), isFalse);
     });
+
+    testWidgets('$platform sheet cannot undo committed account QR back', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      final rig = RetirementRig();
+      addTearDown(() async {
+        try {
+          await tester.pumpWidget(const SizedBox());
+          await rig.dispose();
+        } finally {
+          // Disposal can still end the QR presentation. Clear afterwards.
+          tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            PlatformCapabilityClient.channel,
+            null,
+          );
+        }
+      });
+      await rig.app.refreshInventory();
+      final display = AccountDisplay.fromNative(fixture());
+      rig.account.onReveal = () async => display;
+      rig.app.openAccountReveal();
+      rig.app.acknowledgeAccount(true);
+      await rig.app.revealAccount();
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        PlatformCapabilityClient.channel,
+        (call) async {
+          // Refuse an unrelated call before touching its arguments.
+          final status = switch (call.method) {
+            'beginQrPresentation' => 'active',
+            'endQrPresentation' => 'ended',
+            _ => throw MissingPluginException(call.method),
+          };
+          return {
+            'version': 1,
+            'id': (call.arguments as Map)['id'],
+            'status': status,
+          };
+        },
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: platform),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final page = find.byType(AccountScreen);
+      expect(rig.app.accountDisplay, same(display));
+      final commit = await _drag(tester, platform);
+      await commit(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(
+        tester.getTopLeft(page).dx,
+        inExclusiveRange(156, viewport.size.width),
+      );
+      unawaited(
+        showModalBottomSheet<void>(
+          context: tester.element(page),
+          builder: (_) => const Text('Notice'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Notice'), findsOneWidget);
+      expect(display.isClosed, isTrue);
+      expect(rig.account.cancellations, hasLength(1));
+      Navigator.pop(tester.element(find.text('Notice')));
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(page, findsNothing);
+    });
+
+    testWidgets('$platform sheet cannot undo committed address check back', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      final rig = RetirementRig();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await rig.dispose();
+      });
+      await rig.app.refreshInventory();
+      rig.app.openAddressCheck();
+      await rig.app.addresses.start();
+      final id = rig.app.addresses.operationId!;
+      final handle = rig.app.addresses.scanHandle!;
+      rig.app.addresses.acceptCameraResult(id, handle, {
+        'ok': true,
+        'handle': handle,
+        'status': 'addressAccepted',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: platform),
+          home: ProductShell(controller: rig.app),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final page = find.byType(AddressScreen);
+      final result = rig.app.addresses.verification!;
+      expect(rig.app.stage, AppStage.addressCheck);
+      expect(result.isClosed, isFalse);
+      final commit = await _drag(tester, platform);
+      await commit(true);
+      await tester.pump();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 48));
+      expect(
+        tester.getTopLeft(page).dx,
+        inExclusiveRange(156, viewport.size.width),
+      );
+      unawaited(
+        showModalBottomSheet<void>(
+          context: tester.element(page),
+          builder: (_) => const Text('Notice'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Notice'), findsOneWidget);
+      expect(result.isClosed, isTrue);
+      expect(rig.address.cancellations, [id]);
+      expect(rig.app.stage, AppStage.shell);
+      expect(page, findsNothing);
+      Navigator.pop(tester.element(find.text('Notice')));
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.shell);
+      expect(rig.app.addresses.hasOwner, isFalse);
+    });
+
+    testWidgets(
+      '$platform interrupted pushed page finishes its accepted back',
+      (tester) async {
+        configureCaptureViewport(tester, viewport);
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+        final nav = GlobalKey<NavigatorState>();
+        final fenced = ValueNotifier(false);
+        addTearDown(fenced.dispose);
+        var exits = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light, platform: platform),
+            navigatorKey: nav,
+            home: const Scaffold(body: Text('Previous')),
+          ),
+        );
+        final page = find.byType(StepScaffold);
+        Future<void> open() async {
+          unawaited(
+            nav.currentState!.push(
+              VaultBackPageRoute(
+                pageBuilder: (context, _, _) => ValueListenableBuilder(
+                  valueListenable: fenced,
+                  builder: (context, blocked, _) => StepScaffold(
+                    title: 'Details',
+                    backFenced: blocked,
+                    onBack: () {
+                      exits++;
+                      Navigator.of(context).pop();
+                    },
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        Future<void> release() async {
+          final commit = await _drag(tester, platform);
+          await commit(true);
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 48));
+          expect(
+            tester.getTopLeft(page).dx,
+            inExclusiveRange(156, viewport.size.width),
+          );
+        }
+
+        // A fence that closes during the remaining travel still keeps the page.
+        await open();
+        await release();
+        fenced.value = true;
+        await tester.pumpAndSettle();
+        expect(exits, 0);
+        expect(tester.getTopLeft(page).dx, 0);
+        expect(nav.currentState!.canPop(), isTrue);
+        fenced.value = false;
+        await tester.pump();
+
+        // Losing focus cancels the travel, not the accepted exit.
+        await release();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        await tester.pump();
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pumpAndSettle();
+        expect(exits, 1);
+        expect(page, findsNothing);
+        expect(nav.currentState!.canPop(), isFalse);
+
+        // Back would pop a sheet that arrived above the page. Remove the page.
+        await open();
+        await release();
+        unawaited(
+          showModalBottomSheet<void>(
+            context: tester.element(page),
+            builder: (_) => const Text('Notice'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Notice'), findsOneWidget);
+        expect(page, findsNothing);
+        expect(exits, 1);
+        Navigator.pop(tester.element(find.text('Notice')));
+        await tester.pumpAndSettle();
+        expect(find.text('Previous'), findsOneWidget);
+        expect(nav.currentState!.canPop(), isFalse);
+      },
+    );
+
+    testWidgets('$platform cover cannot undo committed Settings back', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport);
+      tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      final rig = RetirementRig();
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        await rig.dispose();
+      });
+      await rig.app.refreshInventory();
+      final covered = ValueNotifier(false);
+      addTearDown(covered.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light, platform: platform),
+          home: ValueListenableBuilder(
+            valueListenable: covered,
+            builder: (_, blocked, child) =>
+                VaultBackGate(blocked: blocked, child: child!),
+            child: ProductShell(controller: rig.app),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Future<void> release() async {
+        rig.app.selectSection(AppSection.settings);
+        await tester.pumpAndSettle();
+        final commit = await _drag(tester, platform);
+        await commit(true);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 48));
+        expect(
+          tester.getTopLeft(find.byType(SettingsScreen)).dx,
+          inExclusiveRange(156, viewport.size.width),
+        );
+      }
+
+      await release();
+      covered.value = true;
+      await tester.pumpAndSettle();
+      expect(rig.app.section, AppSection.home);
+      expect(find.byType(SettingsScreen), findsNothing);
+      covered.value = false;
+      await tester.pump();
+
+      // A page that replaced Settings during the travel was never left.
+      await release();
+      rig.app.openAddressCheck();
+      await tester.pumpAndSettle();
+      expect(rig.app.stage, AppStage.addressCheck);
+    });
+
+    for (final stage in [AppStage.retirement, AppStage.offlineUpdate]) {
+      testWidgets('$platform cover cannot undo committed ${stage.name} back', (
+        tester,
+      ) async {
+        configureCaptureViewport(tester, viewport);
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+        final rig = RetirementRig();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox());
+          await rig.dispose();
+        });
+        await rig.app.refreshInventory();
+        final covered = ValueNotifier(false);
+        addTearDown(covered.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(Brightness.light, platform: platform),
+            home: ValueListenableBuilder(
+              valueListenable: covered,
+              builder: (_, blocked, child) =>
+                  VaultBackGate(blocked: blocked, child: child!),
+              child: ProductShell(controller: rig.app),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        rig.app.selectSection(AppSection.settings);
+        if (stage == AppStage.retirement) {
+          rig.app.openRetirement();
+        } else {
+          await rig.app.openOfflineUpdate();
+        }
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, stage);
+        final page = find.byType(
+          stage == AppStage.retirement ? RetirementScreen : OfflineUpdateScreen,
+        );
+        final commit = await _drag(tester, platform);
+        await commit(true);
+        await tester.pump();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 48));
+        expect(
+          tester.getTopLeft(page).dx,
+          inExclusiveRange(156, viewport.size.width),
+        );
+        covered.value = true;
+        await tester.pumpAndSettle();
+        expect(rig.app.stage, AppStage.shell);
+        expect(rig.app.section, AppSection.settings);
+        expect(page, findsNothing);
+      });
+    }
 
     testWidgets('$platform Settings reveals Home and returns only on commit', (
       tester,

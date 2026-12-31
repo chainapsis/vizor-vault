@@ -374,6 +374,7 @@ class StepScaffold extends StatelessWidget {
         VaultSheetScope.contains(context)) {
       return page;
     }
+    final route = ModalRoute.of(context);
     // Back is taken over here, so it does exactly what the screen says and
     // never just drops the screen with its task half done.
     return VaultIosEdgeBack(
@@ -383,8 +384,28 @@ class StepScaffold extends StatelessWidget {
       onSystemBack: () {
         if (!backFenced) back();
       },
+      onInterruptedBack: route is VaultBackPageRoute
+          ? () async => _finishInterruptedBack(context, route)
+          : null,
       child: page,
     );
+  }
+
+  // The release predates whatever interrupted its travel. Read the fence and
+  // the action as this page has them now, not as that build captured them.
+  static void _finishInterruptedBack(
+    BuildContext context,
+    VaultBackPageRoute route,
+  ) {
+    if (!context.mounted || !route.isActive) return;
+    final page = context.widget;
+    if (page is! StepScaffold || page.backFenced) return;
+    if (route.isCurrent) {
+      (page.close ? page.onClose : page.onBack)?.call();
+    } else {
+      // Back would pop the sheet or page that now covers this one.
+      route.navigator?.removeRoute(route);
+    }
   }
 }
 

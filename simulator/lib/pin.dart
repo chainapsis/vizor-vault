@@ -156,6 +156,18 @@ final class DesktopCredentials implements CredentialOperationClient {
   Future<CredentialStep> changeBack(String operation) => revoke(operation);
 
   @override
+  Stream<BiometricStarted> get biometricStarts => const Stream.empty();
+
+  @override
+  Future<CredentialStep> retryBiometric(
+    String operation,
+    CredentialToken token,
+  ) async {
+    token.dispose();
+    return CredentialFailed(operation, CredentialFailureCode.unavailable);
+  }
+
+  @override
   Stream<OperationRevoked> get revocations => const Stream.empty();
   @override
   Stream<PrivacyCover> get privacyCovers => const Stream.empty();

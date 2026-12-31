@@ -266,6 +266,48 @@ void main() {
     },
   );
 
+  testWidgets('committed passphrase swipe survives focus loss during travel', (
+    tester,
+  ) async {
+    app.selectSection(AppSection.settings);
+    final input = _ExtraInput();
+    final opened = app.passphraseAccounts.run('draft', input);
+    app.passphraseAccounts.admit();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light, platform: TargetPlatform.iOS),
+        home: ProductShell(controller: app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 500));
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    final page = find.byType(PassphraseAccountScreen);
+    final drag = await tester.startGesture(const Offset(2, 360));
+    await drag.moveBy(const Offset(156, 0));
+    await tester.pump();
+    final start = tester.getTopLeft(page).dx;
+    await drag.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(
+      tester.getTopLeft(page).dx,
+      inExclusiveRange(start, tester.getSize(page).width),
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(input.cancels, 1);
+    expect(await opened, isFalse);
+    app.passphraseAccounts.release();
+    input.terminal.complete(false);
+    await tester.pumpAndSettle();
+    expect(page, findsNothing);
+    expect(app.section, AppSection.settings);
+  });
+
   for (final checking in [false, true]) {
     testWidgets('shell system Back fences passphrase checking=$checking', (
       tester,

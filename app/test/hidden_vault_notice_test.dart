@@ -1,5 +1,7 @@
 import 'support/wallet_display_lookup_fake.dart';
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -11,6 +13,7 @@ import 'package:vizor_vault/core/copy/app_messages.dart';
 import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/vault_toast_notice.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
@@ -19,6 +22,7 @@ import 'package:vizor_vault/features/wallet/native/passphrase_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/address_fakes.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -241,6 +245,114 @@ void main() {
     expect(rig.app.hasPassphraseWallet, isFalse);
     await expectVisibleNotice(tester, AppMessage.walletChangeBusy);
     expect(find.text('Opening cancelled.'), findsNothing);
+  });
+
+  testWidgets('Return starts before focus is lost during sheet exit', (
+    tester,
+  ) async {
+    final rig = await mountSettings(tester);
+    await tapHiddenVault(tester);
+    await tapHiddenVault(tester);
+    await tester.tap(find.text('Return'));
+    await tester.pump();
+    expect(rig.passphrase.closures, hasLength(1));
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    await tester.pump(const Duration(milliseconds: 250));
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(rig.passphrase.closures, hasLength(1));
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(find.text('Return'), findsNothing);
+  });
+
+  testWidgets('Return survives focus loss while a signing owner retires', (
+    tester,
+  ) async {
+    final rig = RetirementRig();
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      await rig.dispose();
+    });
+    await rig.app.refreshInventory();
+    rig.app.selectSection(AppSection.settings);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: ProductShell(controller: rig.app),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tapHiddenVault(tester);
+    expect(rig.app.hasPassphraseWallet, isTrue);
+    await tapHiddenVault(tester);
+    // Settings offers Return only without private work, so the signing
+    // owner arrives while the confirmation is already open.
+    await rig.app.requests.start();
+    await tester.pump();
+    final id = rig.app.requests.operationId;
+    expect(rig.app.requests.hasOwner, isTrue);
+    final action = find.widgetWithText(VaultButton, 'Return');
+    expect(tester.widget<VaultButton>(action).onPressed, isNotNull);
+
+    final retired = Completer<void>();
+    rig.request.onTerminate = (_) => retired.future;
+    // Native admits a close only in the foreground.
+    rig.passphrase.onClose = () async {
+      if (!rig.app.isActive) throw const NativeFailure('vault_inactive');
+    };
+    await tester.tap(find.text('Return'));
+    await tester.pump();
+    expect(rig.request.terminated, [id]);
+    expect(rig.passphrase.closures, isEmpty);
+    rig.app.onLifecycle(AppLifecycleState.inactive);
+    retired.complete();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(rig.app.requests.hasOwner, isFalse);
+    expect(rig.passphrase.closures, isEmpty);
+    rig.app.onLifecycle(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(rig.passphrase.closures, hasLength(1));
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(rig.app.passphraseMessage, isNull);
+    expect(find.text('Return'), findsNothing);
+  });
+
+  testWidgets('Return stays put while a pending read keeps the vault busy', (
+    tester,
+  ) async {
+    final rig = await mountSettings(tester);
+    await tapHiddenVault(tester);
+    await tapHiddenVault(tester);
+    final action = find.widgetWithText(VaultButton, 'Return');
+    expect(tester.widget<VaultButton>(action).onPressed, isNotNull);
+
+    final read = Completer<void>();
+    final inventory = await rig.vault.inventory();
+    rig.vault.onInventory = () async {
+      await read.future;
+      return inventory;
+    };
+    final pending = rig.app.refreshInventory();
+    await tester.pump();
+    expect(rig.app.busy, isTrue);
+    expect(rig.app.hasPassphraseWallet, isTrue);
+    expect(action, findsOneWidget);
+    expect(tester.widget<VaultButton>(action).onPressed, isNull);
+    await tester.tap(find.text('Return'));
+    await tester.pumpAndSettle();
+    expect(find.text('Return'), findsOneWidget);
+    expect(rig.passphrase.closures, isEmpty);
+
+    read.complete();
+    await pending;
+    await tester.pumpAndSettle();
+    expect(rig.app.busy, isFalse);
+    expect(tester.widget<VaultButton>(action).onPressed, isNotNull);
+    await tester.tap(find.text('Return'));
+    await tester.pumpAndSettle();
+    expect(rig.passphrase.closures, hasLength(1));
+    expect(rig.app.hasPassphraseWallet, isFalse);
+    expect(find.text('Return'), findsNothing);
   });
 
   testWidgets('Settings returns quietly after explicit hidden-vault closure', (
