@@ -433,7 +433,7 @@ void main() {
       (
         'sapling',
         'unsupported_address',
-        ScreenCopy.saplingNewFundsRefusal,
+        ScreenCopy.mixedSaplingRefusal,
         ResultTone.neutral,
       ),
       (

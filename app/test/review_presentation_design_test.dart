@@ -50,12 +50,12 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(
-      find.textContaining(
-        'Transparent addresses and amounts, along with amounts moving between pools, are public.',
+      find.text(
+        'Transparent addresses and amounts, along with amounts moving between pools, are public. All recipient addresses stay private.',
       ),
       findsOneWidget,
     );
-    expect(find.textContaining('recipient'), findsNothing);
+    expect(find.textContaining('for this vault and'), findsNothing);
     expect(find.text('Stays shielded'), findsNothing);
     expect(find.byType(EditableText), findsNothing);
   });

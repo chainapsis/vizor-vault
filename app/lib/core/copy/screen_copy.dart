@@ -212,7 +212,7 @@ abstract final class ScreenCopy {
 
   static String? reviewDisclosure({
     required int publicCount,
-    required bool multipleRecipients,
+    required int recipientCount,
     required bool transparentFunds,
     required bool movesBetweenPools,
   }) {
@@ -224,15 +224,24 @@ abstract final class ScreenCopy {
       (false, 0) => null,
       (false, _) => publicRecipients(
         publicCount,
-        multipleRecipients: multipleRecipients,
+        multipleRecipients: recipientCount > 1,
       ),
     };
     if (addresses == null) {
       return movesBetweenPools ? crossPoolDisclosure : null;
     }
-    return movesBetweenPools
+    final disclosure = movesBetweenPools
         ? '$addresses, along with ${crossPoolAmounts.toLowerCase()}, are public.'
         : '$addresses are public.';
+    final privateCount = recipientCount - publicCount;
+    if (!transparentFunds || privateCount == 0) return disclosure;
+    final privacy = switch ((publicCount, privateCount)) {
+      (0, 1) => 'The recipient’s address stays private.',
+      (0, _) => 'All recipient addresses stay private.',
+      (_, 1) => 'The other recipient’s address stays private.',
+      _ => 'The other $privateCount recipients’ addresses stay private.',
+    };
+    return '$disclosure $privacy';
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';
@@ -650,6 +659,9 @@ abstract final class ScreenCopy {
   static const orchardInflowRefusal = "This request would add funds to Orchard";
   static const orchardInflowRefusalDetail =
       "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.";
+  static const mixedSaplingRefusal = 'This request mixes funding sources';
+  static const mixedSaplingRefusalDetail =
+      'Transactions with Sapling outputs can only spend Sapling funds. Start a new request in Vizor Wallet.';
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
       "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";

@@ -16,13 +16,7 @@ String? reviewExposure(
       CoinWarning.texPayment => ScreenCopy.texPaymentNote,
       CoinWarning.payment => ScreenCopy.postQuantumFundsPaymentNote,
       CoinWarning.batchPayment ||
-      CoinWarning.batchPaymentCrossPool => ScreenCopy.reviewDisclosure(
-        publicCount: round.presentation.publicRecipientCount!,
-        multipleRecipients: round.presentation.recipientCount > 1,
-        transparentFunds: round.hasCoinFunding,
-        movesBetweenPools:
-            round.presentation.coinWarning == CoinWarning.batchPaymentCrossPool,
-      ),
+      CoinWarning.batchPaymentCrossPool => _batchDisclosure(round),
       CoinWarning.shielding => ScreenCopy.postQuantumFundsShieldNote,
       CoinWarning.moveOut => ScreenCopy.postQuantumFundsMoveOutNote,
       CoinWarning.moveIn => ScreenCopy.postQuantumFundsMoveInNote,
@@ -76,19 +70,48 @@ String? reviewExposure(
         );
   var publicCount = 0;
   var recipientCount = 0;
+  var hasClaimedOwn = false;
   for (final output in recipients) {
+    if (output.role == SpendOutputRole.claimedOwnPayment) {
+      hasClaimedOwn = true;
+      continue;
+    }
     recipientCount++;
     if (output.pool == SpendPool.transparent) publicCount++;
   }
   return ScreenCopy.reviewDisclosure(
     publicCount: publicCount,
-    multipleRecipients: recipientCount > 1,
-    transparentFunds: spends.any(
-      (s) =>
-          s.quantumSafeInputs.isNotEmpty ||
-          s.transparentInputs.isNotEmpty ||
-          s.internalOutputs.any((o) => o.pool == SpendPool.transparent),
-    ),
+    recipientCount: recipientCount,
+    transparentFunds:
+        hasClaimedOwn ||
+        spends.any(
+          (s) =>
+              s.quantumSafeInputs.isNotEmpty ||
+              s.transparentInputs.isNotEmpty ||
+              s.internalOutputs.any((o) => o.pool == SpendPool.transparent),
+        ),
     movesBetweenPools: spends.any((spend) => spend.movesBetweenPools),
+  );
+}
+
+// Native payment totals include claimed post-quantum outputs until signing
+// verifies ownership. They are public outputs, but not other recipients.
+String? _batchDisclosure(NativeSigningRoundReview round) {
+  final presentation = round.presentation;
+  final claimedOwn = round.members
+      .expand(
+        (member) => member.review.review.paymentDestinations.where(
+          (output) =>
+              output.role == SpendOutputRole.claimedOwnPayment &&
+              !round.isIntermediateOutput(member.ordinal, output),
+        ),
+      )
+      .length;
+  return ScreenCopy.reviewDisclosure(
+    publicCount: presentation.publicRecipientCount! - claimedOwn,
+    recipientCount: presentation.recipientCount - claimedOwn,
+    transparentFunds: true,
+    movesBetweenPools:
+        presentation.coinWarning == CoinWarning.batchPaymentCrossPool,
   );
 }
