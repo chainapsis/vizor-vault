@@ -653,6 +653,15 @@ void main() {
               await tester.pump();
             }
 
+            Future<void> checkSetupEdge() async {
+              if (changing || platform != TargetPlatform.iOS) return;
+              final frame = controller.frame;
+              await tester.dragFrom(const Offset(2, 320), const Offset(160, 0));
+              await tester.pumpAndSettle();
+              expect(controller.frame, same(frame));
+              expect(native.revokes, 0);
+            }
+
             final current = find.text('Enter your current PIN');
             final set = find.text('Set a PIN');
             final confirm = find.text('Confirm PIN');
@@ -663,8 +672,10 @@ void main() {
               await type('246810');
             }
             expect(set, findsOneWidget);
+            await checkSetupEdge();
             await type('123456');
             expect(confirm, findsOneWidget);
+            await checkSetupEdge();
             expect(message, findsNothing);
             await type('12345');
             expect(tester.widget<VaultPinDots>(dots).length, 5);

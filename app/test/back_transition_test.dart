@@ -270,6 +270,10 @@ void main() {
         final leave = await _drag(tester, TargetPlatform.iOS);
         await leave(true);
         await tester.pumpAndSettle();
+        expect(rig.app.setupFlow.active, isTrue);
+        expect(find.byType(SetupLockScreen), findsOneWidget);
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pumpAndSettle();
         await run;
         expect(rig.app.setupFlow.active, isFalse);
         expect(
@@ -279,7 +283,16 @@ void main() {
         if (addition) {
           expect(rig.app.hasViewingContext, isFalse);
           await preview(WelcomeScreen, null);
+          final inspections = rig.vault.authenticatedInspections;
+          final unlock = await _drag(tester, TargetPlatform.iOS);
+          await unlock(true);
+          await tester.pumpAndSettle();
+          expect(find.byType(WelcomeScreen), findsOneWidget);
           expect(find.byType(SettingsScreen), findsNothing);
+          expect(rig.vault.authenticatedInspections, inspections);
+          await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+          await tester.pumpAndSettle();
+          expect(rig.vault.authenticatedInspections, inspections + 1);
         }
       },
     );

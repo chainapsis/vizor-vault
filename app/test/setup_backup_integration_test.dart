@@ -124,12 +124,26 @@ void main() {
           home: ProductShell(controller: rig.app, wordClient: words),
         ),
       );
+      Future<void> expectEdgeIgnored() async {
+        final frame = rig.app.setupFlow.publicFrame;
+        final touch = await tester.startGesture(const Offset(2, 320));
+        await touch.moveBy(const Offset(160, 0));
+        await tester.pump();
+        expect(find.byKey(const ValueKey('vault-back-veil')), findsNothing);
+        await touch.up();
+        await tester.pumpAndSettle();
+        expect(rig.app.setupFlow.publicFrame, same(frame));
+        expect(find.text('Discard this setup?'), findsNothing);
+        expect(cancels, 0);
+      }
+
       final launched = rig.app.launchRecovery(RecoveryMode.create);
       await tester.pumpAndSettle();
       expect(terminationArguments, {'version': 1, 'id': id, 'generation': 11});
       await tester.tap(vaultControl(VaultSemanticIds.setupLockContinue));
       await tester.pumpAndSettle();
       expect(find.byType(SetupBackupIntroductionScreen), findsOneWidget);
+      await expectEdgeIgnored();
       expect(
         find.text('You can turn this on later in Settings › Unlock method.'),
         findsNothing,
@@ -188,6 +202,7 @@ void main() {
       expect(tester.element(surface), same(introduction));
       tester.view.reset();
       await tester.pumpAndSettle();
+      await expectEdgeIgnored();
       final release = words.heldRelease = Completer<QuizDisplayReply>();
       final advance = words.heldAdvance = Completer<QuizDisplayReply>();
       await tester.tap(vaultControl('vault.wordDisplay.continue'));
@@ -203,6 +218,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(QuizDisplayScreen), findsOneWidget);
       expect(rig.app.setupFlow.publicFrame!.phase, SetupFlowPhase.quizReady);
+      await expectEdgeIgnored();
       final semantics = tester.ensureSemantics();
       try {
         for (var round = 1; round <= 24; round++) {
@@ -227,6 +243,7 @@ void main() {
         vaultControl(VaultSemanticIds.screenSetupBackupConfirmed),
         findsOneWidget,
       );
+      await expectEdgeIgnored();
       await tester.tap(vaultControl(VaultSemanticIds.setupBackupSave));
       await tester.pump();
       await rig.app.goBack();
@@ -249,5 +266,9 @@ void main() {
       expect(rig.app.recoveryBusy, isFalse);
       expect(tester.takeException(), isNull);
     },
+    variant: const TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
   );
 }

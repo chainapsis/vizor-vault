@@ -693,6 +693,21 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           _ => false,
         };
 
+  bool get _additionReturnsToSettings =>
+      controller.hasWalletAdditionRoute &&
+      controller.walletEntryState == WalletEntryState.opened &&
+      controller.hasViewingContext &&
+      !controller.preparingAdditionFromWelcome &&
+      !controller.busy;
+
+  // Native setup and a return to wallet unlock require an explicit Back.
+  // Keep the toolbar and system actions independent of iOS gesture admission.
+  bool get _allowsEdgeBack =>
+      !controller.setupFlow.active &&
+      !controller.recoveryClosing &&
+      !controller.recoveryPresentationCovered &&
+      (controller.stage != AppStage.welcome || _additionReturnsToSettings);
+
   // Do not reconstruct a credential, scanner, recovery phrase or prior review.
   // A discard prompt is not a page pop. The existing exit flow owns it.
   WidgetBuilder? get _backdrop {
@@ -723,13 +738,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         // Before transfer, both addition pages skip directly to Settings.
         // Once transfer starts, only native cancellation or re-entry can
         // establish a destination. Never preview the old wallet then.
-        return controller.hasWalletAdditionRoute &&
-                controller.walletEntryState == WalletEntryState.opened &&
-                controller.hasViewingContext &&
-                !controller.preparingAdditionFromWelcome &&
-                !controller.busy
-            ? _settingsPreview
-            : null;
+        return _additionReturnsToSettings ? _settingsPreview : null;
       case AppStage.retirement:
       case AppStage.recoveryGuide:
         switch (controller.supportReturnStage) {
@@ -852,6 +861,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     listenable: controller,
     builder: (context, _) => VaultIosEdgeBack(
       enabled: _allowsPageBack && controller.isActive,
+      allowEdgeBack: _allowsEdgeBack,
       identity: (_pageIdentity, controller.section),
       sectionBack:
           controller.stage == AppStage.shell &&

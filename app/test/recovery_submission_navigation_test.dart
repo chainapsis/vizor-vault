@@ -260,6 +260,20 @@ void main() {
           field.onSubmitted!();
           await tester.pumpAndSettle();
         }
+        if (Theme.of(tester.element(find.byType(RecoveryInputScreen)))
+                .platform ==
+            TargetPlatform.iOS) {
+          FocusManager.instance.primaryFocus?.unfocus();
+          await tester.pumpAndSettle();
+          await tester.dragFrom(const Offset(2, 320), const Offset(160, 0));
+          await tester.pumpAndSettle();
+          expect(
+            tester.state(find.byType(RecoveryInputScreen)),
+            same(inputState),
+          );
+          expect(vaultControl('vault.setup.discard.keep'), findsNothing);
+          expect(native.cancellations, 0);
+        }
         await tester.binding.handlePopRoute();
         await tester.pumpAndSettle();
         if (hasWord) {
@@ -293,6 +307,10 @@ void main() {
         expect(find.byType(RecoveryInputScreen), findsNothing);
         expect(tester.takeException(), isNull);
       },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
     );
   }
 }
