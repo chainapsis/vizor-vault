@@ -84,11 +84,13 @@ class StatusGlyph extends StatelessWidget {
     this.state, {
     super.key,
     this.size = 26,
+    this.warningSize,
     this.currentUi = false,
   });
 
   final CheckState state;
   final double size;
+  final double? warningSize;
   final bool currentUi;
 
   @override
@@ -107,7 +109,7 @@ class StatusGlyph extends StatelessWidget {
                 icon: VaultIcons.warnFill,
                 color: c.warn,
               )
-            : WarnMark(key: const ValueKey('warn'), size: size),
+            : WarnMark(key: const ValueKey('warn'), size: warningSize ?? size),
       CheckState.pending => SizedBox(
         key: const ValueKey('pending'),
         width: size,
@@ -153,6 +155,7 @@ class StatusRow extends StatelessWidget {
     required this.label,
     required this.state,
     this.value,
+    this.warningSize,
     this.currentUi = false,
     this.reservePendingValue = false,
   });
@@ -160,13 +163,16 @@ class StatusRow extends StatelessWidget {
   final String label;
   final CheckState state;
   final String? value;
+
+  /// Shrinks the amber disc without moving the label or changing row height.
+  final double? warningSize;
   final bool currentUi;
   final bool reservePendingValue;
 
   String? get _value => state == CheckState.pending ? 'Checking…' : value;
 
   Widget _glyph({bool currentUi = false}) =>
-      StatusGlyph(state, currentUi: currentUi);
+      StatusGlyph(state, currentUi: currentUi, warningSize: warningSize);
 
   @override
   Widget build(BuildContext context) {

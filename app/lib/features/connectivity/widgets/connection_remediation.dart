@@ -318,6 +318,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     excludeSemantics: true,
                     label: ModelCopy.connectionPath(observation),
                     child: StatusRow(
+                      warningSize: 20,
                       label: ScreenCopy.network,
                       state:
                           observation.networkStatus ==
@@ -330,6 +331,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 if (location != ConnectionSetting.unknown)
                   MergeSemantics(
                     child: StatusRow(
+                      warningSize: 20,
                       label: ScreenCopy.locationServices,
                       state: location == ConnectionSetting.on
                           ? CheckState.warn

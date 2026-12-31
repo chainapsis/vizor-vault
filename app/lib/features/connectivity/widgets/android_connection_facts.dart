@@ -166,7 +166,7 @@ class AndroidConnectionFacts extends StatelessWidget {
                                   )
                                 : VaultIcon(
                                     ok ? VaultGlyph.check : VaultGlyph.warning,
-                                    size: mark,
+                                    size: ok ? mark : 18,
                                     color: ink,
                                   ),
                           ),

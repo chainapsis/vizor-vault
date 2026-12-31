@@ -6,7 +6,9 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/edge_fade.dart';
+import 'package:vizor_vault/core/design/widgets/warn_mark.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
 import 'package:vizor_vault/features/connectivity/widgets/connection_signal_panel.dart';
@@ -141,6 +143,16 @@ void main() {
           'Check again',
           'Ignore',
         ]);
+        final warnings = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: ios
+              ? find.byType(WarnMark)
+              : find.byIcon(VaultIcons.warnFill),
+        );
+        expect(warnings, findsNWidgets(ios ? 2 : 4));
+        for (final warning in warnings.evaluate()) {
+          expect(warning.size, Size.square(ios ? 20 : 18));
+        }
         final scroll = find.ancestor(
           of: title,
           matching: find.byType(SingleChildScrollView),
