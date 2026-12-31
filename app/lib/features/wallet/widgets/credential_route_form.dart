@@ -1679,11 +1679,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
         if (mounted && _enabled) _primaryFocus.requestFocus();
       });
     }
-    final back = frame.actions.contains(CredentialAction.back)
-        ? CredentialAction.back
-        : frame.actions.contains(CredentialAction.cancel)
-        ? CredentialAction.cancel
-        : null;
+    final back = frame.backAction;
     final canNavigate =
         back != null && !_retired && widget.controller.canPerform(back);
     final showNavigation =
@@ -1914,6 +1910,7 @@ class _CredentialRouteFormState extends State<CredentialRouteForm>
       child: PopScope<void>(
         canPop: false,
         child: StepScaffold(
+          // The presenter moves the entire overlay, including its ground.
           allowEdgeBack: false,
           progress: frame.isSetup
               ? SetupStage.lock.at(

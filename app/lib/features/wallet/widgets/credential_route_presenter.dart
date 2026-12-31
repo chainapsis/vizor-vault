@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/native/credential_operation_contract.dart';
@@ -55,6 +57,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
   CredentialFormState? _previous;
   bool _previousCovered = false;
   bool _returning = false;
+  double? _swipeExit;
 
   /// A concealed page comes back as it was. Only a new request enters.
   bool _restoring = false;
@@ -109,6 +112,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
     // A form retired in this frame asks the keyboard to leave after the build.
     WidgetsBinding.instance.addPostFrameCallback((_) => _keyboard?.settle());
     _transition.stop();
+    _swipeExit = null;
     _opacity = const AlwaysStoppedAnimation(1);
     _offset = const AlwaysStoppedAnimation(0);
     _returning = false;
@@ -147,6 +151,20 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
       final frame = credentials.frame;
       final checking = credentials.phase == CredentialRoutePhase.checking;
       final covered = credentials.showsCheckingCover;
+      final back = frame?.backAction;
+      bool canGoBack() =>
+          back != null &&
+          identical(credentials.frame, frame) &&
+          credentials.phase == CredentialRoutePhase.active &&
+          credentials.canPerform(back) &&
+          _active &&
+          !(_privacy?.covered ?? false);
+      void goBack([double? progress]) {
+        if (!canGoBack()) return;
+        _swipeExit = progress;
+        unawaited(credentials.perform(back!));
+      }
+
       final concealed =
           _concealment != null &&
           _concealment != credentials.concealmentGeneration;
@@ -186,17 +204,32 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
         // Native retirement has already cleared input. Match the native return:
         // reveal the destination through public ground, never a rebuilt form.
         _returning = true;
-        _fade(
-          1,
-          0,
-          fromOffset: 0,
-          toOffset: 0,
-          duration: CredentialPageMotion.returnDuration,
-        );
+        if (_swipeExit == 1) {
+          _finish();
+        } else if (_swipeExit case final progress?) {
+          _transition.stop();
+          _transition.value = 0;
+          _transition.animateTo(
+            1,
+            duration: VaultMotion.base * (1 - progress),
+            curve: Curves.easeOutCubic,
+          );
+        } else {
+          _fade(
+            1,
+            0,
+            fromOffset: 0,
+            toOffset: 0,
+            duration: CredentialPageMotion.returnDuration,
+          );
+        }
       } else if (frame != null && _returning) {
         _finish();
       }
-      if (frame != null) _restoring = false;
+      if (frame != null) {
+        _restoring = false;
+        _swipeExit = null;
+      }
       _previous = frame;
       _previousCovered = covered;
       _destination = destination;
@@ -244,19 +277,30 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                     state: WalletEntryPublicState.waiting,
                   )
           else if (frame != null)
-            _entry(
-              child: BlockSemantics(
-                child: ExcludeSemantics(
-                  excluding: checking,
-                  child: IgnorePointer(
-                    ignoring: checking,
-                    child: ExcludeFocus(
-                      excluding: checking,
-                      child: _CredentialPresentation(
-                        key: _presentation,
-                        allowSwitch: _allowed && !concealed && !checking,
-                        controller: credentials,
-                        frame: frame,
+            VaultIosEdgeBack(
+              // Only a direct cancellation returns to the mounted child.
+              enabled:
+                  canGoBack() &&
+                  back == CredentialAction.cancel &&
+                  !frame.isSetup &&
+                  frame.purpose != CredentialPurpose.confirm,
+              identity: frame.identity,
+              onBack: goBack,
+              onOverlayCommit: goBack,
+              child: _entry(
+                child: BlockSemantics(
+                  child: ExcludeSemantics(
+                    excluding: checking,
+                    child: IgnorePointer(
+                      ignoring: checking,
+                      child: ExcludeFocus(
+                        excluding: checking,
+                        child: _CredentialPresentation(
+                          key: _presentation,
+                          allowSwitch: _allowed && !concealed && !checking,
+                          controller: credentials,
+                          frame: frame,
+                        ),
                       ),
                     ),
                   ),
@@ -266,15 +310,7 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           if (_returning)
             ExcludeSemantics(
               child: ExcludeFocus(
-                child: IgnorePointer(
-                  child: FadeTransition(
-                    opacity: _opacity,
-                    child: ColoredBox(
-                      key: const ValueKey('credential-return-ground'),
-                      color: Theme.of(context).scaffoldBackgroundColor,
-                    ),
-                  ),
-                ),
+                child: IgnorePointer(child: _returnGround(context)),
               ),
             ),
           // Outside the page pose: when mounted standalone without a hoisted
@@ -293,6 +329,24 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
           : VaultKeyboardScope(presence: _localKeyboard!, child: page);
     },
   );
+
+  Widget _returnGround(BuildContext context) {
+    final ground = ColoredBox(
+      key: const ValueKey('credential-return-ground'),
+      color: Theme.of(context).scaffoldBackgroundColor,
+    );
+    final from = _swipeExit;
+    if (from == null) return FadeTransition(opacity: _opacity, child: ground);
+    return AnimatedBuilder(
+      animation: _transition,
+      child: ground,
+      builder: (context, child) => VaultIosEdgeBack.overlaySlide(
+        context,
+        from + (1 - from) * _transition.value,
+        child!,
+      ),
+    );
+  }
 
   Widget _entry({required Widget child}) {
     return ColoredBox(
