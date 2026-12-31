@@ -564,7 +564,7 @@ void main() {
     expect(rig.vault.unlockSettingsReads, readsAfterConfigure + 1);
     expect(tester.widget<Semantics>(biometrics).properties.toggled, isTrue);
   });
-  testWidgets('returning from Unlock method reloads the Settings credential', (
+  testWidgets('returning from Unlock method reloads the full method label', (
     tester,
   ) async {
     final rig = RetirementRig();
@@ -598,7 +598,7 @@ void main() {
         of: unlock,
         matching: find.text('Password, then Face ID'),
       ),
-      findsNothing,
+      findsOneWidget,
     );
     await tester.tap(unlock);
     await tester.pumpAndSettle();
