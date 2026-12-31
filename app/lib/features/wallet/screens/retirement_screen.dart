@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../state/account_display_name_controller.dart';
@@ -271,42 +273,57 @@ class _RetirementScreenState extends State<RetirementScreen> {
         maxWidth: double.infinity,
         verticalInset: 0,
         child: SizedBox.expand(
-          child: EdgeFade.whenScrollable(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 16,
-                bottom:
-                    controller.canLaunchRetirement || controller.retirementBusy
-                    ? 40
-                    : StepScaffold.scrollBottomFor(context),
-              ),
-              child: Column(
-                key: const ValueKey('retirement-decision-content'),
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Center(
-                    child: ResultBadge(tone: ResultTone.danger, size: 72),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const topPadding = 16.0;
+              final bottomPadding =
+                  controller.canLaunchRetirement || controller.retirementBusy
+                  ? 40.0
+                  : StepScaffold.scrollBottomFor(context);
+              return EdgeFade.whenScrollable(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.only(
+                    top: topPadding,
+                    bottom: bottomPadding,
                   ),
-                  const SizedBox(height: 24),
-                  BalancedText(
-                    ScreenCopy.removeThisWallet,
-                    textAlign: TextAlign.center,
-                    style: context.type.title,
-                  ),
-                  const SizedBox(height: 10),
-                  BalancedText(
-                    ScreenCopy.removeWalletDescription(walletName),
-                    textAlign: TextAlign.center,
-                    style: context.type.body.copyWith(
-                      color: context.colors.inkSecondary,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: math.max(
+                        0,
+                        constraints.maxHeight - topPadding - bottomPadding,
+                      ),
+                    ),
+                    child: Column(
+                      key: const ValueKey('retirement-decision-content'),
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Center(
+                          child: ResultBadge(tone: ResultTone.danger, size: 72),
+                        ),
+                        const SizedBox(height: 24),
+                        BalancedText(
+                          ScreenCopy.removeThisWallet,
+                          textAlign: TextAlign.center,
+                          style: context.type.title,
+                        ),
+                        const SizedBox(height: 10),
+                        BalancedText(
+                          ScreenCopy.removeWalletDescription(walletName),
+                          textAlign: TextAlign.center,
+                          style: context.type.body.copyWith(
+                            color: context.colors.inkSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        _accountCard(context, walletName),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 28),
-                  _accountCard(context, walletName),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),
