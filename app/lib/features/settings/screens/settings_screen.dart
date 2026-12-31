@@ -58,7 +58,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 part 'settings_sheets.dart';
 part 'unlock_input_options.dart';
 part 'theme_settings_screen.dart';
-part 'auto_lock_settings_screen.dart';
+part 'auto_lock_settings_sheet.dart';
 part 'settings_widgets.dart';
 part 'unlock_method_settings_screen.dart';
 part 'offline_check_screen.dart';

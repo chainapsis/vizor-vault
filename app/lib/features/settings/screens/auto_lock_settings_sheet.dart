@@ -6,8 +6,11 @@ String _autoLockLabel(AutoLockDelay delay) => switch (delay) {
   AutoLockDelay.oneMinute => 'After 1 minute',
 };
 
-class _AutoLockChoices extends StatelessWidget {
-  const _AutoLockChoices({required this.controller, required this.onSelected});
+class _AutoLockSettingsSheet extends StatelessWidget {
+  const _AutoLockSettingsSheet({
+    required this.controller,
+    required this.onSelected,
+  });
   final AppController controller;
   final VoidCallback onSelected;
 

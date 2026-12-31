@@ -100,7 +100,7 @@ extension _SettingsSheets on _SettingsScreenState {
       builder: (sheetContext, close) => VaultSheetContents(
         title: 'Auto-lock',
         onClose: close,
-        child: _AutoLockChoices(
+        child: _AutoLockSettingsSheet(
           controller: owner,
           onSelected: () {
             if (sheetContext.mounted) close?.call();
