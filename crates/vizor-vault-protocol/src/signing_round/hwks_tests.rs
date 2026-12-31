@@ -226,9 +226,66 @@ fn hwks_version_and_kind_must_both_match() {
         (RequestFormat::HwksKeySwitch, 1),
         (RequestFormat::HwksPqShielded, 3),
     ] {
-        for (version, tag) in [(14, 3), (14, 5), (15, kind), (16, 4 - kind), (16, 5)] {
+        for (version, tag) in [
+            (14, 3),
+            (14, 5),
+            (15, kind),
+            (15, 5),
+            (16, 4 - kind),
+            (16, 5),
+        ] {
             let body = [b"HWKS".as_slice(), &[version, tag]].concat();
             assert_eq!(format.validate(&body), Err(Error::UnsupportedRequest));
         }
     }
+}
+
+#[test]
+fn hybrid_payments_use_the_bound_v16_payment_envelope() {
+    let mut rounds = vec![];
+    for (net, bytes) in [
+        (
+            NetworkId::Mainnet,
+            include_bytes!("../../../vizor-vault-store/tests/hwks/mainnet-hybrid-payment.hwks")
+                .as_slice(),
+        ),
+        (
+            NetworkId::Testnet,
+            include_bytes!("../../../vizor-vault-store/tests/hwks/hybrid-payment.hwks").as_slice(),
+        ),
+    ] {
+        let account = AccountCommitment::new([1; 32]);
+        let child = SigningRequest::with_format(
+            RequestId::new([2; 32]),
+            net,
+            account,
+            RequestFormat::HwksPqShielded,
+            bytes.to_vec(),
+        )
+        .unwrap();
+        let round = SigningRoundRequest::new(
+            LogicalOperationId::new([3; 32]),
+            net,
+            account,
+            vec![SigningRoundRequestChild::new(0, child)],
+        )
+        .unwrap();
+        let mut wire = round.encode().unwrap();
+        assert_eq!(SigningRoundRequest::decode(&wire).unwrap(), round);
+        let offset = wire.windows(bytes.len()).position(|w| w == bytes).unwrap();
+        wire[offset + bytes.len() - 3] ^= 1;
+        assert!(SigningRoundRequest::decode(&wire).is_err());
+        rounds.push(round);
+    }
+    let signed = response(
+        &rounds[0],
+        SigningRoundResponseItem::pq_shielded(vec![5; BONSAI_LITE_SIGNATURE_BYTES]).unwrap(),
+    )
+    .unwrap();
+    let encoded = signed.encode().unwrap();
+    assert_eq!(
+        SigningRoundResponse::decode_for_request(&encoded, &rounds[0], false).unwrap(),
+        signed
+    );
+    assert!(SigningRoundResponse::decode_for_request(&encoded, &rounds[1], false).is_err());
 }

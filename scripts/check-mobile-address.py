@@ -32,7 +32,7 @@ class AddressResult(ctypes.Structure):
                 ("status", "verdict", "address_kind", "active_network", "detected_network",
                  "receiver_mask", "orchard_state", "sapling_state", "transparent_state", "unsupported_mask",
                  "search_limit", "address_len")]
-    _fields_.append(("original_address", ctypes.c_uint8 * 512))
+    _fields_.append(("original_address", ctypes.c_uint8 * 2628))
 
 
 def main():
@@ -82,7 +82,7 @@ def main():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(AddressClassification) == 20
-    assert ctypes.sizeof(AddressResult) == 560 and AddressResult.original_address.offset == 48
+    assert ctypes.sizeof(AddressResult) == 2676 and AddressResult.original_address.offset == 48
     assert ctypes.sizeof(LeaseResult) == 36
 
     def bytes_array(data):
@@ -311,7 +311,7 @@ def main():
     output.write_text(json.dumps({"schema":"vault.mobile-address-abi.v3","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
         "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
-        "checks":["fixed C560 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
+        "checks":["fixed C2676 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
                   "confirmed public vault, exact returned address and external/internal/not-owned distinction",
                   "one-use address ownership with no exported handle","draft exclusion and forbidden JSON command",
                   "process viewing unavailable and staged-not-ready rejection",

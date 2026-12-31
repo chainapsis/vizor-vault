@@ -118,6 +118,9 @@ mod tests {
 
     // Synthetic HWKS v16 from the core host builders with the public
     // 24-word zero-entropy vector, account zero and expiry 5,000,000.
+    const HYBRID_PAYMENT: &[u8] = include_bytes!("../../tests/hwks/hybrid-payment.hwks");
+    const MAIN_HYBRID_PAYMENT: &[u8] =
+        include_bytes!("../../tests/hwks/mainnet-hybrid-payment.hwks");
     const MAIN_PAY: &[u8] = include_bytes!("../../tests/hwks/mainnet-pay.hwks");
     const MAIN_PAYMENT: &[u8] = include_bytes!("../../tests/hwks/mainnet-payment.hwks");
     const SELF: &[u8] = include_bytes!("../../tests/hwks/self.hwks");
@@ -139,7 +142,7 @@ mod tests {
         body: &[u8],
     ) -> Result<PreparedHwksRound, KeySwitchError> {
         let account = identity.signing_account().account_export();
-        let format = if body == PAYMENT || body == MAIN_PAYMENT {
+        let format = if body[5] == 3 {
             RequestFormat::HwksPqShielded
         } else {
             RequestFormat::HwksKeySwitch
@@ -167,7 +170,13 @@ mod tests {
         let identity = vault(NetworkId::Testnet)
             .process_viewing_identity()
             .unwrap();
-        for (body, other) in [(SELF, PAYMENT), (PAY, SELF), (MAX, PAY), (PAYMENT, PAY)] {
+        for (body, other) in [
+            (SELF, PAYMENT),
+            (PAY, SELF),
+            (MAX, PAY),
+            (PAYMENT, PAY),
+            (HYBRID_PAYMENT, PAYMENT),
+        ] {
             let material = vault(NetworkId::Testnet);
             let before = seed_derivations_on_this_thread();
             let wrong = prepare(&identity, other).unwrap();
@@ -220,11 +229,11 @@ mod tests {
             );
             match signed.response().children()[0].authorization().unwrap() {
                 ShieldedAuthorization::KeySwitch(bytes) => {
-                    assert_ne!(body, PAYMENT);
+                    assert_eq!(body[5], 1);
                     assert!(bytes.len() > 50_000);
                 }
                 ShieldedAuthorization::PqShielded(bytes) => {
-                    assert_eq!(body, PAYMENT);
+                    assert!(body == PAYMENT || body == HYBRID_PAYMENT);
                     assert_eq!(bytes.len(), 8954);
                 }
             }
@@ -248,7 +257,7 @@ mod tests {
         let identity = vault(NetworkId::Mainnet)
             .process_viewing_identity()
             .unwrap();
-        for body in [MAIN_PAY, MAIN_PAYMENT] {
+        for body in [MAIN_PAY, MAIN_PAYMENT, MAIN_HYBRID_PAYMENT] {
             let approve = || {
                 let prepared = prepare(&identity, body).unwrap();
                 let binding = prepared.binding();
@@ -280,7 +289,7 @@ mod tests {
                     assert!(body == MAIN_PAY && proof.len() > 50_000)
                 }
                 ShieldedAuthorization::PqShielded(signature) => assert!(
-                    body == MAIN_PAYMENT
+                    (body == MAIN_PAYMENT || body == MAIN_HYBRID_PAYMENT)
                         && signature.len() == vizor_vault_protocol::BONSAI_LITE_SIGNATURE_BYTES
                 ),
             }

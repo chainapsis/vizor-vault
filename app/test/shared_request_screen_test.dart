@@ -684,6 +684,7 @@ Map<String, dynamic> _shieldedRound(
     'max' => 'pay_and_upgrade_max',
     'pay' || 'multiple' => 'pay_and_upgrade',
     'pq' => 'pq_shielded',
+    'hybrid' => 'hybrid_payment',
     _ => throw ArgumentError.value(mode),
   };
   final envelope = jsonDecode(
@@ -2031,10 +2032,25 @@ void main() {
     (SpendNetwork.testnet, 'max', 'Pay and upgrade', '0.0038', '0.005'),
     (SpendNetwork.testnet, 'multiple', 'Pay and upgrade', '0.001', '0.0022'),
     (SpendNetwork.testnet, 'pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
+    (
+      SpendNetwork.testnet,
+      'hybrid',
+      ScreenCopy.reviewPayment,
+      '0.00336',
+      '0.004',
+    ),
     (SpendNetwork.mainnet, 'pay', 'Pay and upgrade', '0.0009', '0.0021'),
     (SpendNetwork.mainnet, 'pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
+    (
+      SpendNetwork.mainnet,
+      'hybrid',
+      ScreenCopy.reviewPayment,
+      '0.00336',
+      '0.004',
+    ),
   ]) {
     final mainnet = network == SpendNetwork.mainnet;
+    final isPayment = mode == 'pq' || mode == 'hybrid';
     testWidgets('NU9 $mode review and details ${network.name}', (tester) async {
       final viewport = captureViewports[1];
       tester.view
@@ -2066,13 +2082,13 @@ void main() {
       void checkPayment() {
         final content =
             _shieldedRound(mode, network: network)['content'] as Map;
-        final payment = mode == 'pq'
+        final payment = isPayment
             ? content['payment']
             : content['external_outputs'].first;
         expect(find.text(payment['address'] as String), findsOneWidget);
         expect(
           find.text('invoice 7'),
-          mode == 'pq' ? findsOneWidget : findsNothing,
+          isPayment ? findsOneWidget : findsNothing,
         );
         if (mode == 'multiple') {
           expect(find.text('utest1second'), findsOneWidget);
@@ -2080,7 +2096,7 @@ void main() {
           expect(find.text('0.0001 $unit'), findsOneWidget);
           expect(find.text('0.0009 $unit'), findsOneWidget);
         }
-        if (mode != 'pq') {
+        if (!isPayment) {
           expect(find.text('Moved to new keys'), findsOneWidget);
           expect(
             find.text(switch (mode) {
@@ -2139,6 +2155,9 @@ void main() {
         );
       }
 
+      if (mode == 'hybrid') {
+        expect(find.text('Hybrid PQ shielded'), findsOneWidget);
+      }
       await capture('review');
       final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(link);
@@ -2153,11 +2172,11 @@ void main() {
       expect(find.text('Main Vault'), findsOneWidget);
       expect(
         find.text('Post-quantum shielded'),
-        findsNWidgets(mode == 'pq' ? 2 : 1),
+        findsNWidgets(isPayment ? 2 : 1),
       );
       expect(
         find.text('Legacy shielded'),
-        mode == 'pq' ? findsNothing : findsOneWidget,
+        isPayment ? findsNothing : findsOneWidget,
       );
       expect(
         find.text(
@@ -2183,12 +2202,13 @@ void main() {
       } else {
         checkPayment();
       }
-      if (mode == 'pq') {
+      if (isPayment) {
         expect(find.text('1 note'), findsOneWidget);
         expect(find.text('2 notes'), findsNothing);
         expect(find.text('0.00064 $unit'), findsOneWidget);
         expect(find.text('Rule minimum'), findsOneWidget);
       }
+      if (mode == 'hybrid') expect(find.text('Hybrid PQ'), findsOneWidget);
       await capture('details');
       await tester.tap(find.text('Back to review'));
       await tester.pumpAndSettle();
@@ -2196,6 +2216,32 @@ void main() {
       expect(value.finishCalls, 0);
     });
   }
+
+  test('hybrid review binds the network, flag and exact address size', () {
+    final envelope = _shieldedRound('hybrid');
+    final content = envelope['content'] as Map<String, dynamic>;
+    final payment = content['payment'] as Map<String, dynamic>;
+    final address = payment['address'] as String;
+    NativeSigningRoundReview parse() => NativeSigningRoundReview.fromNative(
+      envelope,
+      expectedBinding: envelope['review_binding'] as String,
+    );
+    expect(parse().shielded!.hybridEncrypted, isTrue);
+    envelope['network'] = 'mainnet';
+    expect(parse, throwsFormatException);
+    envelope['network'] = 'testnet';
+    for (final invalid in [false, null, 1, 'true']) {
+      content['hybrid_encrypted'] = invalid;
+      expect(parse, throwsFormatException);
+    }
+    content.remove('hybrid_encrypted');
+    expect(parse, throwsFormatException);
+    content['hybrid_encrypted'] = true;
+    for (final invalid in [address.substring(1), '${address}q', 'utest1abc']) {
+      payment['address'] = invalid;
+      expect(parse, throwsFormatException);
+    }
+  });
 
   test('NU9 funded notes must fit the payment input slots', () {
     final envelope = _shieldedRound('pq');

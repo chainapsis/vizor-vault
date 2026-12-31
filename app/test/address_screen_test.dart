@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
@@ -179,19 +181,97 @@ Future<AddressController> _externalResult(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  setUpAll(() async {
-    final loaders = [
-      FontLoader('Geist')
-        ..addFont(rootBundle.load('assets/fonts/Geist-Regular.ttf'))
-        ..addFont(rootBundle.load('assets/fonts/Geist-SemiBold.ttf')),
-      FontLoader('Geist Mono')
-        ..addFont(rootBundle.load('assets/fonts/GeistMono-Regular.ttf')),
-      FontLoader('Young Serif')
-        ..addFont(rootBundle.load('assets/fonts/YoungSerif-Medium.ttf')),
-    ];
-    await Future.wait(loaders.map((loader) => loader.load()));
-  });
+  setUpAll(loadCaptureFonts);
 
+  for (final (network, prefix) in [(1, 'mainnet_'), (2, '')]) {
+    testWidgets(
+      'hybrid address shows the complete receiver on network $network',
+      (tester) async {
+        final fixture = jsonDecode(
+          File('../fixtures/app/nu9/${prefix}hybrid_payment.json')
+              .readAsStringSync(),
+        );
+        final address = fixture['content']['payment']['address'] as String;
+        AddressVerification result(String id, String handle) =>
+            _verification(id, handle, receiverMask: 0x40, address: address);
+        const channel = MethodChannel('com.keplr.vizor.vault/native');
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        final initial = signerNetworkState.network;
+        Future<void> select(int network) async {
+          messenger.setMockMethodCallHandler(
+            channel,
+            (_) async => {
+              'version': 1,
+              'network': network,
+              'epoch': signerNetworkState.epoch + 1,
+            },
+          );
+          await verifyNativeSignerNetwork();
+        }
+
+        addTearDown(() async {
+          await select(initial);
+          messenger.setMockMethodCallHandler(channel, null);
+        });
+        await select(3 - network);
+        expect(() => result('scan', 'handle'), throwsA(isA<NativeFailure>()));
+        final detected = network == 1 ? 'mainnet' : 'testnet';
+        expect(
+          () => _verification(
+            'scan',
+            'handle',
+            receiverMask: 0x40,
+            address: address,
+            detectedNetwork: detected,
+          ),
+          throwsA(isA<NativeFailure>()),
+        );
+        expect(
+          _verification(
+            'scan',
+            'handle',
+            receiverMask: 0x40,
+            address: address,
+            detectedNetwork: detected,
+            verdict: 'wrongNetwork',
+            orchardState: 'notChecked',
+          ).verdict,
+          AddressVerdict.wrongNetwork,
+        );
+        await select(network);
+        expect(
+          () => _verification('scan', 'handle', address: address),
+          throwsA(isA<NativeFailure>()),
+        );
+        expect(
+          () => _verification(
+            'scan',
+            'handle',
+            receiverMask: 0x40,
+            address: address.substring(1),
+          ),
+          throwsA(isA<NativeFailure>()),
+        );
+        final viewport = captureViewports[1];
+        configureCaptureViewport(tester, viewport, safeArea: true);
+        final boundary = GlobalKey();
+        await _showVerification(tester, result: result, boundaryKey: boundary);
+        expect(find.text('Hybrid PQ shielded'), findsOneWidget);
+        expect(_fullAddress(address), findsOneWidget);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'hybrid-address-$network',
+          viewport: viewport,
+          primaryControls: const [ScreenCopy.done],
+        );
+        await tester.ensureVisible(find.text('Hybrid PQ shielded'));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
   testWidgets('owned post-quantum address shows its own pool icon', (
     tester,
   ) async {

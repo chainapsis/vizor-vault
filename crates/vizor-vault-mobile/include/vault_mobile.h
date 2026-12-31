@@ -2086,7 +2086,7 @@ typedef struct VaultAddressVerificationResult {
   uint32_t unsupported_mask;
   uint32_t search_limit;
   uint32_t address_len;
-  uint8_t original_address[512];
+  uint8_t original_address[2628];
 } VaultAddressVerificationResult;
 /* Failure fields and the address tail are zero. Wrong-network and unsupported
  * address options are successful domain verdicts, not operational failures.

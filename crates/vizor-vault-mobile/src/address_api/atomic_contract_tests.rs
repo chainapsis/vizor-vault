@@ -4,7 +4,7 @@ use super::*;
 fn address_classifier_and_verifier_have_the_atomic_fixed_layouts() {
     assert_eq!(std::mem::size_of::<VaultAddressClassificationResult>(), 20);
     assert_eq!(std::mem::align_of::<VaultAddressClassificationResult>(), 4);
-    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 560);
+    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 2676);
     assert_eq!(std::mem::align_of::<VaultAddressVerificationResult>(), 4);
     assert_eq!(
         std::mem::offset_of!(VaultAddressVerificationResult, original_address),

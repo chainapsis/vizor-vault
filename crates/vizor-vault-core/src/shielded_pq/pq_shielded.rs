@@ -89,7 +89,9 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             }
             if i == 0 {
                 let to = output.recipient.as_ref().ok_or(Error::OutputMismatch)?;
-                if output.value == 0 || recipient.get_or_insert(to) != &to {
+                if output.value == 0
+                    || recipient.get_or_insert((to, output.hybrid)) != &(to, output.hybrid)
+                {
                     return Err(Error::OutputMismatch);
                 }
                 amount += output.value;
@@ -107,6 +109,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     if f.fee == 0 {
         return Err(Error::ZeroFee);
     }
+    let (recipient, hybrid_encrypted) = recipient.ok_or(Error::InvalidShape)?;
     Ok(PaymentReview {
         public: f.public,
         funded_notes,
@@ -117,12 +120,13 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             joinsplits: f.splits.len(),
             total_inputs: u16::try_from(total_inputs).map_err(|_| Error::InvalidShape)?,
             input_value,
-            recipient: recipient.ok_or(Error::InvalidShape)?.clone(),
+            recipient: recipient.clone(),
             amount,
             memo,
             change,
             total_leaving_zat: amount + f.fee,
             fee: f.fee,
+            hybrid_encrypted,
             rule_min_fee: f.rule_min_fee,
             request_id: f.request_id,
             sighash: f.sighash,

@@ -12,7 +12,6 @@ use orchard::{
         JoinSplitNotes, KEY_SWITCH_INPUTS, KEY_SWITCH_ORCHARD_INPUTS, KEY_SWITCH_OUTPUTS,
         OrchardRecoveryNotes,
     },
-    keys::FullViewingKey,
     note_encryption::JoinSplitOutput,
 };
 use zcash_primitives::transaction::v7::{ironwood_joinsplit::JoinSplit, pq_shielded::FeeInputs};
@@ -25,16 +24,25 @@ pub(super) struct Transaction {
     pub hashes: Vec<OpaquePayloadHash>,
 }
 
+pub(super) enum Spend {
+    Payment,
+    KeySwitch,
+}
+
 impl Transaction {
     pub fn split<const N: usize, const M: usize>(
         &mut self,
         account: &Account,
-        key: &FullViewingKey,
+        spend: Spend,
         r: &mut Reader<'_>,
     ) -> Result<Split, Error> {
+        let key = match spend {
+            Spend::Payment => &account.switched,
+            Spend::KeySwitch => &account.legacy,
+        };
         let notes = r.inputs::<N>(NoteVersion::V3)?;
         let fields = (0..M)
-            .map(|_| r.output(account))
+            .map(|_| r.output(account, matches!(spend, Spend::Payment)))
             .collect::<Result<Vec<_>, _>>()?;
         // Common checks ownership even for padding and derives output rho
         // from the corresponding input nullifier.
@@ -52,15 +60,30 @@ impl Transaction {
                 Destination::Address(text) => (Scope::External, Some(text)),
                 Destination::Padding => (Scope::External, None),
             };
-            let ovk = account.switched.to_ovk(scope);
-            sealed.push(
-                JoinSplitOutput::rebuild(&ovk, *note, *field.memo.as_array())
-                    .map_err(|_| Error::OutputMismatch)?,
-            );
+            sealed.push(if let Some(key) = field.note_key {
+                // Hybrid change targets the internal address but uses the same
+                // external recovery key as the recipient (wallet-libraries).
+                vizor_vault_hybrid::rebuild(
+                    note,
+                    field.memo.as_array(),
+                    &account.switched.to_ovk(Scope::External),
+                    key,
+                    &field.payload,
+                )
+                .ok_or(Error::OutputMismatch)?
+            } else {
+                JoinSplitOutput::rebuild(
+                    &account.switched.to_ovk(scope),
+                    *note,
+                    *field.memo.as_array(),
+                )
+                .map_err(|_| Error::OutputMismatch)?
+            });
             self.hashes.push(field.payload);
             outputs.push(Output {
                 value: note.value().inner(),
                 recipient,
+                hybrid: field.note_key.is_some(),
                 memo: (field.memo != MemoBytes::empty()).then(|| field.memo.as_slice().to_vec()),
             });
         }
@@ -107,7 +130,7 @@ pub(super) fn facts(account: &Account, bytes: &[u8], tip: u32) -> Result<Facts, 
         }
         splits.push(tx.split::<KEY_SWITCH_INPUTS, KEY_SWITCH_OUTPUTS>(
             account,
-            &account.legacy,
+            Spend::KeySwitch,
             &mut r,
         )?);
     }

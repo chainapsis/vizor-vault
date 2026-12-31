@@ -1,4 +1,5 @@
 import '../../../core/wallet/wallet_context.dart';
+import '../../../core/wallet/hybrid_address.dart';
 
 import 'dart:convert';
 
@@ -33,7 +34,9 @@ class AddressScanSession {
 
 class AddressVerification {
   static const _pqReceive = 0x20;
-  bool get isPostQuantum => receiverMask == _pqReceive;
+  static const _hybrid = 0x40;
+  bool get isHybrid => receiverMask == _hybrid;
+  bool get isPostQuantum => receiverMask == _pqReceive || isHybrid;
 
   AddressVerification._({
     required this.handle,
@@ -139,17 +142,40 @@ class AddressVerification {
         transparent == null ||
         receivers is! int ||
         receivers < 1 ||
-        receivers > _pqReceive ||
+        (receivers > _pqReceive && receivers != _hybrid) ||
         unsupported is! int ||
         limit is! int ||
         address is! String ||
         address.isEmpty ||
-        address.length > 512 ||
+        (receivers != _hybrid && address.length > 512) ||
         !address.codeUnits.every((byte) => byte >= 0x21 && byte <= 0x7e) ||
         active.name != kSignerNetwork) {
       // Rust derives the verdict and component states, and native checks the
       // kind and receiver mask, before this display-only result arrives.
       throw const NativeFailure('invalid_address_result');
+    }
+    if (receivers == _hybrid) {
+      final validVerdict = active != detected
+          ? verdict == AddressVerdict.wrongNetwork &&
+                orchard == AddressComponentState.notChecked
+          : switch (verdict) {
+              AddressVerdict.ownedReceive =>
+                orchard == AddressComponentState.ownedReceive,
+              AddressVerdict.ownedChange =>
+                orchard == AddressComponentState.ownedChange,
+              AddressVerdict.foreign =>
+                orchard == AddressComponentState.foreign,
+              _ => false,
+            };
+      if (!validVerdict ||
+          kind != AddressKind.ua ||
+          !isHybridAddress(address, detected.name) ||
+          unsupported != 0 ||
+          limit != 0 ||
+          sapling != AddressComponentState.absent ||
+          transparent != AddressComponentState.absent) {
+        throw const NativeFailure('invalid_address_result');
+      }
     }
     return AddressVerification._(
       handle: handle,

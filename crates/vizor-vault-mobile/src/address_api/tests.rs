@@ -309,7 +309,7 @@ fn corrupted_protected_payload_is_terminal_and_failure_shape_is_zero() {
     assert_eq!(result.verdict, 0);
     assert_eq!(result.address_len, 0);
     assert!(result.original_address.iter().all(|byte| *byte == 0));
-    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 560);
+    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 2676);
     assert_eq!(std::mem::align_of::<VaultAddressVerificationResult>(), 4);
     assert_eq!(
         std::mem::offset_of!(VaultAddressVerificationResult, original_address),
@@ -343,7 +343,7 @@ fn failed_result_packaging_cancels_only_a_successfully_completed_address() {
             result,
             handle.clone(),
             |_, bytes| {
-                assert_eq!(bytes.len(), 556);
+                assert_eq!(bytes.len(), 2672);
                 Err(VaultNativeStatus::Internal)
             },
             |exact| {

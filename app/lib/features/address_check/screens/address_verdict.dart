@@ -166,6 +166,7 @@ bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
     result.orchardState == AddressComponentState.foreign;
 
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
+  AddressKind.ua when result.isHybrid => 'Hybrid PQ shielded',
   AddressKind.ua when result.isPostQuantum => ScreenCopy.postQuantumAddress,
   AddressKind.ua when result.receiverMask & ~0x05 == 0 =>
     ScreenCopy.addressResultShielded,

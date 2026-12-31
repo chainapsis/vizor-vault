@@ -23,6 +23,11 @@ use crate::{AccountContext, MAX_REVIEW_ADDRESS_BYTES, NetworkId};
 
 pub const MAX_ADDRESS_RECOGNITION_BYTES: usize = 4096;
 pub const MAX_SCANNED_ADDRESS_BYTES: usize = MAX_REVIEW_ADDRESS_BYTES;
+/// Exact ASCII lengths of standalone inline Revision 2 hybrid receivers.
+pub const MAINNET_HYBRID_ADDRESS_BYTES: usize = 2622;
+pub const TESTNET_HYBRID_ADDRESS_BYTES: usize = 2626;
+/// Bounded parsing also supports diagnosing a different network prefix.
+pub const MAX_HYBRID_ADDRESS_BYTES: usize = 3072;
 /// Provisional, pending host measurement and Root's candidate-default review.
 pub const TRANSPARENT_SEARCH_LIMIT: u32 = 256;
 const CHECK_INTERVAL: u32 = 8;
@@ -33,6 +38,8 @@ pub const P2SH: u32 = 0x08;
 pub const OTHER: u32 = 0x10;
 /// Verification only. Recognition and unmatched PQ receivers retain OTHER.
 pub const PQ_RECEIVE: u32 = 0x20;
+/// Standalone PQHybridIronwood R2 UA verification mask.
+pub const PQ_HYBRID_IRONWOOD: u32 = 0x40;
 const UNSUPPORTED: u32 = P2SH | OTHER;
 const ALL_RECEIVERS: u32 = ORCHARD | P2PKH | SAPLING | UNSUPPORTED;
 
@@ -163,6 +170,35 @@ impl AddressEvidence {
                 && self.search_limit == 0
             {
                 Ok(V::OwnedReceive)
+            } else {
+                Err(invalid)
+            };
+        }
+        if self.receiver_mask == PQ_HYBRID_IRONWOOD {
+            return if self.kind == AddressKind::Ua
+                && self.active_network != AddressNetwork::Regtest
+                && self.sapling_state == S::Absent
+                && self.transparent_state == S::Absent
+                && self.unsupported_mask == 0
+                && self.search_limit == 0
+            {
+                if self.detected_network != self.active_network
+                    && self.orchard_state != S::NotChecked
+                {
+                    return Err(invalid);
+                }
+                if self.detected_network == AddressNetwork::Regtest {
+                    Ok(V::UnavailableNetwork)
+                } else if self.detected_network != self.active_network {
+                    Ok(V::WrongNetwork)
+                } else {
+                    match self.orchard_state {
+                        S::OwnedReceive => Ok(V::OwnedReceive),
+                        S::OwnedChange => Ok(V::OwnedChange),
+                        S::Foreign => Ok(V::Foreign),
+                        _ => Err(invalid),
+                    }
+                }
             } else {
                 Err(invalid)
             };
@@ -452,12 +488,37 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
     }
 }
 
+pub(crate) fn hybrid_receiver(
+    encoded: &str,
+) -> Option<(NetworkType, zcash_keys::hybrid::PQHybridIronwood)> {
+    let network = match encoded.len() {
+        MAINNET_HYBRID_ADDRESS_BYTES => NetworkType::Main,
+        TESTNET_HYBRID_ADDRESS_BYTES => NetworkType::Test,
+        _ if encoded.starts_with("zuregtest1") && encoded.len() <= MAX_HYBRID_ADDRESS_BYTES => {
+            NetworkType::Regtest
+        }
+        _ => return None,
+    };
+    let receiver = zcash_keys::hybrid::PQHybridIronwood::parse(network, encoded)?;
+    (receiver.encode(network) == encoded).then_some((network, receiver))
+}
+
 pub fn recognize_address(encoded: &str) -> Result<AddressRecognition, AddressCheckError> {
     if encoded.len() > MAX_ADDRESS_RECOGNITION_BYTES {
         return Err(AddressCheckError::ResourceLimit);
     }
     if encoded.is_empty() || !encoded.is_ascii() {
         return Err(AddressCheckError::InvalidInput);
+    }
+    if let Some((network, _)) = hybrid_receiver(encoded)
+        && network != NetworkType::Regtest
+    {
+        return Ok(AddressRecognition {
+            category: RecognitionCategory::Valid,
+            detected_network: Some(network.into()),
+            kind: Some(AddressKind::Ua),
+            receiver_mask: PQ_HYBRID_IRONWOOD,
+        });
     }
     Ok(match parse(encoded) {
         Ok(parsed) => AddressRecognition {
@@ -557,6 +618,63 @@ fn sapling_scope(
     } else {
         None
     }
+}
+
+/// Check both the Ironwood receiver and its ML-KEM key against the switched account.
+pub fn verify_hybrid_address(
+    account: &AccountContext,
+    encoded: &str,
+    mut current: impl FnMut(CheckProgress) -> bool,
+) -> Result<AddressVerification, AddressCheckError> {
+    use zcash_keys::hybrid::HybridViewingKey;
+
+    let progress = CheckProgress {
+        branch_derivations: 0,
+        child_derivations: 0,
+    };
+    checkpoint(&mut current, progress)?;
+    if encoded.len() > MAX_HYBRID_ADDRESS_BYTES {
+        return Err(AddressCheckError::ResourceLimit);
+    }
+    if encoded.is_empty() || !encoded.is_ascii() || encoded.trim() != encoded {
+        return Err(AddressCheckError::InvalidInput);
+    }
+    let switched = account
+        .switched_fvk
+        .as_ref()
+        .ok_or(AddressCheckError::Unavailable)?;
+
+    let (network, hybrid) = hybrid_receiver(encoded).ok_or(AddressCheckError::NotAdmitted)?;
+    let detected_net = AddressNetwork::from(network);
+    let orchard_state = if detected_net != AddressNetwork::from(account.network) {
+        ComponentState::NotChecked
+    } else {
+        let viewing = HybridViewingKey::new((**switched).clone());
+        match viewing.diversifier_index(&hybrid) {
+            Some((Scope::External, _)) => ComponentState::OwnedReceive,
+            Some((Scope::Internal, _)) => ComponentState::OwnedChange,
+            None => ComponentState::Foreign,
+        }
+    };
+
+    checkpoint(&mut current, progress)?;
+    let evidence = AddressEvidence {
+        kind: AddressKind::Ua,
+        active_network: account.network.into(),
+        detected_network: detected_net,
+        receiver_mask: PQ_HYBRID_IRONWOOD,
+        orchard_state,
+        sapling_state: ComponentState::Absent,
+        transparent_state: ComponentState::Absent,
+        unsupported_mask: 0,
+        search_limit: 0,
+    };
+    let verdict = evidence.verdict()?;
+    Ok(AddressVerification {
+        evidence,
+        verdict,
+        original: Zeroizing::new(encoded.to_owned()),
+    })
 }
 
 /// The caller supplies the selected semantic account authority; this function

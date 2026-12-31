@@ -15,6 +15,8 @@ mod account_tests;
 #[cfg(test)]
 mod firmware_tests;
 #[cfg(test)]
+mod hybrid_tests;
+#[cfg(test)]
 mod key_switch_tests;
 #[cfg(test)]
 mod payment_tests;

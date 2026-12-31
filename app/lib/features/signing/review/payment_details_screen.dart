@@ -266,6 +266,8 @@ class PaymentDetailsScreen extends StatelessWidget {
       Section(
         label: 'Amounts',
         children: [
+          if (review.hybridEncrypted)
+            const DetailRow(label: 'Encryption', value: 'Hybrid PQ'),
           DetailRow(
             crossAxisAlignment: WrapCrossAlignment.start,
             label: switching ? 'Legacy inputs' : 'Post-quantum inputs',

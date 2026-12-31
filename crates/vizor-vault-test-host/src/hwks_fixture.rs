@@ -1,5 +1,4 @@
-//! Negative fixture following Common's a_later_hybrid_output_fits_the_same_fields.
-//! This is the raw ML-KEM test construction, never a delivery option.
+//! Synthetic wallet outputs and deterministic randomness for HWKS fixtures.
 use chacha20poly1305::{ChaCha20Poly1305, KeyInit, aead::AeadInOut};
 use libcrux_ml_kem::{ENCAPS_SEED_SIZE, KEY_GENERATION_SEED_SIZE, mlkem1024};
 use orchard::{
@@ -34,6 +33,8 @@ fn digest(personal: &[u8; 16], parts: &[&[u8]]) -> [u8; 32] {
     hash.finalize().as_bytes().try_into().unwrap()
 }
 
+/// Negative fixture following Common's a_later_hybrid_output_fits_the_same_fields.
+/// This raw ML-KEM construction is never a delivery option.
 pub fn hybrid_output(
     note: Note,
     memo: [u8; 512],
@@ -86,4 +87,10 @@ pub fn random_output(
     use rand::{SeedableRng, rngs::StdRng};
     let mut rng = StdRng::from_seed(*note.rseed().as_bytes());
     JoinSplitOutput::encrypt(Some(ovk), note, memo, &mut rng).unwrap()
+}
+
+/// Reproduce wallet-libraries' hybrid_addresses_match_the_firmware RNG stream.
+pub fn hybrid_rng() -> impl rand::CryptoRng {
+    use rand::{SeedableRng, rngs::StdRng};
+    StdRng::from_seed([7; 32])
 }

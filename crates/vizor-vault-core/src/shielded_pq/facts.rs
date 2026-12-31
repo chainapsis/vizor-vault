@@ -75,6 +75,7 @@ impl Summary {
 pub(super) struct Output {
     pub value: u64,
     pub recipient: Option<String>,
+    pub hybrid: bool,
     pub memo: Option<Vec<u8>>,
 }
 
@@ -112,6 +113,7 @@ pub struct PaymentSummary {
     pub change: u64,
     pub total_leaving_zat: u64,
     pub fee: u64,
+    pub hybrid_encrypted: bool,
     pub request_id: [u8; 32],
     pub sighash: [u8; 32],
 }

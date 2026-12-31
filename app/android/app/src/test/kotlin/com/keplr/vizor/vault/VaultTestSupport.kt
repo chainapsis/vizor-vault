@@ -125,7 +125,7 @@ internal fun addressClassification(category: Int = 1, network: Int = 2, kind: In
 internal fun addressVerificationPacket(address: ByteArray = syntheticReceiveAddress(), verdict: Int = 1,
     orchardState: Int = 1, receiverMask: Int = 1, unsupportedMask: Int = 0,
     saplingState: Int = 0, transparentState: Int = 0, searchLimit: Int = 0, activeNetwork: Int = 2,
-    detectedNetwork: Int = 2, kind: Int = 1, status: Int = 0): ByteArray = ByteBuffer.allocate(560).apply {
+    detectedNetwork: Int = 2, kind: Int = 1, status: Int = 0): ByteArray = ByteBuffer.allocate(2676).apply {
     putInt(status)
     if (status == 0) {
         putInt(verdict).putInt(kind).putInt(activeNetwork).putInt(detectedNetwork).putInt(receiverMask)

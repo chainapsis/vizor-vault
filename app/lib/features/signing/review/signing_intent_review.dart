@@ -373,7 +373,9 @@ class SigningIntentReview extends StatelessWidget {
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewOutputSummary(0),
             child: PayeeCard(
-              kind: recipient.owned
+              kind: shielded?.hybridEncrypted == true
+                  ? 'Hybrid PQ shielded'
+                  : recipient.owned
                   ? ScreenCopy.verifiedThisAccount
                   // The card names a claimed own address; signing proves the claim.
                   : recipient.claimedOwn
@@ -463,7 +465,9 @@ class SigningIntentReview extends StatelessWidget {
             key: ValueKey('verified-value-output-summary-$index'),
             identifier: VaultSemanticIds.reviewOutputSummary(index),
             child: PayeeCard(
-              kind: recipient.owned
+              kind: shielded?.hybridEncrypted == true
+                  ? 'Hybrid PQ shielded'
+                  : recipient.owned
                   ? ScreenCopy.verifiedThisAccount
                   // The card names a claimed own address; signing proves the claim.
                   : recipient.claimedOwn
