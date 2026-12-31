@@ -337,6 +337,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       ),
     );
+    _refreshSecuritySettings(epoch);
   }
 
   Future<void> _openUnlockMethod() async {
@@ -348,14 +349,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         initialReadFailed: _unlockSettingsReadFailed,
       ),
     );
-    if (!mounted ||
-        epoch != controller.walletPresentationEpoch ||
-        !controller.canManageWalletSecurity) {
-      return;
-    }
-    _unlockRead = null;
-    _signingRead = null;
-    _loadUnlockSettingsWhenAvailable();
+    _refreshSecuritySettings(epoch);
   }
 
   Future<void> _openUnlockMethodFromSigning() async {
@@ -372,6 +366,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ),
     );
+    _refreshSecuritySettings(epoch);
+  }
+
+  void _refreshSecuritySettings(int epoch) {
     if (!mounted ||
         epoch != controller.walletPresentationEpoch ||
         !controller.canManageWalletSecurity) {
@@ -699,7 +697,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? () => unawaited(_openUnlockMethod())
                       : null,
                 ),
-                ..._vaultKeyboardRows(),
                 _Row(
                   valueIdentity: ValueKey((
                     VaultSemanticIds.settingsSigning,
@@ -707,6 +704,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   )),
                   icon: VaultIcons.sign,
                   title: 'Ask before signing',
+                  value: hidden
+                      ? null
+                      : _currentSigningSettings?.policyLabel ??
+                            (_signingSettingsReadFailed
+                                ? ShellCopy.couldnTLoadTapToRetry
+                                : ShellCopy.loading),
                   identifier: VaultSemanticIds.settingsSigning,
                   keepTitleOnOneLine: true,
                   onPressed: hidden
@@ -715,6 +718,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? () => unawaited(_openSigningSettings())
                       : null,
                 ),
+                ..._vaultKeyboardRows(),
                 _Row(
                   valueIdentity: ValueKey((
                     VaultSemanticIds.settingsSecurityLog,

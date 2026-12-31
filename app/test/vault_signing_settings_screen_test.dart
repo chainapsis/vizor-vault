@@ -747,7 +747,7 @@ void main() {
                 of: row,
                 matching: find.text(settings.policyLabel),
               );
-              expect(value, findsNothing);
+              expect(value, findsOneWidget);
               expect(
                 find.descendant(
                   of: row,
@@ -838,6 +838,26 @@ void main() {
     }
   }
 
+  testWidgets('Settings reloads the confirmed policy on signing page return', (
+    tester,
+  ) async {
+    final pending = Completer<VaultSigningSettings>();
+    final (rig, _) = await mount(tester, read: () => pending.future);
+    final row = vaultControl(VaultSemanticIds.settingsSigning);
+    Finder summary(String label) =>
+        find.descendant(of: row, matching: find.text(label));
+    expect(summary(ShellCopy.loading), findsOneWidget);
+    pending.complete(_pin);
+    await tester.pumpAndSettle();
+    expect(summary('PIN'), findsOneWidget);
+    await open(tester);
+    rig.vault.onReadSigningSettings = () async => _both;
+    await tester.tap(find.byType(BackChevron));
+    await tester.pumpAndSettle();
+    expect(summary('PIN, then Face ID'), findsOneWidget);
+    expect(rig.vault.signingSettingsChanges, isEmpty);
+  });
+
   testWidgets('draft choice never authenticates or changes the saved summary', (
     tester,
   ) async {
@@ -879,7 +899,7 @@ void main() {
           of: vaultControl(VaultSemanticIds.settingsSigning),
           matching: find.text('PIN'),
         ),
-        findsNothing,
+        findsOneWidget,
       );
     } finally {
       semantics.dispose();
@@ -925,7 +945,7 @@ void main() {
             of: vaultControl(VaultSemanticIds.settingsSigning),
             matching: find.text(cancelled ? 'PIN' : 'PIN, then Face ID'),
           ),
-          findsNothing,
+          findsOneWidget,
         );
       },
     );
@@ -990,7 +1010,7 @@ void main() {
             of: row,
             matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
           ),
-          findsNothing,
+          findsOneWidget,
         );
         expect(
           find.descendant(of: row, matching: find.text(ShellCopy.loading)),
@@ -1054,8 +1074,7 @@ void main() {
                 of: row,
                 matching: find.text(failed ? 'PIN' : 'PIN, then Face ID'),
               ),
-              findsNothing,
-              reason: 'Returning from a terminal Save keeps the parent row free of policy summaries.',
+              findsOneWidget,
             );
           } else {
             await captureDesignSurface(
@@ -1416,7 +1435,7 @@ void main() {
         of: vaultControl(VaultSemanticIds.settingsSigning),
         matching: find.text('PIN'),
       ),
-      findsNothing,
+      findsOneWidget,
     );
     expect(rig.vault.signingSettingsChanges, isEmpty);
   });
