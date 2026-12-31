@@ -29,6 +29,7 @@ class _ConnectionGuidesState extends State<_ConnectionGuides> {
 
   @override
   Widget build(BuildContext context) => GroupCard(
+    dividerIndent: _connectionLabelInset,
     children: [
       for (final guide in _Guide.values)
         if (guide != _Guide.location || widget.includeLocation)
@@ -72,7 +73,7 @@ class _GuideRow extends StatelessWidget {
           builder: (context, pressed) => ColoredBox(
             color: pressed ? colors.surfaceSunken : Colors.transparent,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: const EdgeInsets.fromLTRB(12, 10, 16, 10),
               child: Row(
                 children: [
                   Expanded(
@@ -84,7 +85,7 @@ class _GuideRow extends StatelessWidget {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             _icon(colors.ink),
-                            const SizedBox(width: 14),
+                            const SizedBox(width: StatusRow.compactIconGap),
                             Flexible(
                               child: Text(
                                 guide.label,
@@ -144,7 +145,7 @@ class _GuideRow extends StatelessWidget {
                 ),
           child: Padding(
             padding: EdgeInsets.only(
-              left: largeText ? 12 : 56,
+              left: largeText ? 12 : _connectionLabelInset,
               right: largeText ? 12 : 16,
               bottom: 12,
             ),
@@ -155,8 +156,9 @@ class _GuideRow extends StatelessWidget {
     );
   }
 
-  Widget _icon(Color ink) => SizedBox.square(
-    dimension: 26,
+  Widget _icon(Color ink) => SizedBox(
+    width: 22,
+    height: 26,
     child: Center(
       child: switch (guide) {
         _Guide.airplane => Icon(VaultIcons.airplane, size: 22, color: ink),

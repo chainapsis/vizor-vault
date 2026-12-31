@@ -59,8 +59,8 @@ class AndroidConnectionFacts extends StatelessWidget {
     final valueStyle = style.copyWith(fontWeight: FontWeight.w600);
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
     final inset = largeText ? 12.0 : 16.0;
-    final mark = largeText ? 18.0 : 26.0;
-    final gap = largeText ? 8.0 : 14.0;
+    const mark = StatusRow.compactIconSize;
+    const gap = StatusRow.compactIconGap;
     Size textSize(
       String text,
       TextStyle style, [
@@ -166,11 +166,11 @@ class AndroidConnectionFacts extends StatelessWidget {
                                   )
                                 : VaultIcon(
                                     ok ? VaultGlyph.check : VaultGlyph.warning,
-                                    size: ok ? mark : 18,
+                                    size: mark,
                                     color: ink,
                                   ),
                           ),
-                          SizedBox(width: gap),
+                          const SizedBox(width: gap),
                           Expanded(
                             child: stacked
                                 ? Column(

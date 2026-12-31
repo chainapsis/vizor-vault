@@ -7,6 +7,7 @@ import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
 import '../theme/tokens.dart';
 import 'pressable.dart';
+import 'vault_icon.dart';
 import 'warn_mark.dart';
 import 'balanced_text.dart';
 import '../motion/swap.dart';
@@ -84,13 +85,11 @@ class StatusGlyph extends StatelessWidget {
     this.state, {
     super.key,
     this.size = 26,
-    this.warningSize,
     this.currentUi = false,
   });
 
   final CheckState state;
   final double size;
-  final double? warningSize;
   final bool currentUi;
 
   @override
@@ -109,7 +108,7 @@ class StatusGlyph extends StatelessWidget {
                 icon: VaultIcons.warnFill,
                 color: c.warn,
               )
-            : WarnMark(key: const ValueKey('warn'), size: warningSize ?? size),
+            : WarnMark(key: const ValueKey('warn'), size: size),
       CheckState.pending => SizedBox(
         key: const ValueKey('pending'),
         width: size,
@@ -155,7 +154,7 @@ class StatusRow extends StatelessWidget {
     required this.label,
     required this.state,
     this.value,
-    this.warningSize,
+    this.compactIcon = false,
     this.currentUi = false,
     this.reservePendingValue = false,
   });
@@ -163,16 +162,39 @@ class StatusRow extends StatelessWidget {
   final String label;
   final CheckState state;
   final String? value;
-
-  /// Shrinks the amber disc without moving the label or changing row height.
-  final double? warningSize;
+  final bool compactIcon;
   final bool currentUi;
   final bool reservePendingValue;
 
   String? get _value => state == CheckState.pending ? 'Checking…' : value;
 
-  Widget _glyph({bool currentUi = false}) =>
-      StatusGlyph(state, currentUi: currentUi, warningSize: warningSize);
+  static const compactIconSize = 18.0;
+  static const compactIconGap = 12.0;
+
+  double get _iconSize => compactIcon ? compactIconSize : 26;
+  double get _iconGap => compactIcon ? compactIconGap : 14;
+
+  Widget _glyph(BuildContext context) {
+    if (!compactIcon) return StatusGlyph(state, currentUi: currentUi);
+    final ok = state == CheckState.ok;
+    return SizedBox(
+      width: _iconSize,
+      height: 26,
+      child: Center(
+        child: ok || state == CheckState.warn
+            ? Swap(
+                scale: .8,
+                child: VaultIcon(
+                  ok ? VaultGlyph.check : VaultGlyph.warning,
+                  key: ValueKey(state),
+                  size: _iconSize,
+                  color: ok ? context.colors.ok : context.colors.warnInk,
+                ),
+              )
+            : StatusGlyph(state, size: _iconSize, currentUi: currentUi),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -233,11 +255,12 @@ class StatusRow extends StatelessWidget {
           final valueWidth = actualWidth < pendingWidth
               ? pendingWidth
               : actualWidth;
+          final labelWidth =
+              constraints.maxWidth - _iconSize - _iconGap - 12 - valueWidth;
           final stacked =
               _value != null &&
               (widestWord(_value!, valueStyle) > valueWidth ||
-                  widestWord(label, labelStyle) >
-                      constraints.maxWidth - 26 - 14 - 12 - valueWidth);
+                  widestWord(label, labelStyle) > labelWidth);
           final labelText = BalancedText(label, style: labelStyle);
           final valueText = _value == null
               ? null
@@ -256,8 +279,8 @@ class StatusRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    _glyph(),
-                    const SizedBox(width: 14),
+                    _glyph(context),
+                    SizedBox(width: _iconGap),
                     Expanded(child: labelText),
                   ],
                 ),
@@ -268,8 +291,8 @@ class StatusRow extends StatelessWidget {
           }
           return Row(
             children: [
-              _glyph(),
-              const SizedBox(width: 14),
+              _glyph(context),
+              SizedBox(width: _iconGap),
               Expanded(child: labelText),
               if (_value != null) ...[
                 const SizedBox(width: 12),
@@ -301,8 +324,8 @@ class StatusRow extends StatelessWidget {
       child: LayoutBuilder(
         builder: (context, constraints) => Row(
           children: [
-            _glyph(currentUi: true),
-            const SizedBox(width: 14),
+            _glyph(context),
+            SizedBox(width: _iconGap),
             Expanded(
               child: Text(label, style: t.body.copyWith(color: c.ink)),
             ),

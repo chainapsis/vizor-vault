@@ -1,5 +1,9 @@
 part of 'home_connection_warning.dart';
 
+// Both cards align their dividers and guide tips with the row labels.
+const _connectionLabelInset =
+    16.0 + StatusRow.compactIconSize + StatusRow.compactIconGap;
+
 class _ConnectionRemediation extends StatefulWidget {
   const _ConnectionRemediation({
     required this.connections,
@@ -310,6 +314,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
             )
           else
             GroupCard(
+              dividerIndent: _connectionLabelInset,
               children: [
                 if (path != null)
                   Semantics(
@@ -318,7 +323,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                     excludeSemantics: true,
                     label: ModelCopy.connectionPath(observation),
                     child: StatusRow(
-                      warningSize: 20,
+                      compactIcon: true,
                       label: ScreenCopy.network,
                       state:
                           observation.networkStatus ==
@@ -331,7 +336,7 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
                 if (location != ConnectionSetting.unknown)
                   MergeSemantics(
                     child: StatusRow(
-                      warningSize: 20,
+                      compactIcon: true,
                       label: ScreenCopy.locationServices,
                       state: location == ConnectionSetting.on
                           ? CheckState.warn
