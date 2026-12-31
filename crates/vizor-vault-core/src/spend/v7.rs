@@ -928,7 +928,7 @@ mod tests {
     fn request(context: &SigningAccountContext, pczt: Vec<u8>) -> SigningRequest {
         SigningRequest::new(
             RequestId::new([4; 32]),
-            NetworkId::Testnet,
+            context.account_context().network(),
             context.account_context().account_commitment(),
             pczt,
         )
@@ -1269,11 +1269,11 @@ mod tests {
     }
 
     #[derive(Clone)]
-    struct ScheduledNu9;
+    struct ScheduledNu9(NetworkId);
 
     impl Parameters for ScheduledNu9 {
         fn network_type(&self) -> zcash_protocol::consensus::NetworkType {
-            zcash_protocol::consensus::NetworkType::Test
+            network_params(self.0).network_type()
         }
 
         fn activation_height(
@@ -1282,20 +1282,30 @@ mod tests {
         ) -> Option<BlockHeight> {
             match upgrade {
                 zcash_protocol::consensus::NetworkUpgrade::Nu9 => Some(EXPIRY_HEIGHT.into()),
-                _ => network_params(NetworkId::Testnet).activation_height(upgrade),
+                _ => network_params(self.0).activation_height(upgrade),
             }
         }
     }
 
     #[test]
     fn nu9_zip333_requires_a_schedule_and_commits_to_the_exact_branch() {
-        use crate::SupportedConsensusBranch::Nu9;
+        for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+            check_nu9_schedule(network);
+        }
+    }
+
+    fn check_nu9_schedule(network: NetworkId) {
+        use crate::SupportedConsensusBranch::{Nu8, Nu9};
         use zakura_pq_keys::{
             PqKeyIndex, PqKeyOrigin, PqKeyPolicy, PqKeyScope, PqSignRequest, PqSigner as _,
             SeedPqSigner,
         };
-        let w = wallet();
-        let c = context(&w);
+        let params = ScheduledNu9(network);
+        let w = PqWallet::public_on(network, "").unwrap();
+        let export =
+            vizor_vault_test_host::round_fixture::account_from_seed(network, w.seed()).unwrap();
+        let c = SigningAccountContext::from_account_export(&export).unwrap();
+        let previous = SpendPolicy::provisional_exact(network, Nu8);
         let nu8 = w.build(&w.payment().unwrap()).unwrap().pczt;
         let bytes = replaced(
             &nu8,
@@ -1304,9 +1314,9 @@ mod tests {
         );
         let branch = crate::TransactionBranch::from_pczt(&bytes, bytes.len()).unwrap();
         assert_eq!(branch.rules(), Nu9);
-        let p = SpendPolicy::provisional_exact(NetworkId::Testnet, branch);
+        let p = SpendPolicy::provisional_exact(network, branch);
         let req = request(&c, bytes.clone());
-        for policy in [policy(), p] {
+        for policy in [previous, p] {
             assert_eq!(
                 c.validate_member(policy, &req, SpendScope::Single).err(),
                 Some(SpendError::UnsupportedConsensusBranch)
@@ -1319,7 +1329,7 @@ mod tests {
                 c.account_context(),
                 c.transparent_context(),
                 SpendScope::Single,
-                &ScheduledNu9,
+                &params,
             )
         };
         for (expiry, error) in [
@@ -1334,10 +1344,10 @@ mod tests {
             );
             assert_eq!(scheduled(&request(&c, invalid)).err(), Some(error));
         }
-        assert!(Nu9.v7_target(&ScheduledNu9, 499_999_999).is_ok());
+        assert!(Nu9.v7_target(&params, 499_999_999).is_ok());
         let mut current = scheduled(&req).unwrap();
         let mut prior = analyze(
-            policy(),
+            previous,
             &request(&c, nu8),
             c.account_context(),
             c.transparent_context(),
@@ -1352,7 +1362,7 @@ mod tests {
 
         // Sign the public fixture with the wallet library and verify against both domains.
         let seed = secrecy::SecretVec::new(w.seed().to_vec());
-        let mut signer = SeedPqSigner::new(&seed, &ScheduledNu9, EXPIRY_HEIGHT.into()).unwrap();
+        let mut signer = SeedPqSigner::new(&seed, &params, EXPIRY_HEIGHT.into()).unwrap();
         let mut signatures = vec![];
         current
             .pczt
@@ -1360,7 +1370,7 @@ mod tests {
                 let signed = signer
                     .sign(&[PqSignRequest {
                         origin: PqKeyOrigin {
-                            network: ScheduledNu9.network_type(),
+                            network: params.network_type(),
                             account: zip32::AccountId::ZERO,
                             policy: PqKeyPolicy::first_slice(),
                             scope: PqKeyScope::External,

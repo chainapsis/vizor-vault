@@ -182,7 +182,6 @@ fn scan_first(bytes: &[u8], facts: u32, kind: u32) -> Result<(Work, u64)> {
             ViewingStale,
             ViewingUnavailable,
             NetworkMismatch,
-            MainnetBlockedPendingAudit,
             HybridNotSupported,
         ]
         .into_iter()

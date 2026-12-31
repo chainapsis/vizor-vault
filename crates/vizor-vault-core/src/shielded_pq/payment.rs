@@ -1,14 +1,13 @@
 //! HWKS v15 shielded-only payment.
 use super::{
-    Account, KeySwitchError as Error, PaymentReview, facts::PaymentFacts, key_switch, pq_shielded,
-    rebuild, sighash, wire,
+    Account, KeySwitchError as Error, PaymentReview, facts::PaymentFacts, pq_shielded, rebuild,
+    sighash, wire,
 };
 use zcash_primitives::transaction::v7::pq_shielded::FeeInputs;
 use zcash_protocol::consensus::BranchId;
 
 impl Account {
     pub fn review_pq_shielded(&self, bytes: &[u8], tip: u32) -> Result<PaymentReview, Error> {
-        key_switch::network(self.network)?;
         let (terms, mut r) = wire::start(bytes, b"HWKS\x0f\x03")?;
         let count = terms.count;
         pq_shielded::shape(

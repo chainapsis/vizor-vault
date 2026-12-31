@@ -1,11 +1,4 @@
-use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Network, Output, Summary};
-
-pub(super) fn network(network: Network) -> Result<(), Error> {
-    if network == Network::Mainnet {
-        return Err(Error::MainnetBlockedPendingAudit);
-    }
-    Ok(())
-}
+use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Output, Summary};
 
 pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, splits: usize) -> Result<(), Error> {
     if !nu9 || !(1..=2).contains(&splits) {
@@ -105,7 +98,6 @@ impl Totals {
 }
 
 pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
-    network(f.network)?;
     let mut totals = Totals::default();
     for split in &f.splits {
         totals.add_inputs(split.inputs.iter().map(|(value, _)| *value));

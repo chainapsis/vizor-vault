@@ -31,7 +31,6 @@ enum VaultStatusCode {
   static let expiryOutOfRange: UInt32 = 31
   static let pqTransparentNotOwned: UInt32 = 33
   static let unreviewableMemo: UInt32 = 35
-  static let mainnetBlockedPendingAudit: UInt32 = 36
   static let hybridNotSupported: UInt32 = 37
 }
 
@@ -86,7 +85,6 @@ enum VaultNativeStatusTable {
     VaultNativeStatusRow(status: 31, category: .refusal, channelCode: "vault_expiry_out_of_range", refusalCause: "expiry_out_of_range"), // ExpiryOutOfRange
     VaultNativeStatusRow(status: 33, category: .refusal, channelCode: "vault_pq_transparent_not_owned", refusalCause: "pq_transparent_not_owned"), // PqTransparentNotOwned
     VaultNativeStatusRow(status: 35, category: .refusal, channelCode: "vault_unreviewable_memo", refusalCause: "unreviewable_memo"), // UnreviewableMemo
-    VaultNativeStatusRow(status: 36, category: .refusal, channelCode: "vault_mainnet_blocked_pending_audit", refusalCause: "mainnet_blocked_pending_audit"), // MainnetBlockedPendingAudit
     VaultNativeStatusRow(status: 37, category: .refusal, channelCode: "vault_hybrid_not_supported", refusalCause: "hybrid_not_supported"), // HybridNotSupported
   ]
 
@@ -127,9 +125,9 @@ enum VaultNativeStatusTable {
     5: "notChecked",
   ]
 
-  static let unifiedPacketStatuses: Set<UInt32> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 35, 36, 37]
+  static let unifiedPacketStatuses: Set<UInt32> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 35, 37]
 
-  static let unifiedRefusalStatuses: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 35, 36, 37]
+  static let unifiedRefusalStatuses: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 35, 37]
 
   static let roundInvalidatingRefusals: Set<UInt32> = [3, 11]
 
@@ -195,7 +193,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -235,7 +232,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -275,7 +271,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -315,7 +310,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return nil // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return nil
     }
@@ -355,7 +349,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -395,7 +388,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -435,7 +427,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -475,7 +466,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -515,7 +505,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -555,7 +544,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -595,7 +583,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .storage
     }
@@ -635,7 +622,6 @@ enum VaultNativeStatusTable {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
@@ -675,7 +661,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -715,7 +700,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -755,7 +739,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -795,7 +778,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -835,7 +817,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -875,7 +856,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 35: return .storage // UnreviewableMemo
-    case 36: return .storage // MainnetBlockedPendingAudit
     case 37: return .storage // HybridNotSupported
     default: return .storage
     }
@@ -915,7 +895,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -955,7 +934,6 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 36: return .native // MainnetBlockedPendingAudit
     case 37: return .native // HybridNotSupported
     default: return .native
     }
@@ -995,7 +973,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 35: return .storage // UnreviewableMemo
-    case 36: return .storage // MainnetBlockedPendingAudit
     case 37: return .storage // HybridNotSupported
     default: return .storage
     }
@@ -1035,7 +1012,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 35: return .storage // UnreviewableMemo
-    case 36: return .storage // MainnetBlockedPendingAudit
     case 37: return .storage // HybridNotSupported
     default: return .storage
     }
@@ -1075,7 +1051,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 35: return .storage // UnreviewableMemo
-    case 36: return .storage // MainnetBlockedPendingAudit
     case 37: return .storage // HybridNotSupported
     default: return .storage
     }
@@ -1115,7 +1090,6 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 35: return .storage // UnreviewableMemo
-    case 36: return .storage // MainnetBlockedPendingAudit
     case 37: return .storage // HybridNotSupported
     default: return .storage
     }
@@ -1139,7 +1113,6 @@ enum VaultNativeStatusTable {
     "mixed_purpose",
     "expiry_out_of_range",
     "unreviewable_memo",
-    "mainnet_blocked_pending_audit",
     "hybrid_not_supported",
   ]
 }
@@ -1179,7 +1152,6 @@ extension IOSVaultFailure {
     case 31: return .rustStatus(status) // ExpiryOutOfRange
     case 33: return .rustStatus(status) // PqTransparentNotOwned
     case 35: return .rustStatus(status) // UnreviewableMemo
-    case 36: return .rustStatus(status) // MainnetBlockedPendingAudit
     case 37: return .rustStatus(status) // HybridNotSupported
     default: return nil
     }
@@ -1206,7 +1178,6 @@ extension IOSVaultFailure {
     case .expiryOutOfRange: return "expiry_out_of_range"
     case .pqTransparentNotOwned: return "pq_transparent_not_owned"
     case .unreviewableMemo: return "unreviewable_memo"
-    case .mainnetBlockedPendingAudit: return "mainnet_blocked_pending_audit"
     case .hybridNotSupported: return "hybrid_not_supported"
     default: return nil
     }
@@ -1233,7 +1204,6 @@ extension IOSVaultFailure {
     case .expiryOutOfRange: return "vault_expiry_out_of_range"
     case .pqTransparentNotOwned: return "vault_pq_transparent_not_owned"
     case .unreviewableMemo: return "vault_unreviewable_memo"
-    case .mainnetBlockedPendingAudit: return "vault_mainnet_blocked_pending_audit"
     case .hybridNotSupported: return "vault_hybrid_not_supported"
     default: return nil
     }
@@ -1258,7 +1228,6 @@ extension IOSVaultFailure {
     "expiry_out_of_range",
     "pq_transparent_not_owned",
     "unreviewable_memo",
-    "mainnet_blocked_pending_audit",
     "hybrid_not_supported",
   ]
 }

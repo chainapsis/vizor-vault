@@ -12,10 +12,6 @@ void main() {
     );
     expect(VaultNativeStatus.pqTransparentNotOwned.wireValue, 33);
     expect(
-      VaultNativeStatus.fromWire(36),
-      VaultNativeStatus.mainnetBlockedPendingAudit,
-    );
-    expect(
       VaultNativeStatus.fromWire(37),
       VaultNativeStatus.hybridNotSupported,
     );
@@ -34,6 +30,7 @@ void main() {
     17,
     18,
     32,
+    36,
     38,
     39,
     0x100000000,

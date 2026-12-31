@@ -479,7 +479,7 @@ fn shielded_keys_are_canonical_independent_and_outside_account_identity() {
     proto::field(&mut nested, 3, &[3; 32]);
     proto::field(&mut nested, 4, &[4; 64]);
     assert_eq!(nested.len(), 140);
-    for base in [fixture("testnet"), paired_fixture()] {
+    for base in [fixture("mainnet"), fixture("testnet"), paired_fixture()] {
         let original = account(decode(&base).unwrap());
         let body = |value: &[u8]| {
             let mut b = base.clone();

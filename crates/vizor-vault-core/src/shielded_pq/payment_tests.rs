@@ -14,13 +14,12 @@ use orchard::{
 use vizor_vault_test_host::hwks_fixture::{
     hybrid_output, ironwood_opaque_payload_hash, random_output,
 };
-use zcash_address::unified::{self, Encoding};
 use zcash_primitives::transaction::v7::{
     Header,
     ironwood_joinsplit::{Effects, EncryptedJoinSplit, JoinSplit, JoinSplitKind},
 };
 use zcash_protocol::{
-    consensus::{BranchId, NetworkType},
+    consensus::BranchId,
     memo::MemoBytes,
     value::{ZatBalance, Zatoshis},
 };
@@ -91,13 +90,7 @@ impl Host {
         let spent = inputs::<N>(&mut self.notes, &a.switched, NoteVersion::V3, salt);
         let other = FullViewingKey::from(&SpendingKey::from_bytes([19; 32]).unwrap());
         let to = other.address_at(0u32, Scope::External);
-        self.recipient = ua(to);
-        if a.network == Network::Testnet {
-            self.recipient = unified::Address::decode(&self.recipient)
-                .unwrap()
-                .2
-                .encode(&NetworkType::Test);
-        }
+        self.recipient = ua(a.network, to);
         let change = if opt.foreign_change {
             to
         } else {
@@ -128,7 +121,7 @@ impl Host {
             } else if opt.oversized_address {
                 "x".repeat(2621)
             } else if opt.wrong_recipient {
-                ua(other.address_at(1u32, Scope::External))
+                ua(a.network, other.address_at(1u32, Scope::External))
             } else {
                 self.recipient.clone()
             };
@@ -213,7 +206,15 @@ fn payment_does_not_release_a_signature_that_fails_self_verification() {
 
 #[test]
 fn payment_signature_round_trip() {
-    let a = account();
+    check_payment_signature(account());
+}
+
+#[test]
+fn mainnet_payment_signature_round_trip() {
+    check_payment_signature(Account::derive(Network::Mainnet, 0, &[7; 32]).unwrap());
+}
+
+fn check_payment_signature(a: Account) {
     let host = Host::build(&a, 1, true, Options::default());
     let bytes = host.bytes();
     let review = a.review_pq_shielded(&bytes, 999).unwrap();
@@ -225,6 +226,7 @@ fn payment_signature_round_trip() {
             .unwrap()
     );
     let summary = review.summary().clone();
+    assert_eq!(summary.network, a.network);
     assert_eq!(summary.total_leaving_zat, 900_000);
     assert_eq!(summary.sighash, host.digest);
     assert_eq!(summary.recipient, host.recipient);
@@ -487,6 +489,8 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
     let ctx = crate::AccountContext::from_account_export(&export).unwrap();
     let a = Account::derive(Network::Testnet, 0, seed).unwrap();
     let other = Account::derive(Network::Testnet, 0, &[0x72; 64]).unwrap();
+    // Regtest shares Testnet's coin type, but cannot approve a Testnet round.
+    let regtest = Account::derive(Network::Regtest, 0, seed).unwrap();
     for (format, body) in [
         (
             RequestFormat::HwksKeySwitch,
@@ -517,6 +521,10 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
         let request = build(1);
         assert!(matches!(
             other.review_request(&ctx, &request, 999),
+            Err(Error::InvalidKey)
+        ));
+        assert!(matches!(
+            regtest.review_request(&ctx, &request, 999),
             Err(Error::InvalidKey)
         ));
         let (review, binding) = a.review_request(&ctx, &request, 999).unwrap();
@@ -550,15 +558,6 @@ fn public_testnet_hwks_vectors() {
     let wallet = vizor_vault_test_host::pq_wallet::PqWallet::public("").unwrap();
     let account = Account::derive(Network::Testnet, 0, wallet.seed()).unwrap();
     let expiry = Some(5_000_000);
-    let check = |name: &str, bytes: Vec<u8>| {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../vizor-vault-store/tests/hwks")
-            .join(format!("{name}.hwks"));
-        if std::env::var_os("VAULT_WRITE_HWKS_FIXTURES").is_some() {
-            std::fs::write(&path, &bytes).unwrap();
-        }
-        assert_eq!(std::fs::read(path).unwrap(), bytes, "{name}");
-    };
     for (name, options) in [
         ("self", Switch::default()),
         (
@@ -601,10 +600,53 @@ fn public_testnet_hwks_vectors() {
             },
         ),
     ] {
-        check(name, build(&account, Switch { expiry, ..options }).bytes());
+        check_vector(name, build(&account, Switch { expiry, ..options }).bytes());
     }
-    check(
+    check_vector(
         "payment",
+        Host::build(
+            &account,
+            0,
+            true,
+            Options {
+                expiry,
+                ..Default::default()
+            },
+        )
+        .bytes(),
+    );
+}
+
+fn check_vector(name: &str, bytes: Vec<u8>) {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../vizor-vault-store/tests/hwks")
+        .join(format!("{name}.hwks"));
+    if std::env::var_os("VAULT_WRITE_HWKS_FIXTURES").is_some() {
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    assert_eq!(std::fs::read(path).unwrap(), bytes, "{name}");
+}
+
+#[test]
+fn public_mainnet_hwks_vectors() {
+    use super::test_host::Options as Switch;
+    let wallet = vizor_vault_test_host::pq_wallet::PqWallet::public("").unwrap();
+    let account = Account::derive(Network::Mainnet, 0, wallet.seed()).unwrap();
+    let expiry = Some(5_000_000);
+    check_vector(
+        "mainnet-pay",
+        build(
+            &account,
+            Switch {
+                payment: true,
+                expiry,
+                ..Default::default()
+            },
+        )
+        .bytes(),
+    );
+    check_vector(
+        "mainnet-payment",
         Host::build(
             &account,
             0,

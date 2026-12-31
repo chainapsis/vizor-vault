@@ -8,7 +8,6 @@ use orchard::{
 };
 use zcash_address::unified::{Address as UnifiedAddress, Container, Encoding, Receiver};
 use zcash_primitives::transaction::v7::Header;
-use zcash_protocol::consensus::NetworkType;
 use zcash_protocol::{memo::MemoBytes, value::Zatoshis};
 use zip32::Scope;
 
@@ -114,11 +113,6 @@ fn review_address(network: Network, bytes: &[u8]) -> Result<(Address, String), E
     }
     let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidWire)?;
     let (chain, _, ua) = UnifiedAddress::decode(text).map_err(|_| Error::InvalidWire)?;
-    let expected = match network {
-        Network::Mainnet => return Err(Error::MainnetBlockedPendingAudit),
-        Network::Testnet => NetworkType::Test,
-        Network::Regtest => NetworkType::Regtest,
-    };
     // A matching Orchard receiver cannot establish that a second, unknown
     // delivery scheme permits classical encryption.
     if ua.items().iter().any(|item| {
@@ -129,7 +123,10 @@ fn review_address(network: Network, bytes: &[u8]) -> Result<(Address, String), E
     }) {
         return Err(Error::HybridNotSupported);
     }
-    if chain != expected || !ua.metadata_items().is_empty() || ua.encode(&chain) != text {
+    if chain != network.network_type()
+        || !ua.metadata_items().is_empty()
+        || ua.encode(&chain) != text
+    {
         return Err(Error::OutputMismatch);
     }
     let to = ua
@@ -146,6 +143,7 @@ fn review_address(network: Network, bytes: &[u8]) -> Result<(Address, String), E
 #[test]
 fn orchard_receiver_does_not_mask_unsupported_r2_receivers() {
     use zcash_address::unified::{PqReceiver, Revision, Uitem};
+    use zcash_protocol::consensus::NetworkType;
     let to = [7; 43];
     for extra in [
         Receiver::Unknown {

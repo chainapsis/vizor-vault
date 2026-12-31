@@ -1,4 +1,4 @@
-//! Public zero-entropy Testnet fixtures shared with store authorization tests.
+//! Public zero-entropy fixtures shared with store authorization tests.
 use super::nu8_tests::{product_begin, select};
 use super::*;
 use vizor_vault_protocol::{
@@ -9,6 +9,9 @@ use vizor_vault_protocol::{
     },
 };
 
+const MAIN_PAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/mainnet-pay.hwks");
+const MAIN_PAYMENT: &[u8] =
+    include_bytes!("../../../vizor-vault-store/tests/hwks/mainnet-payment.hwks");
 const SELF: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/self.hwks");
 const PAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/pay.hwks");
 const MAX: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/max.hwks");
@@ -18,7 +21,7 @@ const UNDERPAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/un
 const FEE: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/fee.hwks");
 
 fn request(account: AccountCommitment, body: &[u8]) -> SigningRoundRequest {
-    let format = if body == PAYMENT {
+    let format = if body == PAYMENT || body == MAIN_PAYMENT {
         RequestFormat::HwksPqShielded
     } else {
         RequestFormat::HwksKeySwitch
@@ -48,11 +51,7 @@ impl rqrr::BitGrid for &RoundResponseFrameSnapshot {
 #[test]
 fn hwks_refusals_are_terminal_before_approval() {
     for (network, body, status) in [
-        (
-            NetworkId::Mainnet,
-            SELF,
-            VaultNativeStatus::MainnetBlockedPendingAudit,
-        ),
+        (NetworkId::Mainnet, PAY, VaultNativeStatus::InvalidInput),
         (
             NetworkId::Testnet,
             HYBRID,
@@ -92,26 +91,41 @@ fn hwks_nonstandard_fees_reach_review_with_a_directional_warning() {
 
 #[test]
 fn hwks_round_review_authorization_and_display() {
-    for (body, fixture) in [
+    for (network, body, fixture) in [
         (
+            NetworkId::Testnet,
             SELF,
             include_bytes!("../../../../fixtures/app/nu9/self_upgrade.json").as_slice(),
         ),
         (
+            NetworkId::Testnet,
             PAY,
             include_bytes!("../../../../fixtures/app/nu9/pay_and_upgrade.json").as_slice(),
         ),
         (
+            NetworkId::Testnet,
             MAX,
             include_bytes!("../../../../fixtures/app/nu9/pay_and_upgrade_max.json").as_slice(),
         ),
         (
+            NetworkId::Testnet,
             PAYMENT,
             include_bytes!("../../../../fixtures/app/nu9/pq_shielded.json").as_slice(),
         ),
+        (
+            NetworkId::Mainnet,
+            MAIN_PAY,
+            include_bytes!("../../../../fixtures/app/nu9/mainnet_pay_and_upgrade.json").as_slice(),
+        ),
+        (
+            NetworkId::Mainnet,
+            MAIN_PAYMENT,
+            include_bytes!("../../../../fixtures/app/nu9/mainnet_pq_shielded.json").as_slice(),
+        ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let selection = select(NetworkId::Testnet);
+        let selection = select(network);
+        let payment = body == MAIN_PAYMENT || body == PAYMENT;
         let request = request(selection.account_commitment, body);
         let mut frames = QrFrameEncoder::for_signing_round_request(&request, 800).unwrap();
         let first = frames.next_frame().unwrap();
@@ -120,7 +134,7 @@ fn hwks_round_review_authorization_and_display() {
         // The complete v15 payment fits in the first 800-byte fragment.
         assert_eq!(
             frames.fragment_count(),
-            if body == PAYMENT {
+            if payment {
                 1
             } else if body == SELF {
                 2
@@ -130,7 +144,7 @@ fn hwks_round_review_authorization_and_display() {
         );
         assert_eq!(
             adopted.status,
-            if body == PAYMENT {
+            if payment {
                 VaultNativeStatus::Ok
             } else {
                 VaultNativeStatus::Pending
@@ -173,12 +187,12 @@ fn hwks_round_review_authorization_and_display() {
         let projected = snapshot.projected_response_geometry();
         let payload = snapshot.review_payload();
         assert_eq!(&payload[..5], b"SRVW\x02");
-        assert_eq!(payload[13], if body == PAYMENT { 3 } else { 2 });
+        assert_eq!(payload[13], if payment { 3 } else { 2 });
         assert_eq!(
             u32::from_be_bytes(payload[14..18].try_into().unwrap()) as usize,
             payload.len() - 18
         );
-        if body == PAYMENT {
+        if payment {
             assert_eq!(json["purpose"], "pq_shielded");
             assert_eq!(content["total_inputs"], 2);
             assert_eq!(content["funded_notes"], 1);
@@ -219,7 +233,11 @@ fn hwks_round_review_authorization_and_display() {
                     outputs[0]["amount_zat"],
                     if body == MAX { 380_000 } else { 90_000 }
                 );
-                assert!(outputs[0]["address"].as_str().unwrap().starts_with("utest"));
+                let prefix = match network {
+                    NetworkId::Mainnet => "u1",
+                    NetworkId::Testnet => "utest1",
+                };
+                assert!(outputs[0]["address"].as_str().unwrap().starts_with(prefix));
             }
             assert_eq!(projected.canonical_bytes, PQ_RESPONSE.bytes);
         }
@@ -261,7 +279,7 @@ fn hwks_round_review_authorization_and_display() {
         assert_eq!(meta["frameCount"], count);
         match response.children()[0].authorization().unwrap() {
             ShieldedAuthorization::KeySwitch(proof) => {
-                assert_ne!(body, PAYMENT);
+                assert!(!payment);
                 assert!((50_000..65_000).contains(&proof.len()));
                 assert_eq!(meta["coarserFrameCounts"], serde_json::json!([]));
                 assert!(display::ResponseEncoder::new(&response, size, 441).is_err());
@@ -271,7 +289,7 @@ fn hwks_round_review_authorization_and_display() {
                 ));
             }
             ShieldedAuthorization::PqShielded(signature) => {
-                assert_eq!(body, PAYMENT);
+                assert!(payment);
                 assert_eq!(signature.len(), 8954);
                 assert_eq!(size, projected.canonical_bytes);
             }
@@ -332,16 +350,18 @@ fn hwks_round_review_authorization_and_display() {
 }
 
 #[test]
-#[ignore = "regenerate public Testnet NU9 reviews"]
+#[ignore = "regenerate public NU9 reviews"]
 fn write_nu9_reviews() {
-    for (body, name) in [
-        (SELF, "self_upgrade"),
-        (PAY, "pay_and_upgrade"),
-        (MAX, "pay_and_upgrade_max"),
-        (PAYMENT, "pq_shielded"),
+    for (network, body, name) in [
+        (NetworkId::Testnet, SELF, "self_upgrade"),
+        (NetworkId::Testnet, PAY, "pay_and_upgrade"),
+        (NetworkId::Testnet, MAX, "pay_and_upgrade_max"),
+        (NetworkId::Testnet, PAYMENT, "pq_shielded"),
+        (NetworkId::Mainnet, MAIN_PAY, "mainnet_pay_and_upgrade"),
+        (NetworkId::Mainnet, MAIN_PAYMENT, "mainnet_pq_shielded"),
     ] {
         let _guard = crate::lock_process_owner_for_test();
-        let selection = select(NetworkId::Testnet);
+        let selection = select(network);
         let scan = product_begin();
         intake_tests::feed(&scan, &request(selection.account_commitment, body));
         let hidden = camera_stopped(&scan).unwrap().hidden;

@@ -294,7 +294,6 @@ fn review_hwks(
     let prepared = identity
         .prepare_hwks_request(request)
         .map_err(|error| match error {
-            Error::MainnetBlockedPendingAudit => VaultNativeStatus::MainnetBlockedPendingAudit,
             Error::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
             Error::InvalidExpiry => VaultNativeStatus::ExpiryOutOfRange,
             Error::InvalidKey | Error::ReviewChanged => VaultNativeStatus::BindingMismatch,

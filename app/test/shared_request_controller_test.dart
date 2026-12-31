@@ -1610,12 +1610,6 @@ void main() {
   test('typed request refusals preserve cause before any approval', () async {
     for (final (code, expected) in [
       (
-        'mainnet_blocked_pending_audit',
-        const ControllerMessage(
-          ControllerMessageCode.mainnetBlockedPendingAudit,
-        ),
-      ),
-      (
         'hybrid_not_supported',
         const ControllerMessage(ControllerMessageCode.hybridNotSupported),
       ),

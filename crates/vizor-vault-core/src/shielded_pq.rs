@@ -1,9 +1,4 @@
 //! Bonsai Lite account export and independent HWKS review/authorization.
-//!
-//! Mainnet stays blocked pending independent Hinoki audit. In Common b0631d3
-//! device.rs:204-224 wipes preimage bits, but prover advice containing sk and
-//! working memory still need verified erasure on completion, cancellation and
-//! failure. Upstream SpendingKey is Copy, so transient copies need review too.
 mod authorize;
 mod facts;
 mod key_switch;
@@ -52,6 +47,26 @@ use zeroize::Zeroizing;
 use zip32::fingerprint::SeedFingerprint;
 
 use crate::{AccountContext, Error, network_params};
+
+impl From<NetworkId> for Network {
+    fn from(network: NetworkId) -> Self {
+        match network {
+            NetworkId::Mainnet => Self::Mainnet,
+            NetworkId::Testnet => Self::Testnet,
+        }
+    }
+}
+
+impl Network {
+    fn network_type(self) -> zcash_protocol::consensus::NetworkType {
+        use zcash_protocol::consensus::NetworkType;
+        match self {
+            Self::Mainnet => NetworkType::Main,
+            Self::Testnet => NetworkType::Test,
+            Self::Regtest => NetworkType::Regtest,
+        }
+    }
+}
 
 fn signer(secrets: &mut DeviceSecrets) -> SigningKey {
     SigningKey::from_seed(
@@ -173,10 +188,7 @@ impl Account {
         request: &SigningRoundRequest,
         tip: u32,
     ) -> Result<(ReviewedRequest, ReviewHash), KeySwitchError> {
-        if request.network() == NetworkId::Mainnet {
-            return Err(KeySwitchError::MainnetBlockedPendingAudit);
-        }
-        if self.network != Network::Testnet
+        if self.network != Network::from(request.network())
             || context.network() != request.network()
             || context.account_index().value() != self.index
             || context.account_commitment() != request.account_commitment()
@@ -205,7 +217,6 @@ impl Account {
 
     /// Supply the trusted local chain tip. HWKS carries neither network nor tip.
     pub fn review(&self, request: &[u8], tip: u32) -> Result<KeySwitchReview, KeySwitchError> {
-        key_switch::network(self.network)?;
         key_switch::review(rebuild::facts(self, request, tip)?)
     }
 }

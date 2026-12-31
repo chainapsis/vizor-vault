@@ -9,7 +9,6 @@ pub enum Network {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum KeySwitchError {
-    MainnetBlockedPendingAudit,
     InvalidKey,
     MissingChange,
     ZeroFee,

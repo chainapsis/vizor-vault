@@ -30,7 +30,7 @@ pub(super) fn account() -> Account {
     Account::derive(Network::Regtest, 0, &[7; 32]).unwrap()
 }
 
-pub(super) fn ua(address: Address) -> String {
+pub(super) fn ua(network: Network, address: Address) -> String {
     unified::Address::try_from_items(
         Revision::R0,
         vec![Uitem::Data(Receiver::Orchard(
@@ -38,7 +38,7 @@ pub(super) fn ua(address: Address) -> String {
         ))],
     )
     .unwrap()
-    .encode(&NetworkType::Regtest)
+    .encode(&network.network_type())
 }
 
 pub struct Host {
@@ -234,14 +234,9 @@ pub fn build(a: &Account, options: Options) -> Host {
                 } else if options.oversized_address {
                     "x".repeat(513)
                 } else if options.wrong_address {
-                    ua(internal)
-                } else if a.network == Network::Testnet {
-                    unified::Address::decode(&ua(payee))
-                        .unwrap()
-                        .2
-                        .encode(&NetworkType::Test)
+                    ua(a.network, internal)
                 } else {
-                    ua(payee)
+                    ua(a.network, payee)
                 }
             } else {
                 String::new()

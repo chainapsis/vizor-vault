@@ -646,9 +646,6 @@ abstract final class ScreenCopy {
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
-  static const mainnetBlockedPendingAuditTitle = 'Mainnet upgrades are on hold';
-  static const mainnetBlockedPendingAuditDetail =
-      'Shielded key upgrades and post-quantum shielded payments are unavailable on Mainnet until the security audit is complete.';
   static const hybridNotSupportedTitle = 'Unsupported shielded format';
   static const hybridNotSupportedDetail =
       'Vault can’t verify this type of shielded transaction yet. Create a new request in Vizor Wallet using a supported format.';

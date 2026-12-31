@@ -582,7 +582,7 @@ impl VaultProcessViewingIdentity {
         &self.binding
     }
 
-    /// The offline Testnet signer has no live tip. Reject expiries at or
+    /// The offline signer has no live tip. Reject expiries at or
     /// before the last scheduled upgrade, never taking a tip from the QR.
     pub fn prepare_hwks_request(
         &self,
@@ -593,9 +593,6 @@ impl VaultProcessViewingIdentity {
     > {
         use vizor_vault_core::shielded_pq::KeySwitchError;
         use zcash_protocol::consensus::NetworkUpgrade;
-        if request.network() == NetworkId::Mainnet || self.binding.network == NetworkId::Mainnet {
-            return Err(KeySwitchError::MainnetBlockedPendingAudit);
-        }
         let floor = crate::network_params(self.binding.network)
             .activation_height(NetworkUpgrade::Nu8)
             .ok_or(KeySwitchError::InvalidExpiry)?;
@@ -877,7 +874,7 @@ impl VaultMaterial {
         if !operation.matches_lease(lease) {
             return Err(Round(SigningRoundFinishError::LeaseMismatch));
         }
-        if self.network != NetworkId::Testnet || authorized.binding.network != self.network {
+        if authorized.binding.network != self.network {
             return Err(Round(SigningRoundFinishError::IdentityMismatch));
         }
         let seed = match passphrase {
@@ -894,7 +891,7 @@ impl VaultMaterial {
             return Err(Round(SigningRoundFinishError::IdentityMismatch));
         }
         let account = vizor_vault_core::shielded_pq::Account::derive(
-            vizor_vault_core::shielded_pq::Network::Testnet,
+            self.network.into(),
             self.account_index.value(),
             seed.as_slice(),
         )

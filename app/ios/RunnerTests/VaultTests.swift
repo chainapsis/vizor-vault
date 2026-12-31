@@ -4085,7 +4085,7 @@ final class VaultTests: XCTestCase {
 
   func testOnlyReviewedRequestRefusalsKeepTheirNativeStatus() {
     // Independent of the generated switch. Owner faults retain separate handling.
-    let expected: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 35, 36, 37]
+    let expected: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 35, 37]
     for status in Array(UInt32(0)...39) + [UInt32.max] {
       let refusal: IOSVaultFailure? = expected.contains(status) ? .rustStatus(status) : nil
       XCTAssertEqual(IOSVaultFailure.requestRefusal(status), refusal)
@@ -4121,9 +4121,8 @@ final class VaultTests: XCTestCase {
     XCTAssertEqual(IOSVaultFailure.requestRefusal(35), .rustStatus(35))
     XCTAssertEqual(IOSVaultFailure.ownerFailure(35), .rustStatus(35))
     XCTAssertEqual(IOSVaultFailure.unreviewableMemo.channelCode, "vault_unreviewable_memo")
-    XCTAssertEqual(IOSVaultFailure.mainnetBlockedPendingAudit.channelCode, "vault_mainnet_blocked_pending_audit")
     XCTAssertEqual(IOSVaultFailure.hybridNotSupported.channelCode, "vault_hybrid_not_supported")
-    for status: UInt32 in [24, 25, 38, 39] {
+    for status: UInt32 in [24, 25, 36, 38, 39] {
       XCTAssertNil(IOSVaultFailure.requestRefusal(status))
     }
   }
