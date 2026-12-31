@@ -687,7 +687,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   title: 'Unlock method',
                   value: hidden
                       ? null
-                      : _currentUnlockSettings?.credentialLabel ??
+                      : _currentUnlockSettings?.methodLabel ??
                             (_unlockSettingsReadFailed
                                 ? ShellCopy.couldnTLoadTapToRetry
                                 : ShellCopy.loading),

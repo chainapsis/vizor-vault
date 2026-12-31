@@ -493,15 +493,22 @@ void main() {
     expect(find.text('Main'), findsOneWidget);
   });
 
-  for (final (platform, scale) in [
-    (TargetPlatform.iOS, 1.0),
-    (TargetPlatform.android, 1.0),
-    (TargetPlatform.iOS, 2.0),
-    (TargetPlatform.android, 2.0),
+  for (final (platform, width, scale) in [
+    for (final platform in [TargetPlatform.iOS, TargetPlatform.android]) ...[
+      (platform, 375, 1.0),
+      (platform, 375, 2.0),
+      (platform, 320, 2.0),
+    ],
   ]) {
+    final viewport = (
+      name: '$width-${platform.name}-light',
+      size: Size(width.toDouble(), 812),
+      textScale: scale,
+      brightness: Brightness.light,
+    );
     for (final password in [false, true]) {
       testWidgets(
-        'confirmed unlock and signing steps agree $platform $scale password=$password',
+        'Settings shows the confirmed unlock method ${viewport.name} $scale password=$password',
         (tester) async {
           final vault = MemoryVaultService(
             state: VaultState.locked,
@@ -535,12 +542,7 @@ void main() {
           };
           final boundary = await _mount(
             tester,
-            (
-              name: 'labels',
-              size: const Size(375, 812),
-              textScale: scale,
-              brightness: Brightness.light,
-            ),
+            viewport,
             vault: vault,
             platform: platform,
           );
@@ -548,8 +550,7 @@ void main() {
               .widget<SettingsScreen>(find.byType(SettingsScreen))
               .controller;
           final credential = password ? 'Password' : 'PIN';
-          if (platform == TargetPlatform.android &&
-              const bool.fromEnvironment('VAULT_CAPTURE_UNLOCK_STEPS')) {
+          if (const bool.fromEnvironment('VAULT_CAPTURE_UNLOCK_STEPS')) {
             await Scrollable.ensureVisible(
               tester.element(
                 vaultControl(VaultSemanticIds.settingsUnlockMethod),
@@ -562,12 +563,7 @@ void main() {
               boundaryKey: boundary,
               scenario:
                   'settings-unlock-${password ? 'password' : 'pin'}-$scale',
-              viewport: (
-                name: '375-android-light',
-                size: const Size(375, 812),
-                textScale: scale,
-                brightness: Brightness.light,
-              ),
+              viewport: viewport,
               primaryControls: [
                 VaultSemanticIds.settingsUnlockMethod,
                 VaultSemanticIds.settingsSigning,
@@ -595,13 +591,22 @@ void main() {
                 of: row,
                 matching: find.text(expected),
               );
-              expect(
-                value,
-                id == VaultSemanticIds.settingsUnlockMethod &&
-                        expected == credential
-                    ? findsOneWidget
-                    : findsNothing,
-              );
+              if (id == VaultSemanticIds.settingsUnlockMethod) {
+                expect(value, findsOneWidget);
+                expect(
+                  tester.getSemantics(row).label,
+                  'Unlock method, $expected',
+                );
+                expect(
+                  tester.renderObject<RenderParagraph>(value).didExceedMaxLines,
+                  isFalse,
+                );
+                final bounds = tester.getRect(row);
+                final text = tester.getRect(value);
+                expect(text.intersect(bounds), text);
+              } else {
+                expect(value, findsNothing);
+              }
               final title = find.descendant(
                 of: row,
                 matching: find.text(
