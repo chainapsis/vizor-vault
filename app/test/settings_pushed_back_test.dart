@@ -7,11 +7,13 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/settings/screens/offline_update_screen.dart';
+import 'package:vizor_vault/features/settings/screens/security_log_screen.dart';
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -34,6 +36,44 @@ Future<void> _edgeBack(WidgetTester tester) async {
   await _frames(tester);
 }
 
+Future<void> _verifyReturn(WidgetTester tester, Finder parentText) async {
+  final gesture = await tester.startGesture(const Offset(1, 380));
+  await gesture.moveBy(const Offset(140, 0));
+  await tester.pump();
+  final child = tester.element(find.byType(StepScaffold).last);
+  final route = ModalRoute.of(child)!;
+  var last = 140.0;
+  var popped = false;
+  await gesture.up();
+  for (var frame = 0; frame < 32; frame++) {
+    await tester.pump(const Duration(milliseconds: 16));
+    if (child.mounted && route.isCurrent) {
+      final x = tester
+          .getTopLeft(find.byElementPredicate((e) => identical(e, child)))
+          .dx;
+      expect(x, greaterThanOrEqualTo(last - .01));
+      last = x;
+    } else {
+      popped = true;
+    }
+    final fades = <double>[];
+    tester.element(parentText).visitAncestorElements((element) {
+      if (element.widget case FadeTransition(opacity: final animation)) {
+        fades.add(animation.value);
+      }
+      return true;
+    });
+    expect(fades, isNotEmpty);
+    expect(
+      fades,
+      everyElement(closeTo(1, .001)),
+      reason: 'return frame $frame',
+    );
+  }
+  expect(last, greaterThan(350));
+  expect(popped, isTrue);
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
@@ -43,6 +83,7 @@ void main() {
     ('unlock', VaultSemanticIds.settingsUnlockMethod),
     ('offline', VaultSemanticIds.settingsProtection),
     ('signing', VaultSemanticIds.settingsSigning),
+    ('signing nested', VaultSemanticIds.settingsSigning),
     ('log empty', VaultSemanticIds.settingsSecurityLog),
     ('log list', VaultSemanticIds.settingsSecurityLog),
     ('log loading', VaultSemanticIds.settingsSecurityLog),
@@ -74,7 +115,7 @@ void main() {
               'events': [
                 if (page.$1 == 'log list')
                   for (var i = 0; i < 20; i++)
-                    {'kind': 4, 'timestamp': 1000 + i},
+                    {'kind': 4, 'day': 1000 + i, 'count': 1},
               ],
             };
           }
@@ -95,10 +136,10 @@ void main() {
             null,
           );
         });
-        rig.vault.signingSettings = const VaultSigningSettings(
+        rig.vault.signingSettings = VaultSigningSettings(
           usesPassword: false,
           biometricName: 'Face ID',
-          biometricEnabled: true,
+          biometricEnabled: page.$1 != 'signing nested',
           biometricAvailable: true,
           policy: VaultSigningPolicy.credential,
         );
@@ -118,12 +159,58 @@ void main() {
         await Scrollable.ensureVisible(tester.element(entry), alignment: 0.5);
         await _frames(tester);
         await tester.tap(entry);
+        if (const {
+          'unlock',
+          'offline',
+          'signing',
+          'log list',
+        }.contains(page.$1)) {
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 32));
+          final regions = find.descendant(
+            of: find.byType(StepScaffold).last,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Reveal &&
+                  widget.enabled &&
+                  widget.child is! SizedBox,
+            ),
+          );
+          double opacity(Finder region) => tester
+              .widget<FadeTransition>(
+                find
+                    .descendant(
+                      of: region,
+                      matching: find.byType(FadeTransition),
+                    )
+                    .first,
+              )
+              .opacity
+              .value;
+          expect(opacity(regions.first), inExclusiveRange(0, 1));
+          expect(opacity(regions.last), 0);
+        }
         await _frames(tester);
         final scaffold = find.byType(StepScaffold).last;
         expect(scaffold, findsOneWidget);
         final navigator = Navigator.of(tester.element(scaffold));
         expect(navigator.canPop(), isTrue);
+        if (page.$1 == 'signing nested') {
+          final unlock = vaultControl(
+            VaultSemanticIds.settingsSigningUnlockMethod,
+          );
+          await tester.ensureVisible(unlock);
+          await tester.pumpAndSettle();
+          await tester.tap(unlock);
+          await tester.pumpAndSettle();
+          await _verifyReturn(
+            tester,
+            find.text('Vizor Vault asks for this every time it signs.'),
+          );
+        }
         if (page.$1 == 'log list') {
+          expect(find.byType(SecurityLogEntry), findsNWidgets(20));
           await tester.dragFrom(const Offset(185, 450), const Offset(0, -160));
           await _frames(tester);
         }
@@ -164,7 +251,7 @@ void main() {
     await tester.tap(vaultControl(VaultSemanticIds.settingsOfflineUpdate));
     await _frames(tester);
     expect(find.byType(OfflineUpdateScreen), findsOneWidget);
-    await _edgeBack(tester);
+    await _verifyReturn(tester, find.text('Update before trying again.'));
     expect(find.byType(OfflineUpdateScreen), findsNothing);
     expect(find.byType(RequestRefusalPage), findsOneWidget);
     expect(closes, 0);

@@ -4,6 +4,8 @@ import '../../../app/app_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/motion/reveal.dart';
+import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/theme/tokens.dart';
 import '../../../core/design/theme/vault_icons.dart';
@@ -81,15 +83,35 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
             ),
           )
         : null;
-    const guide = Column(
+    final animate = !VaultMotion.reduced(context);
+    Widget region(int index, Widget child) => Reveal(
+      index: index,
+      enabled: animate,
+      replayOnReturn: false,
+      child: child,
+    );
+    final guide = Column(
       children: [
-        _ConnectStep(
-          1,
-          'Vizor Wallet · 2nd phone',
-          'Go to Import account › Connect Vizor Vault.',
+        region(
+          0,
+          const _ConnectStep(
+            1,
+            'Vizor Wallet · 2nd phone',
+            'Go to Import account › Connect Vizor Vault.',
+          ),
         ),
-        _ConnectStep(2, 'Vizor Vault · This phone', ScreenCopy.chooseAccountQr),
-        _ConnectStep(3, 'Vizor Wallet · 2nd phone', 'Scan the QR.'),
+        region(
+          1,
+          const _ConnectStep(
+            2,
+            'Vizor Vault · This phone',
+            ScreenCopy.chooseAccountQr,
+          ),
+        ),
+        region(
+          2,
+          const _ConnectStep(3, 'Vizor Wallet · 2nd phone', 'Scan the QR.'),
+        ),
       ],
     );
     final options = Column(
@@ -132,7 +154,7 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
                       ),
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [guide, options],
+                        children: [guide, region(3, options)],
                       ),
                     ),
                   ),

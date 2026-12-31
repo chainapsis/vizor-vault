@@ -9,7 +9,6 @@ import '../theme/theme.dart';
 import '../../copy/screen_copy.dart';
 import '../theme/design_tokens.dart';
 import '../theme/tokens.dart' show VaultColors, VaultRadius, VaultSpace;
-import '../motion/vault_motion.dart';
 import 'vault_components.dart';
 import 'vault_sheet.dart';
 import 'scroll_affordance.dart';

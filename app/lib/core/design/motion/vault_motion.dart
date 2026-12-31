@@ -8,7 +8,7 @@ import '../theme/design_tokens.dart';
 import '../widgets/secret_text_field.dart';
 import 'reveal.dart';
 
-const double _iosBackEdgeWidth = 20;
+const double vaultBackEdgeWidth = 20;
 const double _iosBackDistance = 64;
 const double _iosBackVelocity = 500;
 const double _iosBackFlickDistance = 16;
@@ -21,35 +21,129 @@ class VaultBackPageRoute extends PageRouteBuilder<void> {
         transitionDuration: Duration.zero,
         reverseTransitionDuration: Duration.zero,
         allowSnapshotting: false,
-        transitionsBuilder: (context, animation, _, child) =>
-            _slide(context, 1 - animation.value, child),
+        transitionsBuilder: transition,
       );
+
+  static const _floor = .0001;
+
+  static Widget transition(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondary,
+    Widget child,
+  ) {
+    final cover = secondary.value;
+    return vaultBackSlide(
+      context,
+      animation.value <= _floor ? 1 : 1 - animation.value,
+      VaultRevealScope(
+        enabled: cover == 0 && VaultRevealScope.enabledOf(context),
+        child: child,
+      ),
+      uncover: cover > _floor && cover < 1 ? 1 - cover : 0,
+    );
+  }
 
   // A partial route animation makes the previous OverlayEntry paint again.
   // Keep the route alive until its original, guarded Back action actually pops.
   void preview(double progress) {
-    if (isActive) controller!.value = (1 - progress).clamp(.0001, 1.0);
+    if (isActive) controller!.value = (1 - progress).clamp(_floor, 1.0);
   }
 }
 
-Widget _slide(BuildContext context, double progress, Widget child) =>
-    FractionalTranslation(
-      translation: Offset(
-        Directionality.of(context) == TextDirection.rtl ? -progress : progress,
-        0,
+/// Move a departing page by [progress] or uncover a live destination by
+/// [uncover]. Keep the same subtree mounted at rest and throughout the drag.
+Widget vaultBackSlide(
+  BuildContext context,
+  double progress,
+  Widget child, {
+  double uncover = 0,
+}) {
+  final depth = uncover > 0 && uncover < 1 && !VaultMotion.reduced(context)
+      ? 1 - uncover
+      : 0.0;
+  final x = progress - .30 * depth;
+  return FractionalTranslation(
+    translation: Offset(
+      Directionality.of(context) == TextDirection.rtl ? -x : x,
+      0,
+    ),
+    child: AbsorbPointer(
+      absorbing: progress > 0,
+      child: Stack(
+        fit: StackFit.passthrough,
+        clipBehavior: Clip.none,
+        children: [
+          RepaintBoundary(child: child),
+          if (depth > 0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ColoredBox(
+                  key: const ValueKey('vault-back-veil'),
+                  color: Colors.black.withValues(alpha: .10 * depth),
+                ),
+              ),
+            ),
+          if (progress > 0)
+            const PositionedDirectional(
+              start: -16,
+              width: 16,
+              top: 0,
+              bottom: 0,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: AlignmentDirectional.centerStart,
+                      end: AlignmentDirectional.centerEnd,
+                      colors: [Color(0x00000000), Color(0x24000000)],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
-      child: AbsorbPointer(
-        absorbing: progress > 0,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            boxShadow: progress > 0
-                ? const [BoxShadow(color: Color(0x24000000), blurRadius: 16)]
-                : null,
-          ),
-          child: child,
-        ),
-      ),
+    ),
+  );
+}
+
+/// A release carries only motion data. An overlay can retire its form
+/// immediately and continue the same travel on an empty public surface.
+final class VaultBackRelease {
+  const VaultBackRelease._(
+    this.progress,
+    this._commit,
+    this._velocity,
+    this._width,
+  );
+
+  final double progress;
+  final bool _commit;
+  final double _velocity;
+  final double _width;
+
+  TickerFuture animate(AnimationController controller) {
+    final remaining = _commit ? 1 - progress : progress;
+    var duration = (_commit ? VaultMotion.base : VaultMotion.quick) * remaining;
+    final speed = _commit ? _velocity : -_velocity;
+    Curve curve = Curves.easeOutCubic;
+    if (speed >= _iosBackVelocity && remaining > 0 && _width > 0) {
+      // Match the finger's speed at release and ease to rest. Shorten
+      // very fast flicks so the cubic stays monotonic.
+      final distance = remaining * _width;
+      final travel = Duration(microseconds: (1.5e6 * distance / speed).round());
+      if (travel < duration) duration = travel;
+      final slope = speed * duration.inMicroseconds / (1e6 * distance);
+      curve = Cubic(1 / 3, slope / 3, 2 / 3, 1);
+    }
+    return controller.animateTo(
+      _commit ? 1 : 0,
+      duration: duration,
+      curve: curve,
     );
+  }
+}
 
 /// Predictive back arrives outside hit testing. Honor covers above a Navigator.
 class VaultBackGate extends InheritedWidget {
@@ -80,11 +174,22 @@ class VaultIosEdgeBack extends StatefulWidget {
     this.sectionBack = false,
     this.dismissImmediately = false,
     this.canPreview,
+    this.onSlideStart,
+    this.onOverlayCommit,
+    this.holdLanding = false,
+    this.allowEdgeBack = true,
   });
 
   final bool enabled;
-  final VoidCallback onBack;
-  final VoidCallback? onSystemBack;
+  final FutureOr<void> Function() onBack;
+  final FutureOr<void> Function()? onSystemBack;
+  final ValueChanged<Animation<double>>? onSlideStart;
+
+  /// A local overlay already has a live destination underneath. Hand its
+  /// position to the owner on release so it can retire input synchronously.
+  final ValueChanged<VaultBackRelease>? onOverlayCommit;
+  final bool holdLanding;
+  final bool allowEdgeBack;
   final bool canPop;
   final Object? identity;
   final WidgetBuilder? backdrop;
@@ -106,6 +211,8 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
   double _width = 0;
   bool _tracking = false;
   bool _landing = false;
+  WidgetBuilder? _landingBackdrop;
+  int _attempt = 0;
   bool _blocked = false;
 
   @override
@@ -136,12 +243,24 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
   @override
   void didUpdateWidget(VaultIosEdgeBack oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (_landing && widget.identity == oldWidget.identity) {
+      if (oldWidget.holdLanding && !widget.holdLanding) _reset();
+      return;
+    }
     if (!widget.enabled ||
         widget.identity != oldWidget.identity ||
         widget.sectionBack != oldWidget.sectionBack ||
         (widget.backdrop == null) != (oldWidget.backdrop == null)) {
       _detachRoute();
+      final arrived = _landing;
       _reset();
+      if (arrived) {
+        // The destination was visible underneath the departing page.
+        _landing = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _landing) setState(() => _landing = false);
+        });
+      }
     }
   }
 
@@ -172,6 +291,9 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
   void _moveRoute() => _route?.preview(_progress.value);
 
   void _reset() {
+    _attempt++;
+    _landing = false;
+    _landingBackdrop = null;
     _tracking = _committing = false;
     _distance = 0;
     _progress.reset();
@@ -197,18 +319,20 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
 
   bool _canStart() =>
       _current &&
+      widget.allowEdgeBack &&
       !_committing &&
       Theme.of(context).platform == TargetPlatform.iOS &&
-      !_editing;
+      (widget.onOverlayCommit != null || !_editing);
 
   bool get _canSlide {
     if (!_current ||
-        widget.onSystemBack == null ||
+        (widget.onSystemBack == null && widget.onOverlayCommit == null) ||
         widget.canPreview?.call() == false ||
         VaultMotion.reduced(context)) {
       return false;
     }
     final route = ModalRoute.of(context);
+    if (widget.onOverlayCommit != null) return true;
     if (route == null || route.willHandlePopInternally) return false;
     return widget.backdrop != null ||
         widget.sectionBack ||
@@ -216,9 +340,12 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
   }
 
   void _begin(double progress) {
+    widget.onSlideStart?.call(_progress.view);
     _tracking = true;
     final route = ModalRoute.of(context);
-    if (route is VaultBackPageRoute) _route = route;
+    if (widget.onOverlayCommit == null && route is VaultBackPageRoute) {
+      _route = route;
+    }
     _progress.value = progress;
   }
 
@@ -241,9 +368,14 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
                 velocity >= _iosBackVelocity));
     _distance = 0;
     if (_tracking) {
-      _settle(commit && _canStart());
+      _settle(commit && _canStart(), velocity: velocity);
     } else if (commit && _canStart()) {
-      widget.onBack();
+      // Keep the shell settled even when the gesture has no preview.
+      if (widget.identity != null && widget.onOverlayCommit == null) {
+        unawaited(_finish(true, false));
+      } else {
+        widget.onBack();
+      }
     }
   }
 
@@ -254,7 +386,8 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
 
   @override
   bool handleStartBackGesture(PredictiveBackEvent event) {
-    if (!_canSlide ||
+    if (widget.onOverlayCommit != null ||
+        !_canSlide ||
         _committing ||
         _tracking ||
         _editing ||
@@ -304,49 +437,79 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
     }
   }
 
-  void _settle(bool commit, {bool system = false}) {
+  void _settle(bool commit, {bool system = false, double velocity = 0}) {
     _tracking = false;
     _committing = commit;
+    final release = VaultBackRelease._(
+      _progress.value,
+      commit,
+      velocity,
+      _width,
+    );
+    if (commit && widget.onOverlayCommit != null) {
+      widget.onOverlayCommit!(release);
+      _reset();
+      return;
+    }
     // Private operations must conceal and release on commit, without waiting
     // for the remaining travel. Drag and cancellation are still interactive.
     if (commit && widget.dismissImmediately) {
-      _finish(commit, system);
+      _progress.value = 1;
+      unawaited(_finish(commit, system));
       return;
     }
-    final remaining = commit ? 1 - _progress.value : _progress.value;
-    _progress
-        .animateTo(
-          commit ? 1 : 0,
-          duration: (commit ? VaultMotion.base : VaultMotion.quick) * remaining,
-          curve: Curves.easeOutCubic,
-        )
-        .then((_) => _finish(commit, system));
+    release.animate(_progress).then((_) => _finish(commit, system));
   }
 
-  void _finish(bool commit, bool system) {
+  Future<void> _finish(bool commit, bool system) async {
     if (!mounted) return;
-    _reset();
-    if (!commit || !_current || (!system && !_canStart())) return;
+    _committing = false;
+    if (!commit || !_current || (!system && !_canStart())) {
+      _reset();
+      return;
+    }
+    final route = _route;
+    _route = null;
+    final attempt = ++_attempt;
+    _committing = true;
     if (widget.identity != null) {
-      // The destination is already visible. Skip its entry fade.
-      setState(() => _landing = true);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _landing = false);
+      setState(() {
+        _landing = true;
+        _landingBackdrop = widget.backdrop;
       });
     }
-    (system ? widget.onSystemBack! : widget.onBack)();
+    try {
+      await (system ? widget.onSystemBack! : widget.onBack)();
+    } finally {
+      // Give the owner a frame to install the destination. A veto leaves
+      // the same page current and must restore its input and position.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || attempt != _attempt || widget.holdLanding) return;
+        if (route != null && route.isCurrent) route.preview(0);
+        setState(_reset);
+      });
+      WidgetsBinding.instance.scheduleFrame();
+    }
   }
 
   bool _fromLeading(PointerEvent event) {
     final x = event.localPosition.dx;
-    return (_direction > 0 ? x : _width - x) <= _iosBackEdgeWidth;
+    return (_direction > 0 ? x : _width - x) <= vaultBackEdgeWidth;
   }
 
   @override
   Widget build(BuildContext context) {
-    final preview = widget.backdrop == null
+    final backdrop = _landingBackdrop ?? widget.backdrop;
+    final surface = backdrop == null ? null : Builder(builder: backdrop);
+    final preview = surface == null
         ? null
-        : Builder(builder: widget.backdrop!);
+        : Builder(
+            builder: (context) => MediaQuery.removeViewInsets(
+              context: context,
+              removeBottom: true,
+              child: surface,
+            ),
+          );
     final child = LayoutBuilder(
       builder: (context, constraints) {
         _width = constraints.maxWidth;
@@ -372,7 +535,14 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
                     ..onCancel = _cancel,
                 ),
           },
-          child: widget.identity == null
+          child: widget.onOverlayCommit != null
+              ? AnimatedBuilder(
+                  animation: _progress,
+                  child: widget.child,
+                  builder: (context, page) =>
+                      vaultBackSlide(context, _progress.value, page!),
+                )
+              : widget.identity == null
               ? widget.child
               : _SectionBack(
                   progress: widget.sectionBack ? _progress : null,
@@ -383,9 +553,7 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
                       child: widget.child,
                     ),
                     builder: (context, page) {
-                      final value = widget.backdrop == null
-                          ? 0.0
-                          : _progress.value;
+                      final value = backdrop == null ? 0.0 : _progress.value;
                       return Stack(
                         fit: StackFit.expand,
                         children: [
@@ -397,13 +565,18 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
                                     enabled: false,
                                     child: VaultRevealScope(
                                       enabled: false,
-                                      child: preview!,
+                                      child: vaultBackSlide(
+                                        context,
+                                        0,
+                                        preview!,
+                                        uncover: value,
+                                      ),
                                     ),
                                   ),
                                 ),
                               ),
                             ),
-                          _slide(context, value, page!),
+                          vaultBackSlide(context, value, page!),
                         ],
                       );
                     },
@@ -423,11 +596,14 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
   }
 }
 
-class _SectionBack extends InheritedNotifier<Animation<double>> {
-  const _SectionBack({
-    required Animation<double>? progress,
-    required super.child,
-  }) : super(notifier: progress);
+class _SectionBack extends InheritedWidget {
+  const _SectionBack({required this.progress, required super.child});
+
+  final Animation<double>? progress;
+
+  @override
+  bool updateShouldNotify(_SectionBack oldWidget) =>
+      progress != oldWidget.progress;
 }
 
 class _EdgeHorizontalDragGestureRecognizer
@@ -553,6 +729,7 @@ class _VaultPageTransitionState extends State<VaultPageTransition>
             : Colors.transparent,
         // A fade policy change must not remount an otherwise retained page.
         child: Reveal(
+          replayOnReturn: false,
           enabled:
               widget.fadePage &&
               _reveal &&
@@ -635,18 +812,24 @@ class _VaultSectionStackState extends State<VaultSectionStack> {
   @override
   Widget build(BuildContext context) {
     final progress =
-        context
-            .dependOnInheritedWidgetOfExactType<_SectionBack>()
-            ?.notifier
-            ?.value ??
-        0;
+        context.dependOnInheritedWidgetOfExactType<_SectionBack>()?.progress ??
+        kAlwaysDismissedAnimation;
     return Stack(
       fit: StackFit.expand,
       children: [
         for (final (i, child) in widget.children.indexed)
-          Offstage(
+          AnimatedBuilder(
             key: ValueKey(i),
-            offstage: i != widget.index && !(i == 0 && progress > 0),
+            animation: progress,
+            builder: (context, page) => Offstage(
+              offstage: i != widget.index && !(i == 0 && progress.value > 0),
+              child: vaultBackSlide(
+                context,
+                i == widget.index ? progress.value : 0,
+                page!,
+                uncover: i == 0 && i != widget.index ? progress.value : 0,
+              ),
+            ),
             child: IgnorePointer(
               ignoring: i != widget.index,
               child: TickerMode(
@@ -655,10 +838,13 @@ class _VaultSectionStackState extends State<VaultSectionStack> {
                   excluding: i != widget.index,
                   child: ExcludeSemantics(
                     excluding: i != widget.index,
-                    child: _slide(
-                      context,
-                      i == widget.index ? progress : 0,
-                      Reveal(
+                    // Home is the return surface. Settings still enters
+                    // with its own stagger on each forward selection.
+                    child: VaultRevealScope(
+                      enabled:
+                          (i != 0 || i == widget.index) &&
+                          VaultRevealScope.enabledOf(context),
+                      child: Reveal(
                         enabled:
                             widget.fadePage &&
                             _changedSection &&

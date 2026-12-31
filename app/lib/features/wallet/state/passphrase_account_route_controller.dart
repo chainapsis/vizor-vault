@@ -31,6 +31,7 @@ final class PassphraseAccountRouteController extends ChangeNotifier {
       _terminal?.isCompleted == false;
   bool get presented => _phase != PassphraseAccountPhase.absent;
   bool get inputEnabled => _phase == PassphraseAccountPhase.input && !_revoked;
+  bool get cancelling => presented && _revoked;
   bool get cleanupUncertain => _cleanupUncertain;
   PassphraseAccountFeedback get feedback => _feedback;
 

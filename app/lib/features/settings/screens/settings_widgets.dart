@@ -205,6 +205,23 @@ class _ProfileCard extends StatelessWidget {
   }
 }
 
+// One paragraph layout gives both the unbroken width and the minimum
+// wrapping width, including locale-specific line breaks.
+({double full, double minimum}) _labelWidths(
+  BuildContext context,
+  String text,
+  TextStyle style,
+) {
+  final painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textScaler: MediaQuery.textScalerOf(context),
+    textDirection: Directionality.of(context),
+  )..layout();
+  final widths = (full: painter.width, minimum: painter.minIntrinsicWidth);
+  painter.dispose();
+  return widths;
+}
+
 class _Row extends StatelessWidget {
   const _Row({
     super.key,
@@ -312,25 +329,14 @@ class _Row extends StatelessWidget {
             final trailing = chevron
                 ? Icon(VaultIcons.chevronRight, size: 24, color: c.inkSecondary)
                 : null;
-            var longest = 0.0;
-            for (final word in title.split(RegExp(r'\s+'))) {
-              final painter = TextPainter(
-                text: TextSpan(
-                  text: word,
-                  style: t.callout.copyWith(
-                    fontWeight: MediaQuery.boldTextOf(context)
-                        ? FontWeight.bold
-                        : FontWeight.w500,
-                  ),
-                ),
-                textScaler: MediaQuery.textScalerOf(context),
-                textDirection: Directionality.of(context),
-              )..layout();
-              if (painter.width > longest) longest = painter.width;
-              painter.dispose();
-            }
+            final measurementStyle = t.callout.copyWith(
+              fontWeight: MediaQuery.boldTextOf(context)
+                  ? FontWeight.bold
+                  : FontWeight.w500,
+            );
+            final titleWidths = _labelWidths(context, title, measurementStyle);
             final narrow =
-                longest >
+                titleWidths.minimum >
                 outer.maxWidth -
                     (leading == null ? 0 : 40) -
                     (trailing == null ? 0 : 30);
@@ -350,24 +356,6 @@ class _Row extends StatelessWidget {
                       valueColor ??
                       c.inkSecondary,
                 );
-                double widthOf(String text, TextStyle style) {
-                  final painter = TextPainter(
-                    text: TextSpan(
-                      text: text,
-                      style: style.copyWith(
-                        fontWeight: MediaQuery.boldTextOf(context)
-                            ? FontWeight.bold
-                            : FontWeight.w500,
-                      ),
-                    ),
-                    textScaler: MediaQuery.textScalerOf(context),
-                    textDirection: Directionality.of(context),
-                  )..layout();
-                  final width = painter.width;
-                  painter.dispose();
-                  return width;
-                }
-
                 final titleText = Text(
                   title,
                   key: ValueKey(title),
@@ -377,32 +365,28 @@ class _Row extends StatelessWidget {
                 final text = value;
                 if (text == null) return label;
                 final markWidth = valueMark == null ? 0.0 : 26.0;
-                final naturalValue = widthOf(text, valueStyle) + markWidth;
+                final valueWidths = _labelWidths(
+                  context,
+                  text,
+                  measurementStyle,
+                );
+                final naturalValue = valueWidths.full + markWidth;
                 final preserveTitle =
                     keepTitleOnOneLine &&
                     MediaQuery.textScalerOf(context).scale(16) <= 20;
                 final valueBudget = preserveTitle
-                    ? (box.maxWidth - widthOf(title, titleStyle) - 12).clamp(
+                    ? (box.maxWidth - titleWidths.full - 12).clamp(
                         0.0,
                         valueMaxWidth,
                       )
                     : valueMaxWidth;
                 final valueWidth = naturalValue.clamp(0.0, valueBudget);
-                final longestValueWord = text
-                    .split(RegExp(r'\s+'))
-                    .map((word) => widthOf(word, valueStyle))
-                    .fold(0.0, (a, b) => a > b ? a : b);
                 final titleWidth = box.maxWidth - valueWidth - 12;
-                final largestWord = title
-                    .split(RegExp(r'\s+'))
-                    .map((word) => widthOf(word, titleStyle))
-                    .fold(0.0, (a, b) => a > b ? a : b);
                 final stacked =
-                    (preserveTitle && valueBudget < longestValueWord) ||
-                    titleWidth < largestWord ||
+                    (preserveTitle && valueBudget < valueWidths.minimum) ||
+                    titleWidth < titleWidths.minimum ||
                     (MediaQuery.textScalerOf(context).scale(16) > 20 &&
-                        widthOf(title, titleStyle) + naturalValue + 12 >
-                            box.maxWidth);
+                        titleWidths.full + naturalValue + 12 > box.maxWidth);
                 Widget valueView() => Swap(
                   alignment: stacked
                       ? AlignmentDirectional.centerStart
@@ -549,20 +533,11 @@ class _BoolRow extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, box) {
                 final style = context.type.callout;
-                final scaler = MediaQuery.textScalerOf(context);
-                var widestWord = 0.0;
-                for (final word in [
-                  title,
-                  ?detail,
-                ].join(' ').split(RegExp(r'\s+'))) {
-                  final painter = TextPainter(
-                    text: TextSpan(text: word, style: style),
-                    textScaler: scaler,
-                    textDirection: Directionality.of(context),
-                  )..layout();
-                  if (painter.width > widestWord) widestWord = painter.width;
-                  painter.dispose();
-                }
+                final widestWord = _labelWidths(
+                  context,
+                  [title, ?detail].join(' '),
+                  style,
+                ).minimum;
                 // Current Material3 adaptive control: 60pt width plus 4pt padding per side.
                 final stacked = widestWord > box.maxWidth - 26 - 14 - 10 - 68;
                 final control = VaultSettingsToggle(
@@ -604,10 +579,10 @@ class _BoolRow extends StatelessWidget {
                     Padding(
                       padding: EdgeInsets.only(
                         top: stacked
-                            ? ((scaler.scale(22) - 24) / 2).clamp(
-                                0,
-                                double.infinity,
-                              )
+                            ? ((MediaQuery.textScalerOf(context).scale(22) -
+                                          24) /
+                                      2)
+                                  .clamp(0, double.infinity)
                             : 0,
                       ),
                       child: SizedBox(

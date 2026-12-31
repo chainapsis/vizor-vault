@@ -1,6 +1,9 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../state/account_display_name_controller.dart';
+import '../native/account_avatar_client.dart';
 import 'account_avatar_picker.dart';
 import '../../../app/app_controller.dart';
 import '../../../app/storage/vault_problem.dart';
@@ -41,7 +44,8 @@ class RetirementScreen extends StatefulWidget {
 
 class _RetirementScreenState extends State<RetirementScreen> {
   int _attempt = 0;
-  // Only public result copy is retained while the exact native receipt is pending.
+  ({Object context, String name, AccountAvatar? avatar})? _profile;
+  // Keep the public result copy stable while the native receipt is pending.
   ({bool outcome, bool canCheck, AppMessage? message}) _presentation = (
     outcome: false,
     canCheck: false,
@@ -54,6 +58,7 @@ class _RetirementScreenState extends State<RetirementScreen> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.controller, controller)) {
       _attempt = 0;
+      _profile = null;
       _presentation = (outcome: false, canCheck: false, message: null);
     }
   }
@@ -65,15 +70,25 @@ class _RetirementScreenState extends State<RetirementScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final walletName =
-        widget.accountName.customLabel ?? controller.homeWalletName;
+    // Pending removal closes live wallet access. Keep only the already
+    // painted profile, scoped to this confirmation and this selection.
+    final token = controller.walletDisplayContextToken;
+    final busy = controller.retirementBusy;
+    final name = widget.accountName.customLabel ?? controller.homeWalletName;
+    if (!controller.isActive || !controller.hasViewingContext) {
+      _profile = null;
+    } else if (!busy && controller.hasLockedVault) {
+      _profile = (context: token, name: name, avatar: controller.accountAvatar);
+    } else if (!busy || _profile?.context != token) {
+      _profile = null;
+    }
+    final walletName = _profile?.name ?? name;
     final diagnostic = controller.retirementDiagnostic;
     final support = diagnostic == null
         ? null
         : VaultProblemDetails.content(
             VaultProblem.cleanup(retirementDiagnostic: diagnostic),
           );
-    final busy = controller.retirementBusy;
     if (!busy) {
       final message = controller.retirementMessage;
       _presentation = (
@@ -162,68 +177,70 @@ class _RetirementScreenState extends State<RetirementScreen> {
     );
   }
 
-  Widget _accountCard(
-    BuildContext context,
-    String walletName, {
-    required bool confirmation,
-  }) => GroupCard(
-    children: [
-      Padding(
-        padding: confirmation
-            ? const EdgeInsets.symmetric(horizontal: 18, vertical: 12)
-            : const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (confirmation)
-              Row(
-                children: [
-                  AccountAvatarImage(
-                    avatar: controller.accountAvatar,
-                    size: 44,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(walletName, style: context.type.headline),
-                  ),
-                ],
-              )
-            else
-              Text(walletName),
-            if (widget.showRecoveryGuidance) ...[
-              const Divider(height: 24),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  VaultIcon(
-                    VaultGlyph.document,
-                    size: 18,
-                    color: context.colors.inkSecondary,
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Text(ScreenCopy.confirmRecoveryWordsFirst),
-                  ),
-                ],
-              ),
-              const Divider(height: 24),
-              VaultListRow(
-                label: ScreenCopy.exposedWordsMoveFunds,
-                reviewNavigation: true,
-                leading: const VaultIcon(VaultGlyph.warning),
-                semanticsIdentifier: VaultSemanticIds.recoveryExposure,
-                onTap: controller.canOpenRecoveryGuide
-                    ? () => controller.openRecoveryGuide(
-                        topic: RecoveryTopic.phraseExposure,
-                      )
-                    : null,
-              ),
+  Widget _accountCard(BuildContext context, String walletName) {
+    const inset = 18.0;
+    const leading = 44.0;
+    const gap = 12.0;
+    const rowPadding = EdgeInsets.symmetric(horizontal: inset, vertical: 12);
+    return GroupCard(
+      dividerIndent: inset + leading + gap,
+      children: [
+        Padding(
+          padding: rowPadding,
+          child: Row(
+            mainAxisAlignment: widget.showRecoveryGuidance
+                ? MainAxisAlignment.start
+                : MainAxisAlignment.center,
+            children: [
+              AccountAvatarImage(avatar: _profile?.avatar, size: leading),
+              if (walletName.isNotEmpty) const SizedBox(width: gap),
+              Flexible(child: Text(walletName, style: context.type.headline)),
             ],
-          ],
+          ),
         ),
-      ),
-    ],
-  );
+        if (widget.showRecoveryGuidance) ...[
+          Padding(
+            padding: rowPadding,
+            child: Row(
+              children: [
+                SizedBox(
+                  width: leading,
+                  child: Center(
+                    child: VaultIcon(
+                      VaultGlyph.document,
+                      size: 18,
+                      color: context.colors.inkSecondary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: gap),
+                const Expanded(
+                  child: Text(ScreenCopy.confirmRecoveryWordsFirst),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: inset),
+            child: VaultListRow(
+              label: ScreenCopy.exposedWordsMoveFunds,
+              reviewNavigation: true,
+              leading: const SizedBox(
+                width: leading,
+                child: Center(child: VaultIcon(VaultGlyph.warning)),
+              ),
+              semanticsIdentifier: VaultSemanticIds.recoveryExposure,
+              onTap: controller.canOpenRecoveryGuide
+                  ? () => controller.openRecoveryGuide(
+                      topic: RecoveryTopic.phraseExposure,
+                    )
+                  : null,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 
   Widget _confirmation(
     BuildContext context,
@@ -256,42 +273,57 @@ class _RetirementScreenState extends State<RetirementScreen> {
         maxWidth: double.infinity,
         verticalInset: 0,
         child: SizedBox.expand(
-          child: EdgeFade.whenScrollable(
-            child: SingleChildScrollView(
-              padding: EdgeInsets.only(
-                top: 16,
-                bottom:
-                    controller.canLaunchRetirement || controller.retirementBusy
-                    ? 40
-                    : StepScaffold.scrollBottomFor(context),
-              ),
-              child: Column(
-                key: const ValueKey('retirement-decision-content'),
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const Center(
-                    child: ResultBadge(tone: ResultTone.danger, size: 72),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              const topPadding = 16.0;
+              final bottomPadding =
+                  controller.canLaunchRetirement || controller.retirementBusy
+                  ? 40.0
+                  : StepScaffold.scrollBottomFor(context);
+              return EdgeFade.whenScrollable(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.only(
+                    top: topPadding,
+                    bottom: bottomPadding,
                   ),
-                  const SizedBox(height: 24),
-                  BalancedText(
-                    ScreenCopy.removeThisWallet,
-                    textAlign: TextAlign.center,
-                    style: context.type.title,
-                  ),
-                  const SizedBox(height: 10),
-                  BalancedText(
-                    ScreenCopy.removeWalletDescription(walletName),
-                    textAlign: TextAlign.center,
-                    style: context.type.body.copyWith(
-                      color: context.colors.inkSecondary,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: math.max(
+                        0,
+                        constraints.maxHeight - topPadding - bottomPadding,
+                      ),
+                    ),
+                    child: Column(
+                      key: const ValueKey('retirement-decision-content'),
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const Center(
+                          child: ResultBadge(tone: ResultTone.danger, size: 72),
+                        ),
+                        const SizedBox(height: 24),
+                        BalancedText(
+                          ScreenCopy.removeThisWallet,
+                          textAlign: TextAlign.center,
+                          style: context.type.title,
+                        ),
+                        const SizedBox(height: 10),
+                        BalancedText(
+                          ScreenCopy.removeWalletDescription(walletName),
+                          textAlign: TextAlign.center,
+                          style: context.type.body.copyWith(
+                            color: context.colors.inkSecondary,
+                          ),
+                        ),
+                        const SizedBox(height: 28),
+                        _accountCard(context, walletName),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 28),
-                  _accountCard(context, walletName, confirmation: true),
-                ],
-              ),
-            ),
+                ),
+              );
+            },
           ),
         ),
       ),

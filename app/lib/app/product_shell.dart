@@ -44,6 +44,7 @@ import '../features/wallet/screens/account_avatar_picker.dart';
 import '../core/design/widgets/vault_identity.dart';
 import '../features/wallet/screens/wallet_entry_public_screen.dart';
 import '../features/wallet/screens/passphrase_account_screen.dart';
+import '../features/wallet/widgets/vault_keyboard_presence.dart';
 import '../features/wallet/state/passphrase_account_route_controller.dart';
 import '../features/address_check/screens/address_screen.dart';
 import '../features/address_check/state/address_controller.dart'
@@ -189,7 +190,26 @@ class _LaunchHandoff extends StatefulWidget {
   State<_LaunchHandoff> createState() => _LaunchHandoffState();
 }
 
-class _LaunchHandoffState extends State<_LaunchHandoff> {
+class _LaunchHandoffState extends State<_LaunchHandoff>
+    with SingleTickerProviderStateMixin {
+  late final _fade = AnimationController(
+    vsync: this,
+    duration: VaultMotion.page,
+  )..addListener(_finishFade);
+  void _finishFade() {
+    if (_fade.value == 1 && !_finished) setState(() => _finished = true);
+  }
+
+  late final _opacity = ReverseAnimation(
+    _fade.drive(CurveTween(curve: Curves.easeInOut)),
+  );
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
   late bool _pending;
   bool _finished = false;
 
@@ -208,6 +228,7 @@ class _LaunchHandoffState extends State<_LaunchHandoff> {
     if (_pending && !widget.waiting) {
       _pending = false;
       _destination = widget.destination;
+      _fade.forward();
     } else if (widget.waiting || widget.destination != _destination) {
       _destination = null;
     }
@@ -221,17 +242,11 @@ class _LaunchHandoffState extends State<_LaunchHandoff> {
       fit: StackFit.expand,
       children: [
         widget.builder(entering),
-        if (entering && !_finished)
+        if (entering && !_finished && !reduced)
           IgnorePointer(
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(begin: reduced ? 0.0 : 1.0, end: 0.0),
-              duration: VaultMotion.page,
-              curve: Curves.easeInOut,
-              onEnd: () => setState(() => _finished = true),
+            child: FadeTransition(
+              opacity: _opacity,
               child: Builder(builder: WalletEntryPublicScreen.waitingArtwork),
-              builder: (context, opacity, child) => reduced || opacity == 0
-                  ? const SizedBox.shrink()
-                  : Opacity(opacity: opacity, child: child),
             ),
           ),
       ],
@@ -269,6 +284,7 @@ class _WalletRouteBoundaryState extends State<_WalletRouteBoundary> {
           allowSnapshotting: false,
           transitionDuration: Duration.zero,
           reverseTransitionDuration: Duration.zero,
+          transitionsBuilder: VaultBackPageRoute.transition,
           pageBuilder: (_, _, _) => widget.child,
         ),
       ),
@@ -311,11 +327,11 @@ class _ProductShellPageState extends State<_ProductShellPage> {
   Rect? _responseExitPlateBounds;
   bool _closingResponse = false;
   bool _backRunning = false;
+  bool _backLanding = false;
   BuildContext? _setupExitPromptContext;
   SetupFlowSnapshot? _setupExitFrame;
   bool Function()? _restoreHasProgress;
   VoidCallback? _retireWords;
-  bool _settingsHasEntered = false;
   late int _seenSetupSerial;
   int _entrySerial = 0;
   bool _showHomeIntroduction = false;
@@ -343,7 +359,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       oldWidget.controller.removeListener(_observeSetup);
       _seenSetupSerial = controller.setupCompletionSerial;
       _entrySerial = 0;
-      _settingsHasEntered = false;
       _showHomeIntroduction = controller.homeIntroductionPending;
       controller.addListener(_observeSetup);
     }
@@ -441,9 +456,18 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           };
       if (confirmsSetup && !await _confirmSetupExit(frame)) return;
       _retireWords?.call();
+      // A button, reduced motion or a native cancellation can return without
+      // an interactive preview. Settle the destination on its first frame too.
+      _backLanding = true;
       await _performBack(resetSetup: confirmsSetup);
     } finally {
       _backRunning = false;
+      if (_backLanding) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !_backRunning) setState(() => _backLanding = false);
+        });
+        WidgetsBinding.instance.scheduleFrame();
+      }
     }
   }
 
@@ -648,7 +672,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
 
   bool get _allowsPageBack => controller.passphraseAccounts.presented
       ? controller.passphraseAccounts.inputEnabled
-      : controller.setupFlow.publicFrame != null
+      : controller.setupFlow.active
       ? _setupBackAvailable
       : switch (controller.stage) {
           AppStage.retirement => !controller.retirementBusy,
@@ -669,6 +693,21 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           _ => false,
         };
 
+  bool get _additionReturnsToSettings =>
+      controller.hasWalletAdditionRoute &&
+      controller.walletEntryState == WalletEntryState.opened &&
+      controller.hasViewingContext &&
+      !controller.preparingAdditionFromWelcome &&
+      !controller.busy;
+
+  // Native setup and a return to wallet unlock require an explicit Back.
+  // Keep the toolbar and system actions independent of iOS gesture admission.
+  bool get _allowsEdgeBack =>
+      !controller.setupFlow.active &&
+      !controller.recoveryClosing &&
+      !controller.recoveryPresentationCovered &&
+      (controller.stage != AppStage.welcome || _additionReturnsToSettings);
+
   // Do not reconstruct a credential, scanner, recovery phrase or prior review.
   // A discard prompt is not a page pop. The existing exit flow owns it.
   WidgetBuilder? get _backdrop {
@@ -681,15 +720,9 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         controller.waitingForReceiveAddress) {
       return null;
     }
-    final frame = controller.setupFlow.publicFrame;
-    if (frame != null) {
-      if (frame.phase == SetupFlowPhase.lockChoice ||
-          frame.phase == SetupFlowPhase.backupIntroduction ||
-          frame.phase == SetupFlowPhase.restoreInput) {
-        return (_) => _preparePreview(checking: true);
-      }
-      return null;
-    }
+    // Setup Back cancels a native owner. Its destination depends on the
+    // receipt, addition state and discard decision, not a fixed prior page.
+    if (controller.setupFlow.active) return null;
     if (controller.passphraseAccounts.presented) return _settingsPreview;
     switch (controller.stage) {
       case AppStage.checklist:
@@ -699,19 +732,23 @@ class _ProductShellPageState extends State<_ProductShellPage> {
         }
         return (_) => HowItWorksScreen(onBack: () {}, onContinue: () {});
       case AppStage.protection:
-        return (_) => _preparePreview(checking: false);
+        return _preparePreview;
       case AppStage.welcome:
       case AppStage.walletFull:
-        return controller.hasViewingContext ? _settingsPreview : null;
+        // Before transfer, both addition pages skip directly to Settings.
+        // Once transfer starts, only native cancellation or re-entry can
+        // establish a destination. Never preview the old wallet then.
+        return _additionReturnsToSettings ? _settingsPreview : null;
       case AppStage.retirement:
       case AppStage.recoveryGuide:
         switch (controller.supportReturnStage) {
           case AppStage.storageBlocked:
             return (_) => StorageScreen(controller: controller);
           case AppStage.welcome:
-            return _welcomePreview;
           case AppStage.protection:
-            return (_) => _preparePreview(checking: true);
+            // These routes opened the guide from an exposure notice.
+            // A fresh welcome or readiness check would omit its state.
+            return null;
           case AppStage.recoveryGuide:
             return (_) => RecoveryGuide(controller: controller);
           case AppStage.retirement:
@@ -749,17 +786,15 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     onBack: controller.hasWalletAdditionRoute ? () {} : null,
   );
 
-  Widget _preparePreview({required bool checking}) => SetupPreparationScreen(
+  Widget _preparePreview(BuildContext context) => SetupPreparationScreen(
     controller: controller,
     connections: widget.connectionState ?? controller.connections,
-    checking: checking,
     preview: true,
   );
 
   Widget _settingsPreview(BuildContext context) => SettingsScreen(
     controller: controller,
     connectionState: widget.connectionState,
-    revealFirstEntry: false,
     preview: true,
   );
 
@@ -792,7 +827,10 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           controller: controller,
           connectionState: widget.connectionState,
         ),
-        child: _buildShell(context),
+        child: VaultRevealScope(
+          enabled: !_backLanding && VaultRevealScope.enabledOf(context),
+          child: _buildShell(context),
+        ),
       ),
     );
   }
@@ -804,8 +842,6 @@ class _ProductShellPageState extends State<_ProductShellPage> {
       homeKey: _homeKey,
       controller: controller,
       connectionState: widget.connectionState,
-      revealSettings: !_settingsHasEntered,
-      onSettingsEntered: () => _settingsHasEntered = true,
       firstRun: _showHomeIntroduction,
       onDismissIntroduction: () {
         controller.acknowledgeHomeIntroduction();
@@ -825,35 +861,36 @@ class _ProductShellPageState extends State<_ProductShellPage> {
     listenable: controller,
     builder: (context, _) => VaultIosEdgeBack(
       enabled: _allowsPageBack && controller.isActive,
+      allowEdgeBack: _allowsEdgeBack,
       identity: (_pageIdentity, controller.section),
       sectionBack:
           controller.stage == AppStage.shell &&
           !controller.passphraseAccounts.presented &&
           controller.section == AppSection.settings,
       backdrop: _backdrop,
-      dismissImmediately:
-          controller.accountDisplay != null ||
-          controller.passphraseAccounts.presented ||
-          controller.setupFlow.active,
-      // Typing need not rebuild the shell. Read progress at gesture start.
-      canPreview: () =>
-          controller.setupFlow.publicFrame?.phase !=
-              SetupFlowPhase.restoreInput ||
-          _restoreHasProgress?.call() != true,
       canPop:
           controller.stage == AppStage.welcome &&
           !controller.hasWalletAdditionRoute,
-      onSystemBack: () => unawaited(_systemBack()),
-      onBack: () => unawaited(_goBack()),
+      onSlideStart: (_) {
+        final keyboard = VaultKeyboardScope.maybeOf(context);
+        if (keyboard?.closing == true) keyboard!.settle();
+      },
+      holdLanding: controller.passphraseAccounts.cancelling,
+      onSystemBack: _systemBack,
+      onBack: _goBack,
       child: VaultPageTransition(
         key: ValueKey((controller.walletPresentationEpoch, _entrySerial)),
         identity: _pageIdentity,
         fadePage:
             !widget.fromLaunch &&
+            !(controller.stage == AppStage.accountReveal &&
+                !controller.showingReceiveAddress &&
+                controller.accountDisplay == null) &&
             controller.stage != AppStage.checklist &&
             controller.stage != AppStage.protection &&
             !controller.showingAdditionIntroduction &&
-            !(controller.section == AppSection.settings &&
+            !(!controller.passphraseAccounts.presented &&
+                controller.section == AppSection.settings &&
                 (controller.stage == AppStage.shell ||
                     controller.returningToShell ||
                     controller.stage == AppStage.offlineUpdate)),
@@ -1016,16 +1053,12 @@ class MainShell extends StatelessWidget {
     this.firstRun = false,
     this.onDismissIntroduction,
     this.homeKey,
-    this.revealSettings = true,
-    this.onSettingsEntered,
     this.onSettingsBack,
     this.settingsBackIdentifier = VaultSemanticIds.actionBack,
   });
   final Key? homeKey;
   final bool firstRun;
   final VoidCallback? onDismissIntroduction;
-  final bool revealSettings;
-  final VoidCallback? onSettingsEntered;
   final VoidCallback? onSettingsBack;
   final String settingsBackIdentifier;
 
@@ -1052,8 +1085,6 @@ class MainShell extends StatelessWidget {
           SettingsScreen(
             controller: controller,
             connectionState: connectionState,
-            revealFirstEntry: revealSettings,
-            onFirstEntry: onSettingsEntered,
             onBack: onSettingsBack,
             backIdentifier: settingsBackIdentifier,
           ),

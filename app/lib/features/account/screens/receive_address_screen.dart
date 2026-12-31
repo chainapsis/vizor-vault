@@ -6,6 +6,9 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/gestures.dart';
+
+import '../../../core/design/motion/vault_motion.dart' show vaultBackEdgeWidth;
 
 import '../native/account_client.dart';
 import '../../../core/native/presentation_preferences_client.dart';
@@ -76,6 +79,9 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     vsync: this,
     duration: VaultMotion.addressPage,
     value: controller.receivePostQuantum ? 1 : 0,
+  );
+  late final _rotateOpacity = ReverseAnimation(
+    _page.drive(CurveTween(curve: const Interval(0, .5))),
   );
   bool _rotating = false;
   String? _availableDisplayId;
@@ -328,8 +334,8 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
                         maintainSize: true,
                         maintainState: true,
                         maintainAnimation: true,
-                        child: Opacity(
-                          opacity: (1 - 2 * _page.value).clamp(0.0, 1.0),
+                        child: FadeTransition(
+                          opacity: _rotateOpacity,
                           child: child,
                         ),
                       ),

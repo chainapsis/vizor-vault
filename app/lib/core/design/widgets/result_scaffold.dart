@@ -131,11 +131,12 @@ class ResultScaffold extends StatelessWidget {
       fontWeight: FontWeight.w600,
     );
 
-    final picture = Reveal(child: hero);
+    final picture = Reveal(replayOnReturn: false, child: hero);
     final words = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Reveal(
+          replayOnReturn: false,
           index: 2,
           child: Semantics(
             header: true,
@@ -154,6 +155,7 @@ class ResultScaffold extends StatelessWidget {
         ),
         const SizedBox(height: _titleGap),
         Reveal(
+          replayOnReturn: false,
           index: 4,
           child: BalancedText(
             detail,
@@ -168,6 +170,7 @@ class ResultScaffold extends StatelessWidget {
         : Padding(
             padding: EdgeInsets.only(bottom: footGap),
             child: Reveal(
+              replayOnReturn: false,
               index: 6,
               child: _Assurance(assurance!, style: assuranceStyle),
             ),

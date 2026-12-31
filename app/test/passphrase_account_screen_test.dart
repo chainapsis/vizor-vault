@@ -13,6 +13,8 @@ import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart'
+    show VaultMotion;
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -26,6 +28,9 @@ import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/screens/passphrase_account_screen.dart';
 import 'package:vizor_vault/features/wallet/state/passphrase_account_route_controller.dart';
 
+import 'package:vizor_vault/app/app_controller.dart' show AppSection;
+
+import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/credential_operation_actor.dart';
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
@@ -129,6 +134,122 @@ void main() {
       greaterThanOrEqualTo(tester.getRect(find.byType(Scrollable).first).top),
     );
     expect(bounds.bottom, lessThanOrEqualTo(tester.getRect(openButton()).top));
+  }
+
+  testWidgets('six typed characters rebuild neither page nor scaffold', (
+    tester,
+  ) async {
+    await mountInput(tester);
+    await tester.tap(find.bySemanticsLabel('Passphrase'));
+    await tester.pumpAndSettle();
+    final previous = debugOnRebuildDirtyWidget;
+    var pages = 0, scaffolds = 0, editors = 0;
+    try {
+      debugOnRebuildDirtyWidget = (element, _) {
+        if (element.widget is PassphraseAccountScreen) pages++;
+        if (element.widget is StepScaffold) scaffolds++;
+        if (element.widget is VaultSecretTextField) editors++;
+      };
+      for (var i = 1; i <= 6; i++) {
+        tester.testTextInput.enterText('abcdef'.substring(0, i));
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    } finally {
+      debugOnRebuildDirtyWidget = previous;
+    }
+    expect(
+      tester
+          .widget<VaultSecretTextField>(find.byType(VaultSecretTextField).first)
+          .controller
+          .length,
+      6,
+    );
+    expect(editors, greaterThanOrEqualTo(6));
+    expect(pages, 0);
+    expect(scaffolds, 0);
+  });
+
+  for (final swipe in [true, false]) {
+    testWidgets(
+      'cancel retires inputs on back commit without unlocking or rebounding, swipe=$swipe',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        final rig = RetirementRig();
+        final client = _Client()..cancelGate = Completer<void>();
+        addTearDown(() async {
+          await tester.pumpWidget(const SizedBox.shrink());
+          if (!client.cancelGate!.isCompleted) client.cancelGate!.complete();
+          client.terminal.complete(false);
+          await rig.dispose();
+        });
+        await rig.app.refreshInventory();
+        rig.app.selectSection(AppSection.settings);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final route = rig.app.passphraseAccounts;
+        final result = route.run('swipe-draft', client);
+        route.admit();
+        await tester.pumpAndSettle();
+        await enter(tester, 'Passphrase', 'abcdef');
+        await enter(tester, 'Confirm passphrase', 'abcdef');
+        FocusManager.instance.primaryFocus?.unfocus();
+        await tester.pumpAndSettle();
+        final fields = tester
+            .widgetList<VaultSecretTextField>(find.byType(VaultSecretTextField))
+            .toList();
+        expect(fields, hasLength(2));
+        expect(fields.every((field) => field.controller.length == 6), isTrue);
+        final page = find.byType(PassphraseAccountScreen);
+        if (swipe) {
+          final drag = await tester.startGesture(const Offset(2, 360));
+          await drag.moveBy(const Offset(156, 0));
+          await tester.pump();
+          expect(tester.getTopLeft(page).dx, closeTo(156, .1));
+          await drag.up();
+          await tester.pump();
+          expect(tester.getTopLeft(page).dx, closeTo(156, .1));
+          final settle = VaultMotion.base * (1 - 156 / 390);
+          await tester.pump(settle ~/ 2);
+          expect(tester.getTopLeft(page).dx, inExclusiveRange(156, 390));
+          expect(client.cancels, 0);
+          expect(find.text('Unlocking…'), findsNothing);
+          await tester.pump(settle ~/ 2 + const Duration(milliseconds: 1));
+        } else {
+          await tester.tap(find.bySemanticsLabel('Back').first);
+        }
+        expect(client.cancels, 1);
+        expect(fields.every((field) => field.controller.isEmpty), isTrue);
+        for (var frame = 0; frame < 20; frame++) {
+          if (frame == 12) client.cancelGate!.complete();
+          await tester.pump(
+            frame == 0 ? Duration.zero : const Duration(milliseconds: 16),
+          );
+          expect(find.byType(VaultSecretTextField), findsNothing);
+          expect(find.text('Unlocking…'), findsNothing);
+          if (swipe) {
+            expect(tester.getTopLeft(page).dx, closeTo(390, .1));
+            expect(find.byType(SettingsScreen), findsOneWidget);
+          }
+        }
+        expect(await result, isFalse);
+        expect(client.cancels, 1);
+        expect(client.submits, 0);
+        route.release();
+        await tester.pumpAndSettle();
+        expect(page, findsNothing);
+        expect(tester.getTopLeft(find.byType(SettingsScreen)).dx, 0);
+      },
+    );
   }
 
   for (final leave in [

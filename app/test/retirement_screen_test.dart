@@ -283,6 +283,47 @@ void main() {
     expect(service.cancellations, isEmpty);
   });
 
+  testWidgets(
+    'removal guidance shares the account text column and page gutters',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(375, 812);
+      addTearDown(tester.view.reset);
+      final signer = VaultController(CustodyObservationNative());
+      final app = _GuideController(signer, RecordingRetirementService());
+      addTearDown(() {
+        app.dispose();
+        signer.dispose();
+      });
+      await app.refreshInventory();
+      app.openRetirement();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: RetirementScreen(
+            controller: app,
+            accountName: AccountDisplayName.fromLocalInput('Main'),
+            showRecoveryGuidance: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final card = tester.getRect(find.byType(GroupCard));
+      final track = tester.getRect(
+        find.byKey(const ValueKey('slide-to-approve-control')),
+      );
+      expect(card.left, track.left);
+      expect(card.right, track.right);
+      final start = tester.getTopLeft(find.text('Main')).dx;
+      for (final text in [
+        ScreenCopy.confirmRecoveryWordsFirst,
+        ScreenCopy.exposedWordsMoveFunds,
+      ]) {
+        expect(tester.getTopLeft(find.text(text)).dx, start);
+      }
+    },
+  );
+
   testWidgets('retirement keeps a fitting figure-space display name together', (
     tester,
   ) async {
@@ -483,9 +524,12 @@ void main() {
           app.accountAvatar,
         );
         expect(t.widget<ResultBadge>(badge).tone, ResultTone.danger);
+        final scroll = t.getRect(find.byType(SingleChildScrollView));
+        final contentCenterY =
+            (t.getTopLeft(badge).dy + t.getBottomLeft(card).dy) / 2;
         expect(
-          t.getTopLeft(badge).dy,
-          closeTo(t.getBottomLeft(find.byType(AppBar)).dy + 16, .01),
+          contentCenterY,
+          closeTo((scroll.top + 16 + scroll.bottom - 40) / 2, 1),
         );
         final mark = find.descendant(
           of: badge,

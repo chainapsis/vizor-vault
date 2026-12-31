@@ -32,6 +32,7 @@ class Reveal extends StatefulWidget {
     this.duration = VaultMotion.entrance,
     this.offset = 10,
     this.enabled = true,
+    this.replayOnReturn = true,
   });
 
   final Widget child;
@@ -39,6 +40,9 @@ class Reveal extends StatefulWidget {
   final Duration duration;
   final double offset;
   final bool enabled;
+
+  /// A parent visible beneath an interactive pop has already entered.
+  final bool replayOnReturn;
 
   @override
   State<Reveal> createState() => _RevealState();
@@ -56,11 +60,12 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   void didChangeDependencies() {
     super.didChangeDependencies();
     final reduced = VaultMotion.reduced(context);
-    _allowed = VaultRevealScope.enabledOf(context);
     final onStage = TickerMode.valuesOf(context).enabled;
-    final cameBack = onStage && !_onStage;
+    // A page settled while covered must stay settled when uncovered.
+    final cameBack = _allowed && onStage && !_onStage && widget.replayOnReturn;
+    _allowed = VaultRevealScope.enabledOf(context);
     _onStage = onStage;
-    if (!_allowed) {
+    if (!_allowed || (!widget.replayOnReturn && !onStage)) {
       _reduced = reduced;
       _finish();
     } else if (_reduced == null) {
@@ -89,7 +94,7 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 
   void _start() {
     _delay?.cancel();
-    if (!_allowed) {
+    if (!_allowed || (!widget.replayOnReturn && !_onStage)) {
       _finish();
       return;
     }

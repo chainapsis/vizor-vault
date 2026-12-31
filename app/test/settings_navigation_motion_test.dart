@@ -12,6 +12,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 
 import 'retirement_controller_test.dart' show RetirementRig;
 import 'support/design_capture.dart';
+import 'support/settings_pixels.dart';
 import 'support/vault_semantic_finders.dart';
 
 const _captureDirectory = String.fromEnvironment(
@@ -24,6 +25,119 @@ void main() {
     await loadCaptureFonts();
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
+
+  for (final reduced in [false, true]) {
+    testWidgets(
+      'Settings staggers only from Home and stays still on return, reduced=$reduced',
+      (tester) async {
+        tester.view.physicalSize = const Size(375, 812);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final rig = RetirementRig();
+        addTearDown(rig.dispose);
+        await rig.app.refreshInventory();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(
+              Brightness.light,
+              platform: TargetPlatform.iOS,
+            ),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+              child: child!,
+            ),
+            home: ProductShell(controller: rig.app),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        double opacity(Finder target) {
+          var result = 1.0;
+          tester.element(target).visitAncestorElements((element) {
+            if (element.widget case FadeTransition(opacity: final animation)) {
+              result *= animation.value;
+            }
+            return true;
+          });
+          return result;
+        }
+
+        Future<void> checkEntry(Finder first, Finder later) async {
+          await tester.pump();
+          final x = tester.getCenter(first).dx;
+          await tester.pump(const Duration(milliseconds: 32));
+          expect(opacity(first), reduced ? 1 : inExclusiveRange(0, 1));
+          expect(opacity(later), reduced ? 1 : 0);
+          expect(opacity(vaultControl(VaultSemanticIds.actionBack)), 1);
+          await tester.pumpAndSettle();
+          expect(tester.getCenter(first).dx, x);
+          expect(opacity(later), 1);
+        }
+
+        final connect = vaultControl(VaultSemanticIds.settingsConnectWallet);
+        for (var visit = 0; visit < 2; visit++) {
+          if (visit > 0) {
+            rig.app.selectSection(AppSection.home);
+            await tester.pumpAndSettle();
+          }
+          await rig.app.openSettings();
+          await checkEntry(
+            vaultControl(VaultSemanticIds.settingsName),
+            connect,
+          );
+        }
+        await tester.tap(connect);
+        await checkEntry(
+          find.text('Go to Import account › Connect Vizor Vault.'),
+          vaultControl(VaultSemanticIds.accountExportPostQuantum),
+        );
+        await tester.tap(vaultControl(VaultSemanticIds.actionBack));
+        await tester.pump();
+        await tester.pump();
+        expect(opacity(connect), 1);
+        await tester.pumpAndSettle();
+
+        final remove = vaultControl(VaultSemanticIds.retirementEntry);
+        await tester.ensureVisible(remove);
+        await tester.pumpAndSettle();
+        final restingY = tester.getCenter(remove).dy;
+        for (final swipe in [false, true]) {
+          await tester.tap(remove);
+          await tester.pumpAndSettle();
+          expect(rig.app.stage, AppStage.retirement);
+          if (swipe) {
+            final drag = await tester.startGesture(const Offset(2, 360));
+            await drag.moveBy(const Offset(160, 0));
+            await tester.pump();
+            if (!reduced) {
+              expect(
+                find.descendant(
+                  of: find.byType(SettingsScreen),
+                  matching: find.text('Main'),
+                ),
+                findsOneWidget,
+              );
+              expect(opacity(remove), 1);
+              expect(tester.getCenter(remove).dy, restingY);
+            }
+            await drag.up();
+          } else {
+            await tester.tap(vaultControl(VaultSemanticIds.retirementKeep));
+          }
+          for (var frame = 0; frame < 32; frame++) {
+            await tester.pump(
+              frame == 0 ? Duration.zero : const Duration(milliseconds: 16),
+            );
+            expect(opacity(remove), 1);
+            expect(tester.getCenter(remove).dy, restingY);
+          }
+          expect(rig.app.stage, AppStage.shell);
+          expect(rig.app.section, AppSection.settings);
+          await tester.pumpAndSettle();
+        }
+      },
+    );
+  }
 
   testWidgets(
     'Unlock method return does not resume a parked row press animation',
@@ -111,6 +225,13 @@ void main() {
         await Scrollable.ensureVisible(tester.element(entry), alignment: .5);
         await tester.pumpAndSettle();
         final observations = <Map<String, Object?>>[];
+        // Compare the pinned bar and the first 12pt of scrolled content.
+        Future<List<int>> header() async {
+          final pixels = await settingsPixels(tester, boundary);
+          return pixels.sublist(0, 375 * (52 + 12) * 4);
+        }
+
+        final restingHeader = await header();
         Future<void> record(String phase) async {
           var elapsed = 0;
           for (final milliseconds in [0, 16, 32, 64, 96, 160, 240, 360]) {
@@ -130,6 +251,9 @@ void main() {
             });
             double? contentOpacity;
             if (phase == 'return') {
+              if (milliseconds == 0) {
+                expect(await header(), orderedEquals(restingHeader));
+              }
               contentOpacity = 1;
               tester
                   .element(vaultControl(VaultSemanticIds.settingsName))

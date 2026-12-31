@@ -28,12 +28,14 @@ class HomeStatusContent extends StatelessWidget {
     required this.onConnect,
     required this.onAddress,
     this.animateEntrance = true,
+    this.preview = false,
     this.scanBusy = false,
     this.scrollStorageKey,
     this.isTestnet = false,
     this.unavailable,
   });
 
+  final bool preview;
   final String name;
   final Widget avatar;
   final VoidCallback? onSettings;
@@ -53,16 +55,17 @@ class HomeStatusContent extends StatelessWidget {
       color: colors.canvas,
       child: Stack(
         children: [
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: MediaQuery.sizeOf(context).height * .36,
-            child: AsciiField(
-              color: colors.ink.withValues(alpha: .14),
-              quietTop: MediaQuery.paddingOf(context).top + VaultSpace.md,
+          if (!preview)
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: MediaQuery.sizeOf(context).height * .36,
+              child: AsciiField(
+                color: colors.ink.withValues(alpha: .14),
+                quietTop: MediaQuery.paddingOf(context).top + VaultSpace.md,
+              ),
             ),
-          ),
           SafeArea(
             child: LayoutBuilder(
               builder: (context, bounds) => SingleChildScrollView(

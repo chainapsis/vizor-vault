@@ -6,7 +6,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../design/widgets/vault_text_link.dart';
 import '../../design/widgets/vault_circular_button.dart';
 
-import '../../design/motion/vault_motion.dart' show VaultIosEdgeBack;
 import '../../design/widgets/vault_window_layout.dart';
 import '../qr_frame.dart';
 import '../../design/theme/app_theme.dart';

@@ -327,6 +327,98 @@ void main() {
     await loadIosCaptureFonts(useSdkTestFont: true);
   });
   for (final method in CredentialMethod.values) {
+    for (final reduced in [false, true]) {
+      testWidgets(
+        '$method swipe keeps the live destination in sync, reduced=$reduced',
+        (tester) async {
+          final rig = _Rig();
+          await rig.mount(tester, reduced: reduced);
+          final running = rig.enter(CredentialFlow.signing, method);
+          await _paint(tester);
+          await tester.pumpAndSettle();
+          final drain = Completer<CredentialStep>();
+          rig.actor.onRevoke = (_) => drain.future;
+          VaultPasswordController? password;
+          if (method == CredentialMethod.pin) {
+            tester
+                .widget<VaultPinKeypad>(find.byType(VaultPinKeypad))
+                .onDigit(1);
+          } else {
+            password = tester
+                .widget<VaultSecretTextField>(find.byType(VaultSecretTextField))
+                .controller;
+            tester.testTextInput.enterText('PublicFixture1!');
+          }
+          await tester.pump();
+          final form = find.byType(CredentialRouteForm);
+          final ground = find.byKey(const ValueKey('credential-return-ground'));
+          final veil = find.byKey(const ValueKey('vault-back-veil'));
+          final destination = find.byKey(const Key('destination'));
+          final original = tester.getCenter(destination);
+          final front = tester.getTopLeft(form);
+          void check(double progress) {
+            final depth = reduced || progress == 0 ? 0.0 : 1 - progress;
+            expect(
+              tester.getCenter(destination).dx,
+              closeTo(original.dx - 375 * .30 * depth, .1),
+            );
+            expect(tester.getCenter(destination).dy, original.dy);
+            expect(_alpha(tester, destination), 1);
+            if (depth == 0) {
+              expect(veil, findsNothing);
+            } else {
+              expect(
+                tester.widget<ColoredBox>(veil).color.a,
+                closeTo(.10 * depth, .001),
+              );
+            }
+          }
+
+          check(0);
+          for (final commit in [false, true]) {
+            final touch = await tester.startGesture(const Offset(2, 360));
+            await touch.moveBy(const Offset(150, 0));
+            await tester.pump();
+            expect(tester.getTopLeft(form).dx, front.dx + (reduced ? 0 : 150));
+            check(.4);
+            if (!commit) {
+              await touch.cancel();
+              await tester.pumpAndSettle();
+              check(0);
+              expect(rig.actor.revokes, 0);
+              if (password != null) expect(password.isEmpty, isFalse);
+              continue;
+            }
+            await touch.up();
+            await tester.pump();
+          }
+
+          expect(rig.actor.revokes, 1);
+          if (password != null) expect(password.isEmpty, isTrue);
+          expect(form, findsNothing);
+          expect(find.byType(VaultSecretTextField), findsNothing);
+          expect(find.byType(VaultPinKeypad), findsNothing);
+          expect(tester.testTextInput.hasAnyClients, isFalse);
+          if (reduced) {
+            expect(ground, findsNothing);
+            check(0);
+          } else {
+            check(.4);
+            expect(tester.getTopLeft(ground).dx, closeTo(150, .1));
+            rig.destination.value = ('Returned Settings', _newColor);
+            await tester.pump(const Duration(milliseconds: 78));
+            final progress = .4 + .6 * Curves.easeOutCubic.transform(.5);
+            check(progress);
+            expect(tester.getTopLeft(ground).dx, closeTo(375 * progress, .1));
+          }
+          drain.complete(CredentialDone(_operation, rig.actor.terminal));
+          expect((await running).outcome, CredentialOutcome.cancelled);
+          await tester.pumpAndSettle();
+          expect(ground, findsNothing);
+          check(0);
+        },
+      );
+    }
     testWidgets(
       '$method paints every enter and leave frame over an unfaded destination',
       (tester) async {

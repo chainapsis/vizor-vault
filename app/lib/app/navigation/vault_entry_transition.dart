@@ -30,6 +30,9 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
     duration: VaultMotion.paperReveal,
     value: 1,
   )..addStatusListener(_onStatus);
+  late final _markOpacity = ReverseAnimation(
+    _animation.drive(CurveTween(curve: const Interval(0, 1 / 3))),
+  );
   final _homeScope = FocusScopeNode(debugLabel: 'Vault Home');
   bool _configured = false;
   bool _revealing = false;
@@ -136,8 +139,8 @@ class _VaultEntryTransitionState extends State<VaultEntryTransition>
                     ),
                   ),
                   IgnorePointer(
-                    child: Opacity(
-                      opacity: (1 - _animation.value * 3).clamp(0, 1),
+                    child: FadeTransition(
+                      opacity: _markOpacity,
                       child: const Center(child: VaultBrandMark(size: 64)),
                     ),
                   ),

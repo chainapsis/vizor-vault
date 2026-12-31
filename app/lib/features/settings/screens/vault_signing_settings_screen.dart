@@ -252,20 +252,19 @@ class _VaultSigningSettingsScreenState
         backFenced: _backFenced,
         title: 'Ask before signing',
         animateContent: _revealFirstEntry,
-        // One stable region keeps metadata and policy updates from starting
-        // new reveals. Returning from Unlock method keeps it fully visible.
         content: [
+          Text(
+            'Vizor Vault asks for this every time it signs.',
+            textAlign: TextAlign.center,
+            style: context.type.body.copyWith(
+              color: context.colors.inkSecondary,
+            ),
+          ),
+          const SizedBox(height: 28),
+          // Metadata changes inside a stable region without replaying entry.
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                'Vizor Vault asks for this every time it signs.',
-                textAlign: TextAlign.center,
-                style: context.type.body.copyWith(
-                  color: context.colors.inkSecondary,
-                ),
-              ),
-              const SizedBox(height: 28),
               if (settings != null) ...[
                 _SigningChoice(
                   identifier: VaultSemanticIds.settingsSigningCredential,

@@ -43,6 +43,7 @@ class ExpandableQrPlate extends StatefulWidget {
 class _ExpandableQrPlateState extends State<ExpandableQrPlate>
     with SingleTickerProviderStateMixin {
   late final AnimationController _motion;
+  late final _fade = _motion.drive(CurveTween(curve: Curves.easeInOutCubic));
 
   @override
   void initState() {
@@ -168,24 +169,20 @@ class _ExpandableQrPlateState extends State<ExpandableQrPlate>
         child: FocusScope(
           autofocus: true,
           node: _focus,
-          child: VaultIosEdgeBack(
-            enabled: true,
-            onBack: _close,
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              excludeFromSemantics: true,
-              onTap: _close,
-              // The inline task frame has consumed window insets and may
-              // be narrower than the wallet's overlay.
-              child: MediaQuery.fromView(
-                view: View.of(context),
-                child: Builder(
-                  builder: (context) => _fullscreen(
-                    context,
-                    MatrixUtils.transformRect(
-                      info.childPaintTransform,
-                      Offset.zero & info.childSize,
-                    ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: _close,
+            // The inline task frame has consumed window insets and may
+            // be narrower than the wallet's overlay.
+            child: MediaQuery.fromView(
+              view: View.of(context),
+              child: Builder(
+                builder: (context) => _fullscreen(
+                  context,
+                  MatrixUtils.transformRect(
+                    info.childPaintTransform,
+                    Offset.zero & info.childSize,
                   ),
                 ),
               ),
@@ -311,14 +308,18 @@ class _ExpandableQrPlateState extends State<ExpandableQrPlate>
           if (widget.frame.isClosed) {
             return const ColoredBox(color: Colors.black);
           }
-          final t = Curves.easeInOutCubic.transform(_motion.value);
+          final t = _fade.value;
           final padding = widget.padding * (1 - t);
           return ColoredBox(
             color: Colors.black.withValues(alpha: t),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                Opacity(opacity: t, alwaysIncludeSemantics: true, child: child),
+                FadeTransition(
+                  opacity: _fade,
+                  alwaysIncludeSemantics: true,
+                  child: child,
+                ),
                 Positioned.fromRect(
                   rect: Rect.lerp(origin, square, t)!,
                   child: _action(
