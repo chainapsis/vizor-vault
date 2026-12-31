@@ -60,6 +60,17 @@ final class IOSLifecycleDriver {
     let seen = (deviceSafe() ? VAULT_FACT_DEVICE_SAFE : 0) | (own ?? (event == VAULT_LIFECYCLE_ADMISSION ? 0 : facts()))
     let result = barrier { report(event, now(), seen, arg) }
     let ticket = event == VAULT_LIFECYCLE_WAKE ? arg : 0
+    if event == VAULT_LIFECYCLE_ADMISSION {
+      // Admission queries can run from inside RustOwnerRelay.drive -> ready().
+      // Never re-enter dirtyOwner synchronously from an admission query, or a
+      // deferred revision livelocks RustOwnerRelay.drain on the main thread.
+      let needsEffect = result.effects != 0 || result.wake_ms > 0 ||
+        (result.flags & VAULT_LIFECYCLE_FLAG_DRAIN) != 0
+      if needsEffect {
+        DispatchQueue.main.async { self.apply(result, ticket) }
+      }
+      return result
+    }
     if Thread.isMainThread { apply(result, ticket) } else { DispatchQueue.main.async { self.apply(result, ticket) } }
     return result
   }

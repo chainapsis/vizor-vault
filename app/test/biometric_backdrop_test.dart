@@ -109,14 +109,14 @@ void main() {
               isFalse,
             );
             expect(find.byType(BiometricBackdrop), findsOneWidget);
-            expect(find.text('Vizor Vault'), findsOneWidget);
+            expect(find.text('Vizor Vault'), findsNothing);
             expect(find.byType(CredentialRouteForm), findsNothing);
             expect(find.byType(VaultPinDots), findsNothing);
             expect(find.text('Use PIN instead'), findsNothing);
           }
 
           onlyPublic();
-          expect(find.byType(Text), findsOneWidget);
+          expect(find.byType(Text), findsNothing);
           if (name == 'Face ID') {
             await captureDesignSurface(
               tester,

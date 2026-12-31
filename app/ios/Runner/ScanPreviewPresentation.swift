@@ -42,10 +42,6 @@ final class IOSBiometricBackdrop: UIView {
     glow.startPoint = CGPoint(x: 0.5, y: 0)
     glow.endPoint = CGPoint(x: 1, y: 0.5)
     layer.addSublayer(glow)
-    let title = UILabel()
-    title.text = "Vizor Vault"
-    title.textColor = IOSRecoveryStyle.role(0x2E3232, 0xF7F7F7)
-    title.font = .systemFont(ofSize: 22, weight: .semibold)
     let mark = UIImageView()
     if let frameworks = Bundle.main.privateFrameworksURL {
       mark.image = UIImage(contentsOfFile: frameworks.appendingPathComponent(
@@ -53,15 +49,11 @@ final class IOSBiometricBackdrop: UIView {
     }
     mark.layer.cornerRadius = 20
     mark.clipsToBounds = true
-    let stack = UIStackView(arrangedSubviews: [mark, title])
-    stack.axis = .vertical
-    stack.alignment = .center
-    stack.spacing = 16
-    stack.translatesAutoresizingMaskIntoConstraints = false
-    addSubview(stack)
+    mark.translatesAutoresizingMaskIntoConstraints = false
+    addSubview(mark)
     NSLayoutConstraint.activate([
-      stack.centerXAnchor.constraint(equalTo: centerXAnchor),
-      stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+      mark.centerXAnchor.constraint(equalTo: centerXAnchor),
+      mark.centerYAnchor.constraint(equalTo: centerYAnchor),
       mark.widthAnchor.constraint(equalToConstant: 88),
       mark.heightAnchor.constraint(equalToConstant: 88),
     ])

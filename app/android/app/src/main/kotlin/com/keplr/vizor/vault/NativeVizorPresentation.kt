@@ -89,7 +89,6 @@ internal object BiometricBrand
 
 internal fun addBiometricBrand(cover: FrameLayout) {
     cover.tag = BiometricBrand
-    val density = cover.resources.displayMetrics.density
     cover.addView(object : View(cover.context) {
         private val paint = android.graphics.Paint()
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -100,11 +99,5 @@ internal fun addBiometricBrand(cover: FrameLayout) {
         }
         override fun onDraw(canvas: android.graphics.Canvas) = canvas.drawPaint(paint)
     }, FrameLayout.LayoutParams(-1, -1))
-    addNativeVizorCoverMark(cover, (22 * density).toInt())
-    cover.addView(android.widget.TextView(cover.context).apply {
-        text = "Vizor Vault"
-        textSize = 22f
-        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        setTextColor(NativeVizorStyle(context).control)
-    }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = (52 * density).toInt() })
+    addNativeVizorCoverMark(cover)
 }

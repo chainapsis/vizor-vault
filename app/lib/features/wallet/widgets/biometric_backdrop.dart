@@ -33,25 +33,14 @@ class BiometricBackdrop extends StatelessWidget {
     final colors = context.colors;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final retry = feedback != null;
-    final brand = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(20),
-          child: Image.asset(
-            'assets/marks/vault-lock.webp',
-            excludeFromSemantics: true,
-            width: 88,
-            height: 88,
-          ),
-        ),
-        const SizedBox(height: 16),
-        Text(
-          'Vizor Vault',
-          textAlign: TextAlign.center,
-          style: context.type.title2.copyWith(color: colors.ink),
-        ),
-      ],
+    final brand = ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: Image.asset(
+        'assets/marks/vault-lock.webp',
+        excludeFromSemantics: true,
+        width: 88,
+        height: 88,
+      ),
     );
     return BlockSemantics(
       child: FocusScope(
