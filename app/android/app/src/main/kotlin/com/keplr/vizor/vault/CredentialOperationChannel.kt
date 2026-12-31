@@ -50,7 +50,7 @@ internal class CredentialOperationChannel(
                             else response.sendWords(WordDisplayReply.Failed(identity, WordDisplayFailure.INVALID_REQUEST))
                         } else if (wordDisplay == null) response.send(null)
                         else wordDisplay.invoke(call.method, request, response::sendWords)
-                    } else if (call.method.startsWith("recoveryInput.") || call.method.startsWith("passphraseAccount.")) {
+                    } else if (call.method.startsWith("recoveryInput.") || call.method == "recoveryCheck.verify" || call.method.startsWith("passphraseAccount.")) {
                         if (secretInput == null) response.send(null)
                         else secretInput.invoke(call.method, decoded, response::sendInput)
                     } else {

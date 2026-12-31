@@ -90,6 +90,12 @@ abstract final class VaultSemanticIds {
       'vault.settings.protection_details.open_settings';
   static const settingsSecurityLog = 'vault.settings.security_log';
   static const screenSecurityLog = 'vault.screen.security_log';
+  static const settingsRecoveryCheck = 'vault.settings.recovery_check';
+  static const screenRecoveryCheck = 'vault.screen.recovery_check';
+  static const recoveryCheckSubmit = 'vault.recovery_check.submit';
+  static const recoveryCheckResult = 'vault.recovery_check.result';
+  static const recoveryCheckRetry = 'vault.recovery_check.retry';
+  static const recoveryCheckDone = 'vault.recovery_check.done';
   static const settingsUnlockMethod = 'vault.settings.unlock_method';
   static const settingsSigning = 'vault.settings.signing';
   static const settingsSigningCredential = 'vault.settings.signing.credential';

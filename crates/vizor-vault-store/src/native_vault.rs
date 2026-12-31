@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use bip39::{Language, Mnemonic};
-use sha2::{Digest as _, Sha256};
+use sha2_secret::{Digest as _, Sha256};
+use subtle::ConstantTimeEq;
 use vizor_vault_protocol::{AccountExport, SeedFingerprint, VaultAccountIndex};
 use zcash_address::unified::{Encoding, Fvk, Revision, Ufvk, Uitem};
 use zcash_protocol::consensus::Parameters as _;
@@ -57,6 +58,63 @@ pub enum VaultError {
     /// A protected record declares a domain outside the required custody domain.
     /// It is never retagged or adopted into another network.
     NetworkMismatch,
+}
+
+/// Result of checking 24 entered BIP-39 word indices against the active base
+/// vault's 32-byte ZIP-32 seed fingerprint without decrypting stored custody.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RecoveryPhraseCheck {
+    Matched,
+    Mismatch,
+    InvalidWords,
+}
+
+fn decode_recovery_entropy(words: &[u16]) -> Result<Box<Zeroizing<[u8; 32]>>, VaultError> {
+    if words.len() != WORD_COUNT || words.iter().any(|word| *word >= 2048) {
+        return Err(VaultError::InvalidWords);
+    }
+    // Decode the first 256 bits; the final 8 bits are the BIP39 checksum.
+    let mut entropy = Box::new(Zeroizing::new([0; 32]));
+    for (index, word) in words.iter().enumerate() {
+        for bit in 0..11 {
+            let offset = index * 11 + bit;
+            if offset < 256 {
+                entropy[offset / 8] |= (((word >> (10 - bit)) & 1) as u8) << (7 - offset % 8);
+            }
+        }
+    }
+    let checksum = Zeroizing::new(<[u8; 32]>::from(Sha256::digest(entropy.as_slice())));
+    if (words[23] & 0xff) as u8 != checksum[0] {
+        return Err(VaultError::InvalidWords);
+    }
+    Ok(entropy)
+}
+
+/// Verifies 24 entered BIP-39 word indices against a base vault's 32-byte
+/// ZIP-32 seed fingerprint. All intermediate entropy, mnemonic, seed, and
+/// fingerprint buffers are zeroized before return.
+pub fn verify_recovery_words_against_fingerprint(
+    expected_seed_fingerprint: &[u8; 32],
+    words: &[u16; WORD_COUNT],
+) -> Result<RecoveryPhraseCheck, VaultError> {
+    let entropy = match decode_recovery_entropy(words) {
+        Ok(entropy) => entropy,
+        Err(VaultError::InvalidWords) => return Ok(RecoveryPhraseCheck::InvalidWords),
+        Err(error) => return Err(error),
+    };
+    // BIP-39 seed derivation is network independent. No wallet keys are needed.
+    let seed = VaultMaterial::from_entropy(entropy, NetworkId::Mainnet).seed()?;
+    let actual = Zeroizing::new(
+        zip32::fingerprint::SeedFingerprint::from_seed(seed.as_slice())
+            .ok_or(VaultError::DerivationFailed)?
+            .to_bytes(),
+    );
+    drop(seed);
+    Ok(if bool::from(actual.ct_eq(expected_seed_fingerprint)) {
+        RecoveryPhraseCheck::Matched
+    } else {
+        RecoveryPhraseCheck::Mismatch
+    })
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -631,23 +689,7 @@ impl VaultDraft {
     }
 
     fn restore_in(words: &[u16], network: NetworkId) -> Result<Self, VaultError> {
-        if words.len() != WORD_COUNT || words.iter().any(|word| *word >= 2048) {
-            return Err(VaultError::InvalidWords);
-        }
-        // Decode the first 256 bits; the final 8 bits are the BIP39 checksum.
-        let mut entropy = Box::new(Zeroizing::new([0; 32]));
-        for (index, word) in words.iter().enumerate() {
-            for bit in 0..11 {
-                let offset = index * 11 + bit;
-                if offset < 256 {
-                    entropy[offset / 8] |= (((word >> (10 - bit)) & 1) as u8) << (7 - offset % 8);
-                }
-            }
-        }
-        let checksum = Zeroizing::new(<[u8; 32]>::from(Sha256::digest(entropy.as_slice())));
-        if (words[23] & 0xff) as u8 != checksum[0] {
-            return Err(VaultError::InvalidWords);
-        }
+        let entropy = decode_recovery_entropy(words)?;
         Self::new(
             VaultMaterial::from_entropy(entropy, network),
             VaultDraftOrigin::Restored,
@@ -2633,5 +2675,48 @@ mod tests {
             assert_eq!(*vault.protected_payload().unwrap(), *payload_before);
             assert_eq!(payload_before.len(), PAYLOAD_BYTES);
         }
+    }
+
+    #[test]
+    fn recovery_phrase_check_matches_mismatches_and_rejects_invalid_words() {
+        let words = synthetic_words();
+        let vault = confirmed(&words);
+        let fingerprint = *vault.account_export().unwrap().seed_fingerprint.as_bytes();
+
+        assert_eq!(
+            verify_recovery_words_against_fingerprint(&fingerprint, &words),
+            Ok(RecoveryPhraseCheck::Matched)
+        );
+
+        let other_words =
+            VaultDraft::from_entropy_for_network(Zeroizing::new([7; 32]), NetworkId::Testnet)
+                .unwrap()
+                .word_indices()
+                .unwrap();
+        assert_ne!(&*other_words, &words);
+        let mut different_tail = fingerprint;
+        different_tail[31] ^= 1;
+        assert_eq!(
+            verify_recovery_words_against_fingerprint(&different_tail, &words),
+            Ok(RecoveryPhraseCheck::Mismatch)
+        );
+        assert_eq!(
+            verify_recovery_words_against_fingerprint(&fingerprint, &other_words),
+            Ok(RecoveryPhraseCheck::Mismatch)
+        );
+
+        let mut bad_checksum = words;
+        bad_checksum[23] ^= 1;
+        assert_eq!(
+            verify_recovery_words_against_fingerprint(&fingerprint, &bad_checksum),
+            Ok(RecoveryPhraseCheck::InvalidWords)
+        );
+
+        let mut out_of_range = words;
+        out_of_range[0] = 2048;
+        assert_eq!(
+            verify_recovery_words_against_fingerprint(&fingerprint, &out_of_range),
+            Ok(RecoveryPhraseCheck::InvalidWords)
+        );
     }
 }

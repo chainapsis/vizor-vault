@@ -2198,6 +2198,24 @@ VaultLifecycleResult vault_protected_reveal_cancel(uint64_t ticket,
 VaultLifecycleResult vault_protected_reveal_ack(uint64_t ticket,
     uint32_t revision, uint64_t now_ms);
 
+/* Stateless offline recovery-phrase check against the active unlocked base
+ * vault's 32-byte ZIP-32 seed fingerprint. Accepts 48 bytes (24 big-endian
+ * BIP-39 word indices in 0..2048). Never decrypts stored custody material and
+ * refuses when locked, faulted, transitioning, covered, or in a passphrase
+ * account. Caller must erase `indices` after return. */
+enum {
+  VAULT_RECOVERY_CHECK_VERDICT_NONE = 0,
+  VAULT_RECOVERY_CHECK_VERDICT_MATCHED = 1,
+  VAULT_RECOVERY_CHECK_VERDICT_MISMATCH = 2,
+  VAULT_RECOVERY_CHECK_VERDICT_INVALID_WORDS = 3,
+};
+typedef struct VaultRecoveryCheckResult {
+  uint32_t status;
+  uint32_t verdict;
+} VaultRecoveryCheckResult;
+VaultRecoveryCheckResult vault_recovery_check_verify(
+    const uint8_t *indices, size_t indices_len);
+
 #ifdef __cplusplus
 }
 #endif

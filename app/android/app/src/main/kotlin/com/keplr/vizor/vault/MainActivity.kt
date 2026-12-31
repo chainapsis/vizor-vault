@@ -604,6 +604,7 @@ open class MainActivity : FlutterActivity() {
                 wordDisplay?.borrowed != true && wordDisplay?.cleanupUncertain != true
         }, { null },
             {
+                setupSession.words.recoveryCheck.cancel()
                 val parent = setupFlow
                 if (parent != null && !parent.isTerminal) {
                     if (transientWordCover) idlePreferences.endSecret(parent)
@@ -996,6 +997,7 @@ open class MainActivity : FlutterActivity() {
                 if (nativeScope === scope) nativeScope = null
             }
         }
+        setupSession.words.recoveryCheck.cancel()
         probeExecutor.shutdownNow()
         super.onDestroy()
     }

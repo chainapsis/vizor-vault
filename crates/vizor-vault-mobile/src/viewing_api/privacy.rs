@@ -124,6 +124,16 @@ pub(super) struct PrivacyCover {
 }
 
 impl PrivacyCover {
+    /// A cover installed and released between two observations also revokes work.
+    pub(super) fn uncovered_open_epoch(&self) -> Option<u64> {
+        (self.attached
+            && !self.held
+            && !self.exhausted
+            && !self.inventory_unavailable()
+            && self.current.state == State::Open)
+            .then_some(self.current.cover)
+    }
+
     pub(super) fn inventory_unavailable(&self) -> bool {
         self.inventory == INVENTORY_UNAVAILABLE
     }

@@ -236,3 +236,30 @@ pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_viewingStatus(
         || crate::VaultNativeStatus::Internal as jint,
     )
 }
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_keplr_vizor_vault_NativeBridge_recoveryCheckVerify<'local>(
+    env: JNIEnv<'local>,
+    _object: JObject<'local>,
+    indices: JByteBuffer<'local>,
+    length: jint,
+) -> jbyteArray {
+    catch_unwind(AssertUnwindSafe(|| {
+        let result = match bounded_direct(
+            &env,
+            &indices,
+            length,
+            vizor_vault_store::native_vault::WORD_COUNT * 2,
+        ) {
+            // SAFETY: Kotlin owns this direct allocation and wipes it after this
+            // synchronous call. Rust copies word indices into a zeroizing array.
+            Ok(slice) => unsafe { vault_recovery_check_verify(slice.as_ptr(), slice.len()) },
+            Err(status) => VaultRecoveryCheckResult {
+                status,
+                verdict: VAULT_RECOVERY_CHECK_VERDICT_NONE,
+            },
+        };
+        native_packet(&env, result.status, &result.verdict.to_be_bytes()).unwrap_or(ptr::null_mut())
+    }))
+    .unwrap_or(ptr::null_mut())
+}

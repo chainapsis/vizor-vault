@@ -201,6 +201,7 @@ internal object NativeBridge {
     external fun viewingInstallCancel(token: ByteArray): Int
     external fun viewingInvalidate(): Int
     external fun viewingStatus(): Int
+    external fun recoveryCheckVerify(indices: ByteBuffer, length: Int): ByteArray?
     external fun passphraseBegin(): ByteArray
     external fun passphraseSubmit(
         token: ByteArray,

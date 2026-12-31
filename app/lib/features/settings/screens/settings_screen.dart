@@ -6,6 +6,8 @@ import '../../../core/design/widgets/vault_sheet.dart';
 import '../../../core/design/widgets/task_components.dart'
     show showVaultDetailsSheet, showVaultSheet;
 import '../../../core/wallet/wallet_selection_controller.dart';
+import '../native/recovery_check_client.dart';
+import 'recovery_check_screen.dart';
 import 'security_log_screen.dart';
 import 'vault_signing_settings_screen.dart';
 import '../native/auto_lock_client.dart';
@@ -68,6 +70,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.controller,
     this.connectionState,
+    this.recoveryCheckClient,
     this.onBack,
     this.backIdentifier = VaultSemanticIds.actionBack,
     this.preview = false,
@@ -75,6 +78,7 @@ class SettingsScreen extends StatefulWidget {
 
   final AppController controller;
   final ConnectionStateController? connectionState;
+  final RecoveryCheckClient? recoveryCheckClient;
   final VoidCallback? onBack;
   final String backIdentifier;
   final bool preview;
@@ -338,6 +342,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
+
+  Future<void> _openRecoveryCheck() => _push(
+    RecoveryCheckScreen(
+      controller: controller,
+      client: widget.recoveryCheckClient,
+    ),
+  );
 
   Future<void> _openUnlockMethod() async {
     final epoch = controller.walletPresentationEpoch;
@@ -713,6 +724,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? explainHidden
                       : controller.canManageWalletSecurity
                       ? () => unawaited(_openSigningSettings())
+                      : null,
+                ),
+                _Row(
+                  icon: VaultIcons.shield,
+                  title: 'Check secret passphrase',
+                  identifier: VaultSemanticIds.settingsRecoveryCheck,
+                  keepTitleOnOneLine: true,
+                  onPressed: hidden
+                      ? explainHidden
+                      : controller.canManageWalletSecurity
+                      ? () => unawaited(_openRecoveryCheck())
                       : null,
                 ),
                 _Row(

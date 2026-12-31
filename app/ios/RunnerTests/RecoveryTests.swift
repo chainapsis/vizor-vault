@@ -288,6 +288,30 @@ extension IOSRecoverySession {
 }
 
 final class RecoveryTests: XCTestCase {
+  func testRecoveryCheckCancelsQueuedAndRunningInputAndRefusesDuplicates() throws {
+    let slot = IOSRecoveryCheckSlot()
+    let bytes = IOSWalletBytes(count: 48)
+    bytes.pointer[47] = 102
+    let queued = try XCTUnwrap(slot.begin(bytes))
+    XCTAssertNil(slot.begin(IOSWalletBytes(count: 48)))
+    slot.cancel()
+    XCTAssertEqual(bytes.pointer[47], 0)
+    XCTAssertNil(queued.verify { _ in XCTFail("Cancelled work ran"); return nil })
+    XCTAssertFalse(slot.finish(queued))
+    bytes.pointer[47] = 102
+    let running = try XCTUnwrap(slot.begin(bytes))
+    XCTAssertNil(running.verify { input in
+      slot.cancel()
+      XCTAssertEqual(input.pointer[47], 102)
+      return nil
+    })
+    XCTAssertEqual(bytes.pointer[47], 0)
+    XCTAssertFalse(slot.finish(running))
+    let retry = try XCTUnwrap(slot.begin(bytes))
+    XCTAssertFalse(slot.finish(queued))
+    XCTAssertTrue(slot.finish(retry))
+  }
+
   func testBundledFlutterYoungSerifFontKeepsItsExpectedBytes() throws {
     let frameworks = try XCTUnwrap(Bundle.main.privateFrameworksURL)
     let bundle = try XCTUnwrap(Bundle(url: frameworks.appendingPathComponent("App.framework")))

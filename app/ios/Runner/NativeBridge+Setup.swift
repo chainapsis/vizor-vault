@@ -256,6 +256,85 @@ extension NativeBridge {
     }
   }
 
+  func handleRecoveryCheck(_ access: SetupCall,
+      fields: [String: IOSCredentialWirePacket.Value], packet: IOSCredentialWirePacket,
+      engine: FlutterBinaryMessenger, reply: @escaping (Any?) -> Void) {
+    precondition(Thread.isMainThread)
+    guard Set(fields.keys) == ["version", "operation", "indices"],
+          case .integer(1)? = fields["version"],
+          let operation = packet.string(fields["operation"], maximum: 64),
+          IOSCredentialOperationOwner.validID(operation) else {
+      reply(nil); return
+    }
+    func response(_ status: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+      ["version": 1, "operation": operation, "status": status].merging(extra) { _, new in new }
+    }
+    func failure(_ error: IOSVaultFailure) {
+      let code = [IOSVaultFailure.busy, .inactive, .cancelled, .expired, .denied, .unavailable, .invalidInput].contains(error)
+        ? error.channelCode : "vault_storage"
+      reply(response("failed", ["code": code]))
+    }
+    guard flowContext.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == ObjectIdentifier(engine as AnyObject) else {
+      failure(.cancelled); return
+    }
+    if let error = admissionFailure(VAULT_ADMIT_READ) { failure(error); return }
+    guard let ticket = lifecycleGate.ticketIfActive(), accountDisplayIsSafe,
+          !flowContext.privacyCover.requiresCover else {
+      failure(.inactive); return
+    }
+    let copied: IOSWalletBytes? = packet.withInput(fields["indices"]) { indices in
+      guard indices.count == 48,
+            stride(from: 0, to: indices.count, by: 2).allSatisfy({ indices[$0] < 8 }),
+            let base = indices.baseAddress else { return nil }
+      let buffer = IOSWalletBytes(count: 48)
+      buffer.pointer.update(from: base, count: 48)
+      return buffer
+    }
+    guard let bytes = copied else {
+      failure(.invalidInput); return
+    }
+    let slot = flowContext.recoveryCheck
+    guard let work = slot.begin(bytes) else { bytes.erase(); failure(.busy); return }
+    let admissionTicket = rustAdmission.ticket()
+    let engineId = ObjectIdentifier(engine as AnyObject)
+    rustQueue.async { [weak self] in
+      let result = work.verify { input -> VaultRecoveryCheckResult? in
+        guard let self, self.lifecycleGate.foregroundActive,
+              self.rustAdmission.isCurrent(admissionTicket) else { return nil }
+        return vault_recovery_check_verify(input.pointer, input.count)
+      }
+      DispatchQueue.main.async { [weak self] in
+        let current = slot.finish(work)
+        guard let self,
+              self.flowContext.credentialMessenger.map({ ObjectIdentifier($0 as AnyObject) }) == engineId else {
+          failure(.cancelled); return
+        }
+        if let error = self.admissionFailure(VAULT_ADMIT_READ) { failure(error); return }
+        guard self.lifecycleGate.isCurrent(ticket), self.accountDisplayIsSafe,
+              !self.flowContext.privacyCover.requiresCover else {
+          failure(.inactive); return
+        }
+        guard current, self.rustAdmission.isCurrent(admissionTicket), let result else {
+          failure(.cancelled); return
+        }
+        switch result.status {
+        case VaultStatusCode.ok:
+          switch result.verdict {
+          case UInt32(VAULT_RECOVERY_CHECK_VERDICT_MATCHED): reply(response("matched"))
+          case UInt32(VAULT_RECOVERY_CHECK_VERDICT_MISMATCH): reply(response("mismatch"))
+          case UInt32(VAULT_RECOVERY_CHECK_VERDICT_INVALID_WORDS): reply(response("invalidWords"))
+          default: failure(.storage)
+          }
+        case VaultStatusCode.invalidInput: failure(.invalidInput)
+        case VaultStatusCode.pending: failure(.busy)
+        case VaultStatusCode.viewingStale, VaultStatusCode.viewingUnavailable, VaultStatusCode.unavailable:
+          failure(.unavailable)
+        default: failure(.storage)
+        }
+      }
+    }
+  }
+
   private func setupCapability() -> IOSVaultBiometrics.SetupCapability {
     #if DEBUG
     if let presentation = testSetupBiometricPresentation {
@@ -922,5 +1001,53 @@ extension NativeBridge {
       return
     }
     drainAdditionSnapshot()
+  }
+}
+
+/// Main-thread admission. Cancellation can erase queued input without waiting
+/// for the Rust queue or racing an active synchronous borrow.
+final class IOSRecoveryCheckSlot {
+  private var active: Work?
+
+  func begin(_ bytes: IOSWalletBytes) -> Work? {
+    guard active == nil else { return nil }
+    let work = Work(bytes)
+    active = work
+    return work
+  }
+
+  func cancel() { active?.cancel() }
+
+  func finish(_ work: Work) -> Bool {
+    guard active === work else { return false }
+    active = nil
+    let current = !work.cancelled
+    work.cancel()
+    return current
+  }
+
+  final class Work {
+    private let lock = NSLock()
+    private var input: IOSWalletBytes?
+    private(set) var cancelled = false
+
+    fileprivate init(_ bytes: IOSWalletBytes) { input = bytes }
+
+    private func take() -> IOSWalletBytes? {
+      lock.lock()
+      defer { input = nil; lock.unlock() }
+      return input
+    }
+
+    fileprivate func cancel() {
+      cancelled = true
+      take()?.erase()
+    }
+
+    func verify(_ check: (IOSWalletBytes) -> VaultRecoveryCheckResult?) -> VaultRecoveryCheckResult? {
+      guard let bytes = take() else { return nil }
+      defer { bytes.erase() }
+      return check(bytes)
+    }
   }
 }

@@ -26,6 +26,7 @@ pub(super) mod presentation;
 pub(super) mod privacy;
 pub(super) mod private_work;
 pub(super) mod protected;
+pub(super) mod recovery_check;
 pub(crate) mod reveal_flow;
 pub(super) mod session;
 pub(super) mod setup_flow;
@@ -62,6 +63,11 @@ pub use protected::{
     VaultProtectedSnapshot, vault_protected_ack, vault_protected_begin, vault_protected_begin_work,
     vault_protected_cancel, vault_protected_is_slot_free, vault_protected_snapshot,
     vault_protected_work_done,
+};
+pub use recovery_check::{
+    VAULT_RECOVERY_CHECK_VERDICT_INVALID_WORDS, VAULT_RECOVERY_CHECK_VERDICT_MATCHED,
+    VAULT_RECOVERY_CHECK_VERDICT_MISMATCH, VAULT_RECOVERY_CHECK_VERDICT_NONE,
+    VaultRecoveryCheckResult, vault_recovery_check_verify,
 };
 pub use reveal_flow::{
     VaultRevealReadResult, VaultRevealSnapshot, vault_protected_reveal_ack,

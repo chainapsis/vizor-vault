@@ -36,7 +36,7 @@ MINIMUM_SUITE_PASSES = {
     "PrivateWorkRootDrainTests": 7,
     "ProtectionCallbackTests": 2,
     "QrCameraTeardownTests": 6,
-    "RecoveryTests": 37,
+    "RecoveryTests": 38,
     "RunnerTests": 21,
     "ScanPreviewPresentationTests": 6,
     "ScreenshotShieldTests": 13,
@@ -251,6 +251,7 @@ SETUP_FLOW_TESTS = [
 ]
 
 RECOVERY_TESTS = [
+    "RecoveryTests/testRecoveryCheckCancelsQueuedAndRunningInputAndRefusesDuplicates()",
     "RecoveryTests/testDraftLeaseResultErasedOnSuccessAndFailure()",
     "RecoveryTests/testFlutterRestoreErasesIndicesOnEveryNonChecksumFailure()",
     "RecoveryTests/testBundledFlutterYoungSerifFontKeepsItsExpectedBytes()",

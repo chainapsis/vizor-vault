@@ -218,6 +218,7 @@ final class NativeBridge {
         self.recoveryPresentationSource()?.viewIfLoaded?.window === window
     }, facts: { [weak self] in self?.privacyNativeFacts ?? VAULT_PRIVACY_NATIVE_FAULT },
     install: { [weak self] in
+      self?.recoveryCheck.cancel()
       if let window = self?.recoveryPresentationSource()?.viewIfLoaded?.window {
         IOSScanPreviewHost.installPrivacyCover(in: window)
       }
@@ -273,6 +274,7 @@ final class NativeBridge {
       return result
     })
   private let recoveryAdmission = IOSRecoveryAdmission()
+  private let recoveryCheck = IOSRecoveryCheckSlot()
   private var recoveryPresenter: IOSRecoveryOwner?
   private var setupFlow: IOSSetupFlowOwner?
   #if DEBUG
@@ -335,6 +337,7 @@ final class NativeBridge {
     var rustPresentationRelay: IOSRustPresentationRelay { owner.rustPresentationRelay }
     var rustProtectedRelay: IOSRustProtectedRelay { owner.rustProtectedRelay }
     var privacyCover: IOSAppPrivacyCover { owner.privacyCover }
+    var recoveryCheck: IOSRecoveryCheckSlot { owner.recoveryCheck }
     var recoveryAdmission: IOSRecoveryAdmission { owner.recoveryAdmission }
     var passphraseAdmission: IOSRecoveryAdmission { owner.passphraseAdmission }
     var responseDisplayId: String? { owner.responseDisplayId }
@@ -929,8 +932,9 @@ final class NativeBridge {
     wordCoverObserver = NotificationCenter.default.addObserver(
       forName: IOSScanPreviewHost.privacyCoverInstalled, object: nil, queue: .main) { [weak self] note in
         guard let self, let window = note.object as? UIWindow,
-              self.recoveryPresentationSource()?.viewIfLoaded?.window === window,
-              self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizDisplayActive == true else { return }
+              self.recoveryPresentationSource()?.viewIfLoaded?.window === window else { return }
+        self.recoveryCheck.cancel()
+        guard self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizDisplayActive == true else { return }
         self.privacyCover.observeInstalledCover()
         let retained = self.setupFlow?.displaySuspended == true && self.setupFlow?.isTerminal == false &&
           self.protectedDataAvailable && self.accountDisplayIsSafe
@@ -1313,6 +1317,8 @@ final class NativeBridge {
           self.handleWordDisplay(SetupCall(), method, fields: fields, packet: packet, reply: reply)
         } else if method.hasPrefix("recoveryInput.") {
           self.handleRecoveryInput(SetupCall(), method, fields: fields, packet: packet, engine: messenger, reply: reply)
+        } else if method == "recoveryCheck.verify" {
+          self.handleRecoveryCheck(SetupCall(), fields: fields, packet: packet, engine: messenger, reply: reply)
         } else if method == "privacyReady" {
           if self.wordDisplayBorrow?.isOpen == true || self.setupFlow?.quizDisplayActive == true { reply(["version": 1, "status": "unsafe"]) }
           else {
