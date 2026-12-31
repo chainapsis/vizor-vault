@@ -21,6 +21,7 @@ final class IOSRustSettingsRelay {
     let readRoot: (@escaping (UnsafeBufferPointer<UInt8>) throws -> Void) throws -> Void
     let clock: () throws -> Data
     let safe: () -> Bool
+    var showBiometric: (String) -> (() -> Void) = { _ in {} }
     let sendRevoked: (String, String) -> Void
     let applyResult: (VaultLifecycleResult) -> Void
     let wake: () -> Void
@@ -42,6 +43,7 @@ final class IOSRustSettingsRelay {
     var dispatchedRevision: UInt32 = 0
     var deferredPromptRevision: UInt32?
     var resumePrompt = false
+    var biometricRetry = false
     var settling = false
     var boundIdentity: IOSWalletCredentialIdentity?
     var pendingDomainState: Data?
@@ -261,10 +263,10 @@ final class IOSRustSettingsRelay {
     precondition(Thread.isMainThread)
     let operation = packet.string(fields["operation"], maximum: 64)
     let id = operation ?? String(repeating: "0", count: 64)
-    let keys: Set<String> = method == "revoke" ? ["version", "operation"] :
+    let keys: Set<String> = method == "retryBiometric" ? ["version", "operation", "token"] : method == "revoke" ? ["version", "operation"] :
       ["version", "operation", "token", "method", "primary", "confirmation"]
     guard operation != nil, IOSCredentialOperationOwner.validID(id),
-          case .integer(1)? = fields["version"], method == "revoke" || method == "verify",
+          case .integer(1)? = fields["version"], method == "revoke" || method == "verify" || method == "retryBiometric",
           Set(fields.keys) == keys else {
       reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
     }
@@ -283,6 +285,21 @@ final class IOSRustSettingsRelay {
     }
     guard flow.pendingReply == nil else {
       reply(IOSCredentialOperationOwner.failure(id, "busy")); return
+    }
+    if method == "retryBiometric" || flow.biometricRetry {
+      guard method == "retryBiometric", flow.biometricRetry, flow.pendingReply == nil else {
+        reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
+      }
+      flow.pendingReply = reply
+      guard effects.safe() else { flow.resumePrompt = true; return }
+      flow.biometricRetry = false
+      guard let result = IOSBiometricRetry.submit(fields, packet: packet, perform: {
+        vault_settings_submit(flow.ticket, $0, 32, nowMs())
+      }), result.status == 0, result.reply == VAULT_SETTINGS_OUTCOME_NONE else {
+        cancel(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_USER); return
+      }
+      applyResultOnMain(result)
+      return
     }
     guard case .null? = fields["confirmation"],
           let methodName = packet.string(fields["method"], maximum: 8),
@@ -440,7 +457,9 @@ final class IOSRustSettingsRelay {
         return
       }
       let op = flow.operation
+      let dismiss = effects.showBiometric(flow.id)
       biometricQueue.async { [weak self] in
+        defer { DispatchQueue.main.async { dismiss() } }
         guard let self else { return }
         let res = self.effects.evaluateBiometric(identity, op) { [weak self] in
           self?.cancelReason(for: ticket) == nil
@@ -564,7 +583,7 @@ final class IOSRustSettingsRelay {
     switch prompt.feedback {
     case VAULT_SETTINGS_FEEDBACK_MISMATCH, VAULT_SETTINGS_FEEDBACK_DELAYED: feedback = "mismatch"
     case VAULT_SETTINGS_FEEDBACK_DUPLICATE: feedback = "duplicate"
-    default: feedback = "none"
+    default: feedback = IOSBiometricRetry.feedback(prompt.feedback) ?? "none"
     }
     guard let reply = flow.pendingReply else {
       cancel(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_USER); return
@@ -573,6 +592,7 @@ final class IOSRustSettingsRelay {
     guard vault_settings_token(flow.ticket, token.pointer) == 0 else {
       cancel(ticket: flow.ticket, reason: VAULT_SETTINGS_REASON_USER); return
     }
+    flow.biometricRetry = IOSBiometricRetry.feedback(prompt.feedback) != nil
     flow.pendingReply = nil
     reply([
       "version": 1, "operation": flow.id, "next": "needCredential",

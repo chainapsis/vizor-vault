@@ -946,7 +946,12 @@ fn change_biometrics_are_bound_to_old_state_and_retirement_continues() {
             VAULT_CREDENTIAL_BIOMETRIC_CANCELLED,
             NOW + 1,
         );
-        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
+        assert_eq!(cancelled.reply, VAULT_CREDENTIAL_OUTCOME_NONE);
+        assert_eq!(snap(ticket).action, VAULT_CREDENTIAL_ACTION_PROMPT);
+        assert_eq!(
+            crate::vault_credential_cancel(ticket, VAULT_CREDENTIAL_REASON_USER, NOW + 2).reply,
+            VAULT_CREDENTIAL_OUTCOME_CANCELLED
+        );
         let terminal = snap(ticket);
         assert_eq!(terminal.outcome, VAULT_CREDENTIAL_OUTCOME_CANCELLED);
         assert_eq!(terminal.action, 0);

@@ -12,6 +12,7 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../state/credential_route_controller.dart';
 import '../state/credential_form_state.dart';
 import 'credential_route_form.dart';
+import 'biometric_backdrop.dart';
 import 'vault_keyboard.dart';
 import 'vault_keyboard_presence.dart';
 import '../screens/wallet_entry_public_screen.dart';
@@ -225,7 +226,16 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
               ),
             ),
           ),
-          if (covered)
+          if (covered && credentials.biometricName != null)
+            BiometricBackdrop(
+              name: credentials.biometricName!,
+              feedback: _active && !(_privacy?.covered ?? false)
+                  ? credentials.biometricRetry
+                  : null,
+              onRetry: credentials.retryBiometric,
+              onCancel: () => credentials.perform(CredentialAction.cancel),
+            )
+          else if (covered)
             freshLockEntry
                 ? PendingUnlockScreen(entryProgress: lockEntry.progress)
                 : const WalletEntryPublicScreen(

@@ -668,6 +668,17 @@ final class IOSVaultBiometrics {
       }
       return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, state)
     }
+    if operation == VAULT_SETTINGS_OPERATION_POLICY {
+      // A policy write follows credential proof and must preserve lockout.
+      switch evaluateForRust(identity, current: current) {
+      case VAULT_CREDENTIAL_BIOMETRIC_SUCCESS: return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, nil)
+      case VAULT_CREDENTIAL_BIOMETRIC_CANCELLED: return (VAULT_SETTINGS_BIOMETRIC_CANCELLED, nil)
+      case VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT: return (VAULT_SETTINGS_BIOMETRIC_LOCKOUT, nil)
+      case VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE: return (VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE, nil)
+      case VAULT_CREDENTIAL_BIOMETRIC_INVALIDATED: return (VAULT_SETTINGS_BIOMETRIC_INVALIDATED, nil)
+      default: return (VAULT_SETTINGS_BIOMETRIC_STORAGE, nil)
+      }
+    }
     do {
       switch try authorizeRemoval(identity, current: current) {
       case .authorized: return (VAULT_SETTINGS_BIOMETRIC_SUCCESS, nil)

@@ -390,6 +390,13 @@ pub(super) unsafe fn credential_submit_impl(
             previous.zeroize();
         }
         flow.challenge_token = None;
+        if flow.biometric_required {
+            // A retry consumes only the fresh challenge. The original reservation,
+            // intent, attempt budget and deadline remain bound to this ticket.
+            flow.feedback = VAULT_CREDENTIAL_FEEDBACK_NONE;
+            flow.advance(Phase::Biometric, VAULT_CREDENTIAL_ACTION_BIOMETRIC);
+            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
+        }
         if flow.delay_until > now_ms {
             flow.delay_ms = flow.delay_until.saturating_sub(now_ms);
             let purpose = flow.prompt_purpose;
@@ -523,10 +530,7 @@ pub(super) fn biometric_done_inner(
     ) {
         return invalid_input_result();
     }
-    let mut cleanup_needed = false;
-    let mut cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
-    let mut retry_unlock = false;
-    let result = {
+    {
         let Ok(mut owner) = healthy_lock() else {
             return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
         };
@@ -582,106 +586,25 @@ pub(super) fn biometric_done_inner(
             VAULT_CREDENTIAL_BIOMETRIC_CANCELLED
             | VAULT_CREDENTIAL_BIOMETRIC_UNAVAILABLE
             | VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT => {
-                if flow.biometric_purpose == VAULT_CREDENTIAL_BIOMETRIC_PURPOSE_UNLOCK
-                    && flow.kind != VAULT_CREDENTIAL_KIND_CHANGE
-                {
-                    retry_unlock = true;
-                    let feedback = match outcome {
-                        VAULT_CREDENTIAL_BIOMETRIC_CANCELLED => {
-                            VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED
-                        }
-                        VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT => {
-                            VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT
-                        }
-                        _ => VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE,
-                    };
-                    flow.feedback = feedback;
-                    flow.delay_ms = 0;
-                    flow.delay_until = 0;
-                    flow.prompt_purpose = VAULT_CREDENTIAL_PURPOSE_UNLOCK;
-                    cleanup_needed = true;
-                    cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_NONE;
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                } else {
-                    let outcome = if outcome == VAULT_CREDENTIAL_BIOMETRIC_CANCELLED {
-                        VAULT_CREDENTIAL_OUTCOME_CANCELLED
-                    } else {
-                        VAULT_CREDENTIAL_OUTCOME_UNAVAILABLE
-                    };
-                    cleanup_needed = true;
-                    cleanup_outcome = outcome;
-                    result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
-                }
-            }
-            _ => {
-                cleanup_needed = true;
-                cleanup_outcome = VAULT_CREDENTIAL_OUTCOME_STORAGE;
+                flow.feedback = match outcome {
+                    VAULT_CREDENTIAL_BIOMETRIC_CANCELLED => {
+                        VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED
+                    }
+                    VAULT_CREDENTIAL_BIOMETRIC_LOCKED_OUT => {
+                        VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT
+                    }
+                    _ => VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE,
+                };
+                // Do not reset the deadline or release the verified reservation.
+                flow.advance(Phase::Prompt, VAULT_CREDENTIAL_ACTION_PROMPT);
                 result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms)
             }
-        }
-    };
-    if cleanup_needed {
-        let (token, commit_sent) = {
-            let Ok(mut owner) = healthy_lock() else {
-                return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-            };
-            let now_ms = owner.observe_clock(now_ms);
-            let Some(flow) = owner.flows.operation.current_mut(ticket) else {
-                return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
-            };
-            if !flow.active() {
-                let outcome = flow.outcome;
-                return result_for(flow, outcome, now_ms);
+            _ => {
+                drop(owner);
+                finish_storage_with_cleanup(ticket, now_ms, VAULT_CREDENTIAL_OUTCOME_STORAGE)
             }
-            flow.generation = flow.generation.wrapping_add(1);
-            flow.release.start(None);
-            (flow.release.take_token(), flow.commit_sent)
-        };
-        let canceled = cancel_wallet(token);
-        let Ok(mut owner) = healthy_lock() else {
-            return refused_result(VAULT_CREDENTIAL_OUTCOME_STORAGE);
-        };
-        let now_ms = owner.observe_clock(now_ms);
-        let Some(flow) = owner.flows.operation.current_mut(ticket) else {
-            return refused_result(VAULT_CREDENTIAL_OUTCOME_STALE_OPERATION);
-        };
-        let truth = flow.release.complete_cancel(canceled, commit_sent);
-        let outcome = match cleanup_outcome {
-            VAULT_CREDENTIAL_OUTCOME_NONE => {
-                if truth == ReleaseTruth::Clean {
-                    VAULT_CREDENTIAL_OUTCOME_NONE
-                } else {
-                    outcome_for_truth(truth, VAULT_CREDENTIAL_OUTCOME_NONE)
-                }
-            }
-            base => outcome_for_truth(truth, base),
-        };
-        if !flow.active() {
-            set_ended_outcome(flow, cleanup_outcome, truth);
-            return result_for(flow, flow.outcome, now_ms);
         }
-        flow.release.clear_token();
-        flow.identity = None;
-        flow.root = None;
-        if retry_unlock && outcome == VAULT_CREDENTIAL_OUTCOME_NONE {
-            if let Some(reason) = flow.release.reason() {
-                // A Back/Lock/background cancel that arrived while the clean
-                // unlock release ran ends the flow instead of re-prompting.
-                let outcome = outcome_for_truth(truth, base_cancel_outcome(reason));
-                flow.complete(outcome);
-                return result_for(flow, outcome, now_ms);
-            }
-            let purpose = VAULT_CREDENTIAL_PURPOSE_UNLOCK;
-            let feedback = flow.feedback;
-            flow.delay_ms = 0;
-            flow.delay_until = 0;
-            flow.set_prompt(purpose, feedback);
-            return result_for(flow, VAULT_CREDENTIAL_OUTCOME_NONE, now_ms);
-        }
-        flow.complete(outcome);
-        return result_for(flow, outcome, now_ms);
     }
-    result
 }
 
 pub(super) fn credential_biometric_done_impl(

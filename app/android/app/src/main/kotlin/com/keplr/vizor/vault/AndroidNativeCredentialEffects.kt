@@ -64,6 +64,9 @@ internal class AndroidNativeCredentialEffects(
     }
     override fun selectedSession(): ByteArray = WalletPresentation.selectionSessionBytes()
 
+    override fun showBiometric(operation: String) = activity.showBiometric(operation)
+    override fun clearBiometricIdentity() = clearIdentity()
+
     override fun presentBiometric(completed: (Int) -> Unit): AutoCloseable? {
         val binding = try {
             val identity = identityCopy()

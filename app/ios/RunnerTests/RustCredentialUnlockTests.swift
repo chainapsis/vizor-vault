@@ -736,7 +736,14 @@ final class RustCredentialUnlockTests: XCTestCase {
 
     let retry = try XCTUnwrap(waitForChallenge(in: fixture.messenger, excludingToken: firstToken, timeout: 5))
     XCTAssertEqual(retry["feedback"] as? String, "biometricCancelled")
-    try submitPIN([1, 2, 3, 4, 5, 6], challenge: retry, in: fixture.messenger)
+    let retryToken = try XCTUnwrap(retry["token"] as? FlutterStandardTypedData)
+    XCTAssertNotEqual(retryToken.data, firstToken)
+    let operation = try XCTUnwrap(retry["operation"] as? String)
+    onMain {
+      _ = fixture.messenger.secretCall("retryBiometric", arguments: [
+        "version": 1, "operation": operation, "token": retryToken,
+      ])
+    }
     wait(for: [done], timeout: 5)
 
     XCTAssertEqual((response as? [String: Any])?["status"] as? String, "opened")

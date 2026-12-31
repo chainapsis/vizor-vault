@@ -119,7 +119,7 @@ void main() {
     expect(app.recoveryPresentationCovered, isFalse);
   });
 
-  for (final outcome in ['ready', 'cancelToPin', 'failure']) {
+  for (final outcome in ['ready', 'cancelToRetry', 'failure']) {
     testWidgets('biometric $outcome keeps a logo until its real successor', (
       tester,
     ) async {
@@ -214,7 +214,7 @@ void main() {
         expect(native.comparisons, 0);
         return;
       }
-      if (outcome == 'cancelToPin') {
+      if (outcome == 'cancelToRetry') {
         biometric.complete(
           native.need(
             operation,
@@ -222,11 +222,12 @@ void main() {
           ),
         );
         await _paint(tester);
-        expect(find.byType(CredentialRouteForm), findsOneWidget);
-        expect(credentials.inputEnabled, isTrue);
-        await credentials.submit(
-          SecretPayload.pin(Uint8List.fromList([49, 50, 51, 52, 53, 54])),
-        );
+        expect(find.byType(CredentialRouteForm), findsNothing);
+        expect(credentials.inputEnabled, isFalse);
+        await tester.tap(find.text('Try Biometrics again'));
+        await _paint(tester);
+        expect(find.text('Vizor Vault'), findsOneWidget);
+        expect(find.text('Try Biometrics again'), findsNothing);
       } else {
         biometric.complete(CredentialDone(operation, native.terminal));
       }
@@ -254,7 +255,8 @@ void main() {
         );
         expect(tester.takeException(), isNull);
       }
-      expect(native.comparisons, outcome == 'cancelToPin' ? 1 : 0);
+      expect(native.comparisons, 0);
+      expect(native.biometricRetries, outcome == 'cancelToRetry' ? 1 : 0);
       expect(native.readyCalls, isEmpty);
     });
   }
@@ -410,8 +412,9 @@ void main() {
         }
         if (outcome == 'afterPromptCancel') {
           await _paint(tester);
-          expect(find.byType(CredentialRouteForm), findsOneWidget);
-          expect(credentials.inputEnabled, isTrue);
+          expect(find.byType(CredentialRouteForm), findsNothing);
+          expect(find.text('Try Biometrics again'), findsOneWidget);
+          expect(credentials.inputEnabled, isFalse);
           expect(payload.isDisposed, isTrue);
           expect(native.comparisons, 1);
           expect(native.issued, 2);

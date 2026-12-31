@@ -147,7 +147,11 @@ internal class AppPrivacyCover(
                 importantForContentCapture = View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS
                 filterTouchesWhenObscured = true
                 parent.addView(this, ViewGroup.LayoutParams(-1, -1))
-            }.also { addNativeVizorCoverMark(it); cover = it }
+            }.also {
+                if (parent.findViewWithTag<View>(BiometricBrand) != null) addBiometricBrand(it)
+                else addNativeVizorCoverMark(it)
+                cover = it
+            }
         }
         repeat(parent.childCount) { index ->
             val child = parent.getChildAt(index)

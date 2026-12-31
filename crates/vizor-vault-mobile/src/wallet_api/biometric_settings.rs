@@ -19,6 +19,10 @@ use super::release::{ReleaseState, ReleaseTruth};
 use super::{CancelOutcome, steps};
 use crate::viewing_api::healthy_lock;
 use crate::viewing_api::lifecycle::VaultLifecycleResult;
+use crate::viewing_api::{
+    VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED, VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT,
+    VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE,
+};
 
 use crate::{VaultMobileBuffer, VaultNativeStatus, into_buffer};
 use std::sync::Arc;
@@ -367,8 +371,15 @@ impl SettingsFlow {
         self.generation = self.generation.wrapping_add(1);
     }
 
+    fn retrying_biometric(&self) -> bool {
+        self.operation == VAULT_SETTINGS_OPERATION_POLICY
+            && self.credential_identity_matched
+            && self.expected_enrolled
+            && !self.biometric_verified
+    }
+
     fn advance(&mut self, phase: Phase, action: u32) {
-        if phase == Phase::CredentialPrompt {
+        if phase == Phase::CredentialPrompt && !self.retrying_biometric() {
             self.deadline_started = false;
         }
         self.phase = phase;
@@ -1260,6 +1271,14 @@ fn submit_inner(ticket: u64, supplied: &[u8], now_ms: u64) -> VaultLifecycleResu
         previous.zeroize();
     }
     flow.challenge_token = None;
+    if flow.retrying_biometric() {
+        flow.feedback = VAULT_SETTINGS_FEEDBACK_NONE;
+        flow.advance(
+            Phase::BiometricCheck,
+            VAULT_SETTINGS_ACTION_BIOMETRIC_PROMPT,
+        );
+        return result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms);
+    }
     if flow.delay_until > now_ms {
         flow.delay_ms = flow.delay_until.saturating_sub(now_ms);
         flow.advance(
@@ -1826,15 +1845,23 @@ pub extern "C" fn vault_settings_biometric_done(
                 ) {
                     flow.complete(VAULT_SETTINGS_OUTCOME_STORAGE);
                     result_for(flow, VAULT_SETTINGS_OUTCOME_STORAGE, now_ms)
-                } else if matches!(
-                    outcome,
-                    VAULT_SETTINGS_BIOMETRIC_UNAVAILABLE | VAULT_SETTINGS_BIOMETRIC_LOCKOUT
-                ) {
-                    flow.complete(VAULT_SETTINGS_OUTCOME_UNAVAILABLE);
-                    result_for(flow, VAULT_SETTINGS_OUTCOME_UNAVAILABLE, now_ms)
                 } else {
-                    flow.complete(VAULT_SETTINGS_OUTCOME_CANCELLED);
-                    result_for(flow, VAULT_SETTINGS_OUTCOME_CANCELLED, now_ms)
+                    // Only the policy check follows a verified credential. Share
+                    // the credential retry feedback codes across both relays.
+                    flow.feedback = match outcome {
+                        VAULT_SETTINGS_BIOMETRIC_CANCELLED | VAULT_SETTINGS_BIOMETRIC_MISMATCH => {
+                            VAULT_CREDENTIAL_FEEDBACK_BIOMETRIC_CANCELLED
+                        }
+                        VAULT_SETTINGS_BIOMETRIC_LOCKOUT => {
+                            VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_LOCKED_OUT
+                        }
+                        _ => VAULT_CREDENTIAL_FEEDBACK_BIOMETRICS_UNAVAILABLE,
+                    };
+                    flow.advance(
+                        Phase::CredentialPrompt,
+                        VAULT_SETTINGS_ACTION_CREDENTIAL_PROMPT,
+                    );
+                    result_for(flow, VAULT_SETTINGS_OUTCOME_NONE, now_ms)
                 }
             }
             _ => result_for(flow, VAULT_SETTINGS_OUTCOME_STALE_OPERATION, now_ms),

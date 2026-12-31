@@ -164,6 +164,44 @@ void main() {
       c.dispose();
     }
   });
+  test('biometric retries send only the single-use capability', () async {
+    final client = create();
+    final started = client.biometricStarts.first;
+    final reply = Completer<ByteData?>();
+    messenger.handlePlatformMessage(
+      credentialChannelName,
+      codec.encodeMethodCall(
+        MethodCall('biometricStarted', {
+          'version': 1,
+          'operation': operation,
+          'biometricName': 'Optic ID',
+        }),
+      ),
+      reply.complete,
+    );
+    await reply.future;
+    expect((await started).name, 'Optic ID');
+    ByteData? sent;
+    messenger.setMockMessageHandler(credentialChannelName, (packet) async {
+      sent = packet;
+      final call = codec.decodeMethodCall(packet!);
+      expect(call.method, 'retryBiometric');
+      expect((call.arguments as Map).keys.toSet(), {
+        'operation',
+        'version',
+        'token',
+      });
+      return codec.encodeSuccessEnvelope(done());
+    });
+    final capability = token();
+    expect(
+      await client.retryBiometric(operation, capability),
+      isA<CredentialDone>(),
+    );
+    expect(() => capability.take(), throwsA(isA<CredentialFailure>()));
+    expect(sent!.buffer.asUint8List(), everyElement(0));
+  });
+
   test('incoming privacy and revoke events return immediately without renderer ACK', () async {
     final c = create();
     final events = <PrivacyCover>[];

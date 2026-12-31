@@ -51,7 +51,6 @@ void main() {
       CredentialFeedback.mismatch,
       CredentialFeedback.confirmationMismatch,
       CredentialFeedback.duplicate,
-      CredentialFeedback.biometricCancelled,
     ]) {
       test(
         'switch clears $feedback from $method across return and resume',

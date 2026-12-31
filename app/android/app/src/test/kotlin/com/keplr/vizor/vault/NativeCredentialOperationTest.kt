@@ -1497,7 +1497,7 @@ class NativeCredentialOperationTest {
         owner.close()
     }
 
-    @Test fun unlockBiometricRetryReportsThreeDistinctFeedbacksAndNeedsFreshPin() {
+    @Test fun unlockBiometricRetryReportsThreeDistinctFeedbacksAndReusesProof() {
         val cases = listOf(
             CredentialBiometric.CANCELLED to
                 (CredentialFeedback.BIOMETRIC_CANCELLED to "biometricCancelled"),
@@ -1531,6 +1531,14 @@ class NativeCredentialOperationTest {
             assertEquals("unlock", retry.purpose)
             assertEquals(WalletCredentialMethod.PIN, retry.method)
             assertEquals(expected.second, retry.feedback)
+            f.backend.submitBehavior = { ticket, _, _ ->
+                f.backend.snap = NativeCredentialSnapshot(ticket, CredentialAction.BIOMETRIC, 4, CredentialOutcome.NONE)
+                LifecycleResult(dirtyOwners = DirtyOwner.CREDENTIAL)
+            }
+            val token = retry.fields()["token"] as ByteArray
+            owner.retryBiometric(token) { retries += it }
+            assertEquals(2, f.effects.biometricPrompts)
+            assertTrue(directBufferIsZero(owner, "credential"))
             assertTrue(f.terminals.isEmpty())
             owner.retire("background")
             f.drain()

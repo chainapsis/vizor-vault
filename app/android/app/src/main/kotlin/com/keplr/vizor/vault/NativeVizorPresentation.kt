@@ -46,7 +46,7 @@ internal fun nativeVizorPrivacyCover(context: Context): FrameLayout =
     }
 
 /** Attach only after the opaque cover is installed; the mark is public and never captures content. */
-internal fun addNativeVizorCoverMark(cover: FrameLayout) {
+internal fun addNativeVizorCoverMark(cover: FrameLayout, offset: Int = 0) {
     val size = (88 * cover.resources.displayMetrics.density).toInt()
     cover.addView(object : ImageView(cover.context) {
         private val tileClip = Path()
@@ -82,5 +82,29 @@ internal fun addNativeVizorCoverMark(cover: FrameLayout) {
                 outline.setRoundRect(0, 0, view.width, view.height, 20 * view.resources.displayMetrics.density)
             }
         }
-    }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+    }, FrameLayout.LayoutParams(size, size, Gravity.CENTER).apply { bottomMargin = offset })
+}
+
+internal object BiometricBrand
+
+internal fun addBiometricBrand(cover: FrameLayout) {
+    cover.tag = BiometricBrand
+    val density = cover.resources.displayMetrics.density
+    cover.addView(object : View(cover.context) {
+        private val paint = android.graphics.Paint()
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+            if (w <= 0 || h <= 0) return
+            val color = if (AppAppearance.isDark(context)) 0x33C4476F else 0x24A83861
+            paint.shader = android.graphics.RadialGradient(w / 2f, 0f, minOf(w * .9f, h * .65f),
+                color, color and 0xffffff, android.graphics.Shader.TileMode.CLAMP)
+        }
+        override fun onDraw(canvas: android.graphics.Canvas) = canvas.drawPaint(paint)
+    }, FrameLayout.LayoutParams(-1, -1))
+    addNativeVizorCoverMark(cover, (22 * density).toInt())
+    cover.addView(android.widget.TextView(cover.context).apply {
+        text = "Vizor Vault"
+        textSize = 22f
+        typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        setTextColor(NativeVizorStyle(context).control)
+    }, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER).apply { topMargin = (52 * density).toInt() })
 }

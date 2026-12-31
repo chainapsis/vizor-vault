@@ -158,6 +158,9 @@ internal class CredentialOperationChannel(
         event(if (!held && tuple.state == AppPrivacyState.LOCKED) "privacyLockSettled" else "privacyCover", tuple.fields())
     fun sessionState(fields: Map<String, Any>): Boolean = event("sessionState", fields)
 
+    fun biometricStarted(operation: String, name: String) =
+        event("biometricStarted", mapOf("version" to 1, "operation" to operation, "biometricName" to name))
+
     fun operationRevoked(operation: String, reason: String) {
         require(CredentialOperationProtocol.operation(operation) && reason in CredentialOperationProtocol.revocationReasons)
         event("operationRevoked", mapOf("version" to 1, "operation" to operation, "reason" to reason))

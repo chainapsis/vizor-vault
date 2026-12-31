@@ -60,9 +60,10 @@ internal class AndroidSettingsEffects(
             }
             return op?.let { AutoCloseable { it.close() } }
         }
-        val signal = AndroidVaultBiometrics.authenticateForRemoval(activity, binding) { outcome ->
-            completed(settingsBiometricOutcome(outcome))
-        }
+        val finish = { outcome: AndroidVaultBiometrics.Outcome -> completed(settingsBiometricOutcome(outcome)) }
+        val signal = if (operation == SettingsOperation.POLICY) {
+            AndroidVaultBiometrics.authenticateCredential(activity, binding, finish)
+        } else AndroidVaultBiometrics.authenticateForRemoval(activity, binding, finish)
         return signal?.let { AutoCloseable { it.cancel() } }
     }
 
