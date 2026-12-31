@@ -10,16 +10,19 @@ import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/wallet/signer_network_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
+import 'package:vizor_vault/core/wallet/wallet_context.dart';
 import 'package:vizor_vault/features/wallet/native/account_avatar_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 import 'package:vizor_vault/features/wallet/state/account_display_name_controller.dart';
 
 import 'support/account_avatar_fakes.dart';
 import 'support/account_name_fakes.dart';
+import 'support/credential_terminal_fixture.dart';
 import 'support/custody_fakes.dart';
 import 'support/design_capture.dart';
 import 'support/material_symbols_test_font.dart';
 import 'support/passphrase_fakes.dart';
+import 'support/wallet_display_lookup_fake.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -34,6 +37,12 @@ void main() {
     const channel = MethodChannel('com.keplr.vizor.vault/native');
     var epoch = signerNetworkState.epoch + 1;
     var network = 1;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final vault = MemoryVaultService(
+      state: VaultState.locked,
+      profile: 'android-strongbox',
+    );
+    final hidden = PassphraseFake(sessions: vault.sessions);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
           if (call.method == 'networkState') {
@@ -44,7 +53,20 @@ void main() {
           }
           if (call.method == 'networkSwitch') {
             network = (call.arguments as Map)['target'] as int;
-            return {'version': 1, 'network': network, 'epoch': ++epoch};
+            return terminalCredentialReply(call, {
+              'version': 1,
+              'network': network,
+              'epoch': ++epoch,
+            });
+          }
+          if (call.method == 'selectedWalletDisplayIdentity') {
+            return hidden.selected == WalletContextKind.base
+                ? const DisplayProjectionFixture(
+                    name: 'Daily spending',
+                    shortId: 'E628 55DC',
+                    avatar: 6,
+                  ).wire
+                : const DisplayProjectionFixture.hidden().wire;
           }
           if (call.method == 'appVersion') {
             return {
@@ -71,11 +93,9 @@ void main() {
     final signer = VaultController(CustodyObservationNative());
     final app = AppController(
       signer,
-      vaultService: MemoryVaultService(
-        state: VaultState.locked,
-        profile: 'android-strongbox',
-      ),
-      passphraseService: PassphraseFake(),
+      credentialOperations: const TerminalCredentialRunner(),
+      vaultService: vault,
+      passphraseService: hidden,
       accountDisplayNameStore: EditorStore()
         ..stored = AccountDisplayName.fromLocalInput('Daily spending'),
       accountAvatarStore: MemoryAvatarStore()..stored = AccountAvatar.profile06,
@@ -145,11 +165,14 @@ void main() {
 
     await experimental('experimental-mainnet');
     await finish(app.switchNetwork(true));
+    expect(kSignerNetwork, 'testnet');
     await experimental('experimental-testnet');
     app.selectSection(AppSection.home);
     await tester.pumpAndSettle();
     await capture('home-testnet');
     await finish(app.openPassphraseWallet());
+    expect(app.hasPassphraseWallet, isTrue);
+    expect(app.walletDisplayIdentity?.name, 'Valiant Pioneer');
     await capture('home-testnet-hidden');
     await experimental('experimental-hidden');
   }, skip: const String.fromEnvironment('VAULT_CAPTURE_DIRECTORY').isEmpty);

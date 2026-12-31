@@ -1,12 +1,7 @@
-import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
-
 import 'dart:async';
-
-import 'package:vizor_vault/core/design/motion/vault_motion.dart';
-import 'package:vizor_vault/core/design/motion/reveal.dart';
-
 import 'dart:ui' as ui;
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:vizor_vault/app/app_controller.dart';
@@ -16,7 +11,9 @@ import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/features/settings/native/auto_lock_client.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
+import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 
+import 'hidden_vault_notice_test.dart' show mountSettings;
 import 'support/custody_fakes.dart';
 import 'support/passphrase_fakes.dart';
 import 'support/retirement_fakes.dart';
@@ -35,6 +32,59 @@ final class _Preference implements AutoLockClient {
 
 void main() {
   setUpAll(loadCaptureFonts);
+  testWidgets(
+    'Auto-lock read and save failures keep the sheet open for retry',
+    (tester) async {
+      var failRead = true;
+      var writes = 0;
+      await mountSettings(
+        tester,
+        readyProfile: true,
+        native: (call) async {
+          if (call.method == 'autoLockRead' && !failRead) {
+            return {'version': 1, 'delaySeconds': 30};
+          }
+          if (call.method == 'autoLockSet') writes++;
+          throw MissingPluginException(call.method);
+        },
+      );
+      final row = vaultControl(VaultSemanticIds.settingsAutoLock);
+      await Scrollable.ensureVisible(tester.element(row), alignment: .5);
+      await tester.pumpAndSettle();
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Couldn’t read Auto-lock. Check the setting again.'),
+        findsOneWidget,
+      );
+      final retry = find.text('Check setting again');
+      failRead = false;
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(retry, findsNothing);
+      final selected = vaultControl('vault.settings.auto_lock.thirtySeconds');
+      expect(
+        find.descendant(of: selected, matching: find.text('Selected')),
+        findsOneWidget,
+      );
+      final minute = vaultControl('vault.settings.auto_lock.oneMinute');
+      await tester.ensureVisible(minute);
+      await tester.tap(minute);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Couldn’t confirm the change. Check the setting again.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(retry, findsNothing);
+      expect(writes, 1);
+      expect(find.byType(VaultSheetContents), findsOneWidget);
+    },
+  );
+
   for (final brightness in Brightness.values) {
     for (final large in [false, true]) {
       testWidgets(
@@ -105,28 +155,23 @@ void main() {
           await tester.tap(row);
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 60));
-          final pushed = find.byWidgetPredicate(
-            (w) => w is VaultPageTransition && w.animateInitial,
-          );
-          final reveal = tester.widget<Reveal>(
-            find
-                .descendant(
-                  of: pushed,
-                  matching: find.byWidgetPredicate(
-                    (w) => w is Reveal && w.offset == 12,
-                  ),
-                )
-                .first,
-          );
-          expect(reveal.enabled, !large);
-          expect(reveal.duration, const Duration(milliseconds: 220));
+          final sheet = find.byType(VaultSheetContents);
+          expect(sheet, findsOneWidget);
+          expect(tester.widget<VaultSheetContents>(sheet).title, 'Auto-lock');
+          expect(find.byType(VaultFloatingSheet), findsOneWidget);
           await tester.pump(const Duration(milliseconds: 500));
           final immediate = vaultControl(
             'vault.settings.auto_lock.immediately',
           );
           await tester.ensureVisible(immediate);
           await tester.pump();
-          expect(find.text('After 30 seconds'), findsWidgets);
+          expect(
+            find.descendant(
+              of: vaultControl('vault.settings.auto_lock.thirtySeconds'),
+              matching: find.text('Selected'),
+            ),
+            findsOneWidget,
+          );
           expect(
             find.text(
               'Locking this phone always locks Vizor Vault immediately. Secret input clears as soon as you leave the app.',
@@ -157,11 +202,8 @@ void main() {
           await tester.pump();
           expect(app.autoLock.delay, AutoLockDelay.thirtySeconds);
           expect(app.autoLock.changing, isTrue);
-          final page = tester.widget<StepScaffold>(
-            find.byType(StepScaffold).last,
-          );
-          expect(page.backFenced, isTrue);
-          page.onBack!();
+          expect(tester.widget<VaultSheetContents>(sheet).onClose, isNull);
+          await tester.binding.handlePopRoute();
           await tester.pump();
           expect(immediate, findsOneWidget);
 
@@ -181,7 +223,7 @@ void main() {
           final minute = vaultControl('vault.settings.auto_lock.oneMinute');
           final note = find.textContaining('Locking this phone');
           for (final target in [
-            find.text('Auto-lock'),
+            find.descendant(of: sheet, matching: find.text('Auto-lock')),
             immediate,
             vaultControl('vault.settings.auto_lock.thirtySeconds'),
             minute,
@@ -205,20 +247,15 @@ void main() {
           expect(writes, [AutoLockDelay.immediately]);
           expect(app.autoLock.delay, AutoLockDelay.thirtySeconds);
 
+          await tester.ensureVisible(note);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(note).bottom, lessThanOrEqualTo(800));
           result.complete(AutoLockDelay.immediately);
           await tester.pump();
           expect(app.autoLock.delay, AutoLockDelay.immediately);
           expect(app.autoLock.changing, isFalse);
           await tester.pumpAndSettle();
-          expect(
-            find.descendant(of: immediate, matching: find.text('Selected')),
-            findsOneWidget,
-          );
-          await tester.ensureVisible(note);
-          await tester.pumpAndSettle();
-          expect(tester.getRect(note).bottom, lessThanOrEqualTo(800));
-          await tester.binding.handlePopRoute();
-          await tester.pumpAndSettle();
+          expect(sheet, findsNothing);
           expect(app.section, AppSection.settings);
           // Wider rows can shorten the list and clamp the saved offset.
           final list = Scrollable.of(tester.element(row)).position;

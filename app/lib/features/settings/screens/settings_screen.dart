@@ -58,7 +58,7 @@ import '../../../core/design/accessibility/vault_semantic_ids.dart';
 part 'settings_sheets.dart';
 part 'unlock_input_options.dart';
 part 'theme_settings_screen.dart';
-part 'auto_lock_settings_screen.dart';
+part 'auto_lock_settings_sheet.dart';
 part 'settings_widgets.dart';
 part 'unlock_method_settings_screen.dart';
 part 'offline_check_screen.dart';
@@ -96,6 +96,7 @@ typedef _ProfileSummary = ({
 
 class _SettingsScreenState extends State<SettingsScreen> {
   final _themeFocus = FocusNode();
+  final _autoLockFocus = FocusNode();
   static const _avatarSize = 56.0;
   AppController get controller => widget.controller;
   Object? _networkFailureContext;
@@ -206,6 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void dispose() {
     _themeFocus.dispose();
+    _autoLockFocus.dispose();
     controller.removeListener(_loadUnlockSettingsWhenAvailable);
     _connectionWarning?.retire();
     super.dispose();
@@ -747,6 +749,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 _Row(
                   icon: VaultIcons.lock,
                   title: 'Auto-lock',
+                  focusNode: _autoLockFocus,
+                  keepFocusWhenDisabled: true,
                   value: switch (controller.autoLock.delay) {
                     final delay? => _autoLockLabel(delay),
                     null =>
@@ -757,9 +761,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   identifier: VaultSemanticIds.settingsAutoLock,
                   onPressed: controller.busy || controller.autoLock.busy
                       ? null
-                      : () => unawaited(
-                          _push(_AutoLockSettings(controller: controller)),
-                        ),
+                      : () => unawaited(_showAutoLock()),
                 ),
               ],
             ),
