@@ -7,11 +7,13 @@ import 'package:vizor_vault/app/app_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/motion/reveal.dart';
 import 'package:vizor_vault/core/design/widgets/result_badge.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/native/native_client.dart';
 import 'package:vizor_vault/core/wallet/wallet_selection_controller.dart';
 import 'package:vizor_vault/features/settings/screens/offline_update_screen.dart';
+import 'package:vizor_vault/features/settings/screens/security_log_screen.dart';
 import 'package:vizor_vault/features/signing/screens/request_refusal_presentation.dart';
 import 'package:vizor_vault/features/wallet/native/vault_client.dart';
 
@@ -113,7 +115,7 @@ void main() {
               'events': [
                 if (page.$1 == 'log list')
                   for (var i = 0; i < 20; i++)
-                    {'kind': 4, 'timestamp': 1000 + i},
+                    {'kind': 4, 'day': 1000 + i, 'count': 1},
               ],
             };
           }
@@ -157,6 +159,38 @@ void main() {
         await Scrollable.ensureVisible(tester.element(entry), alignment: 0.5);
         await _frames(tester);
         await tester.tap(entry);
+        if (const {
+          'unlock',
+          'offline',
+          'signing',
+          'log list',
+        }.contains(page.$1)) {
+          await tester.pump();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 32));
+          final regions = find.descendant(
+            of: find.byType(StepScaffold).last,
+            matching: find.byWidgetPredicate(
+              (widget) =>
+                  widget is Reveal &&
+                  widget.enabled &&
+                  widget.child is! SizedBox,
+            ),
+          );
+          double opacity(Finder region) => tester
+              .widget<FadeTransition>(
+                find
+                    .descendant(
+                      of: region,
+                      matching: find.byType(FadeTransition),
+                    )
+                    .first,
+              )
+              .opacity
+              .value;
+          expect(opacity(regions.first), inExclusiveRange(0, 1));
+          expect(opacity(regions.last), 0);
+        }
         await _frames(tester);
         final scaffold = find.byType(StepScaffold).last;
         expect(scaffold, findsOneWidget);
@@ -176,6 +210,7 @@ void main() {
           );
         }
         if (page.$1 == 'log list') {
+          expect(find.byType(SecurityLogEntry), findsNWidgets(20));
           await tester.dragFrom(const Offset(185, 450), const Offset(0, -160));
           await _frames(tester);
         }

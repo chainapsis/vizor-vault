@@ -58,7 +58,13 @@ class EdgeFade extends StatefulWidget {
 }
 
 class _EdgeFadeState extends State<EdgeFade> {
-  bool _scrolls = false;
+  // A restored scroll position is already visible on the first paint.
+  // Metrics arrive after layout, one frame too late to mask that edge.
+  late bool _scrolls = switch (PageStorage.maybeOf(context)
+      ?.readState(context)) {
+    final double offset => offset > 0,
+    _ => false,
+  };
 
   bool _onMetrics(ScrollMetricsNotification notification) {
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {

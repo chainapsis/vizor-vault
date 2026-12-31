@@ -123,28 +123,33 @@ class _SecurityLogScreenState extends State<SecurityLogScreen> {
         child: StepScaffold(
           onBack: () => Navigator.of(context).pop(),
           navigationTitle: 'Security log',
-          animateContent: false,
           content: [
             const Note('Local events only. No amounts or addresses stored.'),
             const SizedBox(height: 28),
-            if (_events == null)
-              Text('Loading events…', style: context.type.body)
-            else if (_events!.isEmpty)
-              Center(
-                child: Text(
-                  'No events yet.',
-                  style: context.type.body.copyWith(
-                    color: context.colors.inkSecondary,
-                  ),
-                ),
-              )
-            else ...[
-              for (final (index, event) in _events!.indexed)
-                SecurityLogEntry(
-                  event: event,
-                  last: index == _events!.length - 1,
-                ),
-            ],
+            // The log is one region regardless of row count or read timing.
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (_events == null)
+                  Text('Loading events…', style: context.type.body)
+                else if (_events!.isEmpty)
+                  Center(
+                    child: Text(
+                      'No events yet.',
+                      style: context.type.body.copyWith(
+                        color: context.colors.inkSecondary,
+                      ),
+                    ),
+                  )
+                else ...[
+                  for (final (index, event) in _events!.indexed)
+                    SecurityLogEntry(
+                      event: event,
+                      last: index == _events!.length - 1,
+                    ),
+                ],
+              ],
+            ),
             const SizedBox(height: 24),
             Text(
               'Recent events for this vault.',

@@ -70,18 +70,14 @@ class SettingsScreen extends StatefulWidget {
     this.connectionState,
     this.onBack,
     this.backIdentifier = VaultSemanticIds.actionBack,
-    this.revealFirstEntry = true,
     this.preview = false,
-    this.onFirstEntry,
   });
 
   final AppController controller;
   final ConnectionStateController? connectionState;
   final VoidCallback? onBack;
   final String backIdentifier;
-  final bool revealFirstEntry;
   final bool preview;
-  final VoidCallback? onFirstEntry;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -110,9 +106,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       widget.connectionState ?? controller.connections;
   late final Future<AppVersionMetadata?> _version = AppVersionClient().read();
   bool _pushing = false;
-  bool _hasEntered = false;
-  bool _onStage = false;
-  bool _revealFirstEntry = false;
+  bool _fromHome = false;
+  bool _revealEntry = false;
   HomeConnectionWarningPresentation? _connectionWarning;
   ({int epoch, int revision, Object token})? _unlockRead;
   ({int epoch, int revision, VaultUnlockSettings? value, bool failed})?
@@ -171,21 +166,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final onStage = TickerMode.valuesOf(context).enabled;
-    if (onStage && !_onStage) {
-      _revealFirstEntry = widget.revealFirstEntry && !_hasEntered;
-      if (!_hasEntered) widget.onFirstEntry?.call();
-      _hasEntered = true;
-    } else if (!onStage) {
-      _revealFirstEntry = false;
+    // A covered route also loses tickers. Only a Home -> Settings
+    // selection should start a new entrance, never uncovering a child.
+    if (!TickerMode.valuesOf(context).enabled) {
+      _fromHome = !widget.preview && controller.section == AppSection.home;
+      _revealEntry = false;
+    } else if (_fromHome) {
+      _fromHome = false;
+      _revealEntry = !VaultMotion.reduced(context);
     }
-    _onStage = onStage;
   }
 
-  List<Widget> _entryContent(List<Widget> children) => [
-    for (final child in children)
-      Reveal(enabled: _revealFirstEntry, offset: 0, child: child),
-  ];
+  List<Widget> _entryContent(List<Widget> children) {
+    var index = 0;
+    return [
+      for (final child in children)
+        if (child is SizedBox)
+          child
+        else
+          Reveal(
+            enabled: _revealEntry,
+            index: index++,
+            offset: 0,
+            child: child,
+          ),
+    ];
+  }
 
   @override
   void didUpdateWidget(covariant SettingsScreen oldWidget) {
