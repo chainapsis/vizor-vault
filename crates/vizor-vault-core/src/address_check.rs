@@ -371,10 +371,7 @@ impl TryFromAddress for ParsedAddress {
                     parsed.mask |= SAPLING;
                 }
                 unified::Uitem::Data(unified::Receiver::P2sh(_)) => parsed.mask |= P2SH,
-                unified::Uitem::Data(
-                    unified::Receiver::Unknown { .. } | unified::Receiver::PqTransparent(_),
-                )
-                | unified::Uitem::Metadata(_) => parsed.mask |= OTHER,
+                _ => parsed.mask |= OTHER,
             }
         }
         Ok(parsed)
