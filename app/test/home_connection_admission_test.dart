@@ -1,3 +1,5 @@
+import 'dart:ui' show CheckedState;
+
 import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/theme/theme.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,7 +31,12 @@ const mixedSettings = ConnectionObservation(
 );
 
 void main() {
-  setUpAll(loadCaptureFonts);
+  setUpAll(() async {
+    await loadCaptureFonts();
+    if (iosCaptureFontPath.isEmpty) {
+      await loadIosCaptureFonts(useSdkTestFont: true);
+    }
+  });
   setUp(() {
     ConnectionSignalPanel.debugDisableMotion = true;
     addTearDown(() => ConnectionSignalPanel.debugDisableMotion = false);
@@ -54,7 +61,12 @@ void main() {
         key: boundary,
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
-          theme: buildAppTheme(viewport.brightness),
+          theme: buildAppTheme(
+            viewport.brightness,
+            platform: service.support == ConnectionSupport.iosPath
+                ? TargetPlatform.iOS
+                : TargetPlatform.android,
+          ),
           home: ProductShell(
             controller: rig.app,
             connectionState: connections,
@@ -133,9 +145,63 @@ void main() {
               ScreenCopy.ignoreAndProceed,
             ],
           );
+          expect(find.text('Vizor Vault checks'), findsOneWidget);
+          expect(find.byType(ConfirmRow), findsNothing);
+          expect(find.text('Cellular Data'), findsNothing);
           if (ios) {
-            expect(find.text(ShellCopy.checkManually), findsNWidgets(3));
+            expect(find.text('You confirm'), findsOneWidget);
+            expect(find.textContaining('read these'), findsNothing);
+            expect(find.text(ShellCopy.checkManually), findsNothing);
+            final facts = tester.widgetList<StatusRow>(find.byType(StatusRow));
+            expect(facts.map((row) => (row.label, row.value, row.state)), [
+              ('Network', 'Wi-Fi', CheckState.warn),
+              ('Location Services', 'On', CheckState.warn),
+            ]);
+            expect(find.text('Should be on'), findsOneWidget);
+            expect(find.text('Should be off'), findsNWidgets(2));
+            final bluetooth = find.text('Bluetooth');
+            await Scrollable.ensureVisible(
+              tester.element(bluetooth),
+              alignment: .5,
+            );
+            await tester.pumpAndSettle();
+            final flags = tester
+                .getSemantics(bluetooth)
+                .getSemanticsData()
+                .flagsCollection;
+            expect(flags.isButton, isTrue);
+            expect(flags.isChecked, CheckedState.none);
+            expect(flags.isExpanded.toBoolOrNull(), isFalse);
+            expect(find.text('Open Settings › Bluetooth'), findsNothing);
+            await tester.tap(bluetooth);
+            await tester.pump();
+            // Reduced motion reveals the guide without waiting for a tween.
+            expect(find.text('Open Settings › Bluetooth'), findsOneWidget);
+            await tester.pumpAndSettle();
+            expect(bluetooth.hitTestable(), findsOneWidget);
+            expect(
+              find.text('Open Settings › Bluetooth').hitTestable(),
+              findsOneWidget,
+            );
+            expect(
+              tester
+                  .getSemantics(bluetooth)
+                  .getSemanticsData()
+                  .flagsCollection
+                  .isExpanded
+                  .toBoolOrNull(),
+              isTrue,
+            );
+            expect(service.opens, 0);
+            expect(
+              find.text(ScreenCopy.checkAgain).hitTestable(),
+              findsOneWidget,
+            );
+            expect(tester.takeException(), isNull);
           } else {
+            expect(find.text('You confirm'), findsNothing);
+            expect(find.text('Should be off'), findsNothing);
+            expect(find.text('Turn off Bluetooth'), findsOneWidget);
             final location = find.byKey(
               const ValueKey('vault.connection.setting.location'),
             );
@@ -239,6 +305,67 @@ void main() {
       );
     });
   }
+
+  testWidgets(
+    'iOS guide tips switch and collapse without confirming settings',
+    (tester) async {
+      final service = ConnectionFake()
+        ..support = ConnectionSupport.iosPath
+        ..result = const ConnectionObservation.networkPath(
+          NetworkConnectionStatus.detected,
+          {ConnectionInterface.cellular, ConnectionInterface.wifi},
+          ConnectionSetting.off,
+        );
+      final rig = await host(tester, service, captureViewports[1]);
+      await tester.tap(vaultControl(VaultSemanticIds.homeConnectionWarning));
+      await tester.pumpAndSettle();
+      expect(find.text('Wi-Fi, Cellular'), findsOneWidget);
+      expect(find.text('Off'), findsOneWidget);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures();
+      await tester.pumpAndSettle();
+      final airplane = find.text('Airplane Mode');
+      final wifi = find.text('Wi-Fi');
+      final card = find.ancestor(
+        of: airplane,
+        matching: find.byType(GroupCard),
+      );
+      final start = tester.getSize(card).height;
+      await tester.tap(airplane);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final middle = tester.getSize(card).height;
+      await tester.pumpAndSettle();
+      expect(middle, greaterThan(start));
+      expect(middle, lessThan(tester.getSize(card).height));
+      expect(find.text('Open Control Center').hitTestable(), findsOneWidget);
+      await tester.tap(wifi);
+      await tester.pumpAndSettle();
+      expect(find.text('Open Control Center'), findsNothing);
+      expect(find.text('Open Settings › Wi-Fi').hitTestable(), findsOneWidget);
+      await tester.tap(wifi);
+      await tester.pumpAndSettle();
+      expect(find.text('Open Settings › Wi-Fi'), findsNothing);
+      expect(rig.app.homeConnectionBlocked, isTrue);
+      expect(rig.app.ignoredOfflineRisk, isFalse);
+      expect(service.opens, 0);
+      await tester.tap(airplane);
+      await tester.pumpAndSettle();
+      service.result = const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.notDetected,
+        {},
+        ConnectionSetting.on,
+      );
+      await tester.tap(find.text(ScreenCopy.checkAgain));
+      await tester.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(
+        find.text('Ready to scan.\nConsider turning off Location Services.'),
+        findsOneWidget,
+      );
+      expect(rig.app.ignoredOfflineRisk, isFalse);
+    },
+  );
 
   testWidgets('Android rechecks settings without granting an override', (
     tester,

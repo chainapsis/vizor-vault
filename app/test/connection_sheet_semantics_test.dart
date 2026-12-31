@@ -30,7 +30,7 @@ void main() {
   });
 
   testWidgets(
-    'iOS connection sheet exposes the detected interface to screen readers only',
+    'iOS connection sheet announces the current interface alongside its compact value',
     (t) async {
       final semantics = t.ensureSemantics();
       final service = ConnectionFake()
@@ -72,7 +72,8 @@ void main() {
       expect(find.bySemanticsLabel(wifi), findsOneWidget);
       final node = t.getSemantics(find.bySemanticsLabel(wifi));
       expect(node.getSemanticsData().flagsCollection.isLiveRegion, isTrue);
-      // No visible path line: the label lives only in the semantics tree.
+      expect(find.text('Network'), findsOneWidget);
+      expect(find.text('Wi-Fi'), findsNWidgets(2));
       expect(find.text(wifi), findsNothing);
       expect(find.textContaining('connection detected'), findsNothing);
 
@@ -83,6 +84,22 @@ void main() {
       expect(find.bySemanticsLabel(cellular), findsOneWidget);
       expect(find.bySemanticsLabel(wifi), findsNothing);
       expect(find.text(cellular), findsNothing);
+      expect(find.text('Cellular'), findsOneWidget);
+      expect(find.text('Wi-Fi'), findsOneWidget);
+      service.result = const ConnectionObservation.networkPath(
+        NetworkConnectionStatus.unknown,
+        {},
+        ConnectionSetting.on,
+      );
+      await connections.refresh();
+      await t.pumpAndSettle();
+      expect(find.text('Check settings manually'), findsOneWidget);
+      expect(find.text('Vizor Vault checks'), findsOneWidget);
+      expect(find.text('Location Services'), findsOneWidget);
+      expect(find.text('On'), findsOneWidget);
+      expect(find.text('Network'), findsNothing);
+      expect(find.bySemanticsLabel(cellular), findsNothing);
+      expect(find.text('Ignore until Vizor Vault closes'), findsNothing);
       semantics.dispose();
     },
   );

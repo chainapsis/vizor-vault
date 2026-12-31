@@ -56,7 +56,11 @@ class AndroidConnectionFacts extends StatelessWidget {
       ConnectionSetting.unknown => ShellCopy.checkManually,
     };
     final style = context.type.callout;
-    final valueStyle = style.copyWith(fontWeight: FontWeight.w500);
+    final valueStyle = style.copyWith(fontWeight: FontWeight.w600);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
+    final inset = largeText ? 12.0 : 16.0;
+    const mark = StatusRow.compactIconSize;
+    const gap = StatusRow.compactIconGap;
     Size textSize(
       String text,
       TextStyle style, [
@@ -75,7 +79,10 @@ class AndroidConnectionFacts extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, bounds) {
         // Reserve the chevron column for every row, including observed-safe facts.
-        final available = math.max(1.0, bounds.maxWidth - 24 - 26 - 8 - 20);
+        final available = math.max(
+          1.0,
+          bounds.maxWidth - 2 * inset - mark - gap - 8 - 20,
+        );
         var naturalValue = 0.0, longestValue = 0.0, longestLabel = 0.0;
         for (final fact in facts) {
           naturalValue = math.max(
@@ -116,14 +123,14 @@ class AndroidConnectionFacts extends StatelessWidget {
           );
         }
         final height = math.max(
-          44.0,
+          46.0,
           16.0 +
               (stacked
                   ? labelHeight + 6 + valueHeight
                   : math.max(labelHeight, valueHeight)),
         );
         return GroupCard(
-          dividerIndent: 16,
+          dividerIndent: inset + mark + gap,
           children: [
             for (final fact in facts)
               Builder(
@@ -142,14 +149,14 @@ class AndroidConnectionFacts extends StatelessWidget {
                   Widget content() => SizedBox(
                     height: height,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: inset,
                         vertical: 8,
                       ),
                       child: Row(
                         children: [
                           SizedBox.square(
-                            dimension: 18,
+                            dimension: mark,
                             child: unknown
                                 ? Center(
                                     child: Text(
@@ -159,11 +166,11 @@ class AndroidConnectionFacts extends StatelessWidget {
                                   )
                                 : VaultIcon(
                                     ok ? VaultGlyph.check : VaultGlyph.warning,
-                                    size: 18,
+                                    size: mark,
                                     color: ink,
                                   ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: gap),
                           Expanded(
                             child: stacked
                                 ? Column(

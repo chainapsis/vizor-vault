@@ -6,6 +6,8 @@ import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/theme.dart';
+import 'package:vizor_vault/core/design/theme/vault_icons.dart';
 import 'package:vizor_vault/core/design/widgets/edge_fade.dart';
 import 'package:vizor_vault/features/connectivity/native/connection_state_client.dart';
 import 'package:vizor_vault/features/connectivity/state/connection_state_controller.dart';
@@ -141,6 +143,41 @@ void main() {
           'Check again',
           'Ignore',
         ]);
+        final signal = find.byType(ConnectionSignalPanel);
+        expect(
+          tester.getBottomLeft(signal).dy - tester.getTopLeft(signal).dy,
+          closeTo(scale > 1.5 ? 64 : 144, .01),
+        );
+        final warnings = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.byIcon(VaultIcons.warnFill),
+        );
+        final labels = ios
+            ? ['Network', 'Location Services']
+            : [
+                'Turn on Airplane Mode',
+                'Turn off Wi-Fi',
+                'Turn off Bluetooth',
+                'Turn off Location Services',
+              ];
+        expect(warnings, findsNWidgets(labels.length));
+        for (final (i, label) in labels.indexed) {
+          final icon = warnings.at(i);
+          final rect = tester.getRect(icon);
+          expect(rect.size, const Size.square(18));
+          expect(
+            tester.widget<Icon>(icon).color,
+            tester.element(icon).colors.warnInk,
+          );
+          expect(tester.getTopLeft(find.text(label)).dx - rect.right, 12);
+        }
+        if (ios) {
+          final airplane = tester.getRect(find.byIcon(VaultIcons.airplane));
+          final labelLeft = tester.getTopLeft(find.text('Airplane Mode')).dx;
+          expect(labelLeft - airplane.right, 12);
+          expect(labelLeft, tester.getTopLeft(find.text('Network')).dx);
+          expect(tester.getTopLeft(find.text('Bluetooth')).dx, labelLeft);
+        }
         final scroll = find.ancestor(
           of: title,
           matching: find.byType(SingleChildScrollView),

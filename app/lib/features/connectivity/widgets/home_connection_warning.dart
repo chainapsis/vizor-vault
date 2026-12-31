@@ -25,7 +25,7 @@ import '../../../core/copy/controller_copy.dart';
 import '../../../core/copy/model_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/copy/shell_copy.dart';
-import '../../../core/design/widgets/vault_icon.dart';
+import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 
 import '../../../core/design/widgets/vault_sheet.dart';
@@ -33,6 +33,7 @@ import '../../../core/design/widgets/note.dart';
 import '../../../core/design/widgets/task_components.dart' show showVaultSheet;
 
 part 'connection_remediation.dart';
+part 'connection_guides.dart';
 part 'home_connection_warning_strip.dart';
 
 bool homeConnectionWarningNeedsCurrentUi(ConnectionObservation observation) =>

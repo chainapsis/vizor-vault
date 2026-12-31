@@ -61,6 +61,27 @@ abstract final class ModelCopy {
           'Native capability inspection is unavailable.',
       };
 
+  static String? connectionPathValue(ConnectionObservation observation) {
+    switch (observation.networkStatus) {
+      case NetworkConnectionStatus.unknown:
+        return null;
+      case NetworkConnectionStatus.notDetected:
+        return 'Not detected';
+      case NetworkConnectionStatus.detected:
+        final names = [
+          for (final type in ConnectionInterface.values)
+            if (observation.interfaces.contains(type))
+              switch (type) {
+                ConnectionInterface.wifi => 'Wi-Fi',
+                ConnectionInterface.cellular => 'Cellular',
+                ConnectionInterface.wired => 'Wired',
+                ConnectionInterface.other => 'Other',
+              },
+        ];
+        return names.isEmpty ? 'Detected' : names.join(', ');
+    }
+  }
+
   static String? connectionPath(ConnectionObservation observation) {
     if (observation.networkStatus == NetworkConnectionStatus.unknown) {
       return null;
