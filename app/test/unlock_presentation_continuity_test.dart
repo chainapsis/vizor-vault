@@ -226,7 +226,11 @@ void main() {
         expect(credentials.inputEnabled, isFalse);
         await tester.tap(find.text('Try Biometrics again'));
         await _paint(tester);
-        expect(find.text('Vizor Vault'), findsOneWidget);
+        expect(find.text('Vizor Vault'), findsNothing);
+        expect(
+          find.image(const AssetImage('assets/marks/vault-lock.webp')),
+          findsWidgets,
+        );
         expect(find.text('Try Biometrics again'), findsNothing);
       } else {
         biometric.complete(CredentialDone(operation, native.terminal));

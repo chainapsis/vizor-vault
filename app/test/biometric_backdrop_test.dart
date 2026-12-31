@@ -117,6 +117,7 @@ void main() {
 
           onlyPublic();
           expect(find.byType(Text), findsNothing);
+          final brandCenter = tester.getCenter(find.byType(ClipRRect));
           if (name == 'Face ID') {
             await captureDesignSurface(
               tester,
@@ -132,11 +133,11 @@ void main() {
           await submitting;
           await tester.pumpAndSettle();
           onlyPublic();
+          expect(tester.getCenter(find.byType(ClipRRect)), brandCenter);
           final status = switch (reason) {
             CredentialFeedback.biometricsLockedOut =>
               'Unlock your device with its passcode, then try again.',
-            CredentialFeedback.biometricsUnavailable =>
-              'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
+            CredentialFeedback.biometricsUnavailable => 'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
             _ => null,
           };
           if (status != null) {
@@ -144,7 +145,12 @@ void main() {
           } else {
             expect(find.text('$name wasn’t completed.'), findsNothing);
           }
-          expect(find.text('Cancel'), findsOneWidget);
+          expect(find.text('Cancel'), findsNothing);
+          if (flow == CredentialFlow.unlock) {
+            expect(find.bySemanticsLabel('Cancel'), findsNothing);
+          } else {
+            expect(find.bySemanticsLabel('Cancel'), findsOneWidget);
+          }
           final retry = 'Try $name again';
           expect(find.text(retry), findsOneWidget);
           if (name == 'Face ID' || name == 'Fingerprint') {
@@ -153,7 +159,7 @@ void main() {
               boundaryKey: key,
               scenario: name.replaceAll(' ', ''),
               viewport: viewport,
-              primaryControls: [retry, 'Cancel'],
+              primaryControls: [retry],
             );
           }
           controller.clearForPrivacy();
@@ -174,18 +180,35 @@ void main() {
           expect(find.text(retry), findsNothing);
           expect(actor.biometricRetries, 1);
           expect(actor.comparisons, 1);
-          second.complete(
-            actor.need(id, purpose: purpose, method: method, feedback: reason),
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(
-            brightness == Brightness.light
-                ? find.text('Cancel').first
-                : find.text('Cancel').last,
-          );
-          await tester.pumpAndSettle();
-          expect((await terminal).outcome, CredentialOutcome.cancelled);
-          expect(actor.revokes, 1);
+          if (flow == CredentialFlow.unlock) {
+            second.complete(
+              CredentialDone(
+                id,
+                const CredentialResult(
+                  CredentialOutcome.completed,
+                  'session-1',
+                  false,
+                  null,
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            expect((await terminal).outcome, CredentialOutcome.completed);
+          } else {
+            second.complete(
+              actor.need(
+                id,
+                purpose: purpose,
+                method: method,
+                feedback: reason,
+              ),
+            );
+            await tester.pumpAndSettle();
+            await tester.tap(find.bySemanticsLabel('Cancel'));
+            await tester.pumpAndSettle();
+            expect((await terminal).outcome, CredentialOutcome.cancelled);
+            expect(actor.revokes, 1);
+          }
           expect(controller.hasOpaquePresentation, isFalse);
           expect(find.byType(BiometricBackdrop), findsNothing);
         },

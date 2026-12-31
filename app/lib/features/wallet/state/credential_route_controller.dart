@@ -99,6 +99,7 @@ final class CredentialRouteController extends ChangeNotifier
   int get concealmentGeneration => _concealmentGeneration;
   CredentialRoutePhase get phase => _phase;
   CredentialFormState? get frame => _frame;
+  CredentialFlow? get activeFlow => _current?.context.flow;
   bool get showsCheckingCover =>
       _checkingCover &&
       (biometricName != null ||

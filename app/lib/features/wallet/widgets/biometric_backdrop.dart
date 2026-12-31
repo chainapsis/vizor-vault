@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/native/credential_operation_contract.dart';
 
@@ -11,21 +12,20 @@ class BiometricBackdrop extends StatelessWidget {
     required this.name,
     required this.feedback,
     required this.onRetry,
-    required this.onCancel,
+    this.onCancel,
   });
 
   final String name;
   final CredentialFeedback? feedback;
   final VoidCallback onRetry;
-  final VoidCallback onCancel;
+  final VoidCallback? onCancel;
 
   String? get _status => switch (feedback) {
     CredentialFeedback.biometricsLockedOut =>
       'Unlock your device with its passcode, then try again.',
     CredentialFeedback.faceIDUnavailable ||
     CredentialFeedback.touchIDUnavailable ||
-    CredentialFeedback.biometricsUnavailable =>
-      'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
+    CredentialFeedback.biometricsUnavailable => 'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
     _ => null,
   };
 
@@ -61,66 +61,55 @@ class BiometricBackdrop extends StatelessWidget {
                 ],
               ),
             ),
-            child: SizedBox.expand(
-              child: !retry
-                  ? Center(child: brand)
-                  : SafeArea(
-                      child: CustomScrollView(
-                        slivers: [
-                          SliverFillRemaining(
-                            hasScrollBody: false,
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                              child: Column(
-                                children: [
-                                  const Spacer(flex: 3),
-                                  brand,
-                                  if (_status case final status?) ...[
-                                    const SizedBox(height: 16),
-                                    Semantics(
-                                      liveRegion: true,
-                                      child: ConstrainedBox(
-                                        constraints: const BoxConstraints(
-                                          maxWidth: 400,
-                                        ),
-                                        child: Text(
-                                          status,
-                                          textAlign: TextAlign.center,
-                                          style: context.type.body.copyWith(
-                                            color: colors.inkSecondary,
-                                          ),
-                                        ),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(child: brand),
+                if (retry)
+                  SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                      child: Column(
+                        children: [
+                          if (onCancel case final cancel?)
+                            Align(
+                              alignment: Alignment.topLeft,
+                              child: CloseButtonRound(
+                                semanticLabel: 'Cancel',
+                                onPressed: cancel,
+                              ),
+                            ),
+                          const Spacer(),
+                          ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 440),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (_status case final status?) ...[
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Text(
+                                      status,
+                                      textAlign: TextAlign.center,
+                                      style: context.type.body.copyWith(
+                                        color: colors.inkSecondary,
                                       ),
                                     ),
-                                  ],
-                                  const SizedBox(height: 32),
-                                  const Spacer(flex: 2),
-                                  ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 440,
-                                    ),
-                                    child: Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        VaultButton(
-                                          label: 'Try $name again',
-                                          onPressed: onRetry,
-                                        ),
-                                        const SizedBox(height: 12),
-                                        VaultButton.secondary(
-                                          label: 'Cancel',
-                                          onPressed: onCancel,
-                                        ),
-                                      ],
-                                    ),
                                   ),
+                                  const SizedBox(height: 16),
                                 ],
-                              ),
+                                VaultButton(
+                                  label: 'Try $name again',
+                                  onPressed: onRetry,
+                                ),
+                              ],
                             ),
                           ),
                         ],
                       ),
                     ),
+                  ),
+              ],
             ),
           ),
         ),

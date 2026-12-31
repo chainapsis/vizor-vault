@@ -233,7 +233,9 @@ class _CredentialRoutePresenterState extends State<CredentialRoutePresenter>
                   ? credentials.biometricRetry
                   : null,
               onRetry: credentials.retryBiometric,
-              onCancel: () => credentials.perform(CredentialAction.cancel),
+              onCancel: credentials.activeFlow == CredentialFlow.unlock
+                  ? null
+                  : () => credentials.perform(CredentialAction.cancel),
             )
           else if (covered)
             freshLockEntry
