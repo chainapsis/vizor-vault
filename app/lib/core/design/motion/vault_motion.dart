@@ -133,6 +133,7 @@ class VaultIosEdgeBack extends StatefulWidget {
     this.dismissImmediately = false,
     this.canPreview,
     this.onSlideStart,
+    this.onOverlayCommit,
     this.holdLanding = false,
     this.allowEdgeBack = true,
   });
@@ -141,6 +142,16 @@ class VaultIosEdgeBack extends StatefulWidget {
   final FutureOr<void> Function() onBack;
   final FutureOr<void> Function()? onSystemBack;
   final VoidCallback? onSlideStart;
+
+  /// A local overlay already has a live destination underneath. Hand its
+  /// position to the owner on release so it can retire input synchronously.
+  final ValueChanged<double>? onOverlayCommit;
+
+  static Widget overlaySlide(
+    BuildContext context,
+    double progress,
+    Widget child,
+  ) => _slide(context, progress, child);
   final bool holdLanding;
   final bool allowEdgeBack;
   final bool canPop;
@@ -275,16 +286,17 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
       widget.allowEdgeBack &&
       !_committing &&
       Theme.of(context).platform == TargetPlatform.iOS &&
-      !_editing;
+      (widget.onOverlayCommit != null || !_editing);
 
   bool get _canSlide {
     if (!_current ||
-        widget.onSystemBack == null ||
+        (widget.onSystemBack == null && widget.onOverlayCommit == null) ||
         widget.canPreview?.call() == false ||
         VaultMotion.reduced(context)) {
       return false;
     }
     final route = ModalRoute.of(context);
+    if (widget.onOverlayCommit != null) return true;
     if (route == null || route.willHandlePopInternally) return false;
     return widget.backdrop != null ||
         widget.sectionBack ||
@@ -295,7 +307,9 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
     widget.onSlideStart?.call();
     _tracking = true;
     final route = ModalRoute.of(context);
-    if (route is VaultBackPageRoute) _route = route;
+    if (widget.onOverlayCommit == null && route is VaultBackPageRoute) {
+      _route = route;
+    }
     _progress.value = progress;
   }
 
@@ -331,7 +345,8 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
 
   @override
   bool handleStartBackGesture(PredictiveBackEvent event) {
-    if (!_canSlide ||
+    if (widget.onOverlayCommit != null ||
+        !_canSlide ||
         _committing ||
         _tracking ||
         _editing ||
@@ -384,6 +399,11 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
   void _settle(bool commit, {bool system = false, double velocity = 0}) {
     _tracking = false;
     _committing = commit;
+    if (commit && widget.onOverlayCommit != null) {
+      widget.onOverlayCommit!(_progress.value);
+      _reset();
+      return;
+    }
     // Private operations must conceal and release on commit, without waiting
     // for the remaining travel. Drag and cancellation are still interactive.
     if (commit && widget.dismissImmediately) {
@@ -483,7 +503,14 @@ class _VaultIosEdgeBackState extends State<VaultIosEdgeBack>
                     ..onCancel = _cancel,
                 ),
           },
-          child: widget.identity == null
+          child: widget.onOverlayCommit != null
+              ? AnimatedBuilder(
+                  animation: _progress,
+                  child: widget.child,
+                  builder: (context, page) =>
+                      _slide(context, _progress.value, page!),
+                )
+              : widget.identity == null
               ? widget.child
               : _SectionBack(
                   progress: widget.sectionBack ? _progress : null,
