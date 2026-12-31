@@ -51,7 +51,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       find.text(
-        'Transparent addresses and amounts, along with amounts moving between pools, are public. All recipient addresses stay private.',
+        'Transparent addresses and amounts, along with amounts moving between pools, are public. Recipients stay private.',
       ),
       findsOneWidget,
     );

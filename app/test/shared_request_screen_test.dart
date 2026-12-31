@@ -2320,7 +2320,7 @@ void main() {
     (
       'mixed_recipients',
       ScreenCopy.sendFromPostQuantumFunds,
-      'Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public. The other recipient’s address stays private.',
+      'Transparent addresses and amounts for this vault and 1 of 2 recipients, along with amounts moving between pools, are public.',
     ),
     (
       'move_out_send',

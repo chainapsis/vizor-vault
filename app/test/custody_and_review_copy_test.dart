@@ -68,10 +68,10 @@ void main() {
 
   test('transparent funding distinguishes public and private recipients', () {
     const cases = {
-      (0, 1): 'Transparent addresses and amounts are public. The recipient’s address stays private.',
-      (0, 3): 'Transparent addresses and amounts are public. All recipient addresses stay private.',
-      (1, 3): 'Transparent addresses and amounts for this vault and 1 recipient are public. The other 2 recipients’ addresses stay private.',
-      (2, 3): 'Transparent addresses and amounts for this vault and 2 recipients are public. The other recipient’s address stays private.',
+      (0, 1): 'Transparent addresses and amounts are public. The recipient stays private.',
+      (0, 3): 'Transparent addresses and amounts are public. Recipients stay private.',
+      (1, 3): 'Transparent addresses and amounts for this vault and 1 of 3 recipients are public.',
+      (2, 3): 'Transparent addresses and amounts for this vault and 2 of 3 recipients are public.',
     };
     for (final entry in cases.entries) {
       final (publicCount, recipientCount) = entry.key;

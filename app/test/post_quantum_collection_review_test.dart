@@ -85,7 +85,7 @@ void main() {
     );
     final spends = round.members.map((member) => member.review.review);
     const warning =
-        'Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public. The other recipient’s address stays private.';
+        'Transparent addresses and amounts for this vault and 1 of 2 recipients, along with amounts moving between pools, are public.';
     expect(reviewExposure(spends, round: round), warning);
     expect(reviewExposure(spends), warning);
   });

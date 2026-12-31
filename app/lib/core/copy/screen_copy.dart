@@ -218,6 +218,8 @@ abstract final class ScreenCopy {
   }) {
     final addresses = switch ((transparentFunds, publicCount)) {
       (true, 0) => transparentAmounts,
+      (true, _) when publicCount < recipientCount =>
+        '$transparentAmounts for this vault and $publicCount of $recipientCount recipients',
       (true, 1) => '$transparentAmounts for this vault and 1 recipient',
       (true, _) =>
         '$transparentAmounts for this vault and $publicCount recipients',
@@ -233,15 +235,12 @@ abstract final class ScreenCopy {
     final disclosure = movesBetweenPools
         ? '$addresses, along with ${crossPoolAmounts.toLowerCase()}, are public.'
         : '$addresses are public.';
-    final privateCount = recipientCount - publicCount;
-    if (!transparentFunds || privateCount == 0) return disclosure;
-    final privacy = switch ((publicCount, privateCount)) {
-      (0, 1) => 'The recipient’s address stays private.',
-      (0, _) => 'All recipient addresses stay private.',
-      (_, 1) => 'The other recipient’s address stays private.',
-      _ => 'The other $privateCount recipients’ addresses stay private.',
-    };
-    return '$disclosure $privacy';
+    if (transparentFunds && publicCount == 0 && recipientCount > 0) {
+      return recipientCount == 1
+          ? '$disclosure The recipient stays private.'
+          : '$disclosure Recipients stay private.';
+    }
+    return disclosure;
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';
