@@ -299,7 +299,7 @@ void main() {
         of: vaultControl(VaultSemanticIds.settingsSigning),
         matching: find.text('PIN'),
       ),
-      findsNothing,
+      findsOneWidget,
     );
     expect(rig.app.accountDisplay, isNull);
     final unlock = vaultControl(VaultSemanticIds.settingsUnlockMethod);

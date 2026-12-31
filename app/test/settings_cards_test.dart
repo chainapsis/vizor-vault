@@ -398,6 +398,25 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Security groups both authentication rows before the keyboard and log',
+    (tester) async {
+      await _mount(tester, captureViewports[1]);
+      final rows = [
+        for (final id in [
+          VaultSemanticIds.settingsUnlockMethod,
+          VaultSemanticIds.settingsSigning,
+          VaultSemanticIds.settingsVaultKeyboard,
+          VaultSemanticIds.settingsSecurityLog,
+        ])
+          tester.getRect(vaultControl(id)),
+      ];
+      for (var i = 1; i < rows.length; i++) {
+        expect(rows[i].top, greaterThanOrEqualTo(rows[i - 1].bottom));
+      }
+    },
+  );
+
   for (final unreadable in [false, true]) {
     testWidgets(
       'Vault keyboard switch saves without credential entry unreadable=$unreadable',
@@ -508,7 +527,7 @@ void main() {
     );
     for (final password in [false, true]) {
       testWidgets(
-        'Settings shows the confirmed unlock method ${viewport.name} $scale password=$password',
+        'Settings shows confirmed unlock and signing labels ${viewport.name} $scale password=$password',
         (tester) async {
           final vault = MemoryVaultService(
             state: VaultState.locked,
@@ -577,9 +596,9 @@ void main() {
           }
 
           Future<void> expectLabels(String expected) async {
-            for (final id in [
-              VaultSemanticIds.settingsUnlockMethod,
-              VaultSemanticIds.settingsSigning,
+            for (final (id, label) in [
+              (VaultSemanticIds.settingsUnlockMethod, 'Unlock method'),
+              (VaultSemanticIds.settingsSigning, 'Ask before signing'),
             ]) {
               final row = vaultControl(id);
               await Scrollable.ensureVisible(
@@ -587,39 +606,32 @@ void main() {
                 alignment: .5,
               );
               await tester.pumpAndSettle();
-              final value = find.descendant(
-                of: row,
-                matching: find.text(expected),
-              );
-              if (id == VaultSemanticIds.settingsUnlockMethod) {
-                expect(value, findsOneWidget);
-                expect(
-                  tester.getSemantics(row).label,
-                  'Unlock method, $expected',
+              expect(tester.getSemantics(row).label, '$label, $expected');
+              final bounds = tester.getRect(row);
+              Rect textBounds(String text) {
+                final finder = find.descendant(
+                  of: row,
+                  matching: find.text(text),
                 );
+                expect(finder, findsOneWidget);
                 expect(
-                  tester.renderObject<RenderParagraph>(value).didExceedMaxLines,
+                  tester
+                      .renderObject<RenderParagraph>(finder)
+                      .didExceedMaxLines,
                   isFalse,
                 );
-                final bounds = tester.getRect(row);
-                final text = tester.getRect(value);
-                expect(text.intersect(bounds), text);
-              } else {
-                expect(value, findsNothing);
+                final rect = tester.getRect(finder);
+                expect(rect.intersect(bounds), rect);
+                return rect;
               }
-              final title = find.descendant(
-                of: row,
-                matching: find.text(
-                  id == VaultSemanticIds.settingsUnlockMethod
-                      ? 'Unlock method'
-                      : 'Ask before signing',
-                ),
-              );
-              expect(title, findsOneWidget);
-              expect(
-                tester.getRect(title).width,
-                lessThanOrEqualTo(tester.getRect(row).width),
-              );
+
+              final title = textBounds(label);
+              final value = textBounds(expected);
+              expect(title.overlaps(value), isFalse);
+              if (width == 320 && scale == 2) {
+                expect(value.top, greaterThanOrEqualTo(title.bottom));
+                expect(value.left, closeTo(title.left, .1));
+              }
               expect(tester.takeException(), isNull);
             }
           }
@@ -1138,8 +1150,19 @@ void main() {
               expect(tester.getRect(vaultControl(id)), rects[i]);
             }
           }
+          final signingRow = vaultControl(VaultSemanticIds.settingsSigning);
+          expect(
+            find.descendant(
+              of: signingRow,
+              matching: find.text(
+                failRead
+                    ? ShellCopy.couldnTLoadTapToRetry
+                    : 'PIN, then Face ID',
+              ),
+            ),
+            findsOneWidget,
+          );
           if (!failRead) {
-            expect(find.text('PIN, then Face ID'), findsNothing);
             expect(find.text('v0.1.0'), findsOneWidget);
           }
           final about = vaultControl(VaultSemanticIds.settingsOfflineUpdate);
@@ -1186,7 +1209,13 @@ void main() {
             await tester.pumpAndSettle();
             await tester.tap(vaultControl(VaultSemanticIds.actionBack));
             await tester.pumpAndSettle();
-            expect(find.text('PIN, then Face ID'), findsNothing);
+            expect(
+              find.descendant(
+                of: signingRow,
+                matching: find.text('PIN, then Face ID'),
+              ),
+              findsOneWidget,
+            );
           }
           app.onLifecycle(AppLifecycleState.paused);
           expect(tester.takeException(), isNull);

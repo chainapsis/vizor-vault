@@ -216,12 +216,13 @@ void main() {
         await tapHiddenVault(tester);
         for (final id in rows) {
           final expectedRow = [...before[id]!];
-          if (id == VaultSemanticIds.settingsUnlockMethod) {
-            expectedRow[1] = ['Unlock method'];
-            expect(
-              tester.getSemantics(vaultControl(id)).label,
-              'Unlock method',
-            );
+          if (id == VaultSemanticIds.settingsUnlockMethod ||
+              id == VaultSemanticIds.settingsSigning) {
+            final title = id == VaultSemanticIds.settingsUnlockMethod
+                ? 'Unlock method'
+                : 'Ask before signing';
+            expectedRow[1] = [title];
+            expect(tester.getSemantics(vaultControl(id)).label, title);
           }
           expect(structure(id), expectedRow, reason: id);
         }
