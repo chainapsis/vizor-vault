@@ -524,9 +524,12 @@ void main() {
           app.accountAvatar,
         );
         expect(t.widget<ResultBadge>(badge).tone, ResultTone.danger);
+        final scroll = t.getRect(find.byType(SingleChildScrollView));
+        final contentCenterY =
+            (t.getTopLeft(badge).dy + t.getBottomLeft(card).dy) / 2;
         expect(
-          t.getTopLeft(badge).dy,
-          closeTo(t.getBottomLeft(find.byType(AppBar)).dy + 16, .01),
+          contentCenterY,
+          closeTo((scroll.top + 16 + scroll.bottom - 40) / 2, 1),
         );
         final mark = find.descendant(
           of: badge,
