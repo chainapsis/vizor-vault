@@ -29,27 +29,23 @@ impl SupportedConsensusBranch {
     }
 
     pub fn validate_expiry(self, network: NetworkId, expiry: u32) -> Result<(), Error> {
-        if self == Self::Nu7 && expiry != 0 {
-            let activation = network_params(network)
-                .activation_height(NetworkUpgrade::Nu7)
-                .ok_or(Error::UnsupportedConsensusBranch)?;
-            if expiry < u32::from(activation) {
-                return Err(Error::ConsensusBranchExpiry);
+        let upgrade = match self {
+            Self::Nu6_3 => return Ok(()),
+            Self::Nu7 if expiry == 0 => return Ok(()),
+            Self::Nu7 => NetworkUpgrade::Nu7,
+            Self::Nu8 => {
+                // NU8 requires a nonzero expiry within the node's range.
+                if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
+                    return Err(Error::ExpiryOutOfRange);
+                }
+                NetworkUpgrade::Nu8
             }
-        }
-        if self == Self::Nu8 {
-            // Zero (no expiry) and anything above the node's maximum are refused as
-            // out of range. An expiry below NU8 activation expires before NU8 starts.
-            if expiry == 0 || expiry > MAX_EXPIRY_HEIGHT {
-                return Err(Error::ExpiryOutOfRange);
-            }
-            let params = network_params(network);
-            let floor = params
-                .activation_height(NetworkUpgrade::Nu8)
-                .ok_or(Error::UnsupportedConsensusBranch)?;
-            if expiry < u32::from(floor) {
-                return Err(Error::ConsensusBranchExpiry);
-            }
+        };
+        let activation = network_params(network)
+            .activation_height(upgrade)
+            .ok_or(Error::UnsupportedConsensusBranch)?;
+        if expiry < u32::from(activation) {
+            return Err(Error::ConsensusBranchExpiry);
         }
         Ok(())
     }

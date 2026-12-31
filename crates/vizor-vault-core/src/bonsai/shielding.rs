@@ -73,8 +73,6 @@ pub(super) fn check(
         FullViewingKey::from_bytes(&account.orchard_viewing_key).ok_or(PqError::WrongAccount)?;
     let ivks = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope));
     let keys = ivks.each_ref().map(IncomingViewingKey::prepare);
-    // The same verify_cv_net and verify_note_commitment checks as ordinary
-    // Ironwood, plus ciphertext authentication for every funded output.
     let outputs = pczt.ironwood_outputs().map_err(map_parse)?;
     let bundle = pczt
         .ironwood_bundle()
@@ -87,6 +85,11 @@ pub(super) fn check(
     let mut funded = outputs.iter();
     let mut review = Vec::with_capacity(outputs.len());
     for (action, sealed) in bundle.actions().iter().zip(notes) {
+        action.verify_cv_net().map_err(|_| PqError::Unsupported)?;
+        action
+            .output()
+            .verify_note_commitment(action.spend())
+            .map_err(|_| PqError::Unsupported)?;
         let value = action.output().value().ok_or(PqError::Unsupported)?.inner();
         let opened = sealed.open(&keys);
         if let Some((note, _, memo)) = &opened {
