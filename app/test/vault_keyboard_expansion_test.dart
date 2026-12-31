@@ -738,6 +738,12 @@ void main() {
         expect(vaultControl('vault.setup.discard.confirm'), findsOneWidget);
         expect(find.byType(VaultKeyboard), findsNothing);
         await tester.tap(vaultControl('vault.setup.discard.keep'));
+        await tester.pump();
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expect(find.text('Discard what you entered?'), findsOneWidget);
+          expect(find.byType(VaultKeyboard), findsNothing);
+        }
         await tester.pumpAndSettle();
         expect(title, findsNothing);
         expect(tester.state(field), same(state));

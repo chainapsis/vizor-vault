@@ -1,3 +1,5 @@
+import 'support/sheet_exit.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
@@ -18,6 +20,65 @@ Finder sheetSurface() => find.descendant(
 );
 
 void main() {
+  for (final method in ['close', 'action', 'scrim', 'back', 'drag', 'fling']) {
+    testWidgets('sheet retains its contents through $method dismissal', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Brightness.light),
+          home: const Scaffold(body: Text('Home')),
+        ),
+      );
+      var completed = false;
+      final result = showVaultSheet<bool>(
+        tester.element(find.text('Home')),
+        builder: (context, close) => VaultSheetContents(
+          title: 'Details',
+          onClose: close,
+          child: SizedBox(
+            height: 260,
+            child: Column(
+              children: [
+                const Text('Sheet body'),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(true),
+                  child: const Text('Accept'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      ModalRoute.of(tester.element(find.text('Sheet body')))!.completed
+          .whenComplete(() => completed = true);
+      final surface = sheetSurface();
+      final start = tester.getTopLeft(surface) + const Offset(120, 12);
+      final drag = method == 'drag' || method == 'fling';
+      await expectSheetExit(tester, find.text('Sheet body'), () async {
+        switch (method) {
+          case 'close':
+            await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+          case 'action':
+            await tester.tap(find.text('Accept'));
+          case 'scrim':
+            await tester.tapAt(const Offset(20, 32));
+          case 'back':
+            await tester.binding.handlePopRoute();
+          case 'drag':
+            await tester.dragFrom(start, const Offset(0, 225));
+          case 'fling':
+            await tester.flingFrom(start, const Offset(0, 90), 1000);
+        }
+        await tester.pump();
+        expect(completed, isFalse);
+      }, frames: drag ? const [8, 16, 32, 48] : const [16, 48, 96, 140]);
+      expect(completed, isTrue);
+      expect(await result, method == 'action' ? isTrue : isNull);
+    });
+  }
+
   testWidgets(
     'floating sheet content slides down with its surface until exit',
     (tester) async {

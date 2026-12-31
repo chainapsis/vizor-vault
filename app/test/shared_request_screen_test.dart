@@ -1,3 +1,5 @@
+import 'support/sheet_exit.dart';
+
 import 'package:vizor_vault/core/qr/response_limits.dart';
 
 import 'support/response_schedule.dart';
@@ -6856,7 +6858,7 @@ void main() {
     });
   }
 
-  for (final exit in ['expired', 'inactive', 'paused']) {
+  for (final exit in ['close', 'expired', 'inactive', 'paused']) {
     testWidgets('bound Details and nested pools retire on $exit', (
       tester,
     ) async {
@@ -6867,6 +6869,9 @@ void main() {
         brightness: Brightness.light,
       ), safeArea: true);
       final semantics = tester.ensureSemantics();
+      if (exit == 'close') {
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
+      }
       final value = rig(nativeReview: _nativeMigrationReview('mixed-pools'));
       await _reachReview(tester, value);
       final frozen = value.controller.review;
@@ -6891,6 +6896,22 @@ void main() {
       expect(find.byType(BottomSheet), findsOneWidget);
       expect(value.controller.review, same(frozen));
       expect(value.finishCalls, 0);
+      if (exit == 'close') {
+        final heading = find.descendant(
+          of: find.byType(BottomSheet),
+          matching: find.text('From'),
+        );
+        await expectSheetExit(
+          tester,
+          heading,
+          () => tester.tap(vaultControl(VaultSemanticIds.actionClose)),
+        );
+        expect(detailsPage, findsOneWidget);
+        expect(value.controller.review, same(frozen));
+        await _closeController(tester, value.controller);
+        semantics.dispose();
+        return;
+      }
       if (exit == 'expired') {
         await value.controller.close(
           message: SharedRequestController.expiredMessage,

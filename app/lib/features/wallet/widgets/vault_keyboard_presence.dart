@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../../app/app_privacy_host.dart';
 import '../../../app/privacy_cover_controller.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
+import '../../../core/design/widgets/vault_sheet.dart';
 import '../../settings/state/vault_keyboard_preference.dart';
 import 'vault_keyboard.dart';
 
@@ -304,6 +305,15 @@ class VaultKeyboardHost extends StatefulWidget {
 class _VaultKeyboardHostState extends State<VaultKeyboardHost>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final _keyboard = VaultKeyboardPresence(this);
+  int _sheets = 0;
+
+  void _trackSheet(Future<void> completed) {
+    setState(() => _sheets++);
+    completed.whenComplete(() {
+      if (mounted) setState(() => _sheets--);
+    });
+  }
+
   PrivacyCoverController? _privacy;
 
   bool get _active =>
@@ -367,7 +377,11 @@ class _VaultKeyboardHostState extends State<VaultKeyboardHost>
     child: Stack(
       fit: StackFit.expand,
       children: [
-        widget.child,
+        VaultSheetActivity(
+          visible: _sheets > 0,
+          track: _trackSheet,
+          child: widget.child,
+        ),
         if (_active && !_covered) VaultKeyboardPanel(presence: _keyboard),
       ],
     ),

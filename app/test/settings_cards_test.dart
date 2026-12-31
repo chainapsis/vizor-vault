@@ -1,3 +1,4 @@
+import 'support/sheet_exit.dart';
 import 'support/wallet_display_lookup_fake.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -239,6 +240,7 @@ void main() {
       'Privacy Policy shows an offline QR below removal ${viewport.name}',
       (tester) async {
         final boundary = await _mount(tester, viewport);
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue();
         await _show(tester, 'Privacy Policy');
         final button = vaultControl(VaultSemanticIds.settingsPrivacyPolicy);
         expect(tester.getSize(button).height, greaterThanOrEqualTo(48));
@@ -287,7 +289,11 @@ void main() {
             evidence: const {'publicFixture': true},
           );
         }
-        await tester.tap(vaultControl(VaultSemanticIds.actionClose));
+        await expectSheetExit(
+          tester,
+          find.image(qr),
+          () => tester.tap(vaultControl(VaultSemanticIds.actionClose)),
+        );
         await tester.pumpAndSettle();
         expect(calls, isEmpty);
         expect(find.image(qr), findsNothing);

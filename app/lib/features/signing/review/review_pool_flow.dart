@@ -116,7 +116,6 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
       if (_sheetRoute != null) return;
       await showVaultSheet<void>(
         context,
-        retireOnExit: true,
         builder: (sheetContext, close) {
           _sheetRoute = ModalRoute.of<void>(sheetContext);
           _sheetNavigator = Navigator.of(sheetContext);
@@ -148,6 +147,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
           );
         },
       );
+      await _sheetRoute?.completed;
       _sheetRoute = null;
       _sheetNavigator = null;
     }

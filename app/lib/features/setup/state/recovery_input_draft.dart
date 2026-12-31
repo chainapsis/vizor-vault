@@ -7,6 +7,8 @@ import '../../../core/native/secret_payload.dart';
 import '../model/recovery_dictionary.dart';
 
 /// Transient input only. Native owns admission, checksum validation and storage.
+/// Listeners follow word changes, errors and retirement. Listen to [prefix]
+/// directly for individual keystrokes and suggestion updates.
 /// Mutable indices are wiped, but Dart/framework copies cannot be erased reliably.
 final class RecoveryInputDraft extends ChangeNotifier {
   RecoveryInputDraft() {
@@ -45,13 +47,19 @@ final class RecoveryInputDraft extends ChangeNotifier {
   bool get retired => _retired;
   List<int> get suggestions => _retired || complete
       ? const []
-      : _prefix.recoveryCandidates(recoveryDictionary).take(5).toList();
+      : _prefix.recoveryCandidates(recoveryDictionary);
 
-  bool get canAcceptTypedWord {
-    if (_retired || complete || _prefix.isComposing) return false;
-    final candidates = _prefix.recoveryCandidates(recoveryDictionary);
-    return _prefix.exactRecoveryWord(recoveryDictionary) != null ||
-        candidates.length == 1;
+  // An exact word can also be the prefix of a longer word. Resolve it
+  // from the same bounded lookup used to populate the keyboard.
+  ({List<int> suggestions, int? accepted}) get matches {
+    final choices = suggestions;
+    final first = choices.firstOrNull;
+    final exact =
+        first != null && recoveryDictionary[first].length == _prefix.length;
+    return (
+      suggestions: choices,
+      accepted: exact || choices.length == 1 ? first : null,
+    );
   }
 
   String? wordAt(int position) =>
@@ -60,18 +68,15 @@ final class RecoveryInputDraft extends ChangeNotifier {
       : null;
 
   void _prefixChanged() {
-    if (_retired || _changing) return;
+    if (_retired || _changing || !invalidPrefix) return;
     invalidPrefix = false;
     notifyListeners();
   }
 
   bool acceptTypedWord() {
     if (_retired || complete || _prefix.isComposing) return false;
-    final candidates = _prefix.recoveryCandidates(recoveryDictionary);
-    final index =
-        _prefix.exactRecoveryWord(recoveryDictionary) ??
-        (candidates.length == 1 ? candidates.single : null);
-    if (index == null || !candidates.contains(index)) {
+    final index = matches.accepted;
+    if (index == null) {
       invalidPrefix = true;
       notifyListeners();
       return false;
