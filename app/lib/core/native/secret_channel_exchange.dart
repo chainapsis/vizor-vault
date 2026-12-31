@@ -12,10 +12,20 @@ Future<T> exchangeSecretChannel<T>(
 }) async {
   ByteData? ownedReply;
   try {
-    if (disposed() || owned.lengthInBytes > credentialEnvelopeLimit) {
-      throw const CredentialFailure(CredentialFailureCode.transport);
+    // The engine copies the request synchronously. A delayed or lost reply
+    // must not keep an additional encoded credential alive.
+    final Future<ByteData?>? pending;
+    try {
+      if (disposed() || owned.lengthInBytes > credentialEnvelopeLimit) {
+        throw const CredentialFailure(CredentialFailureCode.transport);
+      }
+      pending = messenger.send(credentialChannelName, owned);
+    } finally {
+      owned.buffer
+          .asUint8List(owned.offsetInBytes, owned.lengthInBytes)
+          .fillRange(0, owned.lengthInBytes, 0);
     }
-    final reply = await messenger.send(credentialChannelName, owned);
+    final reply = await pending;
     // Error-envelope provider strings/details must never be decoded.
     if (disposed() ||
         reply == null ||
@@ -42,8 +52,5 @@ Future<T> exchangeSecretChannel<T>(
           .asUint8List(ownedReply.offsetInBytes, ownedReply.lengthInBytes)
           .fillRange(0, ownedReply.lengthInBytes, 0);
     }
-    owned.buffer
-        .asUint8List(owned.offsetInBytes, owned.lengthInBytes)
-        .fillRange(0, owned.lengthInBytes, 0);
   }
 }

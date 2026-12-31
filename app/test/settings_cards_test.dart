@@ -848,6 +848,7 @@ void main() {
             VaultSemanticIds.settingsLockWallet,
             VaultSemanticIds.settingsUnlockMethod,
             VaultSemanticIds.settingsSigning,
+            VaultSemanticIds.settingsRecoveryCheck,
             VaultSemanticIds.settingsSecurityLog,
             VaultSemanticIds.settingsProtection,
             VaultSemanticIds.settingsAutoLock,
@@ -884,6 +885,7 @@ void main() {
                     VaultSemanticIds.settingsName,
                     VaultSemanticIds.settingsUnlockMethod,
                     VaultSemanticIds.settingsSigning,
+                    VaultSemanticIds.settingsRecoveryCheck,
                     VaultSemanticIds.retirementEntry,
                     VaultSemanticIds.settingsTestnet,
                   ].contains(id)) {

@@ -3,6 +3,8 @@ package com.keplr.vizor.vault
 import com.keplr.vizor.vault.MainActivity.NativeScope
 import com.keplr.vizor.vault.MainActivity.ScopeKind
 import io.flutter.embedding.engine.FlutterEngine
+import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicReference
 
 /** Routes recovery and passphrase-account input, setup quizzes and setup word display.
  * The activity host retains the live scopes, input owners and display borrow.
@@ -99,6 +101,10 @@ internal class AndroidWordChannels(
 
     private fun receiveRecoveryInput(engine: Any, method: String, arguments: Any?,
         reply: (Map<String, Any?>) -> Unit) {
+        if (method == "recoveryCheck.verify") {
+            receiveRecoveryCheck(engine, arguments, reply)
+            return
+        }
         val request = RecoveryInputRequest.parse(method, arguments)
         if (request == null) { reply(emptyMap()); return }
         fun failed(code: VaultFailureCode) = reply(request.reply("failed", mapOf("code" to
@@ -132,6 +138,119 @@ internal class AndroidWordChannels(
         } catch (error: Exception) { failed(AndroidVaultStore.failureCode(error)) }
     }
 
+    internal val recoveryCheck = RecoveryCheckSlot()
+
+    private fun receiveRecoveryCheck(engine: Any, arguments: Any?, reply: (Map<String, Any?>) -> Unit) {
+        val fields = arguments as? Map<*, *>
+        val operation = fields?.get("operation") as? String
+        if (fields == null || fields.keys != setOf("version", "operation", "indices") ||
+            fields["version"] != 1 || operation == null || !CredentialOperationProtocol.operation(operation)) {
+            reply(emptyMap())
+            return
+        }
+        fun response(status: String) = mapOf("version" to 1, "operation" to operation, "status" to status)
+        fun failed(code: VaultFailureCode) = reply(response("failed") + ("code" to androidVaultChannelCode(code)))
+        fun refusal(): VaultFailureCode? = when {
+            host.credentialFlutterEngine !== engine -> VaultFailureCode.CANCELLED
+            activity.recoveryCustodyFault() -> VaultFailureCode.STORAGE
+            !wordDisplaySafe(engine) -> VaultFailureCode.INACTIVE
+            else -> activity.admissionRefusal(Admit.READ)
+        }
+        val indices = fields["indices"] as? ByteArray
+        if (indices == null || indices.size != 48 || indices.indices.step(2).any { (indices[it].toInt() and 255) >= 8 }) {
+            failed(VaultFailureCode.INVALID_INPUT)
+            return
+        }
+        refusal()?.let { failed(it); return }
+        val ticket = activity.rustAdmission.ticket()
+        val work = recoveryCheck.begin(indices) ?: return failed(VaultFailureCode.BUSY)
+        try {
+            host.probeExecutor.execute {
+                val packet = try {
+                    work.verify {
+                        if (activity.rustAdmission.isCurrent(ticket)) NativeBridge.recoveryCheckVerify(it, it.capacity())
+                        else null
+                    }
+                } catch (_: Throwable) { null }
+                activity.runOnUiThread {
+                    val current = recoveryCheck.finish(work)
+                    try {
+                        refusal()?.let { failed(it); return@runOnUiThread }
+                        if (!current || !activity.rustAdmission.isCurrent(ticket)) {
+                            failed(VaultFailureCode.CANCELLED)
+                            return@runOnUiThread
+                        }
+                        if (packet == null || packet.size != 8) {
+                            failed(VaultFailureCode.STORAGE)
+                            return@runOnUiThread
+                        }
+                        val buffer = ByteBuffer.wrap(packet)
+                        when (buffer.int) {
+                            VaultStatusCode.OK -> when (buffer.int) {
+                                1 -> reply(response("matched"))
+                                2 -> reply(response("mismatch"))
+                                3 -> reply(response("invalidWords"))
+                                else -> failed(VaultFailureCode.STORAGE)
+                            }
+                            VaultStatusCode.INVALID_INPUT -> failed(VaultFailureCode.INVALID_INPUT)
+                            VaultStatusCode.PENDING -> failed(VaultFailureCode.BUSY)
+                            VaultStatusCode.VIEWING_STALE, VaultStatusCode.VIEWING_UNAVAILABLE,
+                            VaultStatusCode.UNAVAILABLE -> failed(VaultFailureCode.UNAVAILABLE)
+                            else -> failed(VaultFailureCode.STORAGE)
+                        }
+                    } finally { packet?.fill(0) }
+                }
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            recoveryCheck.finish(work)
+            failed(VaultFailureCode.UNAVAILABLE)
+        }
+    }
+
     fun wordDisplaySafe(engine: Any) = host.credentialFlutterEngine === engine && host.isForeground && host.nativeWindowFocused &&
         host.screenIsInteractive() && !activity.isDestroyed && !activity.isFinishing && activity.window.decorView.isAttachedToWindow && !host.appPrivacyCover.held
+}
+
+/** Main-thread admission. Only the worker or cancellation can take the queued input. */
+internal class RecoveryCheckSlot {
+    private var active: Work? = null
+
+    fun begin(indices: ByteArray): Work? {
+        if (active != null) return null
+        return Work(indices).also { active = it }
+    }
+
+    fun cancel() { active?.cancel() }
+
+    fun finish(work: Work): Boolean {
+        if (active !== work) return false
+        active = null
+        val current = !work.cancelled
+        work.cancel()
+        return current
+    }
+
+    class Work(indices: ByteArray) {
+        private val input = AtomicReference<ByteBuffer?>(ByteBuffer.allocateDirect(indices.size).put(indices))
+        var cancelled = false
+            private set
+
+        fun cancel() {
+            cancelled = true
+            input.getAndSet(null)?.wipe()
+        }
+
+        fun verify(check: (ByteBuffer) -> ByteArray?): ByteArray? {
+            val bytes = input.getAndSet(null) ?: return null
+            return try {
+                bytes.flip()
+                check(bytes)
+            } finally { bytes.wipe() }
+        }
+
+        private fun ByteBuffer.wipe() {
+            clear()
+            for (i in 0 until capacity()) put(i, 0)
+        }
+    }
 }

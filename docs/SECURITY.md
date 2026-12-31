@@ -43,6 +43,8 @@ Flutter handles transient PIN and password input during credential entry. Each `
 
 During restore, Flutter collects [24 word indices](../app/lib/features/setup/state/recovery_input_draft.dart) in a transient draft for submission to native code. The draft wipes its indices on transfer or retirement. Never assemble a whole-phrase string, log the words, copy them to the clipboard or persist them.
 
+**Check secret passphrase** uses the same transient input for an unlocked base vault. Rust checks the BIP39 checksum and compares the full ZIP 32 seed fingerprint in constant time against the active viewing identity. It does not read or decrypt the stored vault. An invalid checksum lets the user correct the draft. A match, mismatch, failed request, cancellation, selection change, lock or background event clears the input. The check is unavailable in a passphrase account.
+
 ### Flutter recovery-word display
 
 Vault displays newly generated words only during creation, before setup finishes. Saved vaults have no route to display those words. Quiz option semantics expose option numbers instead of the words. Secret fields disable Flutter autofill, selection UI and clipboard export. Android sets `FLAG_SECURE` on the app window. iOS uses a secure-field shield alongside capture and lifecycle handling.

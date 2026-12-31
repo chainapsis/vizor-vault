@@ -138,14 +138,17 @@ pub use viewing_api::private_work::{
 pub use viewing_api::unified_flow::*;
 pub use viewing_api::wallet_selection;
 pub use viewing_api::{
+    VAULT_RECOVERY_CHECK_VERDICT_INVALID_WORDS, VAULT_RECOVERY_CHECK_VERDICT_MATCHED,
+    VAULT_RECOVERY_CHECK_VERDICT_MISMATCH, VAULT_RECOVERY_CHECK_VERDICT_NONE,
     VaultAdditionSnapshot, VaultCameraFrameResult, VaultCameraSnapshot, VaultCredentialPrompt,
     VaultCredentialSnapshot, VaultCredentialWork, VaultFlowSnapshot, VaultLifecycleResult,
     VaultPassphraseAccountSnapshot, VaultPassphraseContextBeginResult,
     VaultPassphraseContextCloseResult, VaultPassphraseContextStateResult, VaultPermissionSnapshot,
-    VaultPrivacyCoverResult, VaultProtectedSnapshot, VaultRevealReadResult, VaultRevealSnapshot,
-    VaultSessionSnapshotResult, VaultSessionTransitionResult, VaultSetupSnapshot, VaultSetupWork,
-    VaultSwitchSnapshot, VaultViewingInstallResult, VaultWalletContextCheckResult,
-    vault_addition_ack, vault_addition_begin, vault_addition_cancel, vault_addition_effects_done,
+    VaultPrivacyCoverResult, VaultProtectedSnapshot, VaultRecoveryCheckResult,
+    VaultRevealReadResult, VaultRevealSnapshot, VaultSessionSnapshotResult,
+    VaultSessionTransitionResult, VaultSetupSnapshot, VaultSetupWork, VaultSwitchSnapshot,
+    VaultViewingInstallResult, VaultWalletContextCheckResult, vault_addition_ack,
+    vault_addition_begin, vault_addition_cancel, vault_addition_effects_done,
     vault_addition_snapshot, vault_addition_step, vault_address_verify, vault_camera_frame,
     vault_camera_frame_delivered, vault_camera_reserve, vault_camera_snapshot,
     vault_credential_ack_action, vault_credential_authorized_read, vault_credential_begin,
@@ -170,13 +173,13 @@ pub use viewing_api::{
     vault_protected_reveal_read, vault_protected_reveal_snapshot, vault_protected_reveal_step,
     vault_protected_reveal_store, vault_protected_snapshot, vault_protected_switch_ack,
     vault_protected_switch_begin, vault_protected_switch_cancel, vault_protected_switch_snapshot,
-    vault_protected_switch_step, vault_protected_work_done, vault_session_snapshot,
-    vault_session_transition, vault_setup_ack, vault_setup_action, vault_setup_begin,
-    vault_setup_effects_done, vault_setup_erased, vault_setup_save, vault_setup_snapshot,
-    vault_setup_submit, vault_setup_token, vault_setup_work, vault_setup_work_done,
-    vault_setup_work_native, vault_viewing_install_begin, vault_viewing_install_cancel,
-    vault_viewing_install_commit, vault_viewing_invalidate, vault_viewing_status,
-    vault_wallet_context_check,
+    vault_protected_switch_step, vault_protected_work_done, vault_recovery_check_verify,
+    vault_session_snapshot, vault_session_transition, vault_setup_ack, vault_setup_action,
+    vault_setup_begin, vault_setup_effects_done, vault_setup_erased, vault_setup_save,
+    vault_setup_snapshot, vault_setup_submit, vault_setup_token, vault_setup_work,
+    vault_setup_work_done, vault_setup_work_native, vault_viewing_install_begin,
+    vault_viewing_install_cancel, vault_viewing_install_commit, vault_viewing_invalidate,
+    vault_viewing_status, vault_wallet_context_check,
 };
 pub use wallet_api::biometric_settings::*;
 pub use wallet_api::presentation::*;

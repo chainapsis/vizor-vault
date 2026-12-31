@@ -63,6 +63,50 @@ class CredentialOperationChannelTest {
         adopted!!.fill(0)
     }
 
+    @Test fun recoveryCheckAllowsOneWorkerAndInvalidatesCancelledResults() {
+        val slot = RecoveryCheckSlot()
+        val input = ByteArray(48) { 1 }
+        val queued = checkNotNull(slot.begin(input))
+        assertNull(slot.begin(input))
+        slot.cancel()
+        assertNull(queued.verify { error("cancelled input must not reach Rust") })
+        assertFalse(slot.finish(queued))
+        val running = checkNotNull(slot.begin(input))
+        var observed: ByteBuffer? = null
+        runCatching { running.verify { observed = it; slot.cancel(); error("native failure") } }
+        val bytes = checkNotNull(observed)
+        assertTrue(bytes.isDirect)
+        assertTrue((0 until bytes.capacity()).all { bytes.get(it) == 0.toByte() })
+        assertFalse(slot.finish(running))
+        val retry = checkNotNull(slot.begin(input))
+        assertFalse(slot.finish(queued))
+        assertTrue(slot.finish(retry))
+    }
+
+    @Test fun recoveryCheckRoutesOnSecretChannelWithinBoundsAndErasesInput() {
+        val messenger = Messenger(); val endpoint = Endpoint()
+        var borrowed: ByteArray? = null
+        var routed = 0
+        CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {}, secretInput = { method, arguments, reply ->
+            assertEquals("recoveryCheck.verify", method)
+            routed++
+            val fields = arguments as Map<*, *>
+            borrowed = fields["indices"] as ByteArray
+            reply(mapOf("version" to 1, "operation" to fields["operation"], "status" to "matched"))
+        })
+        messenger.receive(packet("recoveryCheck.verify", mapOf("version" to 1,
+            "operation" to operation, "indices" to ByteArray(48) { if (it == 47) 102 else 0 })))
+        // Reject oversized indices (> 64 bytes) before dispatching to secretInput.
+        messenger.receive(packet("recoveryCheck.verify", mapOf("version" to 1,
+            "operation" to operation, "indices" to ByteArray(65) { 1 })))
+        assertEquals(1, routed)
+        assertEquals(0, endpoint.calls)
+        assertTrue(checkNotNull(borrowed).all { it == 0.toByte() })
+        val decoded = codec.decodeEnvelope(ByteBuffer.wrap(messenger.replies.first())) as Map<*, *>
+        assertEquals("matched", decoded["status"])
+        assertNull(codec.decodeEnvelope(ByteBuffer.wrap(messenger.replies[1])))
+    }
+
     @Test fun purposeInputEncodeFailureSettlesOnceAndRetiresTheNativeEndpoint() {
         val messenger = Messenger(); val endpoint = Endpoint()
         CredentialOperationChannel(messenger, endpoint, publishSessionState = { true }, sessionDeliveryFailed = {}, secretInput = { _, _, reply ->

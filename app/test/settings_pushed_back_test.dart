@@ -84,6 +84,7 @@ void main() {
     ('offline', VaultSemanticIds.settingsProtection),
     ('signing', VaultSemanticIds.settingsSigning),
     ('signing nested', VaultSemanticIds.settingsSigning),
+    ('recovery check', VaultSemanticIds.settingsRecoveryCheck),
     ('log empty', VaultSemanticIds.settingsSecurityLog),
     ('log list', VaultSemanticIds.settingsSecurityLog),
     ('log loading', VaultSemanticIds.settingsSecurityLog),
