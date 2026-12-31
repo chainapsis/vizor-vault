@@ -135,11 +135,16 @@ void main() {
           final status = switch (reason) {
             CredentialFeedback.biometricsLockedOut =>
               'Unlock your device with its passcode, then try again.',
-            CredentialFeedback.biometricsUnavailable => 'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
-            _ => '$name wasn’t completed.',
+            CredentialFeedback.biometricsUnavailable =>
+              'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
+            _ => null,
           };
-          expect(find.text(status), findsOneWidget);
-          expect(find.text('Cancel'), findsNWidgets(2));
+          if (status != null) {
+            expect(find.text(status), findsOneWidget);
+          } else {
+            expect(find.text('$name wasn’t completed.'), findsNothing);
+          }
+          expect(find.text('Cancel'), findsOneWidget);
           final retry = 'Try $name again';
           expect(find.text(retry), findsOneWidget);
           if (name == 'Face ID' || name == 'Fingerprint') {

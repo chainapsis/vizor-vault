@@ -19,13 +19,14 @@ class BiometricBackdrop extends StatelessWidget {
   final VoidCallback onRetry;
   final VoidCallback onCancel;
 
-  String get _status => switch (feedback) {
+  String? get _status => switch (feedback) {
     CredentialFeedback.biometricsLockedOut =>
       'Unlock your device with its passcode, then try again.',
     CredentialFeedback.faceIDUnavailable ||
     CredentialFeedback.touchIDUnavailable ||
-    CredentialFeedback.biometricsUnavailable => 'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
-    _ => '$name wasn’t completed.',
+    CredentialFeedback.biometricsUnavailable =>
+      'Biometrics are unavailable. Check access for Vizor Vault in Settings, then try again.',
+    _ => null,
   };
 
   @override
@@ -69,39 +70,29 @@ class BiometricBackdrop extends StatelessWidget {
                           SliverFillRemaining(
                             hasScrollBody: false,
                             child: Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
                               child: Column(
                                 children: [
-                                  Align(
-                                    alignment: Alignment.topLeft,
-                                    child: TextButton(
-                                      onPressed: onCancel,
-                                      child: Text(
-                                        'Cancel',
-                                        style: context.type.textLink.copyWith(
-                                          color: colors.ink,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
                                   const Spacer(flex: 3),
                                   brand,
-                                  const SizedBox(height: 16),
-                                  Semantics(
-                                    liveRegion: true,
-                                    child: ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 400,
-                                      ),
-                                      child: Text(
-                                        _status,
-                                        textAlign: TextAlign.center,
-                                        style: context.type.body.copyWith(
-                                          color: colors.inkSecondary,
+                                  if (_status case final status?) ...[
+                                    const SizedBox(height: 16),
+                                    Semantics(
+                                      liveRegion: true,
+                                      child: ConstrainedBox(
+                                        constraints: const BoxConstraints(
+                                          maxWidth: 400,
+                                        ),
+                                        child: Text(
+                                          status,
+                                          textAlign: TextAlign.center,
+                                          style: context.type.body.copyWith(
+                                            color: colors.inkSecondary,
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
+                                  ],
                                   const SizedBox(height: 32),
                                   const Spacer(flex: 2),
                                   ConstrainedBox(
