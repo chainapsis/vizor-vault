@@ -57,8 +57,8 @@ NativeSigningRoundReview _round() {
         value,
   ];
   member['outputs'] = [
-    postQuantum(0, 'external_payment', 300000),
-    postQuantum(1, 'claimed_own_payment', 200000),
+    postQuantum(0, 'claimed_own_payment', 200000),
+    postQuantum(1, 'external_payment', 300000),
     change,
   ];
   return NativeSigningRoundReview.fromNative(
@@ -68,6 +68,28 @@ NativeSigningRoundReview _round() {
 }
 
 void main() {
+  test('claimed own payments are public without adding a recipient', () {
+    final round = _round();
+    final spends = [round.members.single.review.review];
+    const warning =
+        'Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public.';
+    expect(reviewExposure(spends), warning);
+    expect(reviewExposure(spends, round: round), warning);
+  });
+
+  test('a mixed batch counts only the external public and private recipients', () {
+    final source = coinRoundCapture('mixed_recipients');
+    final round = NativeSigningRoundReview.fromNative(
+      source,
+      expectedBinding: source['review_binding'] as String,
+    );
+    final spends = round.members.map((member) => member.review.review);
+    const warning =
+        'Transparent addresses and amounts for this vault and 1 of 2 recipients, along with amounts moving between pools, are public.';
+    expect(reviewExposure(spends, round: round), warning);
+    expect(reviewExposure(spends), warning);
+  });
+
   for (final (name, funding, title) in [
     ('linked_tex', 'mixed', ScreenCopy.sendFromMixedFunds),
     ('linked_tex', 'transparent', ScreenCopy.sendFromTransparentFunds),
@@ -197,6 +219,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Never a transparent address, and the claim is named as ours.
+    expect(find.text('to 1 recipient and your own address'), findsOneWidget);
+    expect(find.text('to 2 recipients'), findsNothing);
     expect(find.text('Recipient 1'), findsOneWidget);
     expect(find.text(ScreenCopy.toOwnAddress), findsOneWidget);
     expect(
@@ -233,9 +257,11 @@ void main() {
       final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
       expect(card.postQuantum, isTrue);
       if (index == 0) {
+        expect(find.text('Payment 2 of 2'), findsOneWidget);
         expect(card.kind, ScreenCopy.postQuantumAddress);
         expect(find.byType(Note), findsNothing);
       } else {
+        expect(find.text('Payment 1 of 2'), findsOneWidget);
         expect(card.kind, ScreenCopy.paymentToOwnAddress);
         expect(
           find.text(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),

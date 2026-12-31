@@ -138,7 +138,7 @@ void main() {
         ('cancelled', 'Request cancelled', true),
         ('network_mismatch', ScreenCopy.requestVerificationFailed, false),
         ('resource_limit', ScreenCopy.requestSizeRefusal, false),
-        ('unsupported_address', ScreenCopy.saplingNewFundsRefusal, false),
+        ('unsupported_address', ScreenCopy.mixedSaplingRefusal, false),
       ]) {
         testWidgets(
           'polish error $code ${dense ? 'dense' : 'normal'}-${brightness.name}',

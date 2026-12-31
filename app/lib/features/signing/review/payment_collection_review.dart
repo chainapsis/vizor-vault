@@ -85,17 +85,33 @@ class PaymentCollectionReview extends StatelessWidget {
   final String? walletName;
   final bool isPassphraseWallet;
 
+  // Keep the full payment amount, including claims checked at signing.
+  String _paymentDestinations(List<SpendOutput> payments) {
+    final count = payments
+        .where((o) => o.role == SpendOutputRole.externalPayment)
+        .length;
+    if (count == payments.length) return ScreenCopy.recipients(count);
+    final own = payments.length - count == 1
+        ? 'your own address'
+        : 'your own addresses';
+    if (count == 0) return own;
+    final recipients = count == 1
+        ? '1 recipient'
+        : ScreenCopy.recipients(count);
+    return '$recipients and $own';
+  }
+
   Widget _transactionRow(int index, NativeSigningRoundMember member) {
     final spend = member.review.review;
     final payments = spend.paymentDestinations.toList();
-    final external = payments
+    final outgoing = payments
         .where((output) => output.role.paysRecipient)
         .toList();
-    final move = external.isEmpty;
+    final move = outgoing.isEmpty;
     // Change is not a payment. For a pure move, show the owned destinations
     // instead of dropping the member or attributing it to another transaction.
     final destinations = !move
-        ? external
+        ? outgoing
         : spend.isShieldedSaplingMove || payments.isEmpty
         ? spend.outputs.where((o) => o.amountZat > 0).toList()
         : payments;
@@ -104,18 +120,18 @@ class PaymentCollectionReview extends StatelessWidget {
         ? compactReviewAddress(destinations.single.address)
         : move
         ? '${destinations.length} owned outputs'
-        : ScreenCopy.recipients(destinations.length);
+        : _paymentDestinations(outgoing);
     final fee = formatReviewZecAmount(spend.feeZat);
     final pools = destinations.map((o) => o.pool).toSet();
     final transparent = pools.contains(SpendPool.transparent);
-    final alsoOwned = !move && payments.length > external.length;
+    final alsoOwned = !move && payments.length > outgoing.length;
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
       title: move
           ? 'Transaction ${index + 1} · To this vault'
           : 'Transaction ${index + 1}',
       subtitle: alsoOwned
-          ? 'Fee $fee · $destination · ${payments.length - external.length} to this vault'
+          ? 'Fee $fee · $destination · ${payments.length - outgoing.length} to this vault'
           : 'Fee $fee · $destination',
       trailing: round.network.amount(amount),
       trailingBelow: pools.isEmpty
@@ -164,7 +180,13 @@ class PaymentCollectionReview extends StatelessWidget {
     );
   }
 
-  Widget _recipientRow(int index, SpendOutput output, int count) {
+  Widget _recipientRow(
+    int index,
+    SpendOutput output,
+    int count, {
+    required int recipientNumber,
+    required bool includesOwn,
+  }) {
     final owned = output.role == SpendOutputRole.ownedExternalPayment;
     // A claimed own post-quantum address; signing proves the claim.
     final claimedOwn = output.role == SpendOutputRole.claimedOwnPayment;
@@ -175,7 +197,7 @@ class PaymentCollectionReview extends StatelessWidget {
           ? 'To this vault'
           : claimedOwn
           ? ScreenCopy.toOwnAddress
-          : 'Recipient ${index + 1}',
+          : 'Recipient $recipientNumber',
       subtitle: compactReviewAddress(output.address),
       trailingBelow: postQuantum
           ? const ReviewInputAddressBadge(
@@ -188,8 +210,9 @@ class PaymentCollectionReview extends StatelessWidget {
       trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
-          title:
-              '${owned || claimedOwn ? 'Payment' : 'Recipient'} ${index + 1} of $count',
+          title: includesOwn
+              ? 'Payment ${index + 1} of $count'
+              : 'Recipient $recipientNumber of $count',
           onBack: back,
           content: [
             AmountHero(
@@ -250,6 +273,9 @@ class PaymentCollectionReview extends StatelessWidget {
     final outputs = [
       for (final member in members) ...member.paymentDestinations,
     ];
+    final hasClaimedOwn = outputs.any(
+      (o) => o.role == SpendOutputRole.claimedOwnPayment,
+    );
     final hasSelfPayment =
         (batch && members.any((m) => m.paymentDestinations.isEmpty)) ||
         outputs.any((o) => o.role == SpendOutputRole.ownedExternalPayment);
@@ -257,14 +283,26 @@ class PaymentCollectionReview extends StatelessWidget {
         .where((o) => o.pool == SpendPool.transparent)
         .length;
     final exposure = reviewExposure(members, round: round);
-    final links = <Widget>[
-      if (batch)
-        for (final (index, member) in round.members.indexed)
-          _transactionRow(index, member)
-      else
-        for (final (index, output) in outputs.indexed)
-          _recipientRow(index, output, outputs.length),
-    ];
+    final links = <Widget>[];
+    if (batch) {
+      for (final (index, member) in round.members.indexed) {
+        links.add(_transactionRow(index, member));
+      }
+    } else {
+      var recipientNumber = 0;
+      for (final (index, output) in outputs.indexed) {
+        if (output.role == SpendOutputRole.externalPayment) recipientNumber++;
+        links.add(
+          _recipientRow(
+            index,
+            output,
+            outputs.length,
+            recipientNumber: recipientNumber,
+            includesOwn: hasSelfPayment || hasClaimedOwn,
+          ),
+        );
+      }
+    }
     return SigningReviewLayout(
       value: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -282,13 +320,14 @@ class PaymentCollectionReview extends StatelessWidget {
                   : ScreenCopy.youMove,
               amountZat: round.presentation.headlineZat,
               centered: true,
-              caption: hasSelfPayment && round.hasExternalPayment
+              caption:
+                  hasSelfPayment && round.hasExternalPayment && !hasClaimedOwn
                   ? 'To other recipients'
                   : batch
                   ? 'in ${members.length} separate transactions'
                   : hasSelfPayment
                   ? '${outputs.length} payments'
-                  : 'to ${outputs.length} recipients',
+                  : 'to ${_paymentDestinations(outputs)}',
             ),
           ),
         ],
@@ -352,9 +391,7 @@ class PaymentCollectionReview extends StatelessWidget {
           const Note('Sent separately. One can succeed while the other fails.'),
         ],
         // Signing proves only the post-quantum outputs claimed as this vault's.
-        if (outputs.any(
-          (output) => output.role == SpendOutputRole.claimedOwnPayment,
-        )) ...[
+        if (hasClaimedOwn) ...[
           sectionGap,
           const Note(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
         ],

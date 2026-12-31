@@ -1396,8 +1396,8 @@ void main() {
     ),
     (
       'unsupported_address',
-      ScreenCopy.saplingNewFundsRefusal,
-      ScreenCopy.saplingNewFundsRefusalDetail,
+      ScreenCopy.mixedSaplingRefusal,
+      ScreenCopy.mixedSaplingRefusalDetail,
       false,
     ),
     (
@@ -2315,12 +2315,12 @@ void main() {
     (
       'send_and_shield',
       ScreenCopy.sendFromPostQuantumFunds,
-      'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
+      'Transparent addresses and amounts for this vault and 1 recipient, along with amounts moving between pools, are public.',
     ),
     (
       'mixed_recipients',
       ScreenCopy.sendFromPostQuantumFunds,
-      'Transparent addresses and amounts for this vault and 2 recipients, along with amounts moving between pools, are public.',
+      'Transparent addresses and amounts for this vault and 1 of 2 recipients, along with amounts moving between pools, are public.',
     ),
     (
       'move_out_send',
@@ -2330,7 +2330,7 @@ void main() {
     (
       'batch_send',
       ScreenCopy.sendFromPostQuantumFunds,
-      'Transparent addresses and amounts for this vault and 4 recipients are public.',
+      'Transparent addresses and amounts for this vault and 2 recipients are public.',
     ),
     (
       'batch_shielding',
@@ -2340,7 +2340,7 @@ void main() {
     (
       'mixed',
       'Send from mixed funds',
-      'Transparent addresses and amounts for this vault and 3 recipients are public.',
+      'Transparent addresses and amounts for this vault and 1 recipient are public.',
     ),
     (
       'send',
@@ -2428,9 +2428,9 @@ void main() {
             ),
           );
           if (name == 'batch_send') {
-            expect(row.subtitle, contains('2 recipients'));
+            expect(row.subtitle, contains('1 recipient and your own address'));
           }
-          // Public rows include both classic and post-quantum recipients.
+          // Public rows include classic and post-quantum outputs.
           // The second mixed_recipients transaction is fully shielded.
           expect(
             (row.trailingBelow as PoolBadge).label,
@@ -5834,9 +5834,9 @@ void main() {
         ),
         (
           SharedRequestController.unsupportedAddressMessage,
-          ScreenCopy.saplingNewFundsRefusal,
+          ScreenCopy.mixedSaplingRefusal,
           ResultTone.neutral,
-          ScreenCopy.saplingNewFundsRefusalDetail,
+          ScreenCopy.mixedSaplingRefusalDetail,
         ),
       ]) {
     testWidgets('failure status presents $title for its visible cause', (
@@ -7365,10 +7365,7 @@ void main() {
 
       expect(value.controller.hasCleanupFault, isFalse);
       expect(value.controller.hasOwner, isFalse);
-      expect(
-        find.text(ScreenCopy.saplingNewFundsRefusalDetail),
-        findsOneWidget,
-      );
+      expect(find.text(ScreenCopy.mixedSaplingRefusalDetail), findsOneWidget);
       expect(find.textContaining('shield or move them first'), findsNothing);
       expect(find.textContaining('unsupported_address'), findsNothing);
       expect(find.text(ScreenCopy.close).hitTestable(), findsOneWidget);
@@ -7387,7 +7384,7 @@ void main() {
           'physicalDeviceTested': false,
           'failureCode': 'unsupported_address',
           'failureCodeVisible': false,
-          'nextAction': ScreenCopy.saplingNewFundsRefusalDetail,
+          'nextAction': ScreenCopy.mixedSaplingRefusalDetail,
         },
       );
       await _closeController(tester, value.controller);

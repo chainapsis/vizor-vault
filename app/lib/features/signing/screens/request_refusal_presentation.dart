@@ -139,9 +139,9 @@ RequestRefusalPresentation? requestRefusalPresentation(
     detail: ScreenCopy.saplingNewFundsRefusalDetail,
   ),
   ControllerMessageCode.saplingUnsupported => _refusal(
-    ScreenCopy.saplingNewFundsRefusal,
+    ScreenCopy.mixedSaplingRefusal,
     ResultTone.warn,
-    detail: ScreenCopy.saplingNewFundsRefusalDetail,
+    detail: ScreenCopy.mixedSaplingRefusalDetail,
   ),
   ControllerMessageCode.consensusBranchExpiry => _refusal(
     ScreenCopy.upgradeExpiryRefusal,

@@ -56,12 +56,33 @@ void main() {
       expect(
         ScreenCopy.reviewDisclosure(
           publicCount: count,
-          multipleRecipients: count > 1,
+          recipientCount: count,
           transparentFunds: transparent,
           movesBetweenPools: moves,
         ),
         entry.value,
         reason: entry.key.toString(),
+      );
+    }
+  });
+
+  test('transparent funding distinguishes public and private recipients', () {
+    const cases = {
+      (0, 1): 'Transparent addresses and amounts are public. The recipient stays private.',
+      (0, 3): 'Transparent addresses and amounts are public. Recipients stay private.',
+      (1, 3): 'Transparent addresses and amounts for this vault and 1 of 3 recipients are public.',
+      (2, 3): 'Transparent addresses and amounts for this vault and 2 of 3 recipients are public.',
+    };
+    for (final entry in cases.entries) {
+      final (publicCount, recipientCount) = entry.key;
+      expect(
+        ScreenCopy.reviewDisclosure(
+          publicCount: publicCount,
+          recipientCount: recipientCount,
+          transparentFunds: true,
+          movesBetweenPools: false,
+        ),
+        entry.value,
       );
     }
   });

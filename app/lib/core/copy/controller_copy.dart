@@ -72,7 +72,7 @@ String controllerMessageText(
   ControllerMessageCode.saplingNewFunds =>
     ScreenCopy.saplingNewFundsRefusalDetail,
   ControllerMessageCode.saplingUnsupported =>
-    ScreenCopy.saplingNewFundsRefusalDetail,
+    ScreenCopy.mixedSaplingRefusalDetail,
   ControllerMessageCode.consensusBranchExpiry =>
     ScreenCopy.upgradeExpiryRefusalDetail,
   ControllerMessageCode.expiryOutOfRange =>

@@ -7,6 +7,7 @@ import 'package:vizor_vault/core/design/widgets/vault_button.dart';
 import 'package:vizor_vault/core/design/widgets/step_scaffold.dart';
 import 'package:vizor_vault/core/design/widgets/task_components.dart'
     show VaultInlineDetails;
+import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/copy/controller_messages.dart';
 import 'package:vizor_vault/core/copy/screen_copy.dart';
 import 'package:vizor_vault/core/distribution/android_distribution.dart';
@@ -45,6 +46,27 @@ void main() {
         detail(ControllerNetworkLabel.mainnet, 'testnet'),
         'This request is for Zcash mainnet. Vault 1 is on Zcash testnet.',
       );
+    },
+  );
+
+  test(
+    'mixed Sapling sources and new Sapling funds have distinct refusals',
+    () {
+      const mixed = ControllerMessage(ControllerMessageCode.saplingUnsupported);
+      const inflow = ControllerMessage(ControllerMessageCode.saplingNewFunds);
+      final refusal = requestRefusalPresentation(mixed, ios: false)!;
+      expect(refusal.title, 'This request mixes funding sources');
+      expect(
+        refusal.detail,
+        contains(
+          'Transactions with Sapling outputs can only spend Sapling funds.',
+        ),
+      );
+      expect(controllerMessageText(mixed), refusal.detail);
+      final newFunds = requestRefusalPresentation(inflow, ios: false)!;
+      expect(newFunds.title, ScreenCopy.saplingNewFundsRefusal);
+      expect(newFunds.detail, ScreenCopy.saplingNewFundsRefusalDetail);
+      expect(controllerMessageText(inflow), newFunds.detail);
     },
   );
 

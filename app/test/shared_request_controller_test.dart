@@ -2186,7 +2186,7 @@ void main() {
       await value.waitForClosed();
       expect(
         controllerMessageText(value.controller.message!),
-        "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.",
+        "Transactions with Sapling outputs can only spend Sapling funds. Start a new request in Vizor Wallet.",
       );
       expect(value.controller.review, isNull);
       expect(

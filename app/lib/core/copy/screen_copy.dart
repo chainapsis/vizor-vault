@@ -212,27 +212,35 @@ abstract final class ScreenCopy {
 
   static String? reviewDisclosure({
     required int publicCount,
-    required bool multipleRecipients,
+    required int recipientCount,
     required bool transparentFunds,
     required bool movesBetweenPools,
   }) {
     final addresses = switch ((transparentFunds, publicCount)) {
       (true, 0) => transparentAmounts,
+      (true, _) when publicCount < recipientCount =>
+        '$transparentAmounts for this vault and $publicCount of $recipientCount recipients',
       (true, 1) => '$transparentAmounts for this vault and 1 recipient',
       (true, _) =>
         '$transparentAmounts for this vault and $publicCount recipients',
       (false, 0) => null,
       (false, _) => publicRecipients(
         publicCount,
-        multipleRecipients: multipleRecipients,
+        multipleRecipients: recipientCount > 1,
       ),
     };
     if (addresses == null) {
       return movesBetweenPools ? crossPoolDisclosure : null;
     }
-    return movesBetweenPools
+    final disclosure = movesBetweenPools
         ? '$addresses, along with ${crossPoolAmounts.toLowerCase()}, are public.'
         : '$addresses are public.';
+    if (transparentFunds && publicCount == 0 && recipientCount > 0) {
+      return recipientCount == 1
+          ? '$disclosure The recipient stays private.'
+          : '$disclosure Recipients stay private.';
+    }
+    return disclosure;
   }
 
   static const privateIntent = 'Your recipient and amount stay private.';
@@ -650,6 +658,9 @@ abstract final class ScreenCopy {
   static const orchardInflowRefusal = "This request would add funds to Orchard";
   static const orchardInflowRefusalDetail =
       "Since the network upgrade, funds can't move into Orchard. Start a new request on Vizor Wallet.";
+  static const mixedSaplingRefusal = 'This request mixes funding sources';
+  static const mixedSaplingRefusalDetail =
+      'Transactions with Sapling outputs can only spend Sapling funds. Start a new request in Vizor Wallet.';
   static const saplingNewFundsRefusal = "Vault doesn't add new Sapling funds";
   static const saplingNewFundsRefusalDetail =
       "This request would put funds into the older Sapling pool. Start a new request on Vizor Wallet.";
