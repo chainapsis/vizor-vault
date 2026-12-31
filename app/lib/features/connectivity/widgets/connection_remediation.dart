@@ -207,19 +207,18 @@ class _ConnectionRemediationState extends State<_ConnectionRemediation> {
         ),
       );
     }
+    final panel = ConnectionSignalPanel(
+      signal: ConnectionSignal.active,
+      height: 144,
+      surface: context.colors.canvas,
+    );
+    if (MediaQuery.textScalerOf(context).scale(16) <= 24) return panel;
     return SizedBox(
-      height: MediaQuery.textScalerOf(context).scale(16) > 24 ? 64 : 100,
+      height: 64,
       child: LayoutBuilder(
         builder: (context, bounds) => FittedBox(
           fit: BoxFit.contain,
-          child: SizedBox(
-            width: bounds.maxWidth,
-            child: ConnectionSignalPanel(
-              signal: ConnectionSignal.active,
-              height: 124,
-              surface: context.colors.canvas,
-            ),
-          ),
+          child: SizedBox(width: bounds.maxWidth, child: panel),
         ),
       ),
     );

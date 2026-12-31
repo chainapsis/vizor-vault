@@ -143,6 +143,11 @@ void main() {
           'Check again',
           'Ignore',
         ]);
+        final signal = find.byType(ConnectionSignalPanel);
+        expect(
+          tester.getBottomLeft(signal).dy - tester.getTopLeft(signal).dy,
+          closeTo(scale > 1.5 ? 64 : 144, .01),
+        );
         final warnings = find.descendant(
           of: find.byType(BottomSheet),
           matching: find.byIcon(VaultIcons.warnFill),
