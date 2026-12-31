@@ -12,8 +12,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-COMMON_REV = "ac727ffdcfe2607d095422cb10cff4554f309faf"
-WALLET_REV = "d5ee5ea7382a277d43c7ef1a5ecec7091dc93ba8"
+COMMON_REV = "d13e42e5da085e49c42656e322e450e571b7eaca"
+WALLET_REV = "f6a547d347006fd6b0710fb678b038ab6f8c7101"
 COMMON = f"git+https://github.com/zakura-core/common.git?rev={COMMON_REV}#{COMMON_REV}"
 WALLET = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={WALLET_REV}#{WALLET_REV}"
 
