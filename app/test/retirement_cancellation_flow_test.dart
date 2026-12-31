@@ -81,15 +81,23 @@ void main() {
         expect(profile.center.dx, closeTo(375 / 2, .01));
         expect(tester.getCenter(avatar).dx, lessThan(375 / 2));
         expect(tester.getTopLeft(name).dx - tester.getTopRight(avatar).dx, 12);
-        void checkAvatar() {
+        void checkAvatar({double travel = 375}) {
           expect(
             tester.widget<AccountAvatarImage>(avatar).avatar,
             rig.avatars.stored,
           );
-          expect(
-            tester.getRect(avatar).expandToInclude(tester.getRect(name)),
-            profile,
-          );
+          final actual = tester
+              .getRect(avatar)
+              .expandToInclude(tester.getRect(name));
+          if (travel == 375) {
+            expect(actual, profile);
+          } else {
+            final shift = Offset(-.30 * (375 - travel), 0);
+            expect(
+              actual,
+              rectMoreOrLessEquals(profile.shift(shift), epsilon: .001),
+            );
+          }
         }
 
         checkAvatar();
@@ -104,12 +112,20 @@ void main() {
         final swipe = await tester.startGesture(const Offset(2, 360));
         await swipe.moveBy(const Offset(160, 0));
         await tester.pump();
-        checkAvatar();
+        checkAvatar(travel: 160);
         await swipe.up();
+        final ground = find.byKey(const ValueKey('credential-return-ground'));
+        await tester.pump();
+        expect(tester.getTopLeft(ground).dx, closeTo(160, .001));
         for (var frame = 0; frame < 20; frame++) {
           await tester.pump(const Duration(milliseconds: 16));
-          checkAvatar();
+          if (ground.evaluate().isEmpty) {
+            checkAvatar();
+          } else {
+            checkAvatar(travel: tester.getTopLeft(ground).dx);
+          }
         }
+        expect(ground, findsNothing);
         expect(native.revokes, 1);
         expect(rig.app.retirementMessage, AppMessage.removalCancelled);
         expect(rig.app.canLaunchRetirement, isTrue);
