@@ -1275,7 +1275,11 @@ fn validate_sapling_sources(
     required: &[SignatureLocation],
     shielded_inputs: &[SpendInput],
 ) -> Result<(), SpendError> {
-    if branch != crate::SupportedConsensusBranch::Nu8 || !has_sapling_outputs {
+    let require_sapling_sources = match branch {
+        crate::SupportedConsensusBranch::Nu6_3 | crate::SupportedConsensusBranch::Nu7 => false,
+        crate::SupportedConsensusBranch::Nu8 => has_sapling_outputs,
+    };
+    if !require_sapling_sources {
         return Ok(());
     }
     if required

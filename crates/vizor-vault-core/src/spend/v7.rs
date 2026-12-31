@@ -431,11 +431,13 @@ fn ironwood_member(
         return Err(SpendError::UnsupportedShape("version 7 outputs"));
     }
 
-    // A keyless note of another account is a mismatch, not a malformed request.
-    let unsigned = pczt
+    let bundle = pczt
         .ironwood_bundle()
-        .map_err(|error| invalid(&format!("bundle: {error:?}")))?;
-    if unsigned.iter().flat_map(|b| b.actions()).any(|action| {
+        .map_err(|error| invalid(&format!("bundle: {error:?}")))?
+        .ok_or(SpendError::UnsupportedShape("version 7 without Ironwood"))?;
+    let actions = bundle.actions();
+    // A keyless note of another account is a mismatch, not a malformed request.
+    if actions.iter().any(|action| {
         action.spend().spend_auth_sig().is_none()
             && action
                 .spend()
@@ -445,19 +447,23 @@ fn ironwood_member(
         return Err(SpendError::AccountMismatch);
     }
 
-    // Upstream checks every action commitment, value, existing signature, funded
-    // ciphertext and user address against the v7 effects.
+    // Bind the disclosed values and notes to the original actions before reviewing
+    // the copy with the account's viewing key.
+    for (index, action) in actions.iter().enumerate() {
+        action
+            .verify_cv_net()
+            .map_err(|_| invalid(&format!("action {index}: cv_net")))?;
+        action
+            .output()
+            .verify_note_commitment(action.spend())
+            .map_err(|_| invalid(&format!("action {index}: note commitment")))?;
+    }
     let shielded = with_key
         .review_shielded()
         .map_err(|error| invalid(&format!("review: {error:?}")))?;
     if !shielded.orchard.is_empty() {
         return Err(SpendError::UnsupportedInputPool);
     }
-    let bundle = pczt
-        .ironwood_bundle()
-        .map_err(|error| invalid(&format!("bundle: {error:?}")))?
-        .ok_or(SpendError::UnsupportedShape("version 7 without Ironwood"))?;
-    let actions = bundle.actions();
     if actions.len() != shielded.ironwood.len() || actions.len() > policy.max_actions_per_pool {
         return Err(SpendError::ResourceActions);
     }
@@ -1013,6 +1019,45 @@ mod tests {
             .position(|bytes| bytes == field)
             .unwrap();
         [&pczt[..at], with, &pczt[at + field.len()..]].concat()
+    }
+
+    #[test]
+    fn swapped_ironwood_output_amounts_are_rejected_even_when_the_total_is_unchanged() {
+        let wallet = wallet();
+        let context = context(&wallet);
+        let payment = payment(
+            &wallet,
+            Output {
+                to: wallet.own_shielded(zip32::Scope::External, 1).unwrap(),
+                value: Some(OWN),
+                origin: None,
+            },
+        );
+        let unsigned = wallet.build_spending_own_note(&payment).unwrap();
+        let validate = |bytes| {
+            context.validate_member(policy(), &request(&context, bytes), SpendScope::Single)
+        };
+        validate(unsigned.pczt.clone()).unwrap();
+
+        // Locate each amount by its recipient, independent of action order.
+        let bundle = parse(&unsigned.pczt).ironwood_bundle().unwrap().unwrap();
+        let [first, second] = bundle.actions().as_slice() else {
+            panic!("expected two Ironwood actions");
+        };
+        let a = first.output().value().unwrap().inner();
+        let b = second.output().value().unwrap().inner();
+        assert_ne!(a, b);
+        let mut swapped = unsigned.pczt;
+        for (action, from, to) in [(first, a, b), (second, b, a)] {
+            let recipient = action.output().recipient().unwrap().to_raw_address_bytes();
+            let field = |amount| {
+                let mut bytes = recipient.to_vec();
+                bytes.extend(postcard::to_allocvec(&Some(amount)).unwrap());
+                bytes
+            };
+            swapped = replaced(&swapped, &field(from), &field(to));
+        }
+        assert_eq!(validate(swapped).err(), Some(invalid("action 0: cv_net")));
     }
 
     #[test]
