@@ -129,7 +129,24 @@ extension _SettingsSheets on _SettingsScreenState {
 
   _ProfileSummary _currentProfile() {
     if (_retainingNetworkProfile) return _networkProfile!.profile;
-    return controller.displayOwner.settingsProfile;
+    final profile = controller.displayOwner.settingsProfile;
+    // Removal invalidates the editable name. Match the confirmation's
+    // display name in its back preview so a wrapped retry notice cannot
+    // shift the scrolled list before the live Settings page takes over.
+    if (widget.preview &&
+        controller.stage == AppStage.retirement &&
+        profile.nameIsNotice &&
+        controller.isActive &&
+        controller.hasLockedVault &&
+        controller.homeWalletName.isNotEmpty) {
+      return (
+        name: controller.homeWalletName,
+        detail: profile.detail,
+        avatar: profile.avatar,
+        nameIsNotice: false,
+      );
+    }
+    return profile;
   }
 
   Future<T?> _showBoundSheet<T>({

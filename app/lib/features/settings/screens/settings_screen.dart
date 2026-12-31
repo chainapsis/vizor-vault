@@ -168,12 +168,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     super.didChangeDependencies();
     // A covered route also loses tickers. Only a Home -> Settings
     // selection should start a new entrance, never uncovering a child.
-    if (!TickerMode.valuesOf(context).enabled) {
-      _fromHome = !widget.preview && controller.section == AppSection.home;
+    final onStage = TickerMode.valuesOf(context).enabled;
+    final inShell = !widget.preview && controller.stage == AppStage.shell;
+    if (!onStage || !inShell) {
+      _fromHome = inShell && controller.section == AppSection.home;
       _revealEntry = false;
     } else if (_fromHome) {
       _fromHome = false;
-      _revealEntry = !VaultMotion.reduced(context);
+      _revealEntry =
+          controller.section == AppSection.settings &&
+          !VaultMotion.reduced(context);
     }
   }
 

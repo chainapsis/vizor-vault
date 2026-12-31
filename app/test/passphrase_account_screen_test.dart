@@ -13,6 +13,8 @@ import 'package:vizor_vault/app/privacy_cover_controller.dart';
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
+import 'package:vizor_vault/core/design/theme/design_tokens.dart'
+    show VaultMotion;
 import 'package:vizor_vault/core/design/widgets/secret_text_field.dart';
 import 'package:vizor_vault/core/design/widgets/retired_secret_field.dart';
 import 'package:vizor_vault/core/design/widgets/vault_button.dart';
@@ -169,7 +171,7 @@ void main() {
 
   for (final swipe in [true, false]) {
     testWidgets(
-      'cancel retires inputs immediately without unlocking or rebounding, swipe=$swipe',
+      'cancel retires inputs on back commit without unlocking or rebounding, swipe=$swipe',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(390, 844);
@@ -214,6 +216,14 @@ void main() {
           await tester.pump();
           expect(tester.getTopLeft(page).dx, closeTo(156, .1));
           await drag.up();
+          await tester.pump();
+          expect(tester.getTopLeft(page).dx, closeTo(156, .1));
+          final settle = VaultMotion.base * (1 - 156 / 390);
+          await tester.pump(settle ~/ 2);
+          expect(tester.getTopLeft(page).dx, inExclusiveRange(156, 390));
+          expect(client.cancels, 0);
+          expect(find.text('Unlocking…'), findsNothing);
+          await tester.pump(settle ~/ 2 + const Duration(milliseconds: 1));
         } else {
           await tester.tap(find.bySemanticsLabel('Back').first);
         }
@@ -232,6 +242,8 @@ void main() {
           }
         }
         expect(await result, isFalse);
+        expect(client.cancels, 1);
+        expect(client.submits, 0);
         route.release();
         await tester.pumpAndSettle();
         expect(page, findsNothing);
