@@ -168,7 +168,8 @@ internal class NativeSettingsOperation(
         }
         pendingStepReply = reply
         clearToken()
-        if (!safe() || !current()) { retire("background"); return }
+        if (!current()) { retire("background"); return }
+        // Consume the one-use retry now. Rust holds the prompt until the window is safe.
         val result = try { backend.submit(ticket, token, effects.now()) }
         catch (_: Exception) { LifecycleResult.lost }
         relay.apply(result)
@@ -294,7 +295,8 @@ internal class NativeSettingsOperation(
 
     private fun runBiometricPrompt(revision: Int) {
         if (promptRevision == revision) return
-        if (!safe() || !current()) { startCancel(SettingsReason.BACKGROUND); return }
+        if (!current()) { startCancel(SettingsReason.BACKGROUND); return }
+        if (!safe()) return
         val identity = lastIdentity?.copyOf() ?: ByteArray(0)
         promptRevision = revision
         val backdrop = effects.showBiometric(operationId)

@@ -287,7 +287,7 @@ final class IOSRustSettingsRelay {
       reply(IOSCredentialOperationOwner.failure(id, "busy")); return
     }
     if method == "retryBiometric" || flow.biometricRetry {
-      guard method == "retryBiometric", flow.biometricRetry, flow.pendingReply == nil else {
+      guard method == "retryBiometric", flow.biometricRetry else {
         reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
       }
       flow.pendingReply = reply
@@ -358,7 +358,10 @@ final class IOSRustSettingsRelay {
     precondition(Thread.isMainThread)
     guard let flow = active, effects.safe() else { return }
     if flow.resumePrompt { flow.resumePrompt = false; publishPrompt(flow, revision: flow.dispatchedRevision); return }
-    if flow.deferredPromptRevision != nil { sync() }
+    if flow.deferredPromptRevision != nil {
+      flow.deferredPromptRevision = nil
+      sync()
+    }
   }
 
   func sync() {
@@ -374,6 +377,8 @@ final class IOSRustSettingsRelay {
         finalizeOnMain(flow, outcome: snap.outcome, revision: snap.revision)
       },
       ready: { flow, snap in
+        // Admission can dirty this same revision asynchronously. Only resume may retry it.
+        if flow.deferredPromptRevision == snap.revision { return false }
         if Self.mustDefer(snap.action, safe: effects.safe) {
           flow.deferredPromptRevision = snap.revision
           return false

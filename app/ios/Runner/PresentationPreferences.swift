@@ -64,7 +64,7 @@ final class IOSLifecycleDriver {
       // Admission queries can run from inside RustOwnerRelay.drive -> ready().
       // Never re-enter dirtyOwner synchronously from an admission query, or a
       // deferred revision livelocks RustOwnerRelay.drain on the main thread.
-      let needsEffect = result.effects != 0 || result.wake_ms > 0 ||
+      let needsEffect = result.effects != 0 || result.dirty_owners != 0 || result.wake_ms > 0 ||
         (result.flags & VAULT_LIFECYCLE_FLAG_DRAIN) != 0
       if needsEffect {
         DispatchQueue.main.async { self.apply(result, ticket) }

@@ -32,17 +32,19 @@ final class IOSLifecycleGate {
     lock.unlock()
   }
 
-  func ticketIfActive() -> Ticket? {
-    guard admission() else { return nil }
+  private func activeTicket() -> Ticket? {
     lock.lock()
     defer { lock.unlock() }
     return isActive ? Ticket(generation: generation) : nil
   }
 
+  // Keep admission outside the lock and reject a foreground change during the call.
+  func ticketIfActive() -> Ticket? {
+    guard let ticket = activeTicket(), admission(), activeTicket() == ticket else { return nil }
+    return ticket
+  }
+
   func isCurrent(_ ticket: Ticket) -> Bool {
-    guard admission() else { return false }
-    lock.lock()
-    defer { lock.unlock() }
-    return isActive && ticket.generation == generation
+    activeTicket() == ticket && admission() && activeTicket() == ticket
   }
 }

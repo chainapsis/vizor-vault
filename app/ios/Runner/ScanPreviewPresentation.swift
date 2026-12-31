@@ -38,6 +38,11 @@ final class IOSBiometricBackdrop: UIView {
     backgroundColor = IOSRecoveryStyle.ground
     isOpaque = true
     accessibilityViewIsModal = true
+    if #available(iOS 17.0, *) {
+      registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (view: IOSBiometricBackdrop, _: UITraitCollection) in
+        view.setNeedsLayout()
+      }
+    }
     glow.type = .radial
     glow.startPoint = CGPoint(x: 0.5, y: 0)
     glow.endPoint = CGPoint(x: 1, y: 0.5)

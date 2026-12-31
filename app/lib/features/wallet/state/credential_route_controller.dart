@@ -437,7 +437,9 @@ final class CredentialRouteController extends ChangeNotifier
   }
 
   bool canPerform(CredentialAction action) =>
-      (action == CredentialAction.cancel && biometricRetry != null) ||
+      (action == CredentialAction.cancel &&
+          biometricRetry != null &&
+          activeFlow != CredentialFlow.unlock) ||
       !_disposed &&
           !_cleanupUncertain &&
           _foreground &&

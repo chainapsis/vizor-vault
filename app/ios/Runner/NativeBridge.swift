@@ -129,7 +129,7 @@ final class NativeBridge {
       clock: { try IOSWalletNative.clock() },
       safe: { [weak self] in
         guard let self else { return false }
-        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+        return self.accountDisplayIsSafe && self.lifecycleGate.ticketIfActive() != nil
       },
       showBiometric: { [weak self] operation in self?.showBiometric(operation) ?? {} },
       sendRevoked: { [weak self] operation, reason in
@@ -198,7 +198,7 @@ final class NativeBridge {
       clock: { try IOSWalletNative.clock() },
       safe: { [weak self] in
         guard let self else { return false }
-        return self.lifecycleGate.ticketIfActive() != nil && self.accountDisplayIsSafe
+        return self.accountDisplayIsSafe && self.lifecycleGate.ticketIfActive() != nil
       },
       showBiometric: { [weak self] operation in self?.showBiometric(operation) ?? {} },
       sendRevoked: { [weak self] operation, reason in

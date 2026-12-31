@@ -469,7 +469,7 @@ internal class NativeCredentialOperation(
         }
         pending = reply
         issuedToken?.fill(0); issuedToken = null
-        if (!safe()) { startCancel(CredentialReason.BACKGROUND); return }
+        // Consume only the retry token. presentBiometric waits for focus on the live revision.
         val result = try { backend.submit(ticket, token, effects.now()) }
         catch (_: Exception) { LifecycleResult.lost }
         if (result.status != VaultStatusCode.OK || result.reply != CredentialOutcome.NONE) {

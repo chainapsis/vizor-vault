@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
 import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/native/credential_operation_contract.dart';
 import 'package:vizor_vault/core/native/secret_payload.dart';
@@ -19,6 +20,127 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadCaptureFonts);
   final id = '1'.padLeft(64, '0');
+  for (final viewport in [
+    ...captureViewports.where((v) => v.textScale == 2),
+    (
+      name: 'compact',
+      size: const Size(320, 360),
+      textScale: 2.0,
+      brightness: Brightness.light,
+    ),
+  ]) {
+    testWidgets('${viewport.name} keeps large retry text clear of the mark', (
+      tester,
+    ) async {
+      configureCaptureViewport(tester, viewport, safeArea: true);
+      final key = GlobalKey();
+      var retries = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(viewport.brightness),
+          home: RepaintBoundary(
+            key: key,
+            child: BiometricBackdrop(
+              name: 'Fingerprint',
+              feedback: CredentialFeedback.biometricsUnavailable,
+              onRetry: () => retries++,
+              onCancel: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final mark = tester.getRect(find.byType(ClipRRect));
+      final status = tester.getRect(
+        find.textContaining('Biometrics are unavailable'),
+      );
+      expect(mark.size, const Size.square(88));
+      expect(status.top, greaterThanOrEqualTo(mark.bottom + 16));
+      expect(
+        tester
+            .getBottomLeft(
+              find.bySemanticsIdentifier(VaultSemanticIds.actionCancel),
+            )
+            .dy,
+        lessThanOrEqualTo(mark.top),
+      );
+      final retry = find.text('Try Fingerprint again');
+      expect(tester.getTopLeft(retry).dy, greaterThan(status.bottom));
+      if (viewport.name != 'compact') {
+        await captureDesignSurface(
+          tester,
+          boundaryKey: key,
+          scenario: 'Fingerprint',
+          viewport: viewport,
+          primaryControls: ['Try Fingerprint again'],
+        );
+      }
+      await tester.ensureVisible(retry);
+      await tester.pumpAndSettle();
+      await tester.tap(retry);
+      expect(retries, 1);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('deadline revocation retires biometric retry and its token', (
+    tester,
+  ) async {
+    final actor = CredentialOperationActor();
+    final controller = CredentialRouteController(actor);
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      controller.dispose();
+      await actor.dispose();
+    });
+    final challenge = actor.need(
+      id,
+      feedback: CredentialFeedback.biometricCancelled,
+    );
+    final terminal = controller.run(
+      id,
+      CredentialFlow.unlock,
+      () async => challenge,
+    );
+    actor.onRevoke = (_) async =>
+        CredentialFailed(id, CredentialFailureCode.expired);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: CredentialRoutePresenter(
+          credentials: controller,
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(BiometricBackdrop), findsOneWidget);
+    expect(
+      find.bySemanticsIdentifier(VaultSemanticIds.actionRetry),
+      findsOneWidget,
+    );
+    final expired = expectLater(
+      terminal,
+      throwsA(
+        isA<CredentialFailure>().having(
+          (failure) => failure.code,
+          'code',
+          CredentialFailureCode.expired,
+        ),
+      ),
+    );
+    actor.revoked.add(OperationRevoked(id, CredentialRevocationReason.expired));
+    await controller.retryBiometric();
+    await tester.pumpAndSettle();
+    await expired;
+    expect(actor.revokes, 1);
+    expect(actor.biometricRetries, 0);
+    expect(challenge.token.take, throwsA(isA<CredentialFailure>()));
+    expect(controller.hasOpaquePresentation, isFalse);
+    expect(find.byType(BiometricBackdrop), findsNothing);
+  });
+
   for (final (name, flow, method, reason) in [
     (
       'Face ID',
@@ -118,6 +240,7 @@ void main() {
           onlyPublic();
           expect(find.byType(Text), findsNothing);
           final brandCenter = tester.getCenter(find.byType(ClipRRect));
+          expect(brandCenter.dy, viewport.size.height / 2);
           if (name == 'Face ID') {
             await captureDesignSurface(
               tester,
@@ -146,6 +269,19 @@ void main() {
             expect(find.text('$name wasn’t completed.'), findsNothing);
           }
           expect(find.text('Cancel'), findsNothing);
+          expect(controller.canPerform(CredentialAction.back), isFalse);
+          expect(
+            controller.canPerform(CredentialAction.cancel),
+            flow != CredentialFlow.unlock,
+          );
+          expect(
+            find.bySemanticsIdentifier(VaultSemanticIds.actionRetry),
+            findsOneWidget,
+          );
+          expect(
+            find.bySemanticsIdentifier(VaultSemanticIds.actionCancel),
+            flow == CredentialFlow.unlock ? findsNothing : findsOneWidget,
+          );
           if (flow == CredentialFlow.unlock) {
             expect(find.bySemanticsLabel('Cancel'), findsNothing);
           } else {

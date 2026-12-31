@@ -844,7 +844,10 @@ final class IOSRustCredentialRelay {
       return
     }
     if method == "retryBiometric" || flow.biometricRetry {
-      guard method == "retryBiometric", flow.biometricRetry, flow.pendingReply == nil else {
+      guard flow.pendingReply == nil else {
+        reply(IOSCredentialOperationOwner.failure(id, "busy")); return
+      }
+      guard method == "retryBiometric", flow.biometricRetry else {
         reply(IOSCredentialOperationOwner.failure(id, "invalidRequest")); return
       }
       flow.pendingReply = reply
@@ -1012,7 +1015,10 @@ final class IOSRustCredentialRelay {
       publishPrompt(flow, revision: flow.dispatchedRevision)
       return
     }
-    if flow.deferredPromptRevision != nil { sync() }
+    if flow.deferredPromptRevision != nil {
+      flow.deferredPromptRevision = nil
+      sync()
+    }
   }
 
   // MARK: - Rust snapshot driver
@@ -1037,6 +1043,8 @@ final class IOSRustCredentialRelay {
         finishOnWorker(flow, outcome: snap.outcome, revision: snap.revision)
       },
       ready: { flow, snap in
+        // Admission can dirty this same revision asynchronously. Only resume may retry it.
+        if flow.deferredPromptRevision == snap.revision { return false }
         if Self.mustDefer(snap.action, safe: effects.safe) {
           flow.deferredPromptRevision = snap.revision
           return false
