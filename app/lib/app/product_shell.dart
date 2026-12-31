@@ -847,10 +847,7 @@ class _ProductShellPageState extends State<_ProductShellPage> {
           !controller.passphraseAccounts.presented &&
           controller.section == AppSection.settings,
       backdrop: _backdrop,
-      dismissImmediately:
-          controller.accountDisplay != null ||
-          controller.passphraseAccounts.presented ||
-          controller.setupFlow.active,
+      dismissImmediately: controller.setupFlow.active,
       // Typing need not rebuild the shell. Read progress at gesture start.
       canPreview: () =>
           controller.setupFlow.publicFrame?.phase !=
