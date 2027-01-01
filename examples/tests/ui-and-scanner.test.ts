@@ -177,7 +177,10 @@ function createFakeCompanionDocument() {
   // Step 2
   reg('span', 'connectedAccountMeta');
   reg('button', 'switchAccountBtn');
-  for (const sc of ['shielded', 'postQuantum', 'verify-addr', 'wrong-net']) {
+  for (const sc of [
+    'shielded', 'postQuantum', 'verify-addr', 'wrong-net',
+    'key-upgrade', 'nu9-shielded', 'hybrid-send', 'verify-hybrid',
+  ]) {
     const p = new FakeElement('button', `pill-${sc}`, [
       'pill-btn',
       ...(sc === 'shielded' ? ['is-active'] : []),
@@ -197,6 +200,10 @@ function createFakeCompanionDocument() {
   reg('svg', 'requestQr');
   reg('div', 'qrReadout');
   reg('div', 'qrControls');
+  reg('div', 'addressPanel').hidden = true;
+  reg('textarea', 'addressText');
+  reg('button', 'qrZoomBtn');
+  reg('button', 'copyAddressBtn');
   reg('button', 'editDisclosureBtn');
   reg('span', 'editDisclosureLabel');
   reg('div', 'inlineEditor');
@@ -241,6 +248,7 @@ function createFakeCompanionDocument() {
   reg('p', 'resultSubtitle');
   reg('p', 'resultFootnote');
   reg('dd', 'kvBinding');
+  reg('dt', 'kvDigestLabel');
   reg('dd', 'kvDigest');
   reg('dd', 'kvAccount');
   reg('button', 'tryAnotherBtn');
@@ -754,6 +762,10 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'requestQr',
       'qrReadout',
       'qrControls',
+      'addressPanel',
+      'addressText',
+      'qrZoomBtn',
+      'copyAddressBtn',
       'editDisclosureBtn',
       'inlineEditor',
       'editDisclosureLabel',
@@ -781,6 +793,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
       'resultSubtitle',
       'resultFootnote',
       'kvBinding',
+      'kvDigestLabel',
       'kvDigest',
       'kvAccount',
       'tryAnotherBtn',
@@ -798,13 +811,21 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(guide).toContain('id="connectedAccountBar"');
     expect([...guide.matchAll(/data-scenario="([^"]+)"/g)].map((m) => m[1])).toEqual([
       'shielded', 'postQuantum', 'verify-addr', 'wrong-net',
+      'key-upgrade', 'nu9-shielded', 'hybrid-send', 'verify-hybrid',
     ]);
+    // Every tab sits in one of the two labelled groups, and exactly one starts selected.
+    expect(guide.match(/class="pill-switcher"/g)).toHaveLength(2);
+    expect(guide.match(/role="tab"/g)).toHaveLength(8);
+    expect(guide.match(/aria-selected="true"/g)).toHaveLength(1);
     for (const id of [
       'stepInstruction', 'editDisclosureBtn', 'inlineEditor', 'requestError', 'scanResponseBtn',
     ]) {
       expect(guide).toContain(`id="${id}"`);
     }
-    for (const id of ['stageGuardCard', 'qrPlate', 'requestQr', 'qrReadout', 'qrControls']) {
+    for (const id of [
+      'stageGuardCard', 'qrPlate', 'requestQr', 'qrReadout', 'qrControls',
+      'addressPanel', 'addressText', 'qrZoomBtn', 'copyAddressBtn',
+    ]) {
       expect(media).toContain(`id="${id}"`);
     }
     expect([...media.matchAll(/data-density="([^"]+)"/g)].map((m) => m[1])).toEqual([
@@ -896,6 +917,227 @@ function deferred<T>() {
   });
   return { promise, resolve, reject };
 }
+
+describe('NU9 key upgrade, shielded, hybrid send and hybrid address scenarios in the UI', () => {
+  const load = (name: string) =>
+    JSON.parse(readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8')) as {
+      account: string;
+      hybridAddr: string;
+      resp: string[];
+    };
+  const accountFrame = (body: Uint8Array) =>
+    new QrFrameEncoder(MessageKind.Account, body, 1536, 1).frameWithSequence(1);
+  const mount = () => {
+    const dom = createFakeCompanionDocument();
+    const rendered: Array<Uint8Array | string> = [];
+    const app = mountCompanionApp({
+      doc: dom.doc,
+      wasmReadyOverride: () => true,
+      renderQr: (_svg, data) => rendered.push(data),
+      createScanner: createNoopScannerFactory().createScanner,
+    });
+    return { app, rendered, get: (id: string) => dom.byId.get(id)! };
+  };
+
+  beforeAll(async () => {
+    await initWasmEngine();
+  });
+
+  // Vault signed these responses for the default 0.25 ZEC request of each scenario.
+  it.each([
+    ['key-upgrade', 'mainnet-key-upgrade', 'Key upgrade verified', 'Proof digest', 'Key upgrade'],
+    ['nu9-shielded', 'mainnet-nu9-shielded', 'Signature verified', 'Signature digest', 'NU9 shielded'],
+    ['hybrid-send', 'testnet-hybrid-send', 'Signature verified', 'Signature digest', 'Hybrid'],
+  ] as const)('signs and verifies %s end to end', (scenario, fixture, title, digestLabel, label) => {
+    const vector = load(fixture);
+    const { app, get } = mount();
+    app.connectCallbacks.onFrame(accountFrame(hexToBytes(vector.account)));
+    expect(app.getStep()).toBe(2);
+    app.selectScenario(scenario);
+    expect(get(`pill-${scenario}`).classList.contains('is-active')).toBe(true);
+    const [child] = app.getActiveRequest()!.children;
+    expect('hwks' in child).toBe(true);
+    expect(get('stageGuardCard').hidden).toBe(true);
+    expect(get('qrReadout').innerHTML).toContain(`<span>${label}</span>`);
+    expect(get('scanResponseBtn').hidden).toBe(false);
+    expect(get('memoField').hidden).toBe(scenario === 'key-upgrade');
+    expect(get('addressPanel').hidden).toBe(true);
+    expect(app.canEnterStep(3)).toBe(true);
+
+    get('scanResponseBtn').click();
+    expect(app.getStep()).toBe(3);
+    expect(get('verifyContextMeta').innerHTML).toContain(label);
+    for (const frame of vector.resp) app.verifyCallbacks.onFrame(hexToBytes(frame));
+    expect(get('verifyScanError').hidden).toBe(true);
+    const verified = app.getLastVerification()!;
+    expect(verified.result.reason).toBeUndefined();
+    expect(verified.result.cryptoVerified).toBe(true);
+    expect(verified.scenario).toBe(scenario);
+    expect(get('resultTitle').textContent).toBe(title);
+    expect(get('kvDigestLabel').textContent).toBe(digestLabel);
+    expect(get('kvBinding').innerHTML).toContain('Matched');
+    expect(get('resultEmblem').classList.contains('is-error')).toBe(false);
+
+    // An edited amount is another request: the same response no longer verifies.
+    app.setStep(2);
+    get('amountInput').value = '0.26';
+    get('amountInput').dispatch('input');
+    expect(app.getLastVerification()).toBeNull();
+    get('scanResponseBtn').click();
+    for (const frame of vector.resp) app.verifyCallbacks.onFrame(hexToBytes(frame));
+    expect(app.getLastVerification()!.result.ok).toBe(false);
+    expect(get('resultTitle').textContent).toBe('Verification failed');
+    expect(get('resultEmblem').classList.contains('is-error')).toBe(true);
+    app.destroy();
+  });
+
+  it('never reads an NU9 response as the answer to a PCZT request', () => {
+    const vector = load('mainnet-nu9-shielded');
+    const { app, get } = mount();
+    app.connectCallbacks.onFrame(accountFrame(hexToBytes(vector.account)));
+    app.selectScenario('nu9-shielded');
+    const nu9 = app.getActiveRequest();
+    app.selectScenario('shielded');
+    expect(app.getActiveRequest()).not.toBe(nu9);
+    get('scanResponseBtn').click();
+    expect(app.getStep()).toBe(3);
+    for (const frame of vector.resp) app.verifyCallbacks.onFrame(hexToBytes(frame));
+    expect(app.getLastVerification()).toBeNull();
+    expect(get('verifyScanError').hidden).toBe(false);
+    expect(get('verifyResultSubstage').hidden).toBe(true);
+    app.destroy();
+  });
+
+  it('shows the hybrid receive address as one byte-mode QR with its text and length', () => {
+    for (const [fixture, length] of [['mainnet-key-upgrade', 2622], ['testnet-hybrid-send', 2626]] as const) {
+      const vector = load(fixture);
+      const { app, rendered, get } = mount();
+      app.connectCallbacks.onFrame(accountFrame(hexToBytes(vector.account)));
+      app.selectScenario('verify-hybrid');
+      const payload = rendered.at(-1)!;
+      // Bytes, not a string: one byte-mode segment keeps the lowercase address exact.
+      expect(payload).toBeInstanceOf(Uint8Array);
+      expect(new TextDecoder().decode(payload as Uint8Array)).toBe(vector.hybridAddr);
+      expect(get('addressText').value).toBe(vector.hybridAddr);
+      expect(get('addressPanel').hidden).toBe(false);
+      expect(get('qrReadout').innerHTML).toContain('Hybrid address');
+      expect(get('qrReadout').innerHTML).toContain(`${length.toLocaleString('en-US')} characters`);
+      expect(get('stepInstruction').innerHTML).toContain('<strong>My address</strong>');
+      expect(get('stepInstruction').innerHTML).toContain('hybrid address belongs to your vault');
+      expect(get('qrPlate').classList.contains('is-dense')).toBe(true);
+      expect(get('stage-2').classList.contains('is-dense-qr')).toBe(true);
+      // An address is checked on the phone. Nothing is signed and nothing comes back.
+      expect(app.getActiveRequest()).toBeNull();
+      expect(get('scanResponseBtn').hidden).toBe(true);
+      expect(get('editDisclosureBtn').hidden).toBe(true);
+      expect(get('qrControls').hidden).toBe(true);
+      expect(app.canEnterStep(3)).toBe(false);
+
+      get('qrZoomBtn').click();
+      expect(get('qrPlate').classList.contains('is-zoomed')).toBe(true);
+      expect(get('qrZoomBtn').getAttribute('aria-pressed')).toBe('true');
+      get('qrPlate').click();
+      expect(get('qrPlate').classList.contains('is-zoomed')).toBe(false);
+
+      // The classic address keeps its own string QR and the standard plate.
+      app.selectScenario('verify-addr');
+      expect(typeof rendered.at(-1)).toBe('string');
+      expect(get('addressPanel').hidden).toBe(true);
+      expect(get('addressText').value).toBe('');
+      expect(get('qrPlate').classList.contains('is-dense')).toBe(false);
+      expect(get('stage-2').classList.contains('is-dense-qr')).toBe(false);
+      expect(get('stepInstruction').innerHTML).toContain('scan icon at the top right');
+      app.destroy();
+    }
+  });
+
+  it('asks for a new account QR when the connected one has no NU9 keys', () => {
+    const vector = load('testnet-hybrid-send');
+    const full = decodeAccountExportProtobuf(hexToBytes(vector.account));
+    const withoutNu9 = new ProtoWriter()
+      .uint32(2, full.network)
+      .bytes(4, full.seedFingerprint)
+      .string(5, full.canonicalUfvk)
+      .bytes(6, full.accountCommitment)
+      .finish();
+    const { app, get } = mount();
+    app.connectCallbacks.onFrame(accountFrame(withoutNu9));
+    expect(app.getActiveRequest()).not.toBeNull();
+    for (const scenario of ['key-upgrade', 'nu9-shielded', 'hybrid-send', 'verify-hybrid'] as const) {
+      app.selectScenario(scenario);
+      expect(get('stageGuardCard').hidden).toBe(false);
+      expect(get('guardTitle').textContent).toBe('Connect NU9 keys');
+      expect(get('guardSwitchBtn').textContent).toBe('Scan account QR');
+      expect(app.getActiveRequest()).toBeNull();
+      expect(app.canEnterStep(3)).toBe(false);
+      expect(get('qrPlate').hidden).toBe(true);
+      expect(get('scanResponseBtn').hidden).toBe(true);
+      expect(get('addressPanel').hidden).toBe(true);
+    }
+    // The other scenarios still work for this account.
+    app.selectScenario('shielded');
+    expect(get('stageGuardCard').hidden).toBe(true);
+    expect(app.getActiveRequest()).not.toBeNull();
+
+    // Scanning the current account QR resumes the chosen NU9 scenario.
+    app.selectScenario('hybrid-send');
+    get('guardSwitchBtn').click();
+    expect(app.getStep()).toBe(1);
+    expect(get('postQuantumGuide').hidden).toBe(true);
+    app.connectCallbacks.onFrame(accountFrame(hexToBytes(vector.account)));
+    expect(app.getStep()).toBe(2);
+    expect(app.getScenario()).toBe('hybrid-send');
+    expect(get('stageGuardCard').hidden).toBe(true);
+    expect(app.getActiveRequest()).not.toBeNull();
+    expect(app.canEnterStep(3)).toBe(true);
+    app.destroy();
+  });
+
+  it('keeps the editor open on a memo Vault would refuse and has no memo for a key upgrade', () => {
+    const vector = load('mainnet-nu9-shielded');
+    const { app, get } = mount();
+    app.connectCallbacks.onFrame(accountFrame(hexToBytes(vector.account)));
+    const memo = get('memoInput');
+    for (const scenario of ['nu9-shielded', 'hybrid-send'] as const) {
+      app.selectScenario(scenario);
+      memo.value = 'Caf\u00e9 \u2615';
+      memo.dispatch('input');
+      expect(app.getActiveRequest()).toBeNull();
+      expect(app.canEnterStep(3)).toBe(false);
+      expect(get('requestError').hidden).toBe(false);
+      expect(get('requestError').textContent).toMatch(/plain text only/);
+      expect(memo.getAttribute('aria-invalid')).toBe('true');
+      expect(get('amountInput').getAttribute('aria-invalid')).toBeNull();
+      expect(get('inlineEditor').classList.contains('is-open')).toBe(true);
+      expect(get('qrPlate').hidden).toBe(true);
+      expect(get('stageGuardCard').hidden).toBe(true);
+
+      memo.value = 'Invoice #7';
+      memo.dispatch('input');
+      expect(memo.getAttribute('aria-invalid')).toBeNull();
+      expect(get('requestError').hidden).toBe(true);
+      expect(get('qrPlate').hidden).toBe(false);
+      expect(app.getActiveRequest()).not.toBeNull();
+      memo.value = 'Caf\u00e9 \u2615';
+    }
+    // The Ironwood PCZT scenario carries any UTF-8 memo.
+    app.selectScenario('shielded');
+    expect(app.getActiveRequest()).not.toBeNull();
+    expect(get('requestError').hidden).toBe(true);
+    expect(memo.getAttribute('aria-invalid')).toBeNull();
+
+    app.selectScenario('key-upgrade');
+    expect(app.getActiveRequest()).not.toBeNull();
+    expect(get('memoField').hidden).toBe(true);
+    expect(get('memoNote').hidden).toBe(false);
+    expect(get('memoNote').textContent).toMatch(/key upgrade/);
+    expect(get('editDisclosureLabel').textContent).toBe('Edit amount');
+    expect(get('stepInstruction').innerHTML).toContain('key upgrade');
+    app.selectScenario('postQuantum');
+    expect(get('memoNote').textContent).toMatch(/post-quantum payment/);
+    app.destroy();
+  });
+});
 
 describe('WebcamQrScanner generation isolation & browser camera lifecycle (B11-R20-02 / B11-R20-03)', () => {
   afterEach(() => {
