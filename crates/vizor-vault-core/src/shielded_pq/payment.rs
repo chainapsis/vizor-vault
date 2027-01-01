@@ -1,4 +1,4 @@
-//! HWKS v15 shielded-only payment.
+//! HWKS v16 shielded-only payment.
 use super::{
     Account, KeySwitchError as Error, PaymentReview, facts::PaymentFacts, pq_shielded, rebuild,
     sighash, wire,
@@ -8,7 +8,7 @@ use zcash_protocol::consensus::BranchId;
 
 impl Account {
     pub fn review_pq_shielded(&self, bytes: &[u8], tip: u32) -> Result<PaymentReview, Error> {
-        let (terms, mut r) = wire::start(bytes, b"HWKS\x0f\x03")?;
+        let (terms, mut r) = wire::start(bytes, b"HWKS\x10\x03")?;
         let count = terms.count;
         pq_shielded::shape(
             terms.header.consensus_branch_id == u32::from(BranchId::Nu9),
@@ -28,6 +28,11 @@ impl Account {
                 }
                 _ => return Err(Error::InvalidShape),
             });
+        }
+        // HWKS v16 lists spent coins, then created coins. Each list starts
+        // with a one-byte count. Vault only reviews shielded transfers.
+        if r.byte()? != 0 || r.byte()? != 0 {
+            return Err(Error::InvalidShape);
         }
         r.end()?;
         let rule = FeeInputs::Payment {

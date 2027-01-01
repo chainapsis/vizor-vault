@@ -1,10 +1,15 @@
-import { expect, test } from 'vitest';
+import { beforeAll, expect, test } from 'vitest';
+import { initWasmEngine, verifyLiveRoundResponse } from '../src/wasm/engine';
 import {
   NetworkId, RequestFormat, computeRequestDigest, computeRoundDigest,
   decodeSigningRoundRequestProtobuf, decodeSigningRoundResponseProtobuf,
   encodeSigningRoundRequestProtobuf, encodeSigningRoundResponseProtobuf,
   verifySigningRoundResponse,
 } from '../src/protocol/protocol';
+
+beforeAll(async () => {
+  expect(await initWasmEngine()).toBe(true);
+});
 
 for (const [format, kind, length] of [
   [RequestFormat.HwksKeySwitch, 1, 60_000],
@@ -15,8 +20,8 @@ for (const [format, kind, length] of [
     const operationId = new Uint8Array(32).fill(1);
     const accountCommitment = new Uint8Array(32).fill(2);
     const requestId = new Uint8Array(32).fill(3);
-    const hwks = new Uint8Array([72, 87, 75, 83, 15, kind]);
-    for (const [version, type] of [[14, 3], [14, 5], [15, kind === 1 ? 3 : 1], [15, 5]]) {
+    const hwks = new Uint8Array([72, 87, 75, 83, 16, kind]);
+    for (const [version, type] of [[14, 3], [14, 5], [15, kind], [16, kind === 1 ? 3 : 1], [16, 5]]) {
       const wrong = new Uint8Array([72, 87, 75, 83, version, type]);
       expect(() => computeRequestDigest(requestId, network, accountCommitment, wrong, format)).toThrow();
     }
@@ -38,6 +43,7 @@ for (const [format, kind, length] of [
     const other = kind === 1 ? RequestFormat.HwksPqShielded : RequestFormat.HwksKeySwitch;
     expect(() => decodeSigningRoundResponseProtobuf(encoded, { pendingFormat: other })).toThrow();
     expect(() => verifySigningRoundResponse(request, response)).toThrow(/original wallet/);
+    expect(() => verifyLiveRoundResponse(request, response)).toThrow(/original wallet/);
     if (kind === 3) {
       response.shieldedAuthorization.bytes = new Uint8Array(8_953);
       expect(() => encodeSigningRoundResponseProtobuf(response)).toThrow(/size/);

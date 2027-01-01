@@ -1,4 +1,4 @@
-//! Reconstruct the effects shared by both HWKS v15 request kinds.
+//! Reconstruct the effects shared by both HWKS v16 request kinds.
 use super::{
     Account, KeySwitchError as Error,
     facts::{Facts, Group, Output, Split},
@@ -92,7 +92,7 @@ pub(super) fn request_id(bytes: &[u8], domain: &[u8; 16]) -> [u8; 32] {
 }
 
 pub(super) fn facts(account: &Account, bytes: &[u8], tip: u32) -> Result<Facts, Error> {
-    let (terms, mut r) = wire::start(bytes, b"HWKS\x0f\x01")?;
+    let (terms, mut r) = wire::start(bytes, b"HWKS\x10\x01")?;
     key_switch::shape(
         terms.header.consensus_branch_id == u32::from(BranchId::Nu9),
         terms.header.expiry_height,

@@ -16,7 +16,7 @@ SPEC.loader.exec_module(CHECK)
 class DependencyFamilyTests(unittest.TestCase):
     def setUp(self):
         common = "d13e42e5da085e49c42656e322e450e571b7eaca"
-        wallet = "f6a547d347006fd6b0710fb678b038ab6f8c7101"
+        wallet = "00184698c5ec0afdeaef6d122cc3110169f07c63"
         common_source = f"git+https://github.com/zakura-core/common.git?rev={common}#{common}"
         wallet_source = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={wallet}#{wallet}"
         self.graph = {"packages": [
@@ -29,14 +29,14 @@ class DependencyFamilyTests(unittest.TestCase):
                 ("zpq-blake2-144", "0.1.0-alpha.1", CHECK.CRATES_IO),
                 ("zpq-blake2-160", "0.5.0-alpha.2", CHECK.CRATES_IO),
                 ("zpq-blake2-core", "0.1.0-alpha.1", CHECK.CRATES_IO),
-                ("zakura-client-backend", "0.2.0-rc.14", wallet_source),
-                ("zakura-client-sqlite", "0.2.0-rc.14", wallet_source),
-                ("zakura-one-time-ivk", "0.2.0-rc.7", wallet_source),
-                ("zakura-pir-protocol", "0.2.0-rc.7", wallet_source),
-                ("zakura-pq-keys", "0.2.0-rc.11", wallet_source),
+                ("zakura-client-backend", "0.3.0-alpha.1", wallet_source),
+                ("zakura-client-sqlite", "0.3.0-alpha.1", wallet_source),
+                ("zakura-one-time-ivk", "0.3.0-alpha.1", wallet_source),
+                ("zakura-pir-protocol", "0.3.0-alpha.1", wallet_source),
+                ("zakura-pq-keys", "0.3.0-alpha.1", wallet_source),
                 ("zakura-filters", "0.0.1-rc2", wallet_source),
                 ("zakura-transaction-wire", "0.1.0", wallet_source),
-                ("zakura-pczt", "0.2.0-rc.9", wallet_source),
+                ("zakura-pczt", "0.3.0-alpha.1", wallet_source),
             )
         ]}
 

@@ -21,7 +21,7 @@ const UNDERPAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/un
 const FEE: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/fee.hwks");
 
 fn request(account: AccountCommitment, body: &[u8]) -> SigningRoundRequest {
-    let format = if body == PAYMENT || body == MAIN_PAYMENT {
+    let format = if body[5] == 3 {
         RequestFormat::HwksPqShielded
     } else {
         RequestFormat::HwksKeySwitch
@@ -50,7 +50,19 @@ impl rqrr::BitGrid for &RoundResponseFrameSnapshot {
 
 #[test]
 fn hwks_refusals_are_terminal_before_approval() {
+    let mut with_coin = PAYMENT.to_vec();
+    *with_coin.last_mut().unwrap() = 1;
     for (network, body, status) in [
+        (
+            NetworkId::Testnet,
+            with_coin.as_slice(),
+            VaultNativeStatus::InvalidInput,
+        ),
+        (
+            NetworkId::Testnet,
+            &PAYMENT[..PAYMENT.len() - 2],
+            VaultNativeStatus::InvalidInput,
+        ),
         (NetworkId::Mainnet, PAY, VaultNativeStatus::InvalidInput),
         (
             NetworkId::Testnet,
@@ -131,7 +143,7 @@ fn hwks_round_review_authorization_and_display() {
         let first = frames.next_frame().unwrap();
         let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&first));
         let adopted = crate::viewing_api::unified_flow::test_adopt_round(ticket);
-        // The complete v15 payment fits in the first 800-byte fragment.
+        // The complete v16 payment fits in the first 800-byte fragment.
         assert_eq!(
             frames.fragment_count(),
             if payment {

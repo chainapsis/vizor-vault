@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 COMMON_REV = "d13e42e5da085e49c42656e322e450e571b7eaca"
-WALLET_REV = "f6a547d347006fd6b0710fb678b038ab6f8c7101"
+WALLET_REV = "00184698c5ec0afdeaef6d122cc3110169f07c63"
 COMMON = f"git+https://github.com/zakura-core/common.git?rev={COMMON_REV}#{COMMON_REV}"
 WALLET = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={WALLET_REV}#{WALLET_REV}"
 
@@ -30,13 +30,13 @@ COMMON_VERSIONS = {
 COMMON_VERSIONS.update({"zakura-hinoki": "0.6.0", "zakura-zcash-script": "0.0.5"})
 WALLET_VERSIONS = {
     "zakura-transaction-wire": "0.1.0",
-    "zakura-client-backend": "0.2.0-rc.14",
-    "zakura-client-sqlite": "0.2.0-rc.14",
+    "zakura-client-backend": "0.3.0-alpha.1",
+    "zakura-client-sqlite": "0.3.0-alpha.1",
     "zakura-filters": "0.0.1-rc2",
-    "zakura-one-time-ivk": "0.2.0-rc.7",
-    "zakura-pczt": "0.2.0-rc.9",
-    "zakura-pir-protocol": "0.2.0-rc.7",
-    "zakura-pq-keys": "0.2.0-rc.11",
+    "zakura-one-time-ivk": "0.3.0-alpha.1",
+    "zakura-pczt": "0.3.0-alpha.1",
+    "zakura-pir-protocol": "0.3.0-alpha.1",
+    "zakura-pq-keys": "0.3.0-alpha.1",
 }
 REGISTRY_VERSIONS = {
     "zpq-blake2-144": "0.1.0-alpha.1",

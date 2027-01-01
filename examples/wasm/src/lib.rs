@@ -1045,7 +1045,7 @@ mod tests {
         ] {
             let account = AccountCommitment::new([3; 32]);
             let network = NetworkId::Testnet;
-            let body = [b"HWKS\x0f".as_slice(), &[kind]].concat();
+            let body = [b"HWKS\x10".as_slice(), &[kind]].concat();
             let child = SigningRequest::with_format(
                 RequestId::new([4; 32]),
                 network,

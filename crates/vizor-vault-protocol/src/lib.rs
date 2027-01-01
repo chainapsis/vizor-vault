@@ -501,8 +501,8 @@ impl TryFrom<u32> for RequestFormat {
 impl RequestFormat {
     fn validate(self, body: &[u8]) -> Result<(), Error> {
         let header = match self {
-            Self::HwksKeySwitch => b"HWKS\x0f\x01",
-            Self::HwksPqShielded => b"HWKS\x0f\x03",
+            Self::HwksKeySwitch => b"HWKS\x10\x01",
+            Self::HwksPqShielded => b"HWKS\x10\x03",
             Self::Pczt => {
                 if body.starts_with(b"HWKS") {
                     return Err(Error::UnsupportedRequest);
