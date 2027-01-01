@@ -2159,7 +2159,9 @@ void main() {
       }
 
       if (mode == 'hybrid') {
-        expect(find.text('Hybrid PQ shielded'), findsOneWidget);
+        final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
+        expect(card.kind, 'Shielded · Hybrid');
+        expect(card.transparent, isFalse);
       }
       await capture('review');
       final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);

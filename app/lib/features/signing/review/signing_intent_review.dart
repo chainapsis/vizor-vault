@@ -374,7 +374,7 @@ class SigningIntentReview extends StatelessWidget {
             identifier: VaultSemanticIds.reviewOutputSummary(0),
             child: PayeeCard(
               kind: shielded?.hybridEncrypted == true
-                  ? 'Hybrid PQ shielded'
+                  ? ScreenCopy.shieldedHybridKind
                   : recipient.owned
                   ? ScreenCopy.verifiedThisAccount
                   // The card names a claimed own address; signing proves the claim.
@@ -461,7 +461,7 @@ class SigningIntentReview extends StatelessWidget {
             identifier: VaultSemanticIds.reviewOutputSummary(index),
             child: PayeeCard(
               kind: shielded?.hybridEncrypted == true
-                  ? 'Hybrid PQ shielded'
+                  ? ScreenCopy.shieldedHybridKind
                   : recipient.owned
                   ? ScreenCopy.verifiedThisAccount
                   // The card names a claimed own address; signing proves the claim.

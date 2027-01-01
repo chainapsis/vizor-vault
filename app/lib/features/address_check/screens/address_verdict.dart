@@ -184,7 +184,7 @@ String _shieldedKind(AddressVerification result) {
 }
 
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
-  AddressKind.ua when result.isHybrid => 'Hybrid PQ shielded',
+  AddressKind.ua when result.isHybrid => ScreenCopy.shieldedHybridKind,
   AddressKind.ua when result.isPqTransparent =>
     ScreenCopy.postQuantumAddressKind,
   AddressKind.ua when result.receiverMask & ~0x05 == 0 => _shieldedKind(result),

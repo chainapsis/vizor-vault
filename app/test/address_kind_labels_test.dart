@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -168,6 +169,20 @@ AddressVerification _verification(
   handle: handle,
 );
 
+/// The hybrid payment native reviews on the signer network, whose recipient
+/// is a complete hybrid address.
+Map<String, dynamic> _hybridPayment() => (jsonDecode(
+  File(
+    '../fixtures/app/nu9/'
+    '${kSignerNetwork == 'mainnet' ? 'mainnet_' : ''}'
+    'hybrid_payment.json',
+  ).readAsStringSync(),
+) as Map).cast<String, dynamic>();
+
+String _hybridAddress() =>
+    ((_hybridPayment()['content'] as Map)['payment'] as Map)['address']
+        as String;
+
 Map<String, dynamic> _onMainnet(Map<String, dynamic> source) {
   Object? walk(Object? value) => switch (value) {
     final Map map => {
@@ -187,9 +202,10 @@ void main() {
   setUpAll(loadCaptureFonts);
   tearDown(() => _selectNetwork(1));
 
-  test('the label table has four entries and one upgrade-only name', () {
+  test('the label table has five entries and one upgrade-only name', () {
     expect(ScreenCopy.shieldedAddressKind, 'Shielded');
     expect(ScreenCopy.shieldedOldKeysKind, 'Shielded · old keys');
+    expect(ScreenCopy.shieldedHybridKind, 'Shielded · Hybrid');
     expect(ScreenCopy.transparent, 'Transparent');
     expect(ScreenCopy.postQuantumAddressKind, 'Transparent · Post-quantum');
     expect(ScreenCopy.shieldedNewKeysKind, 'Shielded · new keys');
@@ -385,6 +401,20 @@ void main() {
             true,
           ),
           (
+            'shielded-hybrid',
+            (id, handle) => _verification(
+              id,
+              handle,
+              kind: 'UA',
+              mask: 0x40,
+              orchard: 'ownedReceive',
+              keys: 'switched',
+              address: _hybridAddress(),
+            ),
+            'Shielded · Hybrid',
+            true,
+          ),
+          (
             'transparent-post-quantum',
             (id, handle) => _verification(
               id,
@@ -494,6 +524,29 @@ void main() {
       expect(find.textContaining('ost-quantum'), findsNothing);
       await _shot(tester, boundary, 'signing-shielded-payment-$tag');
     });
+
+    testWidgets(
+      'a hybrid payment on $tag names its recipient Shielded · Hybrid',
+      (tester) async {
+        await _selectNetwork(network);
+        configureCaptureViewport(tester, _viewport, safeArea: true);
+        final boundary = GlobalKey();
+        await pumpProductReview(
+          tester,
+          _hybridPayment(),
+          vaultName: _vault,
+          shortId: _shortId,
+          boundary: boundary,
+        );
+        expect(find.text(ScreenCopy.reviewPayment), findsOneWidget);
+        final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
+        expect(card.kind, 'Shielded · Hybrid');
+        // A hybrid recipient is shielded: the shielded sign, no warning ink.
+        expect(card.transparent, isFalse);
+        expect(find.textContaining('Hybrid PQ shielded'), findsNothing);
+        await _shot(tester, boundary, 'signing-hybrid-payment-$tag');
+      },
+    );
   }
 
   // Standard transparent funds keep their titles; post-quantum transparent

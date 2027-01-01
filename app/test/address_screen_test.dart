@@ -281,7 +281,7 @@ void main() {
         final type = tester
             .widgetList<DetailRow>(find.byType(DetailRow))
             .singleWhere((row) => row.label == ScreenCopy.addressResultType);
-        expect(type.value, 'Hybrid PQ shielded');
+        expect(type.value, 'Shielded · Hybrid');
         // A hybrid address is shielded: the shielded sign and no warning ink.
         expect((type.valueLeading! as PoolIcon).shielded, isTrue);
         expect(type.valueColor, isNull);
@@ -293,7 +293,7 @@ void main() {
           viewport: viewport,
           primaryControls: const [ScreenCopy.done],
         );
-        await tester.ensureVisible(find.text('Hybrid PQ shielded'));
+        await tester.ensureVisible(find.text('Shielded · Hybrid'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },

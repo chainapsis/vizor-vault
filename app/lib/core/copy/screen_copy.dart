@@ -28,9 +28,10 @@ abstract final class ScreenCopy {
       '$wallet · transparent · post-quantum';
 
   // The one table that names an address or its funds. Shielded funds on new
-  // keys and standard transparent ones carry no qualifier; the other two do.
+  // keys and standard transparent ones carry no qualifier; the other three do.
   static const shieldedAddressKind = 'Shielded';
   static const shieldedOldKeysKind = 'Shielded · old keys';
+  static const shieldedHybridKind = 'Shielded · Hybrid';
   static const postQuantumAddressKind = 'Transparent · Post-quantum';
 
   /// Only where a key upgrade names both sides of its move.
