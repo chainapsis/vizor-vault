@@ -55,6 +55,7 @@ impl Transaction {
         let mut outputs = Vec::with_capacity(M);
         let mut sealed = Vec::with_capacity(M);
         for (field, note) in fields.into_iter().zip(checked.outputs()) {
+            let is_padding = matches!(field.destination, Destination::Padding);
             let (scope, recipient) = match field.destination {
                 Destination::Change => (Scope::Internal, None),
                 Destination::Address(text) => (Scope::External, Some(text)),
@@ -84,6 +85,7 @@ impl Transaction {
                 value: note.value().inner(),
                 recipient,
                 hybrid: field.note_key.is_some(),
+                is_padding,
                 memo: (field.memo != MemoBytes::empty()).then(|| field.memo.as_slice().to_vec()),
             });
         }

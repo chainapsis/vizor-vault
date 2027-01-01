@@ -36,7 +36,7 @@ class AddressVerification {
   static const _pqReceive = 0x20;
   static const _hybrid = 0x40;
   bool get isHybrid => receiverMask == _hybrid;
-  bool get isPostQuantum => receiverMask == _pqReceive || isHybrid;
+  bool get isPqTransparent => receiverMask == _pqReceive;
 
   AddressVerification._({
     required this.handle,

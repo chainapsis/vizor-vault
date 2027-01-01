@@ -407,6 +407,21 @@ impl TryFromAddress for ParsedAddress {
                     parsed.mask |= SAPLING;
                 }
                 unified::Uitem::Data(unified::Receiver::P2sh(_)) => parsed.mask |= P2SH,
+                unified::Uitem::Data(unified::Receiver::PQHybridIronwood(receiver)) => {
+                    use unified::hybrid::{FLAGS_OFFSET, HybridScheme, PIR_DISCOVERY};
+                    // Unknown schemes remain opaque. Validate known receivers before
+                    // applying the ordinary address length limit.
+                    if receiver.as_bytes()[FLAGS_OFFSET] & !PIR_DISCOVERY != 0
+                        || (receiver.scheme() == HybridScheme::InlineMlKem1024
+                            && receiver
+                                .inline_bytes()
+                                .and_then(zcash_keys::hybrid::PQHybridIronwood::from_bytes)
+                                .is_none())
+                    {
+                        return Err(ConversionError::User("invalid receiver"));
+                    }
+                    parsed.mask |= OTHER;
+                }
                 _ => parsed.mask |= OTHER,
             }
         }
@@ -459,10 +474,16 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
             Err(RecognitionCategory::Malformed)
         }
         Err(zcash_address::ParseError::NotZcash) => {
-            const HRPS: [&str; 9] = [
+            const HRPS: &[&str] = &[
                 "u1",
                 "utest1",
                 "uregtest1",
+                "zu1",
+                "zutest1",
+                "zuregtest1",
+                "tu1",
+                "tutest1",
+                "turegtest1",
                 "zs1",
                 "ztestsapling1",
                 "zregtestsapling1",

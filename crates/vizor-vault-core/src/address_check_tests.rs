@@ -953,6 +953,66 @@ fn every_cached_public_point_matches_pinned_derivation_in_both_windows_and_netwo
     }
 }
 
+fn inline_receiver() -> [u8; unified::hybrid::RECEIVER_LEN] {
+    let fvk = orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_bytes([11; 32]).unwrap(),
+    );
+    zcash_keys::hybrid::HybridViewingKey::new(fvk)
+        .receiver_at(0u32, Scope::External)
+        .to_bytes()
+}
+
+fn assert_malformed_r2(address: &str) {
+    assert_eq!(
+        recognize_address(address).unwrap(),
+        AddressRecognition {
+            category: RecognitionCategory::Malformed,
+            detected_network: None,
+            kind: None,
+            receiver_mask: 0,
+        }
+    );
+}
+
+#[test]
+fn malformed_r2_prefixes_retain_address_classification() {
+    use unified::{PqReceiver, Revision, Uitem, hybrid};
+
+    let pq = unified::Address::try_from_items(
+        Revision::R2,
+        vec![Uitem::Data(Receiver::PqTransparent(
+            PqReceiver::from_bytes([1; 33]),
+        ))],
+    )
+    .unwrap();
+    let raw = inline_receiver();
+    for net in [NetworkType::Main, NetworkType::Test, NetworkType::Regtest] {
+        for address in [hybrid::encode(net, &raw).unwrap(), pq.encode(&net)] {
+            let mut bad = address.into_bytes();
+            bad[0].make_ascii_uppercase();
+            assert_malformed_r2(std::str::from_utf8(&bad).unwrap());
+            bad[0].make_ascii_lowercase();
+            let last = bad.last_mut().unwrap();
+            *last = if *last == b'q' { b'p' } else { b'q' };
+            assert_malformed_r2(std::str::from_utf8(&bad).unwrap());
+        }
+    }
+}
+
+#[test]
+fn invalid_inline_hybrid_receivers_are_malformed_before_length_classification() {
+    use unified::hybrid;
+
+    let raw = inline_receiver();
+    let mut bad_key = raw;
+    bad_key[hybrid::DATA_OFFSET..].fill(0xff);
+    let mut reserved_flags = raw;
+    reserved_flags[hybrid::FLAGS_OFFSET] = 2;
+    for invalid in [bad_key, reserved_flags] {
+        assert_malformed_r2(&hybrid::encode(NetworkType::Test, &invalid).unwrap());
+    }
+}
+
 #[test]
 fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
     use zcash_keys::hybrid::{HybridViewingKey, PQHybridIronwood};

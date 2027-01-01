@@ -1,7 +1,7 @@
 //! Build the host side with upstream delivery and Effects, independently of Vault's rebuild.
 use super::{
     Account, KeySwitchError as Error, Network,
-    test_host::{NOTE, inputs, notes, prefix, request},
+    test_host::{NOTE, inputs, notes, prefix, request, ua},
 };
 use orchard::{
     NoteVersion, hardware_wallet::JoinSplitNotes, keys::FullViewingKey, value::NoteValue,
@@ -27,6 +27,10 @@ fn account(network: Network) -> Account {
 }
 
 fn payment<const N: usize>(a: &Account, firmware: bool) -> Vec<u8> {
+    payment_with_kinds::<N>(a, firmware, [3, 4])
+}
+
+fn payment_with_kinds<const N: usize>(a: &Account, firmware: bool, kinds: [u8; 2]) -> Vec<u8> {
     let header = Header {
         consensus_branch_id: BranchId::Nu9.into(),
         expiry_height: if firmware { 1000 } else { 5_000_000 },
@@ -87,7 +91,8 @@ fn payment<const N: usize>(a: &Account, firmware: bool) -> Vec<u8> {
         };
         wire.extend(note.value().inner().to_le_bytes());
         wire.extend(note.rseed().as_bytes());
-        let (out, payload, key) = if i < 2 {
+        let kind = kinds.get(i).copied().unwrap_or(2);
+        let (out, payload, key) = if matches!(kind, 3 | 4) {
             let to = if i == 0 { &recipient } else { &change };
             let (out, payload, key) = zcash_keys::hybrid::delivery::encrypt(
                 note,
@@ -100,24 +105,26 @@ fn payment<const N: usize>(a: &Account, firmware: bool) -> Vec<u8> {
             .unwrap();
             (out, payload, Some(key))
         } else {
-            let (out, payload) = random_output(*note, *memo.as_array(), &ovk);
+            let scope = if kind == 0 {
+                Scope::Internal
+            } else {
+                Scope::External
+            };
+            let (out, payload) = random_output(*note, *memo.as_array(), &a.switched.to_ovk(scope));
             (out, payload, None)
         };
         wire.extend(ironwood_opaque_payload_hash(payload.as_bytes()));
         prefix(&mut wire, memo.as_slice());
-        match i {
-            0 => {
-                wire.push(3);
-                prefix(
-                    &mut wire,
-                    recipient.encode(a.network.network_type()).as_bytes(),
-                );
-            }
-            1 => wire.push(4),
-            _ => {
-                wire.push(2);
-                wire.extend(note.recipient().to_raw_address_bytes());
-            }
+        wire.push(kind);
+        match kind {
+            0 | 4 => {}
+            1 => prefix(&mut wire, ua(a.network, note.recipient()).as_bytes()),
+            2 => wire.extend(note.recipient().to_raw_address_bytes()),
+            3 => prefix(
+                &mut wire,
+                recipient.encode(a.network.network_type()).as_bytes(),
+            ),
+            _ => unreachable!(),
         }
         wire.extend(key.into_iter().flatten());
         sealed.push(out);
@@ -186,6 +193,26 @@ fn hybrid_upstream_payments_review_and_sign() {
             assert_eq!(a.sign_pq_shielded(token).unwrap().as_bytes().len(), 8954);
         }
     }
+}
+
+#[test]
+fn hybrid_recipient_rejects_classic_change() {
+    let a = account(Network::Testnet);
+    let bytes = payment_with_kinds::<2>(&a, false, [3, 0]);
+    assert_eq!(
+        a.review_pq_shielded(&bytes, 999).unwrap_err(),
+        Error::OutputMismatch
+    );
+}
+
+#[test]
+fn classic_recipient_rejects_hybrid_change() {
+    let a = account(Network::Testnet);
+    let bytes = payment_with_kinds::<2>(&a, false, [1, 4]);
+    assert_eq!(
+        a.review_pq_shielded(&bytes, 999).unwrap_err(),
+        Error::OutputMismatch
+    );
 }
 
 const FIRST: usize = 55 + 3 + 2 * NOTE;

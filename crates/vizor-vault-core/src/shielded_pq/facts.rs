@@ -76,6 +76,7 @@ pub(super) struct Output {
     pub value: u64,
     pub recipient: Option<String>,
     pub hybrid: bool,
+    pub is_padding: bool,
     pub memo: Option<Vec<u8>>,
 }
 

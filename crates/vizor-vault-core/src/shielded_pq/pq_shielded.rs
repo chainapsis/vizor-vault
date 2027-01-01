@@ -99,6 +99,10 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
                 if output.recipient.is_some() {
                     return Err(Error::ExternalRecipient);
                 }
+                if !output.is_padding && recipient.is_none_or(|(_, hybrid)| hybrid != output.hybrid)
+                {
+                    return Err(Error::OutputMismatch);
+                }
                 change += output.value;
             }
         }

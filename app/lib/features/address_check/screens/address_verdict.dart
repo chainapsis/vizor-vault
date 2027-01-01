@@ -167,7 +167,7 @@ bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
 
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
   AddressKind.ua when result.isHybrid => 'Hybrid PQ shielded',
-  AddressKind.ua when result.isPostQuantum => ScreenCopy.postQuantumAddress,
+  AddressKind.ua when result.isPqTransparent => ScreenCopy.postQuantumAddress,
   AddressKind.ua when result.receiverMask & ~0x05 == 0 =>
     ScreenCopy.addressResultShielded,
   AddressKind.ua => ScreenCopy.unifiedAddress,
@@ -181,13 +181,13 @@ class _AddressWell extends StatelessWidget {
   const _AddressWell({
     required this.address,
     required this.kind,
-    this.postQuantum = false,
+    this.pqTransparent = false,
     this.wallet,
     this.shielded,
   });
   final String address;
   final String kind;
-  final bool postQuantum;
+  final bool pqTransparent;
   final String? wallet;
   final bool? shielded;
 
@@ -204,7 +204,7 @@ class _AddressWell extends StatelessWidget {
             label: ScreenCopy.addressResultType,
             textStyle: context.type.callout,
             value: kind,
-            valueLeading: postQuantum
+            valueLeading: pqTransparent
                 ? const PostQuantumPoolIcon()
                 : shielded == null
                 ? null

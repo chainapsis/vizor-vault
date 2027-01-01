@@ -258,6 +258,18 @@ void main() {
         final boundary = GlobalKey();
         await _showVerification(tester, result: result, boundaryKey: boundary);
         expect(find.text('Hybrid PQ shielded'), findsOneWidget);
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolShield,
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolPostQuantum,
+          ),
+          findsNothing,
+        );
         expect(_fullAddress(address), findsOneWidget);
         await captureDesignSurface(
           tester,
