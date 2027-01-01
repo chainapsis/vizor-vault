@@ -263,6 +263,9 @@ fn nu9_mobile_review_approval_display_and_policy() {
         logical_manifest::LogicalOperationId,
         signing_round::{ShieldedAuthorization, SigningRoundRequest, SigningRoundRequestChild},
     };
+    const MAIN_PAY: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/mainnet-pay.hwks");
+    const MAIN_PQ: &[u8] =
+        include_bytes!("../../vizor-vault-store/tests/hwks/mainnet-payment.hwks");
     const SELF: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/self.hwks");
     const PAY: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/pay.hwks");
     const MAX: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/max.hwks");
@@ -273,7 +276,8 @@ fn nu9_mobile_review_approval_display_and_policy() {
         ("testnet", PAY, None),
         ("testnet", MAX, None),
         ("testnet", PQ, None),
-        ("mainnet", SELF, Some("MainnetBlockedPendingAudit")),
+        ("mainnet", MAIN_PAY, None),
+        ("mainnet", MAIN_PQ, None),
         ("testnet", HYBRID, Some("HybridNotSupported")),
     ] {
         let mut peer = Peer::open(network, "base");
@@ -288,7 +292,8 @@ fn nu9_mobile_review_approval_display_and_policy() {
         } else {
             NetworkId::Mainnet
         };
-        let format = if body == PQ {
+        let payment = body == PQ || body == MAIN_PQ;
+        let format = if payment {
             RequestFormat::HwksPqShielded
         } else {
             RequestFormat::HwksKeySwitch
@@ -324,11 +329,7 @@ fn nu9_mobile_review_approval_display_and_policy() {
         assert_eq!(review["event"], "reviewed");
         assert_eq!(
             review["purpose"],
-            if body == PQ {
-                "pq_shielded"
-            } else {
-                "key_switch"
-            }
+            if payment { "pq_shielded" } else { "key_switch" }
         );
         let mut binding = [0; 32];
         hex::decode_to_slice(review["binding"].as_str().unwrap(), &mut binding).unwrap();
@@ -336,7 +337,7 @@ fn nu9_mobile_review_approval_display_and_policy() {
         assert_eq!(ready["event"], "response_ready");
         let count = ready["frame_count"].as_u64().unwrap();
         assert_eq!(ready["repair"], count);
-        if body != PQ {
+        if !payment {
             assert_eq!(ready["coarser"], json!([]));
         }
         let mut decoder = SigningRoundResponseReassembler::for_request_untimed(&request, false);
@@ -360,9 +361,9 @@ fn nu9_mobile_review_approval_display_and_policy() {
             count
         );
         match response.children()[0].authorization().unwrap() {
-            ShieldedAuthorization::KeySwitch(proof) => assert!(body != PQ && proof.len() > 50_000),
+            ShieldedAuthorization::KeySwitch(proof) => assert!(!payment && proof.len() > 50_000),
             ShieldedAuthorization::PqShielded(signature) => {
-                assert!(body == PQ && signature.len() == 8954)
+                assert!(payment && signature.len() == 8954)
             }
         }
         assert_eq!(peer.send(json!({"op":"done"}))["event"], "ready");

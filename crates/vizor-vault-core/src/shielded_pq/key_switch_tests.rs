@@ -33,10 +33,25 @@ fn device_proof_round_trip() {
 }
 
 #[test]
-fn mainnet_is_blocked_before_deriving_any_keys() {
-    assert!(matches!(
-        Account::derive(Network::Mainnet, 0, &[7; 32]),
-        Err(Error::MainnetBlockedPendingAudit)
+fn mainnet_key_switch_matches_the_host_and_signs_in_the_mainnet_domain() {
+    let account = Account::derive(Network::Mainnet, 0, &[7; 32]).unwrap();
+    let host = build(
+        &account,
+        Options {
+            payment: true,
+            ..Default::default()
+        },
+    );
+    let review = account.review(&host.bytes(), 999).unwrap();
+    let shown = review.summary().clone();
+    assert_eq!(shown.network, Network::Mainnet);
+    assert_eq!(shown.sighash, host.digest);
+    assert!(shown.external_outputs[0].address.starts_with("u1"));
+    let proof = account.authorize(review.approve(&shown).unwrap()).unwrap();
+    assert!(KeySwitchAuthKey::new().unwrap().verify(
+        &host.commitment,
+        &host.digest,
+        &KeySwitchAuthProof::from_bytes(proof.bytes)
     ));
 }
 
@@ -419,7 +434,7 @@ fn pay_and_upgrade_proves_and_cannot_be_displayed_as_self_upgrade() {
         .enumerate()
     {
         let output = &shown.external_outputs[i];
-        assert_eq!(output.address, ua(expected));
+        assert_eq!(output.address, ua(a.network, expected));
         assert_eq!(output.amount_zat, 90_000 + i as u64);
         assert_eq!(output.memo.as_deref(), Some("hidden"));
     }

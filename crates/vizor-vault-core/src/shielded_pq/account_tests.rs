@@ -28,21 +28,23 @@ pub(super) fn fixture(network: NetworkId, label: &str, seed: &[u8]) -> AccountEx
 #[test]
 fn account_export_matches_hwks_and_rejects_wrong_seed() {
     let seed = &[0x51; 64];
-    let mut export = fixture(NetworkId::Testnet, "address", seed);
-    let hwks = Account::derive(Network::Testnet, 0, seed).unwrap();
-    assert_eq!(
-        &export.shielded_pq_keys.as_ref().unwrap().public_key,
-        hwks.public_key()
-    );
-    let params = network_params(NetworkId::Testnet);
-    let sk =
-        SpendingKey::from_zip32_seed(seed, params.coin_type(), zip32::AccountId::ZERO).unwrap();
-    let transparent = AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO).unwrap();
-    assert!(
-        PreparedShieldedKeys::derive(&sk)
-            .bind(&[19; 64], &transparent, &mut export)
-            .is_err()
-    );
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let mut export = fixture(network, "address", seed);
+        let hwks = Account::derive(network.into(), 0, seed).unwrap();
+        assert_eq!(
+            &export.shielded_pq_keys.as_ref().unwrap().public_key,
+            hwks.public_key()
+        );
+        let params = network_params(network);
+        let sk =
+            SpendingKey::from_zip32_seed(seed, params.coin_type(), zip32::AccountId::ZERO).unwrap();
+        let transparent = AccountPrivKey::from_seed(&params, seed, zip32::AccountId::ZERO).unwrap();
+        assert!(
+            PreparedShieldedKeys::derive(&sk)
+                .bind(&[19; 64], &transparent, &mut export)
+                .is_err()
+        );
+    }
 }
 
 #[test]

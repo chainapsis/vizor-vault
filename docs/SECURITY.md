@@ -142,6 +142,8 @@ Vault may warn when OS radio/network indicators are active, while treating Airpl
 
 ## Offline app and offline device
 
-The app routes Key Switch and post-quantum shielded signing requests only on Testnet and Regtest. Mainnet remains blocked pending independent Hinoki review and verification that upstream clears witness advice containing `sk` and prover working memory on every exit.
+Vault reviews and signs NU9 Key Switch and shielded payment requests on Mainnet and Testnet. HWKS v15 carries no network, so the selected account determines the ZIP 32 coin type and recipient network. The signing round must match that account and network. Regtest is available only for raw HWKS.
+
+Mainnet deployment requires NU9 activation. Independent Hinoki review and verification of erasure of witness advice containing `sk` and prover working memory on every exit remain separate security work.
 
 QR is the sole product data channel. No network sync, RPC, proving, broadcast, telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport is permitted. Production builds exclude test custody and E2E actors.

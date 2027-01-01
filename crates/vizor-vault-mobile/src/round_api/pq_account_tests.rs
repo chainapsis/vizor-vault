@@ -313,6 +313,7 @@ fn selected_account_exports_keys_zero_and_one_on_both_networks() {
             let plain = shielded_export();
             let account = decoded(&plain);
             assert!(account.pq_keys.is_none());
+            assert!(account.shielded_pq_keys.is_some());
             assert!(account.same_account_and_fingerprint(&identity.account_export().unwrap()));
             assert_eq!(account.network, network);
             assert_eq!(

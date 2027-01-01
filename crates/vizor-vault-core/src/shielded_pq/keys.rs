@@ -1,8 +1,9 @@
-use super::{KeySwitchError as Error, Network, key_switch, signer};
+use super::{KeySwitchError as Error, Network, signer};
 use orchard::{
     hardware_wallet::{DeviceSecrets, TrapdoorSecret, bonsai_viewing_key},
     keys::{FullViewingKey, SpendingKey},
 };
+use zcash_protocol::consensus::NetworkConstants;
 use zeroize::Zeroizing;
 use zip32::AccountId;
 
@@ -17,12 +18,12 @@ pub struct Account {
 }
 
 impl Account {
-    /// The caller owns the seed and must wipe it. Both test networks use coin type 1.
+    /// The caller owns the seed and must wipe it.
     pub fn derive(network: Network, index: u32, seed: &[u8]) -> Result<Self, Error> {
-        key_switch::network(network)?;
         zip32::fingerprint::SeedFingerprint::from_seed(seed).ok_or(Error::InvalidKey)?;
         let id = AccountId::try_from(index).map_err(|_| Error::InvalidKey)?;
-        let sk = SpendingKey::from_zip32_seed(seed, 1, id).map_err(|_| Error::InvalidKey)?;
+        let sk = SpendingKey::from_zip32_seed(seed, network.network_type().coin_type(), id)
+            .map_err(|_| Error::InvalidKey)?;
         let legacy = FullViewingKey::from(&sk);
         let mut secrets = DeviceSecrets::derive(&sk);
         let public = signer(&mut secrets).public_key();
@@ -62,9 +63,6 @@ impl crate::signing_account::SigningAccountContext {
         ),
         Error,
     > {
-        if request.network() == vizor_vault_protocol::NetworkId::Mainnet {
-            return Err(Error::MainnetBlockedPendingAudit);
-        }
         let context = self.account_context();
         let keys = self
             .account_export()
@@ -72,7 +70,7 @@ impl crate::signing_account::SigningAccountContext {
             .as_ref()
             .ok_or(Error::InvalidKey)?;
         let view = Account {
-            network: Network::Testnet,
+            network: context.network().into(),
             index: context.account_index().value(),
             sk: None,
             legacy: context.orchard_fvk.clone(),

@@ -118,11 +118,6 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.requestSizeRefusalDetail,
   ),
-  ControllerMessageCode.mainnetBlockedPendingAudit => _refusal(
-    ScreenCopy.mainnetBlockedPendingAuditTitle,
-    ResultTone.warn,
-    detail: ScreenCopy.mainnetBlockedPendingAuditDetail,
-  ),
   ControllerMessageCode.hybridNotSupported => _refusal(
     ScreenCopy.hybridNotSupportedTitle,
     ResultTone.warn,

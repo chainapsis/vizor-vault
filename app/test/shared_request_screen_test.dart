@@ -674,7 +674,11 @@ Map<String, dynamic> _event(
   'result': result,
 };
 
-Map<String, dynamic> _shieldedRound(String mode) {
+Map<String, dynamic> _shieldedRound(
+  String mode, {
+  SpendNetwork network = SpendNetwork.testnet,
+}) {
+  final prefix = network == SpendNetwork.mainnet ? 'mainnet_' : '';
   final name = switch (mode) {
     'self' => 'self_upgrade',
     'max' => 'pay_and_upgrade_max',
@@ -683,7 +687,7 @@ Map<String, dynamic> _shieldedRound(String mode) {
     _ => throw ArgumentError.value(mode),
   };
   final envelope = jsonDecode(
-    File('../fixtures/app/nu9/$name.json').readAsStringSync(),
+    File('../fixtures/app/nu9/$prefix$name.json').readAsStringSync(),
   ) as Map<String, dynamic>;
   // Additional layout case derived from the one-recipient native review.
   if (mode == 'multiple') {
@@ -1333,10 +1337,6 @@ void main() {
   for (final (code, title) in [
     ('unsupported_request', ScreenCopy.unsupportedRequestRefusal),
     ('unsupported_version', ScreenCopy.updateRequestRefusal),
-    (
-      'mainnet_blocked_pending_audit',
-      ScreenCopy.mainnetBlockedPendingAuditTitle,
-    ),
     ('hybrid_not_supported', ScreenCopy.hybridNotSupportedTitle),
     ('unreviewable_memo', ScreenCopy.unreviewableMemoRefusal),
     ('round_continuation_unavailable', ScreenCopy.roundContinuationRefusal),
@@ -1399,12 +1399,6 @@ void main() {
       'hybrid_not_supported',
       ScreenCopy.hybridNotSupportedTitle,
       ScreenCopy.hybridNotSupportedDetail,
-      false,
-    ),
-    (
-      'mainnet_blocked_pending_audit',
-      ScreenCopy.mainnetBlockedPendingAuditTitle,
-      ScreenCopy.mainnetBlockedPendingAuditDetail,
       false,
     ),
     (
@@ -2031,15 +2025,17 @@ void main() {
     return value;
   }
 
-  for (final (mode, title, hero, debit) in [
-    ('self', 'Upgrade shielded keys', '0.0038', '0.0012'),
-    ('pay', 'Pay and upgrade', '0.0009', '0.0021'),
-    ('max', 'Pay and upgrade', '0.0038', '0.005'),
-    ('multiple', 'Pay and upgrade', '0.001', '0.0022'),
-    ('pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
+  for (final (network, mode, title, hero, debit) in [
+    (SpendNetwork.testnet, 'self', 'Upgrade shielded keys', '0.0038', '0.0012'),
+    (SpendNetwork.testnet, 'pay', 'Pay and upgrade', '0.0009', '0.0021'),
+    (SpendNetwork.testnet, 'max', 'Pay and upgrade', '0.0038', '0.005'),
+    (SpendNetwork.testnet, 'multiple', 'Pay and upgrade', '0.001', '0.0022'),
+    (SpendNetwork.testnet, 'pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
+    (SpendNetwork.mainnet, 'pay', 'Pay and upgrade', '0.0009', '0.0021'),
+    (SpendNetwork.mainnet, 'pq', ScreenCopy.reviewPayment, '0.00336', '0.004'),
   ]) {
-    testWidgets('NU9 $mode review and details testnet', (tester) async {
-      const network = SpendNetwork.testnet;
+    final mainnet = network == SpendNetwork.mainnet;
+    testWidgets('NU9 $mode review and details ${network.name}', (tester) async {
       final viewport = captureViewports[1];
       tester.view
         ..physicalSize = viewport.size
@@ -2048,11 +2044,11 @@ void main() {
       final value = rig(
         captureOverlay: true,
         expectedNetwork: network,
-        roundTransform: (_) => _shieldedRound(mode),
+        roundTransform: (_) => _shieldedRound(mode, network: network),
       );
       await _reachReview(tester, value, walletName: 'Main Vault');
       final frozen = value.controller.review;
-      const unit = 'TAZ';
+      final unit = mainnet ? 'ZEC' : 'TAZ';
       expect(find.text(title), findsOneWidget);
       expect(find.byType(SlideToApprove), findsOneWidget);
       final amount = tester.widget<AmountHero>(find.byType(AmountHero));
@@ -2068,7 +2064,8 @@ void main() {
       }
 
       void checkPayment() {
-        final content = _shieldedRound(mode)['content'] as Map;
+        final content =
+            _shieldedRound(mode, network: network)['content'] as Map;
         final payment = mode == 'pq'
             ? content['payment']
             : content['external_outputs'].first;
@@ -2149,7 +2146,10 @@ void main() {
       await tester.tap(link);
       await tester.pumpAndSettle();
       expect(find.byType(PaymentDetailsScreen), findsOneWidget);
-      expect(find.text('Zcash Testnet'), findsOneWidget);
+      expect(
+        find.text(mainnet ? 'Zcash Mainnet' : 'Zcash Testnet'),
+        findsOneWidget,
+      );
       expect(find.text('Main Vault'), findsOneWidget);
       expect(
         find.text('Post-quantum shielded'),

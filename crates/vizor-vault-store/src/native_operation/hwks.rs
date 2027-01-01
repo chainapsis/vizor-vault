@@ -116,8 +116,10 @@ mod tests {
         signing_round::{ShieldedAuthorization, SigningRoundRequestChild},
     };
 
-    // Synthetic Testnet HWKS v15 from the core host builders with the public
+    // Synthetic HWKS v15 from the core host builders with the public
     // 24-word zero-entropy vector, account zero and expiry 5,000,000.
+    const MAIN_PAY: &[u8] = include_bytes!("../../tests/hwks/mainnet-pay.hwks");
+    const MAIN_PAYMENT: &[u8] = include_bytes!("../../tests/hwks/mainnet-payment.hwks");
     const SELF: &[u8] = include_bytes!("../../tests/hwks/self.hwks");
     const PAY: &[u8] = include_bytes!("../../tests/hwks/pay.hwks");
     const MAX: &[u8] = include_bytes!("../../tests/hwks/max.hwks");
@@ -137,7 +139,7 @@ mod tests {
         body: &[u8],
     ) -> Result<PreparedHwksRound, KeySwitchError> {
         let account = identity.signing_account().account_export();
-        let format = if body == PAYMENT {
+        let format = if body == PAYMENT || body == MAIN_PAYMENT {
             RequestFormat::HwksPqShielded
         } else {
             RequestFormat::HwksKeySwitch
@@ -242,15 +244,46 @@ mod tests {
     }
 
     #[test]
-    fn hwks_mainnet_blocked_before_approval() {
+    fn mainnet_hwks_signs_only_for_the_reviewed_network() {
         let identity = vault(NetworkId::Mainnet)
             .process_viewing_identity()
             .unwrap();
-        for body in [SELF, PAY, MAX, PAYMENT] {
+        for body in [MAIN_PAY, MAIN_PAYMENT] {
+            let approve = || {
+                let prepared = prepare(&identity, body).unwrap();
+                let binding = prepared.binding();
+                prepared.approve(binding).unwrap()
+            };
+            let wrong = approve();
+            let lease = *wrong.lease_bytes();
+            let before = seed_derivations_on_this_thread();
             assert!(matches!(
-                prepare(&identity, body),
-                Err(KeySwitchError::MainnetBlockedPendingAudit)
+                vault(NetworkId::Testnet).finish_hwks_authorized(
+                    wrong,
+                    &lease,
+                    None,
+                    &identity,
+                    || ()
+                ),
+                Err(VaultSigningRoundFinishError::Round(
+                    SigningRoundFinishError::IdentityMismatch
+                ))
             ));
+            assert_eq!(seed_derivations_on_this_thread(), before);
+            let op = approve();
+            let lease = *op.lease_bytes();
+            let signed = vault(NetworkId::Mainnet)
+                .finish_hwks_authorized(op, &lease, None, &identity, || ())
+                .unwrap();
+            match signed.response().children()[0].authorization().unwrap() {
+                ShieldedAuthorization::KeySwitch(proof) => {
+                    assert!(body == MAIN_PAY && proof.len() > 50_000)
+                }
+                ShieldedAuthorization::PqShielded(signature) => assert!(
+                    body == MAIN_PAYMENT
+                        && signature.len() == vizor_vault_protocol::BONSAI_LITE_SIGNATURE_BYTES
+                ),
+            }
         }
     }
 }

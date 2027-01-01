@@ -64,8 +64,6 @@ String controllerMessageText(
   ControllerMessageCode.unsupportedRequest =>
     "Vizor Vault can’t read this signing request. ${ScreenCopy.prepareNewRequest}",
   ControllerMessageCode.unsupportedRequestVersion => "This signing request uses a format Vizor Vault doesn’t support. Update Vizor Vault, then create a new request in Vizor Wallet.",
-  ControllerMessageCode.mainnetBlockedPendingAudit =>
-    ScreenCopy.mainnetBlockedPendingAuditDetail,
   ControllerMessageCode.hybridNotSupported =>
     ScreenCopy.hybridNotSupportedDetail,
   ControllerMessageCode.unreviewableMemo =>

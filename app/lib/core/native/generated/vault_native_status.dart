@@ -79,11 +79,6 @@ enum VaultNativeStatus {
     'pq_transparent_not_owned',
   ),
   unreviewableMemo(35, VaultNativeStatusCategory.refusal, 'unreviewable_memo'),
-  mainnetBlockedPendingAudit(
-    36,
-    VaultNativeStatusCategory.refusal,
-    'mainnet_blocked_pending_audit',
-  ),
   hybridNotSupported(
     37,
     VaultNativeStatusCategory.refusal,
@@ -129,7 +124,6 @@ const vaultUnifiedScanRefusalNames = <String>{
   'mixed_purpose',
   'expiry_out_of_range',
   'unreviewable_memo',
-  'mainnet_blocked_pending_audit',
   'hybrid_not_supported',
 };
 
@@ -154,6 +148,5 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_sapling_new_funds',
   'vault_expiry_out_of_range',
   'vault_unreviewable_memo',
-  'vault_mainnet_blocked_pending_audit',
   'vault_hybrid_not_supported',
 };

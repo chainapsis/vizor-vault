@@ -38,7 +38,6 @@ enum ControllerMessageCode {
   unsupportedRequestVersion,
   roundContinuationUnavailable,
   saplingUnsupported,
-  mainnetBlockedPendingAudit,
   hybridNotSupported,
   unreviewableMemo,
   externalSaplingRecipient,

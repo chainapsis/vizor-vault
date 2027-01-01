@@ -1799,12 +1799,6 @@ final class SharedRequestController extends ChangeNotifier {
     NativeFailure()
         when _matchesRequestRefusal(
           failure,
-          VaultNativeStatus.mainnetBlockedPendingAudit,
-        ) =>
-      const ControllerMessage(ControllerMessageCode.mainnetBlockedPendingAudit),
-    NativeFailure()
-        when _matchesRequestRefusal(
-          failure,
           VaultNativeStatus.hybridNotSupported,
         ) =>
       const ControllerMessage(ControllerMessageCode.hybridNotSupported),
