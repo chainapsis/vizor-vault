@@ -398,7 +398,7 @@ describe('Companion UI verification truthfulness, PQ guard, amount validation & 
     expect(app.getStep()).toBe(1);
     expect(dom.byId.get('postQuantumGuide')!.hidden).toBe(false);
     scan(shielded);
-    expect(dom.byId.get('connectError')!.textContent).toContain('Shielded + post-quantum');
+    expect(dom.byId.get('connectError')!.textContent).toContain('Turn on Post-quantum transparent');
     const other = JSON.parse(
       readFileSync(new URL('./fixtures/mainnet-ironwood.json', import.meta.url), 'utf8')
     );
