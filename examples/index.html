@@ -143,19 +143,37 @@
           </div>
 
           <h1 class="stage-title connect-title">Choose a scenario</h1>
-          <div class="pill-switcher" role="tablist" aria-label="Scenario">
-            <button type="button" class="pill-btn is-active" data-scenario="shielded" role="tab" aria-selected="true">
-              Shielded Send
-            </button>
-            <button type="button" class="pill-btn" data-scenario="postQuantum" role="tab" aria-selected="false">
-              Post-quantum
-            </button>
-            <button type="button" class="pill-btn" data-scenario="verify-addr" role="tab" aria-selected="false">
-              Verify Address
-            </button>
-            <button type="button" class="pill-btn" data-scenario="wrong-net" role="tab" aria-selected="false">
-              Wrong Network
-            </button>
+          <div class="scenario-picker" role="tablist" aria-label="Scenario">
+            <p class="pill-group-label" id="scenarioGroupCurrent">Shielded &amp; post-quantum</p>
+            <div class="pill-switcher" role="group" aria-labelledby="scenarioGroupCurrent">
+              <button type="button" class="pill-btn is-active" data-scenario="shielded" role="tab" aria-selected="true">
+                Shielded Send
+              </button>
+              <button type="button" class="pill-btn" data-scenario="postQuantum" role="tab" aria-selected="false">
+                Post-quantum
+              </button>
+              <button type="button" class="pill-btn" data-scenario="verify-addr" role="tab" aria-selected="false">
+                Verify Address
+              </button>
+              <button type="button" class="pill-btn" data-scenario="wrong-net" role="tab" aria-selected="false">
+                Wrong Network
+              </button>
+            </div>
+            <p class="pill-group-label" id="scenarioGroupNu9">NU9 &amp; hybrid</p>
+            <div class="pill-switcher" role="group" aria-labelledby="scenarioGroupNu9">
+              <button type="button" class="pill-btn" data-scenario="key-upgrade" role="tab" aria-selected="false">
+                Key Upgrade
+              </button>
+              <button type="button" class="pill-btn" data-scenario="nu9-shielded" role="tab" aria-selected="false">
+                NU9 Shielded
+              </button>
+              <button type="button" class="pill-btn" data-scenario="hybrid-send" role="tab" aria-selected="false">
+                Hybrid Send
+              </button>
+              <button type="button" class="pill-btn" data-scenario="verify-hybrid" role="tab" aria-selected="false">
+                Verify Hybrid
+              </button>
+            </div>
           </div>
 
           <p class="step-instruction" id="stepInstruction"></p>
@@ -193,7 +211,7 @@
         </div>
 
         <div class="stage-media request-media">
-          <!-- Guard / Error Card (post-quantum missing PQ keys or live WASM build failure) -->
+          <!-- Guard / Error Card (missing post-quantum or NU9 keys, or live WASM build failure) -->
           <div class="guard-plate" id="stageGuardCard" hidden>
             <div class="guard-emblem" aria-hidden="true">
               <svg width="24" height="24" viewBox="0 0 24 24" fill="none">
@@ -222,6 +240,24 @@
           </div>
 
           <div class="qr-readout" id="qrReadout">0.25 ZEC · Ironwood · Frame 1/5</div>
+
+          <!-- Verify Hybrid: the full address beside its single QR -->
+          <div class="address-panel" id="addressPanel" hidden>
+            <div class="address-actions">
+              <button type="button" class="address-action" id="qrZoomBtn" aria-pressed="false">Enlarge QR</button>
+              <span class="density-slash" aria-hidden="true">/</span>
+              <button type="button" class="address-action" id="copyAddressBtn">Copy address</button>
+            </div>
+            <textarea
+              class="address-text"
+              id="addressText"
+              rows="3"
+              readonly
+              spellcheck="false"
+              autocomplete="off"
+              aria-label="Hybrid receive address"
+            ></textarea>
+          </div>
 
           <div class="qr-controls" id="qrControls">
             <div class="density-group" aria-label="QR Density">
@@ -315,7 +351,7 @@
             <dd class="kv-val" id="kvBinding"></dd>
           </div>
           <div class="kv-row">
-            <dt class="kv-key">Signature digest</dt>
+            <dt class="kv-key" id="kvDigestLabel">Signature digest</dt>
             <dd class="kv-val" id="kvDigest"></dd>
           </div>
           <div class="kv-row">

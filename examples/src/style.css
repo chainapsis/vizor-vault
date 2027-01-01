@@ -682,11 +682,31 @@ body {
   }
 }
 
+.scenario-picker {
+  width: 100%;
+  margin-top: 14px;
+  display: grid;
+  gap: 6px;
+}
+
+.pill-group-label {
+  margin: 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+}
+
+.pill-switcher + .pill-group-label {
+  margin-top: 8px;
+}
+
 .pill-switcher {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   width: 100%;
-  margin-top: 16px;
   gap: 4px;
   padding: 4px;
   border-radius: 18px;
@@ -694,6 +714,7 @@ body {
 }
 
 .pill-btn {
+  min-width: 0;
   background: transparent;
   border: none;
   border-radius: 14px;
@@ -828,6 +849,106 @@ body {
   height: 100%;
   display: block;
   shape-rendering: crispEdges;
+}
+
+/* Verify Hybrid: a 2,626-character address is one version 38 QR, which needs
+   more room than a request frame to stay scannable. */
+.qr-plate.is-dense {
+  max-width: 520px;
+  padding: 10px;
+}
+
+@media (min-width: 840px) {
+  .stage.is-dense-qr {
+    max-width: 1040px;
+  }
+
+  .stage.is-dense-qr .split-card {
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 520px);
+    gap: 44px;
+  }
+
+  .stage.is-dense-qr .request-media {
+    grid-template-columns: minmax(0, 520px);
+  }
+}
+
+.qr-plate.is-zoomed {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  width: auto;
+  max-width: none;
+  aspect-ratio: auto;
+  padding: 12px;
+  border-radius: 0;
+  box-shadow: none;
+  cursor: zoom-out;
+}
+
+.qr-plate.is-zoomed .qr-svg {
+  width: min(100%, calc(100vh - 24px));
+  width: min(100%, calc(100dvh - 24px));
+  height: auto;
+  aspect-ratio: 1 / 1;
+}
+
+.address-panel {
+  margin-top: 8px;
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.address-panel[hidden] {
+  display: none;
+}
+
+.address-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-size: 12.5px;
+}
+
+.address-action {
+  background: none;
+  border: none;
+  padding: 5px 3px;
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+
+.address-action:hover {
+  opacity: 0.72;
+}
+
+.address-text {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: 62px;
+  padding: 8px 10px;
+  border: none;
+  border-radius: 12px;
+  background: var(--canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--ink-secondary);
+  word-break: break-all;
+  resize: none;
+}
+
+.address-text:focus {
+  outline: none;
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 
 .qr-readout {

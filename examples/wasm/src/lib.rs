@@ -50,6 +50,12 @@ use zcash_protocol::{
     value::Zatoshis,
 };
 
+mod nu9;
+pub use nu9::{
+    BuiltHwksOutput, build_key_upgrade_request, build_nu9_payment_request, derive_hybrid_address,
+    verify_hwks_response,
+};
+
 const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x61; 32];
 const SYNTHETIC_PQ_RECIPIENT_KEY: [u8; 40] = [0x73; 40];
 

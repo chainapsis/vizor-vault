@@ -53,11 +53,19 @@ export function loadSampleTestnetAccount(): AccountExport {
   return account;
 }
 
-export type DemoScenario = 'shielded' | 'postQuantum' | 'verify-addr' | 'wrong-net';
+export type DemoScenario =
+  | 'shielded'
+  | 'postQuantum'
+  | 'verify-addr'
+  | 'wrong-net'
+  | 'key-upgrade'
+  | 'nu9-shielded'
+  | 'hybrid-send'
+  | 'verify-hybrid';
 
 export function buildDemoSigningRequest(params: {
   account: AccountExport;
-  scenario: Exclude<DemoScenario, 'verify-addr'>;
+  scenario: 'shielded' | 'postQuantum' | 'wrong-net';
   amountZec: string;
   memo: string;
 }): SigningRoundRequest {

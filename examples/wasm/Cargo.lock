@@ -996,6 +996,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
+name = "maybe-rayon"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8ea1f30cedd69f0a2954655f7188c6a834246d2bcf1e315e2ac40c4b24dc9519"
+dependencies = [
+ "cfg-if",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1704,6 +1713,7 @@ dependencies = [
  "zakura-transparent",
  "zcashlabs-shardtree",
  "zip32 0.2.1",
+ "zpq-blake2-144",
 ]
 
 [[package]]
@@ -1926,9 +1936,13 @@ version = "8.0.0-alpha.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "807203bb5b586c68f2b12027398d5f0d4121daaf110ffee60bf62120f8c8aa40"
 dependencies = [
+ "blake2b_simd",
  "ff",
  "group",
+ "maybe-rayon",
+ "rand 0.10.5",
  "rand_core 0.10.1",
+ "tracing",
  "zakura-pasta-curves",
 ]
 
@@ -1973,11 +1987,15 @@ dependencies = [
  "bip32",
  "blake2b_simd",
  "bs58",
+ "chacha20",
+ "chacha20poly1305",
  "corez",
  "libcrux-ml-kem",
  "nonempty",
+ "rand 0.10.5",
  "secrecy",
  "zakura-address",
+ "zakura-note-encryption",
  "zakura-orchard",
  "zakura-protocol",
  "zakura-sapling-crypto",
@@ -2020,6 +2038,7 @@ checksum = "fe5214b4acd000aa18e9ce3623082123f0d85b78ab2e7041fa7d08e52a12bc82"
 dependencies = [
  "aes",
  "blake2b_simd",
+ "blake2s_simd",
  "corez",
  "fpe",
  "getset",
@@ -2033,8 +2052,10 @@ dependencies = [
  "subtle",
  "tracing",
  "zakura-hinoki",
+ "zakura-jubjub",
  "zakura-note-encryption",
  "zakura-orchard-legacy",
+ "zakura-sapling-crypto",
  "zcash_spec",
  "zeroize",
  "zip32 0.2.1",

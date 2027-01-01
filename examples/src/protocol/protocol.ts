@@ -343,6 +343,11 @@ export interface AccountExport {
   accountCommitment: Uint8Array;
   displayName?: string;
   pqKeys?: AccountPqKeys;
+  /**
+   * True when the export carries NU9 shielded keys whose binding signature verified.
+   * The keys themselves stay in `rawProtobuf` for the WASM engine.
+   */
+  shieldedPqKeysVerified?: boolean;
   /** Derived transparent P2PKH external child 0/0 address if UFVK contains a transparent key. */
   derivedTransparentAddress?: string;
   /** Optional known Orchard Unified Address (provided for bundled sample account). */
@@ -351,6 +356,11 @@ export interface AccountExport {
   isSample?: boolean;
   /** Exact canonical `Account` Protobuf bytes for passing to the Phase 2 WASM engine. */
   rawProtobuf?: Uint8Array;
+}
+
+/** The account can build the NU9 key upgrade, payments and its hybrid address. */
+export function hasShieldedPqKeys(account: AccountExport | null | undefined): boolean {
+  return account?.shieldedPqKeysVerified === true;
 }
 
 export function hasVerifiedPqKeys(
@@ -491,6 +501,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
   }
 
   // Keep shielded material in the canonical body only. It does not enable ZIP 333.
+  let shieldedPqKeysVerified = false;
   if (rawShielded) {
     if (ufvkDecodeError || !transparentPubKey) {
       throw new Error('Shielded key binding requires a transparent account key');
@@ -523,6 +534,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
     if (!verifyPqBindingSignature(digest, signature, transparentPubKey)) {
       throw new Error('Invalid shielded PQ key binding signature');
     }
+    shieldedPqKeysVerified = true;
   }
 
   let pqKeys: AccountPqKeys | undefined;
@@ -611,6 +623,7 @@ export function decodeAccountExportProtobuf(body: Uint8Array): AccountExport {
     accountCommitment,
     displayName,
     pqKeys,
+    ...(shieldedPqKeysVerified ? { shieldedPqKeysVerified } : {}),
     derivedTransparentAddress,
     rawProtobuf: body.slice(),
   };
@@ -1151,6 +1164,8 @@ export interface VerificationResult {
   cryptoVerified: boolean;
   /** Verification path that produced this result. */
   verificationMode?: VerificationMode;
+  /** What Vault returned. Absent for the action signatures of a PCZT. */
+  authorization?: 'key-switch-proof' | 'pq-shielded-signature';
   roundDigestHex: string;
   signatureDigestHex: string;
   reviewHashHex: string;
@@ -1179,10 +1194,16 @@ export function describeVerificationOutcome(result: VerificationResult): Verific
     };
   }
   if (result.cryptoVerified === true) {
+    const [title, subtitle] =
+      result.authorization === 'key-switch-proof'
+        ? ['Key upgrade verified', 'The device proof opens this key upgrade’s commitment for the exact request.']
+        : result.authorization === 'pq-shielded-signature'
+          ? ['Signature verified', 'The post-quantum signature covers the exact NU9 request.']
+          : ['Signature verified', 'Cryptographic proof matched the exact PCZT request.'];
     return {
       tone: 'verified',
-      title: 'Signature verified',
-      subtitle: 'Cryptographic proof matched the exact PCZT request.',
+      title,
+      subtitle,
       bindingStatusLabel: 'Matched',
       footnote: 'Offline verification complete. Real broadcasting happens in Vizor Wallet.',
     };
