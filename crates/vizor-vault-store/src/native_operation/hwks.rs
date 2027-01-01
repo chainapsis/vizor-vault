@@ -128,6 +128,12 @@ mod tests {
     const MAX: &[u8] = include_bytes!("../../tests/hwks/max.hwks");
     const PAYMENT: &[u8] = include_bytes!("../../tests/hwks/payment.hwks");
 
+    // The device prover permits one proof per process. Keep other test work parallel.
+    fn enter_key_switch() -> std::sync::MutexGuard<'static, ()> {
+        static PROVER: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        PROVER.lock().unwrap()
+    }
+
     fn vault(network: NetworkId) -> VaultMaterial {
         let mut words = [0u16; 24];
         words[23] = 102;
@@ -221,7 +227,7 @@ mod tests {
             let op = make();
             let lease = *op.lease_bytes();
             let signed = vault(NetworkId::Testnet)
-                .finish_hwks_authorized(op, &lease, None, &identity, || ())
+                .finish_hwks_authorized(op, &lease, None, &identity, enter_key_switch)
                 .unwrap();
             assert_eq!(
                 signed.response().limit(),
@@ -282,7 +288,7 @@ mod tests {
             let op = approve();
             let lease = *op.lease_bytes();
             let signed = vault(NetworkId::Mainnet)
-                .finish_hwks_authorized(op, &lease, None, &identity, || ())
+                .finish_hwks_authorized(op, &lease, None, &identity, enter_key_switch)
                 .unwrap();
             match signed.response().children()[0].authorization().unwrap() {
                 ShieldedAuthorization::KeySwitch(proof) => {

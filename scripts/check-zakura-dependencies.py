@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Require one coordinated Zakura source family in the workspace and WASM example.
 
-The nu9 branch uses exact Git revisions until the Common 8 crates.io RC.
-Check both Cargo's requested rev and resolved commit in each source ID.
+Only the test host uses the unpublished transaction wire crate. Check both
+the requested revision and the commit Cargo resolved for that exception.
 """
 
 from pathlib import Path
@@ -12,13 +12,12 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-COMMON_REV = "d13e42e5da085e49c42656e322e450e571b7eaca"
-WALLET_REV = "00184698c5ec0afdeaef6d122cc3110169f07c63"
-COMMON = f"git+https://github.com/zakura-core/common.git?rev={COMMON_REV}#{COMMON_REV}"
-WALLET = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={WALLET_REV}#{WALLET_REV}"
+WIRE = "zakura-transaction-wire"
+WIRE_REV = "2c7628ba6386af63cbc6352f0f605d560160e90f"
+WIRE_SOURCE = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={WIRE_REV}"
 
-COMMON_VERSIONS = {
-    f"zakura-{name}": "8.0.0-alpha.10"
+REGISTRY_VERSIONS = {
+    f"zakura-{name}": "8.0.0-alpha.12"
     for name in (
         "address", "bellman", "bls12-381", "equihash", "halo2-gadgets",
         "halo2-poseidon", "halo2-proofs", "jubjub", "keys", "note-encryption",
@@ -27,29 +26,38 @@ COMMON_VERSIONS = {
         "sinsemilla", "transparent", "zip321",
     )
 }
-COMMON_VERSIONS.update({"zakura-hinoki": "0.6.0", "zakura-zcash-script": "0.0.5"})
-WALLET_VERSIONS = {
-    "zakura-transaction-wire": "0.1.0",
-    "zakura-client-backend": "0.3.0-alpha.1",
-    "zakura-client-sqlite": "0.3.0-alpha.1",
+REGISTRY_VERSIONS.update({
+    f"zakura-{name}": "0.3.0-alpha.2"
+    for name in (
+        "client-backend", "client-sqlite", "one-time-ivk", "pczt", "pir-protocol", "pq-keys",
+    )
+})
+REGISTRY_VERSIONS.update({
+    "zakura-hinoki": "0.7.1",
+    "zakura-zcash-script": "0.0.5",
     "zakura-filters": "0.0.1-rc2",
-    "zakura-one-time-ivk": "0.3.0-alpha.1",
-    "zakura-pczt": "0.3.0-alpha.1",
-    "zakura-pir-protocol": "0.3.0-alpha.1",
-    "zakura-pq-keys": "0.3.0-alpha.1",
-}
-REGISTRY_VERSIONS = {
     "zpq-blake2-144": "0.1.0-alpha.1",
     "zpq-blake2-160": "0.5.0-alpha.2",
     "zpq-blake2-core": "0.1.0-alpha.1",
-}
-EXPECTED = {
-    name: (source, version)
-    for source, versions in (
-        (COMMON, COMMON_VERSIONS), (WALLET, WALLET_VERSIONS), (CRATES_IO, REGISTRY_VERSIONS),
-    )
-    for name, version in versions.items()
-}
+})
+EXPECTED = {name: (CRATES_IO, version) for name, version in REGISTRY_VERSIONS.items()}
+EXPECTED[WIRE] = (f"{WIRE_SOURCE}#{WIRE_REV}", "0.1.0")
+
+
+def manifest_violations(package):
+    errors = []
+    is_host = package["name"] == "vizor-vault-test-host"
+    if is_host and not any(d["name"] == WIRE for d in package["dependencies"]):
+        errors.append("test host must pin transaction wire")
+    for dep in package["dependencies"]:
+        name = dep["name"]
+        if name == WIRE:
+            if not is_host or dep["source"] != WIRE_SOURCE:
+                errors.append(f"unexpected transaction wire dependency: {package['name']}")
+        elif name in REGISTRY_VERSIONS:
+            if dep["source"] != CRATES_IO or dep["req"] != "=" + REGISTRY_VERSIONS[name]:
+                errors.append(f"expected exact crates.io pin: {package['name']}/{name}")
+    return errors
 
 
 def violations(lock, third_party_exists):
@@ -57,7 +65,11 @@ def violations(lock, third_party_exists):
     if third_party_exists:
         errors.append("third_party must be absent")
     seen = set()
+    has_host = False
     for package in lock["packages"]:
+        if package["id"] in lock["workspace_members"]:
+            errors.extend(manifest_violations(package))
+            has_host |= package["name"] == "vizor-vault-test-host"
         name = package["name"]
         if not name.startswith(("zakura-", "zpq-")):
             continue
@@ -72,9 +84,14 @@ def violations(lock, third_party_exists):
             errors.append(f"uncoordinated source: {name} {package['version']}")
         if package["version"] != version:
             errors.append(f"unexpected version: {name} {package['version']}")
-    for required in ("zakura-protocol", "zakura-primitives", "zakura-pczt", "zakura-keys"):
+    for required in (
+        "zakura-protocol", "zakura-primitives", "zakura-pczt", "zakura-keys",
+        "zakura-hinoki", "zakura-zcash-script",
+    ):
         if required not in seen:
             errors.append(f"missing family member: {required}")
+    if (WIRE in seen) != has_host:
+        errors.append("transaction wire must be present only with the test host")
     return errors
 
 
