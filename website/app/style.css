@@ -1,0 +1,876 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/lib/default-colors.css";
+@import "fumadocs-ui/css/preset.css";
+@font-face {
+  font-family: Geist;
+  src: url(/Geist-Regular.ttf);
+}
+@font-face {
+  font-family: Geist;
+  font-weight: 600 900;
+  src: url(/Geist-SemiBold.ttf);
+}
+@font-face {
+  font-family: GeistMono;
+  src: url(/GeistMono-Regular.ttf);
+}
+@font-face {
+  font-family: VaultSerif;
+  src: url(/YoungSerif-Medium.ttf);
+  font-display: swap;
+}
+@theme {
+  --font-sans: Geist, sans-serif;
+  --font-mono: GeistMono, monospace;
+}
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+/* The app's colours (app/lib/core/design/theme/tokens.dart) and its rule:
+   neutral first, crimson only for links and marks. */
+:root {
+  --color-fd-background: #f7f7f7;
+  --color-fd-foreground: #141818;
+  --color-fd-card: #fff;
+  --color-fd-muted: #ebebeb;
+  --color-fd-muted-foreground: #626767;
+  --color-fd-border: #e1e1e1;
+  --color-fd-primary: #a83861;
+  --color-fd-popover: var(--color-fd-card);
+  --color-fd-secondary: var(--color-fd-muted);
+  --color-fd-accent: var(--color-fd-muted);
+  --color-fd-card-foreground: var(--color-fd-foreground);
+  --color-fd-popover-foreground: var(--color-fd-foreground);
+  --color-fd-secondary-foreground: var(--color-fd-foreground);
+  --color-fd-accent-foreground: var(--color-fd-foreground);
+  --line: var(--color-fd-border);
+  /* The hero, the code and the diagram are dark in both themes. */
+  --panel: #141818;
+  --cloud: 247 247 247;
+  --mark: #ee568d;
+}
+.dark {
+  --color-fd-background: #1b1f1f;
+  --color-fd-foreground: #f7f7f7;
+  --color-fd-card: #232828;
+  --color-fd-muted: #2d3232;
+  --color-fd-muted-foreground: #a3a4a4;
+  --color-fd-border: #353a3a;
+  --color-fd-primary: #d9718f;
+}
+.brand,
+.tools,
+.actions,
+.actions button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.brand {
+  font-size: 19px;
+  letter-spacing: -0.7px;
+  font-weight: 600;
+}
+.tools {
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 600;
+}
+#nd-page h1 {
+  font:
+    clamp(36px, 4vw, 46px) / 1.1 VaultSerif,
+    serif;
+  letter-spacing: -0.03em;
+}
+.actions {
+  position: relative;
+  background: var(--color-fd-card);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--color-fd-muted-foreground);
+  gap: 0;
+  font-weight: 400;
+}
+.actions button,
+.actions a,
+.actions summary {
+  padding: 7px 10px;
+  cursor: pointer;
+  display: flex;
+}
+.actions summary {
+  border-left: 1px solid var(--line);
+}
+.actions details div {
+  position: absolute;
+  right: 0;
+  top: 110%;
+  z-index: 20;
+  width: min(236px, 85vw);
+  padding: 7px;
+  background: var(--color-fd-card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: 0 8px 30px #0001;
+  font-size: 14px;
+}
+.actions :is(button, a, summary):hover {
+  color: var(--color-fd-foreground);
+}
+.guide {
+  overflow-wrap: anywhere;
+  line-height: 1.75;
+}
+.guide h2,
+.guide h3 {
+  letter-spacing: -0.025em;
+}
+.guide a {
+  color: var(--color-fd-primary);
+  text-underline-offset: 4px;
+}
+.guide > p:first-child {
+  margin-top: 0;
+  font-size: 18px;
+  color: var(--color-fd-muted-foreground);
+}
+.guide blockquote {
+  position: relative;
+  background: var(--color-fd-card);
+  border: 1px solid var(--line);
+  padding: 1px 18px 1px 38px;
+  border-radius: 16px;
+  font-size: 15px;
+  font-style: normal;
+  font-weight: 400;
+}
+.guide blockquote:before {
+  content: "";
+  position: absolute;
+  left: 18px;
+  top: 24px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--mark);
+}
+.sample,
+.sequence {
+  background: var(--panel);
+  color: rgb(var(--cloud));
+  border-radius: 18px;
+}
+.sample {
+  overflow: hidden;
+  margin: 20px 0;
+}
+.sample figcaption {
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 20px;
+  border-bottom: 1px solid rgb(var(--cloud) / 0.1);
+  color: rgb(var(--cloud) / 0.6);
+  font: 12px GeistMono;
+  text-transform: uppercase;
+  margin: 0;
+}
+.sample button {
+  cursor: pointer;
+}
+.sample pre {
+  overflow: auto;
+  padding: 18px 4px;
+  margin: 0;
+  font: 13px/1.7 GeistMono;
+  white-space: pre;
+}
+.shiki {
+  background: none !important;
+}
+/* Comments carry instructions here, and the theme's grey is too dim. */
+.shiki span[style*="#6A737D"] {
+  color: #969d9d !important;
+}
+.sequence {
+  display: grid;
+  grid-template-columns: 1fr 30% 1fr;
+  padding: 24px 16px;
+  align-items: center;
+  text-align: center;
+  gap: 22px 0;
+  font-size: clamp(12px, 2vw, 14px);
+}
+.sequence b {
+  background: rgb(var(--cloud) / 0.08);
+  border-radius: 12px;
+  padding: 10px 0;
+}
+.sequence b + b {
+  grid-column: 3;
+}
+.sequence small,
+.sequence i {
+  display: block;
+}
+.sequence small {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgb(var(--cloud) / 0.6);
+}
+.sequence strong {
+  color: var(--mark);
+}
+.sequence i {
+  font: 28px/1 Geist;
+}
+.sequence footer {
+  grid-column: 1/-1;
+  border-top: 1px solid rgb(var(--cloud) / 0.12);
+  padding-top: 16px;
+}
+.guide table {
+  display: table;
+  width: 100%;
+  background: var(--color-fd-card);
+  border-color: var(--line);
+  border-radius: 16px;
+}
+.guide :is(td, th) {
+  min-width: 130px;
+  padding: 12px 18px;
+  border-inline: 0;
+  background: none;
+  vertical-align: top;
+}
+.guide th {
+  color: var(--color-fd-muted-foreground);
+}
+/* Narrow screens scroll a wide table instead of the page. */
+@container (max-width: 609px) {
+  .guide table {
+    display: block;
+    overflow: auto;
+  }
+}
+.brand img {
+  border-radius: 7px;
+}
+.guide blockquote p {
+  margin: 13px 0;
+}
+.guide blockquote p:before,
+.guide blockquote p:after {
+  content: none;
+}
+.guide .sample pre code {
+  color: inherit;
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  font: inherit;
+  white-space: pre;
+}
+.guide .sample pre code:before,
+.guide .sample pre code:after {
+  content: none;
+}
+:root {
+  --fd-banner-height: 68px;
+}
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: var(--color-fd-background);
+  border-bottom: 1px solid var(--line);
+}
+.landing .top {
+  position: static;
+  border: 0;
+}
+.mast,
+.mast nav:not([popover]),
+.landing-controls,
+.find-docs {
+  display: flex;
+  align-items: center;
+}
+/* As wide as the guide pages, or as the text on the landing page. */
+.mast {
+  min-height: var(--fd-banner-height);
+  max-width: 97rem;
+  margin: auto;
+  padding-inline: 24px;
+  gap: clamp(24px, 6vw, 90px);
+}
+.landing .mast {
+  width: min(1140px, 90%);
+  padding: 0;
+}
+.mast nav:not([popover]) {
+  gap: 32px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.mast nav:not([popover]) a {
+  display: grid;
+  align-items: center;
+  min-height: var(--fd-banner-height);
+  border-block: 2px solid transparent;
+  color: var(--color-fd-muted-foreground);
+}
+.mast nav:not([popover]) a:is(:hover, [aria-current]) {
+  color: var(--color-fd-foreground);
+}
+.mast nav:not([popover]) a[aria-current] {
+  border-bottom-color: var(--color-fd-primary);
+}
+.landing-controls {
+  margin-left: auto;
+  gap: 14px;
+}
+.find-docs {
+  gap: 10px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--color-fd-card);
+  font-size: 14px;
+  color: var(--color-fd-muted-foreground);
+}
+.find-docs kbd {
+  margin-left: 38px;
+  font-size: 12px;
+}
+.switch-mode,
+.open-menu {
+  padding: 8px;
+}
+.mast button {
+  cursor: pointer;
+}
+.mast button:hover {
+  color: var(--color-fd-foreground);
+}
+.open-menu {
+  display: none;
+}
+#menu {
+  inset: calc(var(--fd-banner-height) + 4px) 10px auto;
+  width: auto;
+  max-height: calc(100dvh - var(--fd-banner-height) - 14px);
+  overscroll-behavior: contain;
+  padding: 8px;
+  background: var(--color-fd-card);
+  color: var(--color-fd-foreground);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 20px 60px #0003;
+}
+#menu :is(strong, a) {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+#menu strong {
+  padding-bottom: 4px;
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
+}
+#menu a[aria-current] {
+  background: var(--color-fd-muted);
+  font-weight: 600;
+}
+@media (max-width: 1000px) {
+  .find-docs kbd {
+    display: none;
+  }
+  .mast nav:not([popover]) {
+    gap: 18px;
+  }
+}
+@media (max-width: 767px) {
+  :root {
+    --fd-banner-height: 60px;
+  }
+  .mast {
+    padding-inline: 16px;
+    gap: 0;
+  }
+  .mast nav:not([popover]),
+  .mast .find-docs span {
+    display: none;
+  }
+  .mast .find-docs {
+    padding: 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+  .landing-controls {
+    gap: 6px;
+  }
+  .open-menu {
+    display: block;
+    margin: 0 -8px 0 6px;
+  }
+}
+/* Keeps headings and focused controls clear of the sticky header. */
+html:has(#nd-docs-layout) {
+  scroll-padding-top: calc(var(--fd-banner-height) + 60px);
+}
+
+#nd-sidebar {
+  background: none;
+}
+a[data-active="true"][aria-current="page"] {
+  background: var(--color-fd-muted);
+  color: var(--color-fd-foreground);
+  font-weight: 600;
+}
+#nd-toc a[data-active="true"] {
+  color: var(--color-fd-foreground);
+}
+
+div:has(> .guide) {
+  container-type: inline-size;
+}
+.guide .screens {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6%;
+  padding: 24px 16px;
+  background: var(--color-fd-muted);
+  border-radius: 24px;
+}
+.shot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(100%, 230px);
+}
+.shot button {
+  position: relative;
+  display: block;
+  width: 100%;
+  cursor: zoom-in;
+  border-radius: 18px;
+  box-shadow: 0 8px 20px #0002;
+  overflow: hidden;
+  border: 1px solid var(--line);
+}
+.shot button:after {
+  content: "";
+  position: absolute;
+  bottom: 10px;
+  right: 10px;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #141818dd
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' stroke='white' fill='none' stroke-width='1.6'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='m12 12 6 6M5 8h6M8 5v6'/%3E%3C/svg%3E")
+    center/16px no-repeat;
+}
+.guide .capture {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 0;
+  border-radius: 0;
+}
+html:not(.dark) .guide .capture-dark,
+.dark .guide .capture-light {
+  display: none;
+}
+.caption {
+  display: block;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--color-fd-foreground);
+  text-wrap: pretty;
+}
+.guide:has(.illustrated) {
+  display: flow-root;
+}
+.illustrated {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.illustrated .screens,
+.illustrated ol {
+  margin-top: 0;
+}
+@container (min-width:610px) {
+  .illustrated {
+    display: contents;
+  }
+  .illustrated .screens {
+    float: right;
+    width: min(35%, 255px);
+    margin: 0 0 22px 28px;
+    padding: 16px;
+  }
+  /* Two screenshots side by side would squeeze the steps between them. */
+  .guide h2:has(+ .illustrated) {
+    clear: right;
+  }
+}
+.viewer {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: white;
+  max-width: 96vw;
+  max-height: 96dvh;
+  overflow: auto;
+}
+.viewer::backdrop {
+  background: #08080be6;
+}
+body:has(.viewer[open]) {
+  overflow: hidden;
+}
+.viewer img {
+  width: auto;
+  max-width: 92vw;
+  max-height: none;
+  border-radius: 18px;
+  margin: auto;
+}
+.viewer button {
+  background: #18181b;
+  padding: 5px 10px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.guide ol li {
+  margin-bottom: 16px;
+}
+.guide strong {
+  font-weight: 600;
+}
+.guide .phone {
+  margin-right: 4px;
+  padding: 2px 9px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: var(--color-fd-card);
+  font-size: 13px;
+}
+@media (max-width: 480px) {
+  .tools {
+    font-size: 12px;
+  }
+}
+.crumbs,
+.read-info,
+.viewer-nav,
+.query,
+.filters,
+.next-pages,
+.missing nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.crumbs {
+  flex-wrap: wrap;
+  gap: 4px;
+  font-weight: 400;
+  color: var(--color-fd-muted-foreground);
+}
+.crumbs a:after {
+  content: "/";
+  padding: 0 5px 0 9px;
+  color: var(--color-fd-muted-foreground);
+}
+.crumbs span,
+.crumbs a:hover {
+  color: var(--color-fd-foreground);
+}
+.missing nav a {
+  color: var(--color-fd-primary);
+}
+.read-info {
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
+  margin-bottom: 14px;
+}
+.read-info span + span:before {
+  content: "·";
+  margin-right: 10px;
+}
+.actions {
+  flex-shrink: 0;
+}
+.actions details :is(a, button) {
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 6px;
+}
+.actions details small {
+  display: block;
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+  padding: 10px;
+  line-height: 1.5;
+  color: var(--color-fd-muted-foreground);
+}
+.actions summary {
+  list-style: none;
+}
+.copy-status:not(:empty) {
+  position: fixed;
+  bottom: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--color-fd-foreground);
+  color: var(--color-fd-background);
+  padding: 12px 18px;
+  font-size: 14px;
+  border-radius: 14px;
+  z-index: 80;
+  text-align: center;
+  width: max-content;
+  max-width: 90vw;
+}
+.viewer-nav {
+  position: sticky;
+  top: 0;
+  padding-bottom: 8px;
+  font-size: 14px;
+}
+.viewer-nav button:last-child {
+  margin-left: auto;
+}
+.section-tools {
+  display: inline-flex;
+  vertical-align: middle;
+  gap: 2px;
+  margin-left: 9px;
+}
+.section-tools button {
+  color: var(--color-fd-muted-foreground);
+  font: 13px Geist;
+  padding: 6px 8px;
+  cursor: pointer;
+  border-radius: 7px;
+}
+.section-tools button:first-child {
+  font-size: 16px;
+}
+@media (hover: hover) {
+  .guide :is(h2, h3):not(:hover, :focus-within) .section-tools {
+    opacity: 0;
+  }
+}
+.section-tools button:hover,
+.filters button[aria-pressed="true"] {
+  background: var(--color-fd-muted);
+  color: var(--color-fd-foreground);
+}
+.finder button,
+.missing button {
+  cursor: pointer;
+}
+.next-pages {
+  margin-top: 28px;
+  justify-content: space-between;
+  align-items: stretch;
+  font-size: 15px;
+  font-weight: 600;
+}
+.next-pages a {
+  width: 49%;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--color-fd-card);
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.next-pages a:hover {
+  border-color: var(--color-fd-muted-foreground);
+}
+.next-pages a:has(small):last-child:not(:first-child),
+.next-pages a[rel="next"] {
+  text-align: right;
+  margin-left: auto;
+}
+.next-pages small {
+  display: block;
+  font-size: 13px;
+  color: var(--color-fd-muted-foreground);
+  font-weight: 400;
+  margin-bottom: 4px;
+}
+.finder {
+  margin: 9dvh auto auto;
+  max-height: 80dvh;
+  width: min(620px, 94vw);
+  background: var(--color-fd-card);
+  color: var(--color-fd-foreground);
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  padding: 0;
+  box-shadow: 0 20px 100px #0003;
+}
+.finder::backdrop {
+  background: #11131d66;
+  backdrop-filter: blur(4px);
+}
+body:has(.finder[open]) {
+  overflow: hidden;
+}
+.query {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+}
+.query input {
+  width: 100%;
+  min-width: 0;
+  outline: none;
+  font-size: 16px;
+}
+.query button,
+.filters button {
+  padding: 7px 10px;
+  border-radius: 8px;
+}
+.filters {
+  padding: 10px;
+  gap: 3px;
+  font-size: 13px;
+  flex-wrap: wrap;
+}
+#matches {
+  overflow: auto;
+  max-height: 52dvh;
+  padding: 0 8px;
+  overscroll-behavior: contain;
+}
+#matches a {
+  display: grid;
+  gap: 3px;
+  padding: 12px;
+  border-radius: 10px;
+  margin-bottom: 6px;
+}
+#matches [aria-selected="true"],
+#matches a:hover {
+  background: var(--color-fd-muted);
+}
+#matches small {
+  color: var(--color-fd-muted-foreground);
+  font-size: 12px;
+}
+#matches span,
+.empty-search {
+  color: var(--color-fd-muted-foreground);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.empty-search {
+  padding: 14px 20px 24px;
+}
+.missing {
+  margin: 14vh auto;
+  width: min(90%, 600px);
+  display: grid;
+  gap: 22px;
+}
+.missing > small {
+  margin-top: 28px;
+  font: 16px GeistMono;
+  color: var(--color-fd-primary);
+}
+.missing h1 {
+  font:
+    clamp(36px, 5vw, 60px) / 1.1 VaultSerif,
+    serif;
+  letter-spacing: -0.03em;
+}
+.missing nav {
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.missing .landing-controls {
+  margin: 0;
+}
+@media (max-width: 600px) {
+  .tools .crumbs {
+    max-width: 54%;
+    font-size: 12px;
+  }
+  .tools .crumbs span {
+    display: none;
+  }
+  .tools .crumbs a:last-of-type:after {
+    display: none;
+  }
+  .filters button {
+    font-size: 12px;
+    padding: 8px 6px;
+  }
+  .next-pages a {
+    padding: 12px;
+    font-size: 14px;
+  }
+  .finder {
+    margin-top: 4dvh;
+    max-height: 90dvh;
+  }
+  .landing footer .actions details div {
+    left: 0;
+    right: auto;
+  }
+}
+
+/* Paper has no dark panels and nothing to click. Long code lines wrap. */
+@media print {
+  :root,
+  .dark {
+    --color-fd-background: #fff;
+    --color-fd-foreground: #141818;
+    --color-fd-muted-foreground: #626767;
+    --color-fd-primary: #a83861;
+    --panel: #fff;
+    --cloud: 20 24 24;
+  }
+  .top,
+  #nd-sidebar,
+  [data-toc-popover],
+  .actions,
+  .section-tools,
+  .next-pages,
+  .sample button {
+    display: none !important;
+  }
+  .landing-hero {
+    clip-path: none;
+  }
+  .sample,
+  .sequence {
+    border: 1px solid #ccc;
+  }
+  .shiki,
+  .shiki span {
+    color: #141818 !important;
+  }
+  .guide .sample pre,
+  .guide .sample pre code {
+    white-space: pre-wrap;
+  }
+}

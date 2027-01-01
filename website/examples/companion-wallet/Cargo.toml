@@ -1,0 +1,34 @@
+# A wallet-side consumer of the Vizor Vault SDK. It is not part of the Vault
+# workspace: the empty table below keeps it standalone, like your own project.
+[workspace]
+
+[package]
+name = "companion-wallet"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+publish = false
+license = "Apache-2.0"
+
+# ANCHOR: dependencies
+[dependencies]
+# Point these at your checkout of the Vizor Vault repository.
+vizor-vault-protocol = { path = "../../../crates/vizor-vault-protocol" }
+vizor-vault-core = { path = "../../../crates/vizor-vault-core" }
+
+# Match the exact versions that vizor-vault-core uses.
+pczt = { package = "zakura-pczt", version = "=0.2.0-rc.9", default-features = false, features = ["signer"] }
+orchard = { package = "zakura-orchard", version = "=7.0.1-rc.3", default-features = false }
+zeroize = "1.9.1"
+# ANCHOR_END: dependencies
+
+[dev-dependencies]
+# Request identifiers and the simulator's JSON lines in the runnable examples.
+getrandom = "0.3"
+serde_json = "1"
+
+# ANCHOR: profile
+# Unoptimized elliptic-curve code is very slow.
+[profile.dev.package."*"]
+opt-level = 2
+# ANCHOR_END: profile

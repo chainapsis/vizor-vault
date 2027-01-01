@@ -110,6 +110,9 @@ Please report suspected vulnerabilities privately as described in
 
 ## Documentation
 
+- [Documentation website](website/README.md): setup, security and wallet
+  integration, with an [integration guide](website/content/developers/introduction.md)
+  and a [companion wallet example](website/examples/companion-wallet).
 - [Architecture](docs/ARCHITECTURE.md): responsibilities of Vault and Vizor
   Wallet, validation boundaries and modules.
 - [Security baseline](docs/SECURITY.md): trust assumptions, custody, recovery,

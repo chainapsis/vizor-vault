@@ -1,0 +1,155 @@
+import { routes } from "../routes";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CodeXml,
+  QrCode,
+  ScanLine,
+  ScanEye,
+  Send,
+  ArrowLeftRight,
+} from "lucide-react";
+import AsciiField from "./ascii-field";
+import Header from "./header";
+import Actions from "./actions";
+import Viewer from "./viewer";
+import "./landing.css";
+
+const steps = [
+  [
+    ScanLine,
+    "Pair once",
+    routes.start + "#connect-vizor-wallet",
+    "Scan the account QR with Vizor Wallet. Your everyday phone can now track your balance and activity.",
+  ],
+  [
+    ScanEye,
+    "Review offline",
+    routes.use + "#send-a-payment",
+    "Prepare a payment in Wallet. Scan the request with Vault and check the full address, amount and fee.",
+  ],
+  [
+    Send,
+    "Sign and send",
+    routes.use + "#send-a-payment",
+    "Approve on Vault. Scan the signed response with Wallet to verify and broadcast the payment.",
+  ],
+];
+
+export default function Landing() {
+  return (
+    <div className="landing">
+      <link
+        rel="preload"
+        href="/YoungSerif-Medium.ttf"
+        as="font"
+        type="font/ttf"
+        crossOrigin="anonymous"
+      />
+      <Header />
+      <main>
+        <section className="landing-hero">
+          <AsciiField />
+          <div className="landing-wrap split">
+            <div className="pitch">
+              <span className="release">Pre-release</span>
+              <h1>Turn your spare phone into an offline Zcash signer.</h1>
+              <p>
+                Keep your spending keys in Vizor Vault. Use Vizor Wallet on your
+                everyday phone to check your balance and send ZEC. The two
+                phones communicate only through QR codes.
+              </p>
+              <div className="hero-links">
+                <a href={routes.start}>
+                  Get Started <ArrowRight size={18} />
+                </a>
+                <a href={routes.introduction}>
+                  <CodeXml size={18} /> For Developers
+                </a>
+              </div>
+              <small>Use test accounts and test funds only.</small>
+            </div>
+            <figure
+              className="device-pair"
+              aria-label="Vizor Wallet and Vizor Vault previews"
+            >
+              <div className="phones">
+                <button
+                  className="handset first"
+                  data-zoom
+                  aria-label="Enlarge Vizor Wallet balance screen"
+                  aria-haspopup="dialog"
+                >
+                  <img
+                    src="/screenshots/gallery-wallet-home-dark.png"
+                    fetchPriority="high"
+                    alt="Vizor Wallet balance and recent activity"
+                    width="786"
+                    height="1704"
+                  />
+                </button>
+                <button
+                  className="handset second"
+                  data-zoom
+                  aria-label="Enlarge Vizor Vault payment review"
+                  aria-haspopup="dialog"
+                >
+                  <img
+                    src="/screenshots/gallery-vault-review-light.png"
+                    fetchPriority="high"
+                    alt="Vizor Vault payment review and Slide to sign control"
+                    width="390"
+                    height="844"
+                  />
+                </button>
+                <a
+                  className="qr-link"
+                  href="#how-qr-signing-works"
+                  aria-label="How QR signing works"
+                >
+                  <QrCode />
+                  <ArrowLeftRight />
+                </a>
+              </div>
+              <figcaption className="device-labels">
+                <span>
+                  Vizor Wallet <small>Online</small>
+                </span>
+                <span>
+                  Vizor Vault <small>Offline</small>
+                </span>
+              </figcaption>
+            </figure>
+          </div>
+        </section>
+        <div className="landing-wrap">
+          <section id="how-qr-signing-works" className="flow">
+            <h2>How QR signing works</h2>
+            <ol>
+              {steps.map(([Icon, name, url, copy], i) => (
+                <li key={name}>
+                  <a href={url}>
+                    <span className="step-number">
+                      <Icon size={22} />0{i + 1}
+                    </span>
+                    <h3>
+                      {name}
+                      <ArrowUpRight size={17} />
+                    </h3>
+                    <p>{copy}</p>
+                  </a>
+                </li>
+              ))}
+            </ol>
+          </section>
+          <footer>
+            <a href="/llms.txt">llms.txt</a>
+            <a href="/llms-full.txt">Full documentation</a>
+            <Actions slug="home" />
+          </footer>
+        </div>
+      </main>
+      <Viewer />
+    </div>
+  );
+}
