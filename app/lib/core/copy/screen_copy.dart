@@ -250,7 +250,6 @@ abstract final class ScreenCopy {
   static const verifiedThisAccount = 'Verified as this account';
   static const votingRoundLabel = 'Voting round';
   static const memoDataDetails = 'Data · see transaction details';
-  static const saplingAddress = 'Sapling address';
   static String intentTo(String type) => 'To · $type';
   static String intentMemo(int index) => 'Memo $index';
   static String toRecipientCount(int count) => 'To $count recipients';

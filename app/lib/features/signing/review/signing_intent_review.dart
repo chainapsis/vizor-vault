@@ -174,7 +174,6 @@ class SigningIntentReview extends StatelessWidget {
           _Recipient(
             address: output.address,
             transparentAlias: null,
-            type: ScreenCopy.shieldedAddress,
             amountZat: output.amountZat,
             memo: output.memo,
           ),
@@ -182,9 +181,7 @@ class SigningIntentReview extends StatelessWidget {
         _Recipient(
           address: output.address,
           transparentAlias: output.transparentAlias,
-          type: _addressType(output.addressKind),
           addressKind: output.addressKind,
-          poolLabel: _poolLabel(output.pool),
           amountZat: output.amountZat,
           public: output.pool == SpendPool.transparent,
           memo: output.memo?.kind == ReviewMemoKind.arbitrary
@@ -538,35 +535,18 @@ class SigningIntentReview extends StatelessWidget {
   }
 }
 
-String _poolLabel(SpendPool pool) => switch (pool) {
-  SpendPool.transparent => ScreenCopy.transparent,
-  SpendPool.sapling => ScreenCopy.sapling,
-  SpendPool.orchard => ScreenCopy.orchard,
-  SpendPool.ironwood => ScreenCopy.ironwood,
-};
-
-String _addressType(SpendAddressKind kind) => switch (kind) {
-  SpendAddressKind.unified => ScreenCopy.unifiedAddress,
-  SpendAddressKind.transparent => ScreenCopy.transparentAddress,
-  SpendAddressKind.tex => ScreenCopy.texAddress,
-  SpendAddressKind.sapling => ScreenCopy.saplingAddress,
-  SpendAddressKind.quantumSafe => ScreenCopy.postQuantumAddressKind,
-};
-
 class _Recipient {
   const _Recipient({
     required this.address,
     required this.transparentAlias,
-    required this.type,
     this.amountZat,
-    this.poolLabel,
     this.addressKind,
     this.public = false,
     this.owned = false,
     this.claimedOwn = false,
     this.memo,
   });
-  final String address, type;
+  final String address;
   final String? transparentAlias;
   final int? amountZat;
 
@@ -574,6 +554,5 @@ class _Recipient {
   final bool claimedOwn;
   final bool public, owned;
   final String? memo;
-  final String? poolLabel;
   final SpendAddressKind? addressKind;
 }

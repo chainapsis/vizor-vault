@@ -320,7 +320,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
               throw new Error('Different account. Scan the QR for your connected account.');
             }
             if (!hasVerifiedPqKeys(account)) {
-              throw new Error('Select Shielded + post-quantum keys in Vault and show the new QR.');
+              throw new Error('Turn on Post-quantum transparent in Vault and show the new QR.');
             }
           }
           connectedAccount = account;
