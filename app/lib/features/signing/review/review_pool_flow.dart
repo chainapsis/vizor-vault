@@ -72,11 +72,10 @@ class ReviewPoolFlow extends StatefulWidget {
   });
 
   /// HWKS projects a single shielded flow without per-pool PCZT balances.
-  /// Only a key upgrade names its two sides; a payment stays on the new keys.
+  /// Funds always arrive on the new keys, which carry no qualifier; only a
+  /// key upgrade marks the old keys it moves them from.
   static Widget shielded(ShieldedRoundReview review) {
-    final destination = review.keySwitch
-        ? ScreenCopy.shieldedNewKeysKind
-        : ScreenCopy.shieldedAddressKind;
+    const destination = ScreenCopy.shieldedAddressKind;
     final source = review.keySwitch
         ? ScreenCopy.shieldedOldKeysKind
         : destination;
@@ -94,7 +93,7 @@ class ReviewPoolFlow extends StatefulWidget {
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Flexible(child: Text(destination)),
+            const Flexible(child: Text(destination)),
             const SizedBox(width: 6),
             const PoolIcon(shielded: true),
           ],

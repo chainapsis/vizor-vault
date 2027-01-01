@@ -3,6 +3,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../copy/screen_copy.dart';
+import '../../qr/response_limits.dart';
 import '../accessibility/vault_identified_semantics.dart';
 import '../theme/design_tokens.dart';
 import '../theme/theme.dart';
@@ -282,10 +283,17 @@ class PayeeCard extends StatelessWidget {
         value: kind,
         valueLeading: PoolIcon(shielded: !transparent),
         valueColor: transparent ? context.colors.warnInk : null,
+        // A folded address brings its own control, which stays a separate
+        // button instead of turning the whole row into one.
+        mergeSemantics: !FoldableAddress.folds(address),
         below: VaultIdentifiedSemantics(
           key: addressKey,
           identifier: addressIdentifier,
-          child: ReviewAddress(address, transparentAlias: transparentAlias),
+          child: ReviewAddress(
+            address,
+            transparentAlias: transparentAlias,
+            foldLong: true,
+          ),
         ),
       ),
       ?amount,
@@ -301,14 +309,20 @@ class ReviewAddress extends StatelessWidget {
     super.key,
     required this.transparentAlias,
     this.semanticsLabel,
+    this.foldLong = false,
   });
 
   final String address;
   final String? transparentAlias, semanticsLabel;
 
+  /// A recipient card folds a hybrid address. Details pages never fold.
+  final bool foldLong;
+
   @override
   Widget build(BuildContext context) {
-    final primary = AddressBlock(address, semanticsLabel: semanticsLabel);
+    final primary = foldLong
+        ? FoldableAddress(address, semanticsLabel: semanticsLabel)
+        : AddressBlock(address, semanticsLabel: semanticsLabel);
     final alias = transparentAlias;
     if (alias == null) return primary;
     return Column(
@@ -349,6 +363,112 @@ class AddressBlock extends StatelessWidget {
       style: VaultType.reviewCode.copyWith(color: context.colors.ink),
     ),
   );
+}
+
+/// An address that may be too long to compare at a glance. Only a hybrid
+/// address is longer than [ResponseLimits.maximumReviewAddressBytes]
+/// characters, and it opens as its two ends with a control that shows all of
+/// it in place. Every other address is an [AddressBlock] and has no control.
+class FoldableAddress extends StatefulWidget {
+  const FoldableAddress(this.address, {super.key, this.semanticsLabel});
+
+  /// How many characters a folded address keeps from each end.
+  static const shownEachEnd = 24;
+
+  static bool folds(String address) =>
+      address.length > ResponseLimits.maximumReviewAddressBytes;
+
+  /// The two ends of [address] around an ellipsis.
+  static String summary(String address) =>
+      '${address.substring(0, shownEachEnd)}…'
+      '${address.substring(address.length - shownEachEnd)}';
+
+  final String address;
+  final String? semanticsLabel;
+
+  @override
+  State<FoldableAddress> createState() => _FoldableAddressState();
+}
+
+class _FoldableAddressState extends State<FoldableAddress> {
+  bool _full = false;
+
+  @override
+  void didUpdateWidget(FoldableAddress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Another address starts folded again.
+    if (oldWidget.address != widget.address) _full = false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final address = widget.address;
+    final whole = AddressBlock(address, semanticsLabel: widget.semanticsLabel);
+    if (!FoldableAddress.folds(address)) return whole;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (_full)
+          whole
+        else
+          // Not an [AddressBlock]: the two ends are not the full address.
+          Directionality(
+            textDirection: TextDirection.ltr,
+            child: Text(
+              FoldableAddress.summary(address),
+              textAlign: TextAlign.start,
+              softWrap: true,
+              overflow: TextOverflow.visible,
+              style: VaultType.reviewCode.copyWith(color: context.colors.ink),
+            ),
+          ),
+        Center(child: _control(context)),
+      ],
+    );
+  }
+
+  /// A [DetailsLink] in looks, with its one line centered in the tap target
+  /// so it keeps clear of the address above it.
+  Widget _control(BuildContext context) {
+    final c = context.colors;
+    final label = _full
+        ? ScreenCopy.hideFullAddress
+        : ScreenCopy.showFullAddress;
+    return Pressable(
+      semanticLabel: label,
+      expanded: _full,
+      onPressed: () => setState(() => _full = !_full),
+      builder: (context, pressed) => ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 48),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: Text(
+                  label,
+                  style: context.type.body.copyWith(
+                    color: pressed ? c.ink : c.inkSecondary,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 2),
+              RotatedBox(
+                quarterTurns: _full ? 3 : 1,
+                child: Icon(
+                  VaultIcons.chevronRight,
+                  size: 22,
+                  color: pressed ? c.inkSecondary : c.inkTertiary,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// A row that opens a detail screen.

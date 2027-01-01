@@ -16,7 +16,7 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/review_parts.dart'
-    show AddressBlock, DetailRow;
+    show DetailRow, FoldableAddress;
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_components.dart';

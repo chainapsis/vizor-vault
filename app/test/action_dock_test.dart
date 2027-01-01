@@ -225,7 +225,7 @@ void main() {
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
           if (scenario == 'account') {
             final caption = find.text(
-              'Public on chain. Add only if you need a post-quantum transparent address.',
+              'Turn on only if you need a transparent address.',
             );
             expect(
               tester.getRect(lowerAction).contains(tester.getCenter(caption)),

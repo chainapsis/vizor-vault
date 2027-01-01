@@ -2079,13 +2079,22 @@ void main() {
         expect(find.text('Tx fee'), findsOneWidget);
       }
 
-      void checkPayment() {
+      void checkPayment({bool folded = false}) {
         final content =
             _shieldedRound(mode, network: network)['content'] as Map;
         final payment = isPayment
             ? content['payment']
             : content['external_outputs'].first;
-        expect(find.text(payment['address'] as String), findsOneWidget);
+        final address = payment['address'] as String;
+        // The review folds a hybrid address; the details page shows all of it.
+        expect(find.text(address), folded ? findsNothing : findsOneWidget);
+        expect(
+          find.text(ScreenCopy.showFullAddress),
+          folded ? findsOneWidget : findsNothing,
+        );
+        if (folded) {
+          expect(find.text(FoldableAddress.summary(address)), findsOneWidget);
+        }
         expect(
           find.text('invoice 7'),
           isPayment ? findsOneWidget : findsNothing,
@@ -2117,9 +2126,10 @@ void main() {
         expect(amount.caption, '1 note in one transaction');
         expect(find.text(ScreenCopy.networkLabel), findsOneWidget);
         expect(find.text(ScreenCopy.zcashTestnet), findsOneWidget);
-        // Only a key upgrade names both sides of its move.
+        // A key upgrade marks the old keys; the new ones carry no qualifier.
         expect(find.text('Shielded · old keys'), findsOneWidget);
-        expect(find.text('Shielded · new keys'), findsOneWidget);
+        expect(find.text('Shielded'), findsOneWidget);
+        expect(find.text('Shielded · new keys'), findsNothing);
         expect(find.textContaining('Legacy'), findsNothing);
         expect(find.textContaining('Post-quantum'), findsNothing);
         expect(find.byIcon(VaultIcons.arrowForward), findsWidgets);
@@ -2134,7 +2144,7 @@ void main() {
           findsOneWidget,
         );
       } else {
-        checkPayment();
+        checkPayment(folded: mode == 'hybrid');
         expect(
           find.text(
             'Only the network fee leaves this vault',
@@ -2153,17 +2163,38 @@ void main() {
           scenario: 'nu9-$mode-${network.name}-$screen',
           viewport: viewport,
           primaryControls: [
-            screen == 'review' ? ScreenCopy.slideToSign : 'Back to review',
+            screen == 'details' ? 'Back to review' : ScreenCopy.slideToSign,
           ],
         );
       }
 
+      PayeeCard card() => tester.widget<PayeeCard>(find.byType(PayeeCard));
       if (mode == 'hybrid') {
-        final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
-        expect(card.kind, 'Shielded · Hybrid');
-        expect(card.transparent, isFalse);
+        expect(card().kind, 'Shielded · Hybrid');
+        expect(card().transparent, isFalse);
       }
       await capture('review');
+      if (mode == 'hybrid') {
+        // Folded, the address leaves the amount, the fee and the total on
+        // the first screen.
+        expect(find.byType(AmountHero).hitTestable(), findsOneWidget);
+        for (final row in ['Tx fee', 'Total leaving']) {
+          expect(find.text(row).hitTestable(), findsOneWidget, reason: row);
+        }
+        // The control shows the whole address in place and folds it again.
+        final address = card().address;
+        expect(address.length, mainnet ? 2622 : 2626);
+        await tester.tap(find.text(ScreenCopy.showFullAddress));
+        await tester.pumpAndSettle();
+        expect(find.text(address), findsOneWidget);
+        await capture('review-full');
+        final hide = find.text(ScreenCopy.hideFullAddress);
+        await tester.ensureVisible(hide);
+        await tester.pumpAndSettle();
+        await tester.tap(hide);
+        await tester.pumpAndSettle();
+        expect(find.text(address), findsNothing);
+      }
       final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
       await tester.ensureVisible(link);
       await tester.pumpAndSettle();
@@ -2175,18 +2206,14 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Main Vault'), findsOneWidget);
-      // A payment stays on the new keys, which carry no qualifier.
+      // Funds arrive on the new keys, which carry no qualifier. Only a key
+      // upgrade marks the old keys it moves them from.
+      expect(find.text('Shielded'), findsNWidgets(isPayment ? 2 : 1));
       expect(
-        find.text('Shielded'),
-        isPayment ? findsNWidgets(2) : findsNothing,
+        find.text('Shielded · old keys'),
+        isPayment ? findsNothing : findsOneWidget,
       );
-      for (final side in ['Shielded · old keys', 'Shielded · new keys']) {
-        expect(
-          find.text(side),
-          isPayment ? findsNothing : findsOneWidget,
-          reason: side,
-        );
-      }
+      expect(find.text('Shielded · new keys'), findsNothing);
       expect(
         find.text(isPayment ? 'Inputs' : 'Inputs · old keys'),
         findsOneWidget,

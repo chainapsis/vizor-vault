@@ -25,7 +25,7 @@ abstract final class ScreenCopy {
   static const checkAnAddress = 'Check an address';
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
   static String postQuantumReceiveWallet(String wallet) =>
-      '$wallet · transparent · post-quantum';
+      '$wallet · transparent';
 
   // The one table that names an address or its funds. Shielded funds on new
   // keys and standard transparent ones carry no qualifier; the other three do.
@@ -33,12 +33,9 @@ abstract final class ScreenCopy {
   static const shieldedOldKeysKind = 'Shielded · old keys';
   static const shieldedHybridKind = 'Shielded · Hybrid';
   static const postQuantumAddressKind = 'Transparent · Post-quantum';
-
-  /// Only where a key upgrade names both sides of its move.
-  static const shieldedNewKeysKind = 'Shielded · new keys';
   static const postQuantumTransparent = 'Post-quantum transparent';
   static const postQuantumTransparentDetail =
-      'Public on chain. Add only if you need a post-quantum transparent address.';
+      'Turn on only if you need a transparent address.';
   static const showQr = 'Show QR';
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
@@ -505,6 +502,8 @@ abstract final class ScreenCopy {
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
   static String fullAddress(String address) => 'Full address, $address';
+  static const showFullAddress = 'Show full address';
+  static const hideFullAddress = 'Hide full address';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
   static String transactionCount(int count) => '$count transactions';

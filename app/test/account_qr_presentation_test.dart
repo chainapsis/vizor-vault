@@ -804,10 +804,7 @@ void main() {
       final data = node.getSemanticsData();
       expect(data.identifier, VaultSemanticIds.accountExportPostQuantum);
       expect(data.label, 'Post-quantum transparent');
-      expect(
-        data.hint,
-        'Public on chain. Add only if you need a post-quantum transparent address.',
-      );
+      expect(data.hint, 'Turn on only if you need a transparent address.');
       // Off by default on either network.
       expect(data.flagsCollection.isToggled, ui.Tristate.isFalse);
       expect(data.hasAction(SemanticsAction.tap), isTrue);

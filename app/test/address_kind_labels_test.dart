@@ -129,10 +129,48 @@ Future<void> _shot(WidgetTester tester, GlobalKey boundary, String name) =>
       primaryControls: const [],
     );
 
-/// The row of pills above the account QR's details, when it is shown.
-final _pills = find.byWidgetPredicate(
-  (w) => '${w.runtimeType}' == '_CarriesPools',
-);
+/// A hybrid address opens as its two ends, which leaves [rows] on the first
+/// screen with nothing to scroll.
+Future<void> _expectFolded(
+  WidgetTester tester,
+  String address,
+  List<String> rows,
+) async {
+  expect(find.byType(AddressBlock), findsNothing);
+  expect(find.text(address), findsNothing);
+  expect(
+    find.text(
+      '${address.substring(0, 24)}…${address.substring(address.length - 24)}',
+    ),
+    findsOneWidget,
+  );
+  expect(find.text(ScreenCopy.showFullAddress).hitTestable(), findsOneWidget);
+  expect(find.text(ScreenCopy.hideFullAddress), findsNothing);
+  for (final row in rows) {
+    expect(find.text(row).hitTestable(), findsOneWidget, reason: row);
+  }
+}
+
+/// The control shows every character in place and folds it back again.
+Future<void> _expectUnfolds(
+  WidgetTester tester,
+  String address,
+  Future<void> Function() shot,
+) async {
+  await tester.tap(find.text(ScreenCopy.showFullAddress));
+  await tester.pumpAndSettle();
+  final whole = tester.widget<AddressBlock>(find.byType(AddressBlock));
+  expect(whole.address, address);
+  expect(find.text(address), findsOneWidget);
+  expect(find.text(ScreenCopy.showFullAddress), findsNothing);
+  await shot();
+  final hide = find.text(ScreenCopy.hideFullAddress);
+  await tester.ensureVisible(hide);
+  await tester.pumpAndSettle();
+  await tester.tap(hide);
+  await tester.pumpAndSettle();
+  await _expectFolded(tester, address, const []);
+}
 
 AddressVerification _verification(
   String id,
@@ -202,13 +240,12 @@ void main() {
   setUpAll(loadCaptureFonts);
   tearDown(() => _selectNetwork(1));
 
-  test('the label table has five entries and one upgrade-only name', () {
+  test('the label table has five entries', () {
     expect(ScreenCopy.shieldedAddressKind, 'Shielded');
     expect(ScreenCopy.shieldedOldKeysKind, 'Shielded · old keys');
     expect(ScreenCopy.shieldedHybridKind, 'Shielded · Hybrid');
     expect(ScreenCopy.transparent, 'Transparent');
     expect(ScreenCopy.postQuantumAddressKind, 'Transparent · Post-quantum');
-    expect(ScreenCopy.shieldedNewKeysKind, 'Shielded · new keys');
   });
 
   for (final network in [2, 1]) {
@@ -285,8 +322,10 @@ void main() {
         vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
       );
       await tester.pumpAndSettle();
-      final owner = find.text('$wallet · transparent · post-quantum');
+      // The owner line names the pool alone, as the shielded tab does.
+      final owner = find.text('$wallet · transparent');
       expect(owner, findsOneWidget);
+      expect(find.textContaining('ost-quantum'), findsNothing);
       final ownerSign = tester.widget<PoolIcon>(
         find.descendant(
           of: find.ancestor(of: owner, matching: find.byType(Row)).first,
@@ -337,28 +376,27 @@ void main() {
           expect(toggle, findsOneWidget);
           // Off by default on either network.
           expect(tester.widget<VaultSettingsToggle>(toggle).value, isFalse);
-          expect(find.textContaining('Public on chain'), findsOneWidget);
-          expect(find.textContaining('QR includes'), findsNothing);
+          expect(
+            find.text('Turn on only if you need a transparent address.'),
+            findsOneWidget,
+          );
+          for (final gone in ['Public on chain', 'QR includes']) {
+            expect(find.textContaining(gone), findsNothing, reason: gone);
+          }
           if (!withKeys) await _shot(tester, boundary, 'export-connect-$tag');
           await setAccountQrPostQuantumKeys(tester, withKeys);
           await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
           await tester.pumpAndSettle();
           expect(controller.accountDisplay!.carriesPostQuantumKeys, withKeys);
-          // Both pills with the optional keys, and no row without them.
-          final pills = [
-            if (withKeys) ...['Shielded', 'Transparent · Post-quantum'],
-          ];
-          expect(_pills, withKeys ? findsOneWidget : findsNothing);
-          expect(
-            tester
-                .widgetList<Text>(
-                  find.descendant(of: _pills, matching: find.byType(Text)),
-                )
-                .map((text) => text.data)
-                .toList(),
-            pills,
-          );
-          expect(find.textContaining('Public on chain'), findsNothing);
+          // The QR page names no pools, with or without the optional keys.
+          for (final gone in [
+            'Shielded',
+            'Transparent · Post-quantum',
+            'Public on chain',
+          ]) {
+            expect(find.textContaining(gone), findsNothing, reason: gone);
+          }
+          expect(find.byType(PoolIcon), findsNothing);
           await _shot(
             tester,
             boundary,
@@ -496,7 +534,29 @@ void main() {
         for (final absent in ['Public on chain', 'new shielded address']) {
           expect(find.textContaining(absent), findsNothing, reason: absent);
         }
+        final address = tester
+            .widget<FoldableAddress>(find.byType(FoldableAddress))
+            .address;
+        if (name == 'shielded-hybrid') {
+          expect(address.length, network == 2 ? 2626 : 2622);
+          await _expectFolded(tester, address, [
+            label,
+            ScreenCopy.addressResultWallet,
+          ]);
+        } else {
+          // Every other address is shown whole and has nothing to unfold.
+          expect(address.length, lessThanOrEqualTo(512));
+          expect(find.text(address), findsOneWidget);
+          expect(find.text(ScreenCopy.showFullAddress), findsNothing);
+        }
         await _shot(tester, boundary, 'check-$name-$tag');
+        if (name == 'shielded-hybrid') {
+          await _expectUnfolds(
+            tester,
+            address,
+            () => _shot(tester, boundary, 'check-$name-$tag-full'),
+          );
+        }
         await controller.close();
         await tester.pumpWidget(const SizedBox.shrink());
       });
@@ -544,7 +604,33 @@ void main() {
         // A hybrid recipient is shielded: the shielded sign, no warning ink.
         expect(card.transparent, isFalse);
         expect(find.textContaining('Hybrid PQ shielded'), findsNothing);
+        final address = _hybridAddress();
+        expect(address.length, network == 2 ? 2626 : 2622);
+        expect(find.byType(AmountHero).hitTestable(), findsOneWidget);
+        // Folded, the card is as tall as a standard shielded address, so the
+        // amount and the fee stay on the first screen. Testnet's Network row
+        // leaves the total one short scroll below the dock at this size.
+        await _expectFolded(tester, address, [
+          'Tx fee',
+          if (network == 1) 'Total leaving',
+        ]);
+        final page = tester
+            .state<ScrollableState>(
+              find
+                  .ancestor(
+                    of: find.byType(PayeeCard),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position;
+        expect(page.maxScrollExtent, lessThan(200));
         await _shot(tester, boundary, 'signing-hybrid-payment-$tag');
+        await _expectUnfolds(
+          tester,
+          address,
+          () => _shot(tester, boundary, 'signing-hybrid-payment-$tag-full'),
+        );
       },
     );
   }

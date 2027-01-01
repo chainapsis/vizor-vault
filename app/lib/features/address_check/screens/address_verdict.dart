@@ -211,7 +211,7 @@ class _AddressWell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = AddressBlock(address);
+    final text = FoldableAddress(address);
     if (wallet case final owner?) {
       return GroupCard(
         key: const ValueKey('address-verified-facts'),

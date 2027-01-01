@@ -255,27 +255,51 @@ void main() {
           expect(rect.bottom, lessThanOrEqualTo(viewport.bottom));
           final done = vaultControl(VaultSemanticIds.accountExportHide);
           expect(done.hitTestable(), findsOneWidget);
-          if (postQuantum) {
-            final badge = find.text(ScreenCopy.postQuantumAddressKind);
-            await tester.ensureVisible(badge);
-            await tester.pumpAndSettle();
-            expect(badge.hitTestable(), findsOneWidget);
-            expect(
-              tester.getRect(badge).right,
-              lessThanOrEqualTo(size.width - 24),
-            );
-            expect(find.text(ScreenCopy.shieldedAddressKind), findsOneWidget);
-          } else {
-            // New shielded keys alone are the default and carry no label.
-            expect(find.text(ScreenCopy.postQuantumAddressKind), findsNothing);
-            expect(find.text(ScreenCopy.shieldedAddressKind), findsNothing);
-          }
+          // The QR page names no pools, whichever keys the QR carries.
+          expect(find.text(ScreenCopy.postQuantumAddressKind), findsNothing);
+          expect(find.text(ScreenCopy.shieldedAddressKind), findsNothing);
           expect(done.hitTestable(), findsOneWidget);
           await tester.tap(done);
           await tester.pumpAndSettle();
           expect(harness.controller.accountDisplay, isNull);
         },
       );
+    }
+  }
+
+  for (final (network, name) in [(1, 'Mainnet'), (2, 'Testnet')]) {
+    for (final postQuantum in [false, true]) {
+      testWidgets('$name account QR plate keeps its full size '
+          '${postQuantum ? "with" : "without"} post-quantum transparent keys', (
+        tester,
+      ) async {
+        final harness = await _open(
+          tester,
+          network: network,
+          size: const Size(375, 812),
+        );
+        await setAccountQrPostQuantumKeys(tester, postQuantum);
+        await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
+        await tester.pumpAndSettle();
+        expect(
+          harness.controller.accountDisplay!.carriesPostQuantumKeys,
+          postQuantum,
+        );
+        // Nothing sits between the plate and its details, so the switch
+        // cannot shrink the QR.
+        final plate = find.byKey(const ValueKey('qr-plate-square'));
+        expect(tester.getSize(plate), const Size.square(327));
+        expect(
+          tester
+              .state<ScrollableState>(
+                find.ancestor(of: plate, matching: find.byType(Scrollable)),
+              )
+              .position
+              .maxScrollExtent,
+          0,
+        );
+        expect(tester.takeException(), isNull);
+      });
     }
   }
 
@@ -370,15 +394,12 @@ void main() {
     final keys = vaultControl(VaultSemanticIds.accountExportPostQuantum);
     expect(_toggle, findsOneWidget);
     expect(find.text('Post-quantum transparent'), findsOneWidget);
-    // Said once, beside the only keys that are public on chain.
-    expect(find.textContaining('Public on chain'), findsOneWidget);
     expect(
-      find.text(
-        'Public on chain. Add only if you need a post-quantum transparent address.',
-      ),
+      find.text('Turn on only if you need a transparent address.'),
       findsOneWidget,
     );
     for (final gone in [
+      'Public on chain',
       'Shielded only',
       'Shielded + post-quantum keys',
       'You can add post-quantum keys later.',
@@ -412,12 +433,13 @@ void main() {
     expect(harness.account.reveals, isEmpty);
     final display = harness.controller.accountDisplay!;
     expect(display.carriesPostQuantumKeys, isTrue);
-    expect(find.text('Shielded'), findsOneWidget);
-    expect(find.text('Transparent · Post-quantum'), findsOneWidget);
+    // The QR page names no pools.
+    expect(find.text('Shielded'), findsNothing);
+    expect(find.text('Transparent · Post-quantum'), findsNothing);
     expect(find.textContaining('old keys'), findsNothing);
   });
 
-  testWidgets('Mainnet names the account QR as Testnet does', (tester) async {
+  testWidgets('Mainnet shows the account QR as Testnet does', (tester) async {
     for (final include in [true, false]) {
       final harness = await _open(tester, network: 1);
       await setAccountQrPostQuantumKeys(tester, include);
@@ -429,20 +451,16 @@ void main() {
         harness.controller.accountDisplay!.carriesPostQuantumKeys,
         include,
       );
-      // Both pills with the optional keys, none without them.
-      for (final pill in ['Shielded', 'Transparent · Post-quantum']) {
-        expect(
-          find.text(pill),
-          include ? findsOneWidget : findsNothing,
-          reason: pill,
-        );
+      // The QR page names no pools, with or without the optional keys.
+      for (final pool in ['Shielded', 'Transparent · Post-quantum']) {
+        expect(find.text(pool), findsNothing, reason: pool);
       }
       expect(find.textContaining('old keys'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     }
   });
 
-  testWidgets('the pills follow what native code returned, not the switch', (
+  testWidgets('an account QR of the other kind is refused, not shown', (
     tester,
   ) async {
     // Either path refuses an account QR of the other kind and shows nothing.

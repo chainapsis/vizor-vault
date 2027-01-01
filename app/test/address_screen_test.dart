@@ -27,7 +27,7 @@ import 'package:vizor_vault/core/copy/model_copy.dart';
 import 'package:vizor_vault/core/copy/controller_copy.dart';
 import 'package:vizor_vault/core/design/widgets/vault_components.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart'
-    show AddressBlock, DetailRow;
+    show AddressBlock, DetailRow, FoldableAddress;
 import 'package:vizor_vault/app/product_shell.dart';
 import 'package:vizor_vault/app/vault_controller.dart';
 import 'package:vizor_vault/core/design/accessibility/vault_semantic_ids.dart';
@@ -285,11 +285,25 @@ void main() {
         // A hybrid address is shielded: the shielded sign and no warning ink.
         expect((type.valueLeading! as PoolIcon).shielded, isTrue);
         expect(type.valueColor, isNull);
-        expect(_fullAddress(address), findsOneWidget);
+        // It opens as its two ends, with the Type row on the first screen.
+        expect(_fullAddress(address), findsNothing);
+        expect(find.text(FoldableAddress.summary(address)), findsOneWidget);
+        expect(find.text('Shielded · Hybrid').hitTestable(), findsOneWidget);
         await captureDesignSurface(
           tester,
           boundaryKey: boundary,
           scenario: 'hybrid-address-$network',
+          viewport: viewport,
+          primaryControls: const [ScreenCopy.done],
+        );
+        await tester.tap(find.text(ScreenCopy.showFullAddress));
+        await tester.pumpAndSettle();
+        expect(_fullAddress(address), findsOneWidget);
+        expect(find.text(address), findsOneWidget);
+        await captureDesignSurface(
+          tester,
+          boundaryKey: boundary,
+          scenario: 'hybrid-address-$network-full',
           viewport: viewport,
           primaryControls: const [ScreenCopy.done],
         );
