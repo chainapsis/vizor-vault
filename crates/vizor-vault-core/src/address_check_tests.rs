@@ -952,3 +952,188 @@ fn every_cached_public_point_matches_pinned_derivation_in_both_windows_and_netwo
         }
     }
 }
+
+fn inline_receiver() -> [u8; unified::hybrid::RECEIVER_LEN] {
+    let fvk = orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_bytes([11; 32]).unwrap(),
+    );
+    zcash_keys::hybrid::HybridViewingKey::new(fvk)
+        .receiver_at(0u32, Scope::External)
+        .to_bytes()
+}
+
+fn assert_malformed_r2(address: &str) {
+    assert_eq!(
+        recognize_address(address).unwrap(),
+        AddressRecognition {
+            category: RecognitionCategory::Malformed,
+            detected_network: None,
+            kind: None,
+            receiver_mask: 0,
+        }
+    );
+}
+
+#[test]
+fn malformed_r2_prefixes_retain_address_classification() {
+    use unified::{PqReceiver, Revision, Uitem, hybrid};
+
+    let pq = unified::Address::try_from_items(
+        Revision::R2,
+        vec![Uitem::Data(Receiver::PqTransparent(
+            PqReceiver::from_bytes([1; 33]),
+        ))],
+    )
+    .unwrap();
+    let raw = inline_receiver();
+    for net in [NetworkType::Main, NetworkType::Test, NetworkType::Regtest] {
+        for address in [hybrid::encode(net, &raw).unwrap(), pq.encode(&net)] {
+            let mut bad = address.into_bytes();
+            bad[0].make_ascii_uppercase();
+            assert_malformed_r2(std::str::from_utf8(&bad).unwrap());
+            bad[0].make_ascii_lowercase();
+            let last = bad.last_mut().unwrap();
+            *last = if *last == b'q' { b'p' } else { b'q' };
+            assert_malformed_r2(std::str::from_utf8(&bad).unwrap());
+        }
+    }
+}
+
+#[test]
+fn invalid_inline_hybrid_receivers_are_malformed_before_length_classification() {
+    use unified::hybrid;
+
+    let raw = inline_receiver();
+    let mut bad_key = raw;
+    bad_key[hybrid::DATA_OFFSET..].fill(0xff);
+    let mut reserved_flags = raw;
+    reserved_flags[hybrid::FLAGS_OFFSET] = 2;
+    for invalid in [bad_key, reserved_flags] {
+        assert_malformed_r2(&hybrid::encode(NetworkType::Test, &invalid).unwrap());
+    }
+}
+
+#[test]
+fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
+    use zcash_keys::hybrid::{HybridViewingKey, PQHybridIronwood};
+
+    let mut testnet = Fixture::new(NetworkId::Testnet, "address");
+    let mut mainnet = Fixture::new(NetworkId::Mainnet, "address");
+
+    let switched = std::sync::Arc::new(orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_bytes([11; 32]).unwrap(),
+    ));
+    let foreign_switched = orchard::keys::FullViewingKey::from(
+        &orchard::keys::SpendingKey::from_bytes([22; 32]).unwrap(),
+    );
+    let hvk = HybridViewingKey::new((*switched).clone());
+    let foreign_hvk = HybridViewingKey::new(foreign_switched);
+
+    let ext0 = hvk.receiver_at(0u32, Scope::External);
+    let ext5 = hvk.receiver_at(5u32, Scope::External);
+    let int0 = hvk.receiver_at(0u32, Scope::Internal);
+    let foreign_ext0 = foreign_hvk.receiver_at(0u32, Scope::External);
+
+    let ext0_ua = ext0.encode(NetworkType::Test);
+    // Without switched_fvk populated, Testnet verify_hybrid_address returns Unavailable.
+    assert_eq!(
+        verify_hybrid_address(&testnet.account, &ext0_ua, |_| true).err(),
+        Some(AddressCheckError::Unavailable)
+    );
+    testnet.account.switched_fvk = Some(switched);
+    assert!(ext0_ua.len() > MAX_SCANNED_ADDRESS_BYTES && ext0_ua.len() <= MAX_HYBRID_ADDRESS_BYTES);
+    // Ordinary verify_address still enforces MAX_SCANNED_ADDRESS_BYTES (512 B)
+    assert!(matches!(
+        verify_address(&testnet.account, &ext0_ua, |_| true),
+        Err(AddressCheckError::ResourceLimit)
+    ));
+
+    // Owned external (index 0 and index 5) and owned internal (change)
+    let res_ext0 = verify_hybrid_address(&testnet.account, &ext0_ua, |_| true).unwrap();
+    assert_eq!(res_ext0.verdict(), AddressVerdict::OwnedReceive);
+    assert_eq!(res_ext0.evidence().receiver_mask, PQ_HYBRID_IRONWOOD);
+    assert_eq!(res_ext0.original_address(), ext0_ua);
+
+    let res_ext5 =
+        verify_hybrid_address(&testnet.account, &ext5.encode(NetworkType::Test), |_| true).unwrap();
+    assert_eq!(res_ext5.verdict(), AddressVerdict::OwnedReceive);
+
+    let res_int0 =
+        verify_hybrid_address(&testnet.account, &int0.encode(NetworkType::Test), |_| true).unwrap();
+    assert_eq!(res_int0.verdict(), AddressVerdict::OwnedChange);
+
+    // Foreign hybrid address -> Foreign
+    let res_foreign = verify_hybrid_address(
+        &testnet.account,
+        &foreign_ext0.encode(NetworkType::Test),
+        |_| true,
+    )
+    .unwrap();
+    assert_eq!(res_foreign.verdict(), AddressVerdict::Foreign);
+
+    // Tampered ML-KEM-1024 encapsulation key paired with Vault's own Ironwood half MUST be Foreign!
+    let mut spliced_raw = ext0.to_bytes();
+    spliced_raw[zcash_address::unified::hybrid::DATA_OFFSET..]
+        .copy_from_slice(foreign_ext0.encapsulation_key());
+    let spliced = PQHybridIronwood::from_bytes(&spliced_raw).unwrap();
+    let res_spliced =
+        verify_hybrid_address(&testnet.account, &spliced.encode(NetworkType::Test), |_| {
+            true
+        })
+        .unwrap();
+    assert_eq!(res_spliced.verdict(), AddressVerdict::Foreign);
+
+    mainnet
+        .account
+        .switched_fvk
+        .clone_from(&testnet.account.switched_fvk);
+    for (receiver, verdict) in [
+        (ext0.clone(), AddressVerdict::OwnedReceive),
+        (int0, AddressVerdict::OwnedChange),
+        (spliced, AddressVerdict::Foreign),
+    ] {
+        let ua = receiver.encode(NetworkType::Main);
+        assert_eq!(ua.len(), MAINNET_HYBRID_ADDRESS_BYTES);
+        assert_eq!(
+            recognize_address(&ua).unwrap().receiver_mask,
+            PQ_HYBRID_IRONWOOD
+        );
+        let checked = verify_hybrid_address(&mainnet.account, &ua, |_| true).unwrap();
+        assert_eq!(checked.verdict(), verdict);
+        assert_eq!(checked.original_address(), ua);
+    }
+    assert_eq!(
+        verify_hybrid_address(&mainnet.account, &ext0_ua, |_| true)
+            .unwrap()
+            .verdict(),
+        AddressVerdict::WrongNetwork
+    );
+
+    // Wrong network (Mainnet UA on Testnet Vault) and Regtest UA
+    assert_eq!(
+        verify_hybrid_address(&testnet.account, &ext0.encode(NetworkType::Main), |_| true)
+            .unwrap()
+            .verdict(),
+        AddressVerdict::WrongNetwork
+    );
+    assert_eq!(
+        verify_hybrid_address(&testnet.account, &ext0.encode(NetworkType::Regtest), |_| {
+            true
+        })
+        .unwrap()
+        .verdict(),
+        AddressVerdict::UnavailableNetwork
+    );
+
+    // Oversized (> 3072 B) -> ResourceLimit; ordinary non-hybrid UA -> NotAdmitted
+    let oversized = "a".repeat(MAX_HYBRID_ADDRESS_BYTES + 1);
+    assert_eq!(
+        verify_hybrid_address(&testnet.account, &oversized, |_| true).err(),
+        Some(AddressCheckError::ResourceLimit)
+    );
+    let ordinary_ua = testnet.ua(vec![testnet.o(Scope::External)]);
+    assert_eq!(
+        verify_hybrid_address(&testnet.account, &ordinary_ua, |_| true).err(),
+        Some(AddressCheckError::NotAdmitted)
+    );
+}

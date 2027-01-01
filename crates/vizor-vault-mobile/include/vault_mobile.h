@@ -2062,8 +2062,9 @@ uint32_t vault_passphrase_context_cancel(VaultNativeToken context);
 VaultPassphraseContextStateResult vault_passphrase_context_status(void);
 /* Bounded address recognition and selected-context verification. Recognition
  * accepts at most 4096 bytes and is network-independent. Verification retains
- * at most 512 exact printable ASCII bytes and uses the installed paired viewing
- * signing-account context without authentication or seed access. */
+ * up to 512 printable ASCII bytes for ordinary addresses or 2,626 for hybrid
+ * addresses. It uses the installed paired viewing signing-account context
+ * without authentication or seed access. */
 typedef struct VaultAddressClassificationResult {
   uint32_t status;
   uint32_t category;
@@ -2086,7 +2087,7 @@ typedef struct VaultAddressVerificationResult {
   uint32_t unsupported_mask;
   uint32_t search_limit;
   uint32_t address_len;
-  uint8_t original_address[512];
+  uint8_t original_address[2628];
 } VaultAddressVerificationResult;
 /* Failure fields and the address tail are zero. Wrong-network and unsupported
  * address options are successful domain verdicts, not operational failures.

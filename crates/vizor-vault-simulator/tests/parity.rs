@@ -263,6 +263,10 @@ fn nu9_mobile_review_approval_display_and_policy() {
         logical_manifest::LogicalOperationId,
         signing_round::{ShieldedAuthorization, SigningRoundRequest, SigningRoundRequestChild},
     };
+    const HYBRID_PAYMENT: &[u8] =
+        include_bytes!("../../vizor-vault-store/tests/hwks/hybrid-payment.hwks");
+    const MAIN_HYBRID_PAYMENT: &[u8] =
+        include_bytes!("../../vizor-vault-store/tests/hwks/mainnet-hybrid-payment.hwks");
     const MAIN_PAY: &[u8] = include_bytes!("../../vizor-vault-store/tests/hwks/mainnet-pay.hwks");
     const MAIN_PQ: &[u8] =
         include_bytes!("../../vizor-vault-store/tests/hwks/mainnet-payment.hwks");
@@ -278,6 +282,8 @@ fn nu9_mobile_review_approval_display_and_policy() {
         ("testnet", PQ, None),
         ("mainnet", MAIN_PAY, None),
         ("mainnet", MAIN_PQ, None),
+        ("testnet", HYBRID_PAYMENT, None),
+        ("mainnet", MAIN_HYBRID_PAYMENT, None),
         ("testnet", HYBRID, Some("HybridNotSupported")),
     ] {
         let mut peer = Peer::open(network, "base");
@@ -292,7 +298,7 @@ fn nu9_mobile_review_approval_display_and_policy() {
         } else {
             NetworkId::Mainnet
         };
-        let payment = body == PQ || body == MAIN_PQ;
+        let payment = body[5] == 3;
         let format = if payment {
             RequestFormat::HwksPqShielded
         } else {

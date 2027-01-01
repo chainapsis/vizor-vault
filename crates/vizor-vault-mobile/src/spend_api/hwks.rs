@@ -39,6 +39,8 @@ enum Details<'a> {
         rule_min_fee_zat: u64,
     },
     PqShielded {
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        hybrid_encrypted: bool,
         total_inputs: u16,
         funded_notes: usize,
         rule_min_fee_zat: u64,
@@ -113,6 +115,7 @@ pub(crate) fn encode_hwks_review(
                     total_leaving_zat: s.total_leaving_zat,
                     response_size_is_upper_bound: false,
                     details: Details::PqShielded {
+                        hybrid_encrypted: s.hybrid_encrypted,
                         total_inputs: s.total_inputs,
                         funded_notes: r.funded_notes(),
                         rule_min_fee_zat: s.rule_min_fee,

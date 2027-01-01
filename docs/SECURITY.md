@@ -144,7 +144,7 @@ Vault may warn when OS radio/network indicators are active, while treating Airpl
 
 Vault reviews and signs NU9 Key Switch and shielded payment requests on Mainnet and Testnet. HWKS v16 carries no network, so the selected account determines the ZIP 32 coin type and recipient network. The signing round must match that account and network. Regtest is available only for raw HWKS.
 
-HWKS payments must have one shielded recipient and no transparent or PQ transparent inputs or outputs. Vault rejects change memos and hybrid delivery.
+HWKS payments must have one shielded recipient and no transparent or PQ transparent inputs or outputs. Vault rejects change memos. For HWKS v16 hybrid payments, Vault derives the change address and checks the reconstructed transaction sighash using the supplied note keys and payload hashes. This does not verify that the wallet made those keys recoverable by the receiver.
 
 Mainnet deployment requires NU9 activation. Independent Hinoki review and verification of erasure of witness advice containing `sk` and prover working memory on every exit remain separate security work.
 

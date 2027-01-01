@@ -39,7 +39,7 @@ internal class VaultAddressVerification private constructor(
     override fun close() { address.fill(0) }
 
     companion object {
-        private const val PACKET_BYTES = 560
+        private const val PACKET_BYTES = 2676
         private const val HEADER_BYTES = 48
 
         /** Rust binds the address and network to the check; this bounds the copy. */
@@ -53,7 +53,10 @@ internal class VaultAddressVerification private constructor(
             val detected = values[3]; val receivers = values[4]; val orchard = values[5]
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val count = values[10]
-            if (count !in 1..PACKET_BYTES - HEADER_BYTES) failClosed()
+            if (receivers == 0x40) {
+                if (active !in 1..2 || !((detected == 1 && count == 2622) ||
+                        (detected == 2 && count == 2626))) failClosed()
+            } else if (count !in 1..512) failClosed()
             return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
                 sapling, transparent, unsupported, limit, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
         }

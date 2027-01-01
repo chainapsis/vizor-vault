@@ -9,6 +9,10 @@ use vizor_vault_protocol::{
     },
 };
 
+const HYBRID_PAYMENT: &[u8] =
+    include_bytes!("../../../vizor-vault-store/tests/hwks/hybrid-payment.hwks");
+const MAIN_HYBRID_PAYMENT: &[u8] =
+    include_bytes!("../../../vizor-vault-store/tests/hwks/mainnet-hybrid-payment.hwks");
 const MAIN_PAY: &[u8] = include_bytes!("../../../vizor-vault-store/tests/hwks/mainnet-pay.hwks");
 const MAIN_PAYMENT: &[u8] =
     include_bytes!("../../../vizor-vault-store/tests/hwks/mainnet-payment.hwks");
@@ -52,7 +56,20 @@ impl rqrr::BitGrid for &RoundResponseFrameSnapshot {
 fn hwks_refusals_are_terminal_before_approval() {
     let mut with_coin = PAYMENT.to_vec();
     *with_coin.last_mut().unwrap() = 1;
+    let mut changed = MAIN_HYBRID_PAYMENT.to_vec();
+    let last_key = changed.len() - 3;
+    changed[last_key] ^= 1;
     for (network, body, status) in [
+        (
+            NetworkId::Mainnet,
+            changed.as_slice(),
+            VaultNativeStatus::InvalidInput,
+        ),
+        (
+            NetworkId::Testnet,
+            &HYBRID_PAYMENT[..HYBRID_PAYMENT.len() - 3],
+            VaultNativeStatus::InvalidInput,
+        ),
         (
             NetworkId::Testnet,
             with_coin.as_slice(),
@@ -131,22 +148,35 @@ fn hwks_round_review_authorization_and_display() {
         ),
         (
             NetworkId::Mainnet,
+            MAIN_HYBRID_PAYMENT,
+            include_bytes!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json").as_slice(),
+        ),
+        (
+            NetworkId::Testnet,
+            HYBRID_PAYMENT,
+            include_bytes!("../../../../fixtures/app/nu9/hybrid_payment.json").as_slice(),
+        ),
+        (
+            NetworkId::Mainnet,
             MAIN_PAYMENT,
             include_bytes!("../../../../fixtures/app/nu9/mainnet_pq_shielded.json").as_slice(),
         ),
     ] {
         let _guard = crate::lock_process_owner_for_test();
         let selection = select(network);
-        let payment = body == MAIN_PAYMENT || body == PAYMENT;
+        let hybrid = body == HYBRID_PAYMENT || body == MAIN_HYBRID_PAYMENT;
+        let payment = body[5] == 3;
         let request = request(selection.account_commitment, body);
         let mut frames = QrFrameEncoder::for_signing_round_request(&request, 800).unwrap();
         let first = frames.next_frame().unwrap();
         let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(&first));
         let adopted = crate::viewing_api::unified_flow::test_adopt_round(ticket);
-        // The complete v16 payment fits in the first 800-byte fragment.
+        // The classical v16 payment fits in the first 800-byte fragment.
         assert_eq!(
             frames.fragment_count(),
-            if payment {
+            if hybrid {
+                5
+            } else if payment {
                 1
             } else if body == SELF {
                 2
@@ -156,7 +186,7 @@ fn hwks_round_review_authorization_and_display() {
         );
         assert_eq!(
             adopted.status,
-            if payment {
+            if frames.fragment_count() == 1 {
                 VaultNativeStatus::Ok
             } else {
                 VaultNativeStatus::Pending
@@ -205,6 +235,12 @@ fn hwks_round_review_authorization_and_display() {
             payload.len() - 18
         );
         if payment {
+            assert_eq!(
+                content
+                    .get("hybrid_encrypted")
+                    .and_then(serde_json::Value::as_bool),
+                hybrid.then_some(true)
+            );
             assert_eq!(json["purpose"], "pq_shielded");
             assert_eq!(content["total_inputs"], 2);
             assert_eq!(content["funded_notes"], 1);
@@ -369,6 +405,12 @@ fn write_nu9_reviews() {
         (NetworkId::Testnet, PAY, "pay_and_upgrade"),
         (NetworkId::Testnet, MAX, "pay_and_upgrade_max"),
         (NetworkId::Testnet, PAYMENT, "pq_shielded"),
+        (NetworkId::Testnet, HYBRID_PAYMENT, "hybrid_payment"),
+        (
+            NetworkId::Mainnet,
+            MAIN_HYBRID_PAYMENT,
+            "mainnet_hybrid_payment",
+        ),
         (NetworkId::Mainnet, MAIN_PAY, "mainnet_pay_and_upgrade"),
         (NetworkId::Mainnet, MAIN_PAYMENT, "mainnet_pq_shielded"),
     ] {
@@ -387,5 +429,53 @@ fn write_nu9_reviews() {
         std::fs::write(path, snapshot.review_json()).unwrap();
         drop(snapshot);
         conceal_request(round.request_retire()).unwrap();
+    }
+}
+
+#[test]
+fn hybrid_address_scan_delivers_the_exact_receiver_on_both_networks() {
+    for (network, fixture) in [
+        (
+            NetworkId::Mainnet,
+            include_bytes!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json").as_slice(),
+        ),
+        (
+            NetworkId::Testnet,
+            include_bytes!("../../../../fixtures/app/nu9/hybrid_payment.json").as_slice(),
+        ),
+    ] {
+        let json: serde_json::Value = serde_json::from_slice(fixture).unwrap();
+        let address = json["content"]["payment"]["address"]
+            .as_str()
+            .unwrap()
+            .as_bytes();
+        let _guard = crate::lock_process_owner_for_test();
+        let _selection = select(network);
+        let ticket = crate::viewing_api::unified_flow::test_begin_unified(Some(address));
+        assert_eq!(
+            crate::vault_unified_scan_adopt_address(ticket),
+            VaultNativeStatus::Ok
+        );
+        let handle = crate::viewing_api::address_flow::detach_for_test().unwrap();
+        crate::viewing_api::camera::test_finish_flow_camera(ticket);
+        assert_eq!(crate::vault_work_end(ticket), VaultNativeStatus::Ok);
+        let result = crate::address_api::verify(&handle, address);
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(
+            result.receiver_mask,
+            vizor_vault_core::address_check::PQ_HYBRID_IRONWOOD
+        );
+        assert_eq!(
+            result.verdict,
+            vizor_vault_core::address_check::AddressVerdict::Foreign as u32
+        );
+        assert_eq!(
+            &result.original_address[..result.address_len as usize],
+            address
+        );
+        assert_eq!(
+            crate::vault_native_cancel_handle(handle),
+            VaultNativeStatus::Ok
+        );
     }
 }

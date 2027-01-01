@@ -80,7 +80,11 @@ impl PaymentReview {
         w.nested(3, |w| {
             recipient(w, &s.recipient, s.amount, s.memo.as_deref())
         })?;
-        w.uint(4, s.change)
+        w.uint(4, s.change)?;
+        if s.hybrid_encrypted {
+            w.uint(5, 1)?;
+        }
+        Ok(())
     }
 }
 

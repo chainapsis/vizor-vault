@@ -51,11 +51,13 @@ sha2 = "=0.10.9"
 # Error type derives. MIT OR Apache-2.0.
 thiserror = "2"
 # Unified address and UFVK encoding and parsing. zakura-core/common; MIT OR Apache-2.0.
-zcash_address = { workspace = true }
+zcash_address = { workspace = true, features = ["hybrid-kem"] }
 # Transparent bundle types, account keys and derivation. zakura-core/common; MIT OR Apache-2.0.
 transparent = { workspace = true, features = ["transparent-inputs"] }
 # Unified spending and full viewing key derivation. zakura-core/common; MIT OR Apache-2.0.
-zcash_keys = { workspace = true, features = ["orchard", "sapling", "std", "transparent-inputs"] }
+zcash_keys = { workspace = true, features = ["orchard", "sapling", "std", "transparent-inputs", "hybrid-kem"] }
+# Hybrid Ironwood note and outgoing ciphertext reconstruction. RustCrypto; MIT OR Apache-2.0.
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
 # Sapling and Ironwood note decryption and output recovery checks. zakura-core/common; MIT OR Apache-2.0.
 zcash_note_encryption = { workspace = true }
 # Network parameters, consensus branches and memo types. zakura-core/common; MIT OR Apache-2.0.
@@ -76,5 +78,5 @@ zeroize = "1.9.1"
 serde_json = "1"
 # Wallet side of the post-quantum requests under test. This workspace.
 vizor-vault-test-host = { path = "../vizor-vault-test-host" }
-# Full receiver construction is used only by the public account-context fixture. zakura-core/common; MIT OR Apache-2.0.
-zcash_keys = { workspace = true, features = ["zip32-addresses"] }
+# Receiver construction and upstream delivery for synthetic host fixtures. zakura-core/common; MIT OR Apache-2.0.
+zcash_keys = { workspace = true, features = ["zip32-addresses", "hybrid-delivery"] }

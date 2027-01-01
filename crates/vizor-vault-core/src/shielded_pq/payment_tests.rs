@@ -543,7 +543,7 @@ fn rejects_transparent_and_pq_transparent_coins() {
 }
 
 #[test]
-fn rejects_hybrid_address_and_change_tags_before_review() {
+fn rejects_hybrid_tags_on_regtest() {
     let a = account();
     let host = Host::build(&a, 0, true, Options::default());
     let end = host.notes.len();
@@ -736,7 +736,7 @@ fn public_testnet_hwks_vectors() {
     );
 }
 
-fn check_vector(name: &str, bytes: Vec<u8>) {
+pub(super) fn check_vector(name: &str, bytes: Vec<u8>) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../vizor-vault-store/tests/hwks")
         .join(format!("{name}.hwks"));

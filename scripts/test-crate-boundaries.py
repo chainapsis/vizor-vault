@@ -83,6 +83,17 @@ class CrateBoundaryTests(unittest.TestCase):
             with self.subTest(feature=feature):
                 self.assertTrue(core.validate_core_manifest({"features": {feature: []}}))
 
+    def test_core_allows_only_the_pinned_hybrid_cipher_configuration(self):
+        cipher = {"name": "chacha20poly1305", "req": "=0.11.0", "kind": None, "rename": None,
+                  "uses_default_features": False, "features": ["zeroize"]}
+        tree = "vizor-vault-core v0.1.0|\nchacha20poly1305 v0.11.0|zeroize\n"
+        self.assertEqual(self.inspect_core_metadata([cipher], tree)[0], 0)
+        for change in ({"req": "^0.11"}, {"uses_default_features": True}, {"features": []},
+                       {"features": ["zeroize", "alloc"]}, {"rename": "cipher"}, {"kind": "build"},
+                       {"name": "other", "rename": "chacha20poly1305"}):
+            with self.subTest(change=change):
+                self.assertEqual(self.inspect_core_metadata([{**cipher, **change}], tree)[0], 1)
+
     def test_core_dev_dependencies_are_an_explicit_allowlist(self):
         self.assertEqual(core.validate_core_manifest({"dev_dependencies": {name: {} for name in core.CORE_ALLOWED_DEV_DEPENDENCIES}}), [])
         self.assertIn("vizor-vault-test-host", core.CORE_ALLOWED_DEV_DEPENDENCIES)

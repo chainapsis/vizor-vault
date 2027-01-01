@@ -8,6 +8,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     required super.network,
     required super.accountCommitmentHex,
     required this.purpose,
+    required this.hybridEncrypted,
     required this.requestFingerprint,
     required this.sighash,
     required this.account,
@@ -25,6 +26,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
   });
 
   final NativeSigningRoundPurpose purpose;
+  final bool hybridEncrypted;
   final String requestFingerprint, sighash;
   final int account, expiryHeight, joinSplits, fundedNotes;
   final int inputZat, feeZat, totalLeavingZat, returnedZat;
@@ -44,7 +46,12 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     String commitment,
   ) {
     final switching = purpose == NativeSigningRoundPurpose.keySwitch;
+    final hybrid = content.containsKey('hybrid_encrypted');
+    if (hybrid && (switching || content['hybrid_encrypted'] != true)) {
+      throw const FormatException();
+    }
     _keys(content, {
+      if (hybrid) 'hybrid_encrypted',
       'request_fingerprint',
       'sighash',
       'account',
@@ -80,7 +87,12 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
             content['external_outputs'],
             splits * 2,
           ).map(ShieldedRecipient._decode).toList()
-        : [ShieldedRecipient._decode(content['payment'])];
+        : [
+            ShieldedRecipient._decode(
+              content['payment'],
+              hybridNetwork: hybrid ? network : null,
+            ),
+          ];
     final input = _positiveMoney(content['input_zat']);
     final leaving = _uint(content['total_leaving_zat'], _maximumMoney);
     final fee = _positiveMoney(content['fee_zat']);
@@ -103,6 +115,7 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
       network: network,
       accountCommitmentHex: commitment,
       purpose: purpose,
+      hybridEncrypted: hybrid,
       requestFingerprint: _hex(content['request_fingerprint'], 32),
       sighash: _hex(content['sighash'], 32),
       account: _uint(content['account'], 0xffffffff),
@@ -132,12 +145,22 @@ final class ShieldedRecipient {
   final int amountZat;
   final String? memo;
 
-  factory ShieldedRecipient._decode(Object? raw) {
+  factory ShieldedRecipient._decode(
+    Object? raw, {
+    SpendNetwork? hybridNetwork,
+  }) {
     final value = _object(raw);
     _keys(value, const {'address', 'amount_zat', 'memo'});
     final memo = value['memo'];
+    final address = value['address'];
+    if (hybridNetwork != null &&
+        (address is! String || !isHybridAddress(address, hybridNetwork.name))) {
+      throw const FormatException();
+    }
     return ShieldedRecipient._(
-      _boundedText(value['address'], ResponseLimits.maximumReviewAddressBytes),
+      hybridNetwork != null
+          ? address as String
+          : _boundedText(address, ResponseLimits.maximumReviewAddressBytes),
       _positiveMoney(value['amount_zat']),
       memo == null ? null : _boundedText(memo, 512),
     );

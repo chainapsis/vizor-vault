@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../qr/response_limits.dart';
+import '../wallet/hybrid_address.dart';
 import 'native_spend_review.dart';
 import 'signing_review_keys.dart';
 import 'spend_review.dart';

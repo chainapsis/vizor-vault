@@ -66,7 +66,11 @@ impl<'a> Reader<'a> {
         notes.try_into().map_err(|_| Error::InvalidShape)
     }
 
-    pub(super) fn output(&mut self, account: &Account) -> Result<OpenOutput, Error> {
+    pub(super) fn output(
+        &mut self,
+        account: &Account,
+        payment: bool,
+    ) -> Result<OpenOutput<'a>, Error> {
         let value = u64::from_le_bytes(self.array()?);
         Zatoshis::from_u64(value).map_err(|_| Error::BalanceMismatch)?;
         let seed = self.array()?;
@@ -76,8 +80,13 @@ impl<'a> Reader<'a> {
         if memo.as_slice() != bytes {
             return Err(Error::InvalidWire);
         }
-        let (to, destination) = match self.byte()? {
-            0 => (
+        let kind = self.byte()?;
+        let hybrid = matches!(kind, 3 | 4);
+        if hybrid && (!payment || account.network == Network::Regtest) {
+            return Err(Error::HybridNotSupported);
+        }
+        let (to, destination) = match kind {
+            0 | 4 => (
                 account.switched.address_at(0u32, Scope::Internal),
                 Destination::Change,
             ),
@@ -96,7 +105,15 @@ impl<'a> Reader<'a> {
                     .ok_or(Error::InvalidWire)?;
                 (to, Destination::Padding)
             }
-            3 | 4 => return Err(Error::HybridNotSupported),
+            3 => {
+                let text = std::str::from_utf8(self.prefixed()?).map_err(|_| Error::InvalidWire)?;
+                let (network, receiver) =
+                    crate::address_check::hybrid_receiver(text).ok_or(Error::HybridNotSupported)?;
+                if network != account.network.network_type() {
+                    return Err(Error::OutputMismatch);
+                }
+                (*receiver.ironwood(), Destination::Address(text.to_owned()))
+            }
             _ => return Err(Error::InvalidWire),
         };
         Ok(OpenOutput {
@@ -104,6 +121,11 @@ impl<'a> Reader<'a> {
             memo,
             payload,
             destination,
+            note_key: if hybrid {
+                Some(self.take(32)?.try_into().map_err(|_| Error::InvalidWire)?)
+            } else {
+                None
+            },
         })
     }
 }
@@ -166,7 +188,8 @@ fn orchard_receiver_does_not_mask_unsupported_r2_receivers() {
     }
 }
 
-pub(super) struct OpenOutput {
+pub(super) struct OpenOutput<'a> {
+    pub note_key: Option<&'a [u8; 32]>,
     pub parts: (Address, NoteValue, [u8; 32]),
     pub memo: MemoBytes,
     pub payload: OpaquePayloadHash,

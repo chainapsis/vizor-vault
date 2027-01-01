@@ -252,4 +252,5 @@ message PqShieldedReview {
   required uint32 total_inputs = 2; // signs 0..total_inputs
   required ShieldedRecipient payment = 3;
   required uint64 change_zat = 4;
+  optional bool hybrid_encrypted = 5; // Present only for a v16 hybrid payment recipient, always true.
 }

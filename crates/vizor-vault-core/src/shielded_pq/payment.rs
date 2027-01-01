@@ -21,10 +21,10 @@ impl Account {
         let mut two = 0;
         for j in 0..count {
             splits.push(match r.array()? {
-                [5, 5] => tx.split::<5, 5>(self, &self.switched, &mut r)?,
+                [5, 5] => tx.split::<5, 5>(self, rebuild::Spend::Payment, &mut r)?,
                 [2, 2] if j + 1 == count => {
                     two = 1;
-                    tx.split::<2, 2>(self, &self.switched, &mut r)?
+                    tx.split::<2, 2>(self, rebuild::Spend::Payment, &mut r)?
                 }
                 _ => return Err(Error::InvalidShape),
             });

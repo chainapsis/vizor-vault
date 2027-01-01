@@ -1,6 +1,7 @@
 //! Bonsai Lite account export and independent HWKS review/authorization.
 mod authorize;
 mod facts;
+mod hybrid;
 mod key_switch;
 mod keys;
 mod payment;
@@ -14,6 +15,8 @@ mod wire;
 mod account_tests;
 #[cfg(test)]
 mod firmware_tests;
+#[cfg(test)]
+mod hybrid_tests;
 #[cfg(test)]
 mod key_switch_tests;
 #[cfg(test)]

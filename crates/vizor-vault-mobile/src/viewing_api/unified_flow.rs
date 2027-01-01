@@ -7,7 +7,6 @@
 
 use super::{admission::*, lifecycle::*, private_work::*, *};
 use crate::{address_api, native_api, unified_scan_api};
-use vizor_vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES;
 
 pub const LIFECYCLE_UNIFIED_SCAN_START: u32 = 47;
 /// The request candidate's source capture was fenced and drained.
