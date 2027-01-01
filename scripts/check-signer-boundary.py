@@ -57,6 +57,13 @@ def device_only_packages(tree):
 def validate_core_manifest(manifest):
     violations = []
     for name in sorted(set(manifest.get("dependencies", {})) & CORE_FORBIDDEN_DIRECT):
+        # Hybrid Ironwood output reconstruction uses only this pinned configuration.
+        if name == "chacha20poly1305":
+            dep = manifest["dependencies"][name]
+            if (dep.get("name") == name and dep.get("rename") is None
+                    and dep.get("kind") is None and dep.get("req") == "=0.11.0"
+                    and dep.get("uses_default_features") is False and dep.get("features") == ["zeroize"]):
+                continue
         violations.append({"package": name, "features": [], "reason": "custody-only direct dependency"})
     for name in sorted(set(manifest.get("features", {})) & CORE_REMOVED_FEATURES):
         violations.append({"package": "vizor-vault-core", "features": [name], "reason": "removed custody feature"})
