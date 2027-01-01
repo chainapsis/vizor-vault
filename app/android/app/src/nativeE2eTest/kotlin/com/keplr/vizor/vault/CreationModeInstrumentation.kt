@@ -305,12 +305,15 @@ class CreationModeInstrumentation : Instrumentation() {
         stage = "$phase account QR"
         clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
         awaitFlutterFromTop("Connect Vizor Wallet")
-        awaitFlutter("Shielded only. You can add post-quantum keys later.")
+        awaitFlutter("Post-quantum transparent")
         mainNow {
             owned.pairingContextExport?.fill(0)
             owned.pairingContextExport = null
         }
-        clickFlutter(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+        // Ask for the account QR without the optional keys, which is also the default.
+        val keys = FlutterControlId.ACCOUNT_EXPORT_POST_QUANTUM
+        if (flutterNode(keys)?.isChecked == true) clickFlutter(keys)
+        await { flutterNode(keys)?.isChecked == false }
         clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
         await { CredentialUi(this).isVisible() }
         check(owned.pairingContextExport == null)
@@ -406,7 +409,8 @@ class CreationModeInstrumentation : Instrumentation() {
         val rotated = (0 until fixture.length()).map { fixture.getJSONObject(it) }
             .single { it.getString("name") == "rotated_external" }
         revealFlutter(fullAddressLabel(rotated.getString("address")))
-        revealFlutter("Shielded")
+        // The public vector comes from the canonical UFVK keys.
+        revealFlutter("Shielded · old keys")
         check(flutterTextNode("$walletName · Zcash testnet") == null)
         clickFlutter(FlutterControlId.RESPONSE_HIDE_HOME)
         awaitLockedHome(owned)

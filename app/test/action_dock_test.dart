@@ -192,7 +192,7 @@ void main() {
           );
           final lowerAction = switch (scenario) {
             'account' => vaultControl(
-              VaultSemanticIds.accountExportShieldedOnly,
+              VaultSemanticIds.accountExportPostQuantum,
             ),
             'storage' => vaultControl(VaultSemanticIds.recoverySteps),
             _ => primary,
@@ -224,7 +224,9 @@ void main() {
           }
           expect(viewport.size.height - lowest.bottom, lessThanOrEqualTo(72));
           if (scenario == 'account') {
-            final caption = find.text('You can add post-quantum keys later.');
+            final caption = find.text(
+              'Turn on only if you need a transparent address.',
+            );
             expect(
               tester.getRect(lowerAction).contains(tester.getCenter(caption)),
               isTrue,

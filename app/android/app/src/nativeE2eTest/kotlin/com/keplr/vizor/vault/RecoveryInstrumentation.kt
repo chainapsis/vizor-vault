@@ -1995,7 +1995,7 @@ class RecoveryInstrumentation : Instrumentation() {
         if (!replay) {
             val voting = fixture.case in setOf("voting-single", "voting-multi")
             val reviewTitle = when {
-                fixture.case == "pq16" -> "Send from post-quantum funds"
+                fixture.case == "pq16" -> "Send from post-quantum transparent funds"
                 voting -> "Sign vote"
                 fixture.case == "base-owned-sapling-ironwood" -> "Move to Ironwood"
                 fixture.case in setOf(
@@ -2984,7 +2984,7 @@ class RecoveryInstrumentation : Instrumentation() {
                 home()
                 clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
                 awaitAccountExportReady()
-                clickFlutter(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
+                setPostQuantumKeys(include = false)
                 clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
                 ui.awaitPrompt("Enter your PIN")
                 ui.cancel()
@@ -3194,7 +3194,7 @@ class RecoveryInstrumentation : Instrumentation() {
             home()
             clickFlutter(FlutterControlId.HOME_CONNECT_WALLET)
             awaitAccountExportReady()
-            tap("vault.account_export.quantum_safe")
+            setPostQuantumKeys(include = true)
             clickFlutter(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
             ui.awaitPrompt("Enter your PIN")
             check(flutterScreenNode(FlutterScreenId.ACCOUNT_QR) == null)
@@ -5217,9 +5217,15 @@ class RecoveryInstrumentation : Instrumentation() {
         )
     }
 
+    /** Sets Connect Vizor Wallet's one switch, which is off by default. */
+    private fun setPostQuantumKeys(include: Boolean) {
+        val keys = FlutterControlId.ACCOUNT_EXPORT_POST_QUANTUM
+        if (flutterNode(keys)?.isChecked != include) clickFlutter(keys)
+        await { flutterNode(keys)?.isChecked == include }
+    }
+
     private fun showShieldedAccountQr() {
-        activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)
-        await { flutterNode(FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY)?.isChecked == true }
+        setPostQuantumKeys(include = false)
         activateFlutterAssistive(FlutterControlId.ACCOUNT_EXPORT_APPROVE)
     }
 
@@ -7556,7 +7562,8 @@ class RecoveryInstrumentation : Instrumentation() {
             val item = (0 until cases.length()).map { cases.getJSONObject(it) }.single { it.getString("name") == name }
             revealFlutter(item.getString("address"))
             if (name == "rotated_external") revealFlutter(baseWalletName)
-            revealFlutter("Shielded")
+            // The public vectors come from the canonical UFVK keys.
+            revealFlutter(if (name == "other_account") "Shielded" else "Shielded · old keys")
             check(flutterNode("$baseWalletName · Zcash testnet") == null)
             if (name != "rotated_external")
                 check(flutterNode("This address belongs to $baseWalletName") == null)
@@ -9448,14 +9455,8 @@ class RecoveryInstrumentation : Instrumentation() {
         id: FlutterControlRole,
         node: AccessibilityNodeInfo,
     ): String {
-        val lines = accessibilityLines(node)
-        val labels = if (id == FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY) {
-            lines
-        } else {
-            lines.map { it.substringBefore(", ") }
-        }
+        val labels = accessibilityLines(node).map { it.substringBefore(", ") }
         val expected = when (id) {
-            FlutterControlId.ACCOUNT_EXPORT_SHIELDED_ONLY -> Regex.fromLiteral("Shielded only. You can add post-quantum keys later.")
             FlutterControlId.ACCOUNT_EXPORT_APPROVE -> Regex.fromLiteral("Show QR")
             FlutterControlId.RETIREMENT_APPROVE -> Regex("^Slide to remove$")
             FlutterControlId.REVIEW_APPROVE -> Regex(

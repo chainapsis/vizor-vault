@@ -348,7 +348,7 @@ void main() {
             await tester.ensureVisible(find.text(ScreenCopy.to));
             await tester.pumpAndSettle();
             expect(find.text(ScreenCopy.to).hitTestable(), findsOneWidget);
-            expect(find.text(ScreenCopy.shieldedAddress), findsOneWidget);
+            expect(find.text(ScreenCopy.shieldedAddressKind), findsOneWidget);
             final memo = find.byWidgetPredicate(
               (widget) =>
                   widget is ReviewMessageRow &&

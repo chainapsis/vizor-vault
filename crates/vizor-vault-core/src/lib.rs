@@ -389,6 +389,18 @@ impl AccountContext {
             .address_at(zip32::DiversifierIndex::from(index), Scope::External);
         orchard_only_address(self.network, &receiver)
     }
+
+    /// The shielded address this account shows for receiving. Only the
+    /// switched key receives, on every network. A context without that
+    /// verified key has no address to show and never falls back to the
+    /// canonical UFVK key.
+    pub fn shielded_receive_address(&self, index: [u8; 11]) -> Option<String> {
+        let receiver = self
+            .switched_fvk
+            .as_ref()?
+            .address_at(zip32::DiversifierIndex::from(index), Scope::External);
+        Some(orchard_only_address(self.network, &receiver))
+    }
 }
 
 #[derive(Deserialize)]

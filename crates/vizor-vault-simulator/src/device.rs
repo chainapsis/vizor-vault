@@ -245,7 +245,7 @@ fn verify_address(payload: String, network: Network) -> Result<Value> {
         "address_kind":result.address_kind,"receiver_mask":result.receiver_mask,
         "orchard_state":result.orchard_state,"sapling_state":result.sapling_state,
         "transparent_state":result.transparent_state,"unsupported_mask":result.unsupported_mask,
-        "search_limit":result.search_limit}),
+        "search_limit":result.search_limit,"orchard_keys":result.orchard_keys}),
     )
 }
 

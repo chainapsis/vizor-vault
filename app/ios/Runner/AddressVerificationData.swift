@@ -48,19 +48,20 @@ final class IOSAddressVerificationResult {
   private let transparentState: UInt32
   private let unsupportedMask: UInt32
   private let searchLimit: UInt32
+  private let orchardKeys: UInt32
   private let address: IOSAddressBytes
   private init(_ values: [UInt32], _ address: UnsafeBufferPointer<UInt8>) {
     verdict = values[0]; addressKind = values[1]; activeNetwork = values[2]
     detectedNetwork = values[3]; receiverMask = values[4]; orchardState = values[5]
     saplingState = values[6]; transparentState = values[7]
-    unsupportedMask = values[8]; searchLimit = values[9]
+    unsupportedMask = values[8]; searchLimit = values[9]; orchardKeys = values[10]
     self.address = IOSAddressBytes(address)
   }
   /// Rust binds the address and network to the check; this bounds the copy.
   static func accept(_ result: inout VaultAddressVerificationResult) -> Result<IOSAddressVerificationResult, IOSVaultFailure> {
     let values = [result.verdict, result.address_kind, result.active_network, result.detected_network,
                   result.receiver_mask, result.orchard_state, result.sapling_state, result.transparent_state,
-                  result.unsupported_mask, result.search_limit]
+                  result.unsupported_mask, result.search_limit, result.orchard_keys]
     let status = result.status, count = result.address_len
     guard status == 0 else { return .failure(VaultNativeStatusTable.addressVerificationFailure(status)) }
     if result.receiver_mask == 0x40 {
@@ -80,11 +81,12 @@ final class IOSAddressVerificationResult {
           let detected = VaultNativeStatusTable.addressNetworkLabels[detectedNetwork],
           let orchard = VaultNativeStatusTable.addressComponentStateLabels[orchardState],
           let sapling = VaultNativeStatusTable.addressComponentStateLabels[saplingState],
-          let transparent = VaultNativeStatusTable.addressComponentStateLabels[transparentState] else { return nil }
+          let transparent = VaultNativeStatusTable.addressComponentStateLabels[transparentState],
+          let keys = VaultNativeStatusTable.addressOrchardKeysLabels[orchardKeys] else { return nil }
     return address.withBytes { bytes in
       ["handle": handle, "accountIndex": 0, "verdict": verdictName,
        "addressKind": kind, "activeNetwork": active, "detectedNetwork": detected,
-       "receiverMask": Int(receiverMask), "orchardState": orchard,
+       "receiverMask": Int(receiverMask), "orchardState": orchard, "orchardKeys": keys,
        "saplingState": sapling, "transparentState": transparent,
        "unsupportedMask": Int(unsupportedMask),
        "searchLimit": Int(searchLimit),

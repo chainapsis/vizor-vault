@@ -343,14 +343,13 @@ void main() {
           expect(find.text('Unified full viewing key'), findsNothing);
           expect(vaultControl(VaultSemanticIds.actionBack), findsOneWidget);
           final reveal = vaultControl(
-            VaultSemanticIds.accountExportShieldedOnly,
+            VaultSemanticIds.accountExportPostQuantum,
           );
           await tester.ensureVisible(reveal);
           await tester.pumpAndSettle();
           expect(reveal.hitTestable(), findsOneWidget);
           expect(account.reveals, isEmpty);
-          await tester.tap(reveal);
-          await tester.pumpAndSettle();
+          await setAccountQrPostQuantumKeys(tester, false);
           final primary = vaultControl(VaultSemanticIds.accountExportApprove);
           final before = tester.getRect(primary);
           await tester.drag(

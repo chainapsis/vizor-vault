@@ -24,10 +24,8 @@ void main() {
   Map<String, dynamic> reply({
     String verdict = 'ownedReceive',
     Map<String, dynamic> overrides = const {},
-  }) => {
-    'version': 2,
-    'id': id,
-    'verification': {
+  }) {
+    final verification = <String, dynamic>{
       'handle': handle,
       'accountIndex': 0,
       'verdict': verdict,
@@ -46,8 +44,20 @@ void main() {
       'searchLimit': 0,
       'address': addressFields()['address'],
       ...overrides,
-    },
-  };
+    };
+    // Rust names the owning keys exactly for an owned shielded receiver.
+    verification.putIfAbsent(
+      'orchardKeys',
+      () =>
+          const {
+            'ownedReceive',
+            'ownedChange',
+          }.contains(verification['orchardState'])
+          ? 'legacy'
+          : 'absent',
+    );
+    return {'version': 3, 'id': id, 'verification': verification};
+  }
 
   test('address channel carries only version and id for keyless start and protected verification', () async {
     final service = PlatformAddressCheckClient(
@@ -148,6 +158,9 @@ void main() {
   test(
     'address result refuses wrong identity scope schema and non-printable text',
     () {
+      final withoutKeys = Map<String, dynamic>.of(
+        reply()['verification'] as Map<String, dynamic>,
+      )..remove('orchardKeys');
       final invalid = <Map<String, dynamic>>[
         {...reply(), 'version': 1.0},
         {...reply(), 'version': true},
@@ -189,6 +202,13 @@ void main() {
           ...reply(),
           'verification': {...reply()['verification'], 'seed': 'forbidden'},
         },
+        // The reply of the previous shape, without the owning keys.
+        {...reply(), 'version': 2, 'verification': withoutKeys},
+        {...reply(), 'verification': withoutKeys},
+        for (final keys in ['absent', 'orchard', 1])
+          reply(overrides: {'orchardKeys': keys}),
+        for (final keys in ['legacy', 'switched'])
+          reply(verdict: 'foreign', overrides: {'orchardKeys': keys}),
       ];
       for (final value in invalid) {
         expect(
@@ -198,6 +218,30 @@ void main() {
       }
     },
   );
+
+  test('address result names the keys that own a shielded receiver', () {
+    for (final (keys, expected) in [
+      ('legacy', AddressOrchardKeys.legacy),
+      ('switched', AddressOrchardKeys.switched),
+    ]) {
+      for (final verdict in ['ownedReceive', 'ownedChange']) {
+        final value = AddressVerification.fromReply(
+          reply(verdict: verdict, overrides: {'orchardKeys': keys}),
+          id: id,
+          handle: handle,
+        );
+        expect(value.orchardKeys, expected);
+        value.close();
+      }
+    }
+    final foreign = AddressVerification.fromReply(
+      reply(verdict: 'foreign'),
+      id: id,
+      handle: handle,
+    );
+    expect(foreign.orchardKeys, AddressOrchardKeys.absent);
+    foreign.close();
+  });
 
   test('address result decodes every domain verdict with its evidence', () {
     final foreignNetwork = kSignerNetwork == 'mainnet' ? 'testnet' : 'mainnet';

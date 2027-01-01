@@ -81,6 +81,8 @@ pub struct VaultAddressVerificationResult {
     pub transparent_state: u32,
     pub unsupported_mask: u32,
     pub search_limit: u32,
+    /// Which account key owns the Orchard receiver; zero unless it is owned.
+    pub orchard_keys: u32,
     pub address_len: u32,
     pub original_address: [u8; ADDRESS_STORAGE],
 }
@@ -93,7 +95,7 @@ const _: () = {
     assert!(std::mem::offset_of!(VaultAddressClassificationResult, detected_network) == 8);
     assert!(std::mem::offset_of!(VaultAddressClassificationResult, address_kind) == 12);
     assert!(std::mem::offset_of!(VaultAddressClassificationResult, receiver_mask) == 16);
-    assert!(std::mem::size_of::<VaultAddressVerificationResult>() == 2676);
+    assert!(std::mem::size_of::<VaultAddressVerificationResult>() == 2680);
     assert!(std::mem::align_of::<VaultAddressVerificationResult>() == 4);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, status) == 0);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, verdict) == 4);
@@ -106,14 +108,16 @@ const _: () = {
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, transparent_state) == 32);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, unsupported_mask) == 36);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, search_limit) == 40);
-    assert!(std::mem::offset_of!(VaultAddressVerificationResult, address_len) == 44);
-    assert!(std::mem::offset_of!(VaultAddressVerificationResult, original_address) == 48);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, orchard_keys) == 44);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, address_len) == 48);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, original_address) == 52);
 };
 
 impl Drop for VaultAddressVerificationResult {
     fn drop(&mut self) {
         self.original_address.zeroize();
         self.address_len = 0;
+        self.orchard_keys = 0;
         self.search_limit = 0;
         self.unsupported_mask = 0;
         self.transparent_state = 0;
@@ -141,6 +145,7 @@ impl VaultAddressVerificationResult {
             transparent_state: 0,
             unsupported_mask: 0,
             search_limit: 0,
+            orchard_keys: 0,
             address_len: 0,
             original_address: [0; ADDRESS_STORAGE],
         }
@@ -159,6 +164,7 @@ impl VaultAddressVerificationResult {
         result.transparent_state = evidence.transparent_state as u32;
         result.unsupported_mask = evidence.unsupported_mask;
         result.search_limit = evidence.search_limit;
+        result.orchard_keys = evidence.orchard_keys as u32;
         let address = verification.original_address();
         result.address_len = address.len() as u32;
         result.original_address[..address.len()].copy_from_slice(address.as_bytes());
@@ -173,7 +179,7 @@ pub(super) fn deliver_address_result<T, H>(
     deliver: impl FnOnce(VaultNativeStatus, &[u8]) -> Result<T, VaultNativeStatus>,
     cancel: impl FnOnce(H) -> VaultNativeStatus,
 ) -> Result<T, VaultNativeStatus> {
-    let mut packet = Zeroizing::new([0u8; 44 + ADDRESS_STORAGE]);
+    let mut packet = Zeroizing::new([0u8; 48 + ADDRESS_STORAGE]);
     for (index, value) in [
         result.verdict,
         result.address_kind,
@@ -185,6 +191,7 @@ pub(super) fn deliver_address_result<T, H>(
         result.transparent_state,
         result.unsupported_mask,
         result.search_limit,
+        result.orchard_keys,
         result.address_len,
     ]
     .into_iter()
@@ -192,7 +199,7 @@ pub(super) fn deliver_address_result<T, H>(
     {
         packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_be_bytes());
     }
-    packet[44..].copy_from_slice(&result.original_address);
+    packet[48..].copy_from_slice(&result.original_address);
     let delivered = catch_unwind(AssertUnwindSafe(|| {
         deliver(result.status, packet.as_slice())
     }))

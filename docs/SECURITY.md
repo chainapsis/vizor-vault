@@ -76,13 +76,13 @@ Rust holds the raw shielded-only account body or a rendered post-quantum account
 
 ### Account profile and disclosure
 
-The [account QR](../crates/vizor-vault-protocol/PROTOCOL.md#account) (kind 1) discloses the unified full viewing key (UFVK), network, ZIP 32 seed fingerprint, account commitment and account name. Choosing **Shielded + post-quantum keys** also includes one public key (`ACCOUNT_QR_PQ_KEYS = 1`, index 0) and its binding signature. For the base account, Vault uses a valid whole-grapheme prefix of the stored name within 64 UTF-8 bytes when available. Otherwise, and for passphrase accounts, Vault derives a device-local label. Treat both exports as private wallet data. Spending keys and seeds never leave native custody.
+The [account QR](../crates/vizor-vault-protocol/PROTOCOL.md#account) (kind 1) discloses the unified full viewing key (UFVK), network, ZIP 32 seed fingerprint, account commitment and account name. Turning on **Post-quantum transparent** also includes one public key (`ACCOUNT_QR_PQ_KEYS = 1`, index 0) and its binding signature. For the base account, Vault uses a valid whole-grapheme prefix of the stored name within 64 UTF-8 bytes when available. Otherwise, and for passphrase accounts, Vault derives a device-local label. Treat both exports as private wallet data. Spending keys and seeds never leave native custody.
 
 The vault ID shown under the vault name encodes the first four bytes of the selected account’s ZIP 32 seed fingerprint in order as uppercase hex (`XXXX XXXX`). The same seed gives the same ID across networks and after recovery. Another BIP39 passphrase can change it, but short IDs can collide. The first byte selects the fallback avatar when there is no saved avatar. Use these cues only for recognition. The display lookup returns the short ID, avatar and name without the rest of the fingerprint.
 
 ### Receive address verification
 
-The shielded receive address comes from the viewing identity. Rust prepares the index-0 post-quantum address from the seed while constructing that identity. Opening **My address** requires an open vault and no fresh credential prompt. Flutter receives both addresses and QR matrices together. Its shielded prefix check validates display format only. Native verification determines ownership when checking a scanned address.
+The shielded receive address comes from the viewing identity. On Mainnet and Testnet alike, Rust derives it from the switched key only and shows no address when that key is missing. It never falls back to the canonical UFVK key. Rust prepares the index-0 post-quantum address from the seed while constructing that identity. Opening **My address** requires an open vault and no fresh credential prompt. Flutter receives both addresses and QR matrices together. Its shielded prefix check validates display format only. Native verification determines ownership when checking a scanned address, and names which of the two keys owns a shielded receiver.
 
 ### Scoped Sapling signing responses
 

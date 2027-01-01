@@ -1,6 +1,5 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../copy/screen_copy.dart';
 import '../theme/theme.dart';
 import 'vault_icon.dart';
 
@@ -20,19 +19,6 @@ class PoolIcon extends StatelessWidget {
   );
 }
 
-class PostQuantumPoolIcon extends StatelessWidget {
-  const PostQuantumPoolIcon({super.key});
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: VaultIcon(
-      VaultGlyph.poolPostQuantum,
-      size: 18,
-      color: context.colors.ink,
-    ),
-  );
-}
-
 /// Sits below the amount, with a verified pool name when one is material.
 class PoolBadge extends StatelessWidget {
   const PoolBadge({super.key, required this.shielded, this.label});
@@ -43,10 +29,7 @@ class PoolBadge extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      if (label == ScreenCopy.postQuantumAddressKind)
-        const PostQuantumPoolIcon()
-      else
-        PoolIcon(shielded: shielded),
+      PoolIcon(shielded: shielded),
       const SizedBox(width: 4),
       Flexible(
         child: Text(

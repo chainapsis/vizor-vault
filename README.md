@@ -14,7 +14,8 @@ broadcasts transactions, while Vizor Vault reviews and signs them.
    your 24-word secret passphrase.
 2. **Connect Vizor Wallet.** Scan the account QR from Vizor Vault in Vizor
    Wallet. The QR shares private viewing information and an account name. You can
-   include a post-quantum public key. Neither option shares spending keys.
+   include a post-quantum transparent public key. Neither option shares
+   spending keys.
 3. **Prepare.** Vizor Wallet builds a transaction and displays a signing
    request QR.
 4. **Review and sign.** Scan the request in Vizor Vault, verify the details on

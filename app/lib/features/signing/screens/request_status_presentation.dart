@@ -155,7 +155,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message == SharedRequestController.postQuantumNotOwnedMessage) {
     return (
-      icon: VaultGlyph.poolPostQuantum,
+      icon: VaultGlyph.poolTransparent,
       title: ScreenCopy.postQuantumAddressNotOwnedTitle,
     );
   }

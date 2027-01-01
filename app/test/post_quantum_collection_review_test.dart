@@ -6,7 +6,6 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/note.dart';
 import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
-import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/vault_identity.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/spend_review.dart';
@@ -128,14 +127,18 @@ void main() {
       await pumpProductReview(tester, coinRoundCapture('move_in_external'));
       await openProductReviewDetails(tester);
       expect(find.text(ScreenCopy.postQuantumFundsPaymentNote), findsOneWidget);
+      // The post-quantum transparent side carries the transparent sign.
       expect(
-        find.descendant(
-          of: find.byType(ReviewPoolFlow),
-          matching: find.byWidgetPredicate(
-            (w) => w is VaultIcon && w.glyph == VaultGlyph.poolPostQuantum,
-          ),
-        ),
-        findsOneWidget,
+        tester
+            .widgetList<PoolBadge>(
+              find.descendant(
+                of: find.byType(ReviewPoolFlow),
+                matching: find.byType(PoolBadge),
+              ),
+            )
+            .where((badge) => badge.label == 'Transparent · Post-quantum')
+            .map((badge) => badge.shielded),
+        [false],
       );
     },
   );
@@ -218,25 +221,17 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // Never a transparent address, and the claim is named as ours.
+    // Never the standard transparent label, and the claim is named as ours.
     expect(find.text('to 1 recipient and your own address'), findsOneWidget);
     expect(find.text('to 2 recipients'), findsNothing);
     expect(find.text('Recipient 1'), findsOneWidget);
     expect(find.text(ScreenCopy.toOwnAddress), findsOneWidget);
-    expect(
-      tester
-          .widgetList<ReviewInputAddressBadge>(
-            find.byType(ReviewInputAddressBadge),
-          )
-          .map((badge) => badge.kind),
-      [ReviewInputAddressKind.postQuantum, ReviewInputAddressKind.postQuantum],
-    );
-    expect(
-      tester
-          .widgetList<PoolBadge>(find.byType(PoolBadge))
-          .where((badge) => badge.label == ScreenCopy.transparent),
-      isEmpty,
-    );
+    final badges = tester.widgetList<PoolBadge>(find.byType(PoolBadge));
+    expect(badges.map((badge) => (badge.label, badge.shielded)), [
+      ('Transparent · Post-quantum', false),
+      ('Transparent · Post-quantum', false),
+    ]);
+    expect(find.byType(ReviewInputAddressBadge), findsNothing);
     expect(
       find.text(ScreenCopy.postQuantumOwnPaymentCheckedAtSigning),
       findsOneWidget,
@@ -255,10 +250,11 @@ void main() {
       );
       await tester.pumpAndSettle();
       final card = tester.widget<PayeeCard>(find.byType(PayeeCard));
-      expect(card.postQuantum, isTrue);
+      // Public on chain, with the sign every transparent address carries.
+      expect(card.transparent, isTrue);
       if (index == 0) {
         expect(find.text('Payment 2 of 2'), findsOneWidget);
-        expect(card.kind, ScreenCopy.postQuantumAddress);
+        expect(card.kind, 'Transparent · Post-quantum');
         expect(find.byType(Note), findsNothing);
       } else {
         expect(find.text('Payment 1 of 2'), findsOneWidget);

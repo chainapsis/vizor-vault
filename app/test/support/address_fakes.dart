@@ -31,7 +31,7 @@ AddressVerification addressResult(
       : 'ownedReceive';
   return AddressVerification.fromReply(
     {
-      'version': 2,
+      'version': 3,
       'id': id,
       'verification': {
         'handle': handle,
@@ -46,6 +46,8 @@ AddressVerification addressResult(
             : ownership == 'not_owned'
             ? 'foreign'
             : 'ownedReceive',
+        // These public vectors come from the canonical UFVK keys.
+        'orchardKeys': ownership == 'not_owned' ? 'absent' : 'legacy',
         'saplingState': 'absent',
         'transparentState': 'absent',
         'unsupportedMask': 0,

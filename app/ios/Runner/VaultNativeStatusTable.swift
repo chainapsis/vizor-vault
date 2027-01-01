@@ -125,6 +125,12 @@ enum VaultNativeStatusTable {
     5: "notChecked",
   ]
 
+  static let addressOrchardKeysLabels: [UInt32: String] = [
+    0: "absent",
+    1: "legacy",
+    2: "switched",
+  ]
+
   static let unifiedPacketStatuses: Set<UInt32> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 35, 37]
 
   static let unifiedRefusalStatuses: Set<UInt32> = [1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 35, 37]
