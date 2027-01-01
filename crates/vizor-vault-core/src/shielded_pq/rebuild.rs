@@ -2,7 +2,7 @@
 use super::{
     Account, KeySwitchError as Error,
     facts::{Facts, Group, Output, Split},
-    key_switch, sighash,
+    hybrid, key_switch, sighash,
     wire::{self, Destination, Reader},
 };
 use orchard::{
@@ -63,7 +63,7 @@ impl Transaction {
             sealed.push(if let Some(key) = field.note_key {
                 // Hybrid change targets the internal address but uses the same
                 // external recovery key as the recipient (wallet-libraries).
-                vizor_vault_hybrid::rebuild(
+                hybrid::rebuild(
                     note,
                     field.memo.as_array(),
                     &account.switched.to_ovk(Scope::External),

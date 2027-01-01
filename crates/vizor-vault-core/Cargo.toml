@@ -56,8 +56,8 @@ zcash_address = { workspace = true, features = ["hybrid-kem"] }
 transparent = { workspace = true, features = ["transparent-inputs"] }
 # Unified spending and full viewing key derivation. zakura-core/common; MIT OR Apache-2.0.
 zcash_keys = { workspace = true, features = ["orchard", "sapling", "std", "transparent-inputs", "hybrid-kem"] }
-# Hybrid note reconstruction, without exposing a general cipher to the signer.
-vizor-vault-hybrid = { path = "../vizor-vault-hybrid", version = "0.1.0" }
+# Hybrid Ironwood note and outgoing ciphertext reconstruction. RustCrypto; MIT OR Apache-2.0.
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
 # Sapling and Ironwood note decryption and output recovery checks. zakura-core/common; MIT OR Apache-2.0.
 zcash_note_encryption = { workspace = true }
 # Network parameters, consensus branches and memo types. zakura-core/common; MIT OR Apache-2.0.

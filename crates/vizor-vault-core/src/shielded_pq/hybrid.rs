@@ -7,7 +7,7 @@ use orchard::{
     NoteVersion, bundle::commitments::OpaquePayloadHash, note_encryption::JoinSplitOutput,
 };
 
-pub fn rebuild(
+pub(crate) fn rebuild(
     note: &orchard::Note,
     memo: &[u8; 512],
     ovk: &orchard::keys::OutgoingViewingKey,

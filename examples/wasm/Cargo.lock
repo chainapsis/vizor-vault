@@ -1711,6 +1711,7 @@ name = "vizor-vault-core"
 version = "0.1.0"
 dependencies = [
  "blake2b_simd",
+ "chacha20poly1305",
  "postcard",
  "rand_core 0.6.4",
  "secp256k1",
@@ -1720,7 +1721,6 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror",
  "unicode-normalization",
- "vizor-vault-hybrid",
  "vizor-vault-protocol",
  "zakura-address",
  "zakura-halo2-poseidon",
@@ -1741,17 +1741,6 @@ dependencies = [
  "zeroize",
  "zip32 0.2.1",
  "zpq-blake2-144",
-]
-
-[[package]]
-name = "vizor-vault-hybrid"
-version = "0.1.0"
-dependencies = [
- "blake2b_simd",
- "chacha20poly1305",
- "zakura-note-encryption",
- "zakura-orchard",
- "zeroize",
 ]
 
 [[package]]

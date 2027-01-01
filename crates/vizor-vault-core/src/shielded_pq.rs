@@ -1,6 +1,7 @@
 //! Bonsai Lite account export and independent HWKS review/authorization.
 mod authorize;
 mod facts;
+mod hybrid;
 mod key_switch;
 mod keys;
 mod payment;
