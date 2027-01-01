@@ -129,57 +129,131 @@ fn switched_receivers_follow_the_selected_vault() {
     }
 }
 
-#[test]
-fn hybrid_address_fills_the_result_and_packet_beside_the_key_field() {
-    let _process_owner = crate::global_c_abi_test_guard();
-    // The recipient of the shared hybrid payment review, which is not this vault's.
-    let (fixture, length): (&[u8], _) = match selected_network() {
-        NetworkId::Mainnet => (
-            include_bytes!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json"),
-            MAINNET_HYBRID_ADDRESS_BYTES,
-        ),
-        NetworkId::Testnet => (
-            include_bytes!("../../../../fixtures/app/nu9/hybrid_payment.json"),
-            TESTNET_HYBRID_ADDRESS_BYTES,
-        ),
+fn scan_hybrid_address(address: &str) -> VaultAddressVerificationResult {
+    use crate::viewing_api::{address_flow::*, camera};
+
+    let ticket = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
+    assert_ne!(ticket, 0);
+    let send = |event| {
+        vault_lifecycle_event(
+            event,
+            1,
+            VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND,
+            ticket,
+        )
     };
-    let fixture: serde_json::Value = serde_json::from_slice(fixture).unwrap();
-    let address = fixture["content"]["payment"]["address"].as_str().unwrap();
-    assert_eq!(address.len(), length);
-    candidate(address.as_bytes()).unwrap();
-    let result = compute_payload(payload().as_slice(), address).unwrap();
-    assert_eq!(result.status, VaultNativeStatus::Ok);
-    assert_eq!(result.receiver_mask, 0x40);
-    // Foreign: no key of this vault owns it, so none is named.
+    assert_eq!(send(LIFECYCLE_SCAN_START).status, VaultNativeStatus::Ok);
+    assert_ne!(
+        camera::test_start_flow_camera(ticket, camera::VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS),
+        0
+    );
+    // SAFETY: The borrowed address remains readable throughout the call.
+    let accepted = unsafe { vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
+    assert_eq!(accepted.scan_commands(), LIFECYCLE_EFFECT_CAMERA_CLOSE);
+    camera::test_finish_flow_camera(ticket);
+    assert_eq!(send(LIFECYCLE_CAMERA_CLOSED).status, VaultNativeStatus::Ok);
     assert_eq!(
-        (result.verdict, result.orchard_state, result.orchard_keys),
-        (4, 3, 0)
+        send(LIFECYCLE_ADDRESS_VERIFY).scan_commands(),
+        LIFECYCLE_EFFECT_ADDRESS_VERIFY
     );
-    assert_eq!(result.address_len as usize, length);
-    assert_eq!(&result.original_address[..length], address.as_bytes());
-    assert!(
-        result.original_address[length..]
-            .iter()
-            .all(|byte| *byte == 0)
-    );
-    let delivered = deliver_address_result(
-        result,
-        VaultNativeToken { bytes: [7; 32] },
-        |status, bytes| {
+    let result = vault_address_verify(ticket);
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    send(LIFECYCLE_WORK_DONE);
+    assert_eq!(vault_flow_snapshot(ticket).phase, FLOW_PRESENTING);
+    send(LIFECYCLE_SCAN_CANCEL);
+    send(LIFECYCLE_EFFECTS_DONE);
+    send(LIFECYCLE_HIDDEN);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    result
+}
+
+#[test]
+fn hybrid_addresses_preserve_ownership_and_bytes_through_c_and_android() {
+    use vizor_vault_core::address_check::PQ_HYBRID_IRONWOOD;
+    use vizor_vault_test_host::receive_fixture::hybrid_receive_address;
+
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/native-vault/hybrid-receive-addresses.json"
+    ))
+    .unwrap();
+    for (network, name, length, fixture) in [
+        (
+            NetworkId::Mainnet,
+            "mainnet",
+            2622,
+            include_str!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json"),
+        ),
+        (
+            NetworkId::Testnet,
+            "testnet",
+            2626,
+            include_str!("../../../../fixtures/app/nu9/hybrid_payment.json"),
+        ),
+    ] {
+        if network == NetworkId::Testnet {
+            let switch =
+                viewing_api::network::begin_with_verified_fixture(network as u32, &[1; 32]);
+            assert_eq!(switch.status, VaultNativeStatus::Ok);
+            // SAFETY: The public test record remains readable for this call.
+            let status = unsafe {
+                vault_network_switch_prepare(switch.token.clone(), payload.as_ptr(), payload.len())
+            };
             assert_eq!(status, VaultNativeStatus::Ok);
-            // Twelve big-endian words, then the address in its own field.
-            let word =
-                |index: usize| u32::from_be_bytes(bytes[index * 4..][..4].try_into().unwrap());
-            assert_eq!(word(4), 0x40);
-            assert_eq!(word(10), 0);
-            assert_eq!(word(11) as usize, length);
-            assert_eq!(&bytes[48..48 + length], address.as_bytes());
-            assert!(bytes[48 + length..].iter().all(|byte| *byte == 0));
-            Ok(())
-        },
-        |_| VaultNativeStatus::Internal,
-    );
-    assert_eq!(delivered, Ok(()));
+            assert_eq!(
+                vault_network_switch_commit(switch.token),
+                VaultNativeStatus::Ok
+            );
+        }
+        assert_eq!(selected_network(), network);
+        let owned =
+            hybrid_receive_address(viewing_api::snapshot().unwrap().identity.signing_account())
+                .unwrap();
+        assert_eq!(owned, vectors[name].as_str().unwrap());
+        let payment: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        let foreign = payment["content"]["payment"]["address"].as_str().unwrap();
+        // The ABI encodes owned receive with switched keys, or foreign with no key.
+        for (address, verdict, state, keys) in [(owned.as_str(), 1, 1, 2), (foreign, 4, 3, 0)] {
+            assert_eq!(address.len(), length);
+            let result = scan_hybrid_address(address);
+            assert_eq!(result.active_network, network as u32);
+            assert_eq!(result.detected_network, network as u32);
+            assert_eq!(result.verdict, verdict);
+            assert_eq!(result.receiver_mask, PQ_HYBRID_IRONWOOD);
+            assert_eq!(result.orchard_state, state);
+            assert_eq!(result.orchard_keys, keys);
+            assert_eq!(result.address_len as usize, length);
+            assert_eq!(&result.original_address[..length], address.as_bytes());
+            assert!(
+                result.original_address[length..]
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+            let delivered = deliver_address_result(
+                result,
+                (),
+                |status, bytes| {
+                    assert_eq!(status, VaultNativeStatus::Ok);
+                    assert_eq!(bytes.len(), 2676);
+                    let word = |index: usize| {
+                        u32::from_be_bytes(bytes[index * 4..][..4].try_into().unwrap())
+                    };
+                    assert_eq!(word(0), verdict);
+                    assert_eq!(word(4), PQ_HYBRID_IRONWOOD);
+                    assert_eq!(word(5), state);
+                    assert_eq!(word(10), keys);
+                    assert_eq!(word(11) as usize, length);
+                    assert_eq!(&bytes[48..48 + length], address.as_bytes());
+                    assert!(bytes[48 + length..].iter().all(|byte| *byte == 0));
+                    Ok(())
+                },
+                |_| VaultNativeStatus::Internal,
+            );
+            assert_eq!(delivered, Ok(()));
+        }
+    }
 }
 
 fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
