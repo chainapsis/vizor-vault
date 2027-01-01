@@ -1,10 +1,15 @@
-import { expect, test } from 'vitest';
+import { beforeAll, expect, test } from 'vitest';
+import { initWasmEngine, verifyLiveRoundResponse } from '../src/wasm/engine';
 import {
   NetworkId, RequestFormat, computeRequestDigest, computeRoundDigest,
   decodeSigningRoundRequestProtobuf, decodeSigningRoundResponseProtobuf,
   encodeSigningRoundRequestProtobuf, encodeSigningRoundResponseProtobuf,
   verifySigningRoundResponse,
 } from '../src/protocol/protocol';
+
+beforeAll(async () => {
+  expect(await initWasmEngine()).toBe(true);
+});
 
 for (const [format, kind, length] of [
   [RequestFormat.HwksKeySwitch, 1, 60_000],
@@ -38,6 +43,7 @@ for (const [format, kind, length] of [
     const other = kind === 1 ? RequestFormat.HwksPqShielded : RequestFormat.HwksKeySwitch;
     expect(() => decodeSigningRoundResponseProtobuf(encoded, { pendingFormat: other })).toThrow();
     expect(() => verifySigningRoundResponse(request, response)).toThrow(/original wallet/);
+    expect(() => verifyLiveRoundResponse(request, response)).toThrow(/original wallet/);
     if (kind === 3) {
       response.shieldedAuthorization.bytes = new Uint8Array(8_953);
       expect(() => encodeSigningRoundResponseProtobuf(response)).toThrow(/size/);
