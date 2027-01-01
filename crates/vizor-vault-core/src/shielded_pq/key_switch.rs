@@ -1,13 +1,10 @@
 use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Output, Summary};
 
 pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, splits: usize) -> Result<(), Error> {
-    if !nu9 || !(1..=2).contains(&splits) {
+    if !(1..=2).contains(&splits) {
         return Err(Error::InvalidShape);
     }
-    if expiry <= tip || expiry >= 500_000_000 {
-        return Err(Error::InvalidExpiry);
-    }
-    Ok(())
+    super::validate_header(nu9, expiry, tip)
 }
 
 /// Cannot be constructed or edited by the caller. Drop to cancel.

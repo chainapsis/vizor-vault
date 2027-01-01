@@ -5,7 +5,7 @@ use zcash_protocol::consensus::{BlockHeight, BranchId, NetworkUpgrade, Parameter
 use crate::{Error, NetworkId, bounded, network_params};
 
 /// The node's maximum transaction expiry height.
-const MAX_EXPIRY_HEIGHT: u32 = 499_999_999;
+pub(crate) const MAX_EXPIRY_HEIGHT: u32 = 499_999_999;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SupportedConsensusBranch {

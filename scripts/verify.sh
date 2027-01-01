@@ -96,6 +96,7 @@ if [[ "$lane" == host || "$lane" == all ]]; then
   run_check host.check-wallet-parity python3 -I -B scripts/check-wallet-parity.py
   run_check host.name-boundary python3 -I -B scripts/test-account-qr-name-boundary.py -v
   run_check host.wire-protocol cargo test --locked -p vizor-vault-protocol
+  run_check host.examples-wasm cargo test --locked --manifest-path examples/wasm/Cargo.toml
   run_check host.test-verify-java-prerequisite python3 scripts/test-verify-java-prerequisite.py -v
   run_check host.test-native-vault-catalog python3 scripts/test-native-vault-catalog.py
   run_check host.generate-vault-icons python3 -I -B scripts/generate-vault-icons.py --check

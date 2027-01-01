@@ -166,6 +166,9 @@ impl VaultAddressVerificationResult {
         result.search_limit = evidence.search_limit;
         result.orchard_keys = evidence.orchard_keys as u32;
         let address = verification.original_address();
+        if address.len() > ADDRESS_STORAGE {
+            return Self::failure(VaultNativeStatus::ResourceLimit);
+        }
         result.address_len = address.len() as u32;
         result.original_address[..address.len()].copy_from_slice(address.as_bytes());
         result

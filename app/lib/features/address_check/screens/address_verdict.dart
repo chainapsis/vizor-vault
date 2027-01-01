@@ -180,7 +180,7 @@ String _shieldedKind(AddressVerification result) {
   };
   return oldKeys
       ? ScreenCopy.shieldedOldKeysKind
-      : ScreenCopy.addressResultShielded;
+      : ScreenCopy.shieldedAddressKind;
 }
 
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {

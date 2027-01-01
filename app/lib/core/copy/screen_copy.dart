@@ -293,7 +293,6 @@ abstract final class ScreenCopy {
   static const scanReceiveAddressInVizor = 'Scan an address';
   static const addressQrOnly = 'Open Receive in Vizor Wallet.';
   static const addressResultType = 'Type';
-  static const addressResultShielded = 'Shielded';
   static const addressResultWallet = 'Vault';
   static const changeAddress = 'This is a change address';
   static const checkReceivingAddress = 'Check this receiving address';

@@ -102,8 +102,7 @@ pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewA
 
 use consensus_parameters::network_parameters as network_params;
 
-/// Domain parameters for the store's fixed Orchard account path. The store
-/// owns all secret inputs. Only this crate directly depends on zcash_spec.
+/// Domain parameters shared by the store and HWKS Orchard account paths.
 #[doc(hidden)]
 pub enum OrchardZip32 {}
 
@@ -361,8 +360,14 @@ impl AccountContext {
             )
     }
 
-    // Match FullViewingKey::scope_for_address exactly, including precedence.
+    // Both viewing keys can receive. Only the original FVK can authorize
+    // ordinary PCZT spends. Switched notes require HWKS authorization.
     fn orchard_scope(&self, address: &orchard::Address) -> Option<Scope> {
+        self.orchard_spend_scope(address)
+            .or_else(|| self.switched_fvk.as_ref()?.scope_for_address(address))
+    }
+
+    fn orchard_spend_scope(&self, address: &orchard::Address) -> Option<Scope> {
         if let Some(first) = self
             .first_receivers()
             .iter()

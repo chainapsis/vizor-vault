@@ -99,6 +99,7 @@ fn pq_reissue_preserves_receivers_but_requires_the_new_account_binding() {
             seed_fingerprint: *export.seed_fingerprint.as_bytes(),
             transparent_account: input[107..172].try_into().unwrap(),
             orchard_viewing_key: input[9..105].try_into().unwrap(),
+            switched_viewing_key: None,
         };
         let issued =
             vizor_vault_core::bonsai::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap();

@@ -1,11 +1,39 @@
 use super::{KeySwitchError as Error, Network, signer};
+use crate::inline_key_slot::{InlineKeySlot, OrchardNode};
 use orchard::{
     hardware_wallet::{DeviceSecrets, TrapdoorSecret, bonsai_viewing_key},
     keys::{FullViewingKey, SpendingKey},
 };
 use zcash_protocol::consensus::NetworkConstants;
 use zeroize::Zeroizing;
-use zip32::AccountId;
+use zip32::{AccountId, ChildIndex};
+
+type KeySlot = InlineKeySlot<SpendingKey>;
+
+fn checked_key<'a>(slot: &'a mut KeySlot, bytes: &[u8; 32]) -> Result<&'a SpendingKey, Error> {
+    Ok(slot.write(
+        SpendingKey::from_bytes(*bytes)
+            .into_option()
+            .ok_or(Error::InvalidKey)?,
+    ))
+}
+
+fn derive_key<'a>(
+    slot: &'a mut KeySlot,
+    seed: &[u8],
+    coin_type: u32,
+    id: AccountId,
+) -> Result<&'a SpendingKey, Error> {
+    // Each step borrows a distinct erasing slot, including the master.
+    let mut master = InlineKeySlot::empty();
+    let mut node = master.write(OrchardNode::master(&[seed]));
+    let mut children: [_; 3] = std::array::from_fn(|_| InlineKeySlot::empty());
+    for (child, index) in children.iter_mut().zip([32, coin_type, u32::from(id)]) {
+        checked_key(&mut KeySlot::empty(), node.parts().0)?;
+        node = child.write(node.derive_child(ChildIndex::hardened(index)));
+    }
+    checked_key(slot, node.parts().0)
+}
 
 pub struct Account {
     pub(super) network: Network,
@@ -22,19 +50,19 @@ impl Account {
     pub fn derive(network: Network, index: u32, seed: &[u8]) -> Result<Self, Error> {
         zip32::fingerprint::SeedFingerprint::from_seed(seed).ok_or(Error::InvalidKey)?;
         let id = AccountId::try_from(index).map_err(|_| Error::InvalidKey)?;
-        let sk = SpendingKey::from_zip32_seed(seed, network.network_type().coin_type(), id)
-            .map_err(|_| Error::InvalidKey)?;
-        let legacy = FullViewingKey::from(&sk);
-        let mut secrets = DeviceSecrets::derive(&sk);
+        let mut slot = KeySlot::empty();
+        let sk = derive_key(&mut slot, seed, network.network_type().coin_type(), id)?;
+        let legacy = FullViewingKey::from(sk);
+        let mut secrets = DeviceSecrets::derive(sk);
         let public = signer(&mut secrets).public_key();
         let switched = bonsai_viewing_key(&legacy, &public).ok_or(Error::InvalidKey)?;
         Ok(Self {
             network,
             index,
-            sk: Some(Zeroizing::new(*sk.to_bytes())),
             legacy,
             switched,
-            secret: TrapdoorSecret::from_spending_key(&sk),
+            secret: TrapdoorSecret::from_spending_key(sk),
+            sk: Some(Zeroizing::new(*sk.to_bytes())),
             public: Zeroizing::new(public),
         })
     }
@@ -43,9 +71,8 @@ impl Account {
         &self.public
     }
 
-    pub(super) fn spending_key(&self) -> Result<SpendingKey, Error> {
-        let sk = self.sk.as_ref().ok_or(Error::InvalidKey)?;
-        Option::from(SpendingKey::from_bytes(**sk)).ok_or(Error::InvalidKey)
+    pub(super) fn spending_key<'a>(&self, slot: &'a mut KeySlot) -> Result<&'a SpendingKey, Error> {
+        checked_key(slot, self.sk.as_ref().ok_or(Error::InvalidKey)?)
     }
 }
 

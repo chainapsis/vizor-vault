@@ -65,6 +65,7 @@ impl SyntheticExport {
                     seed_fingerprint: pin.fingerprint,
                     transparent_account: *local.profile().transparent(),
                     orchard_viewing_key: *local.profile().orchard(),
+                    switched_viewing_key: None,
                 };
                 let reissued =
                     vizor_vault_core::bonsai::account_keys(&SYNTHETIC_VAULT_SEED, &account)

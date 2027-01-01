@@ -32,7 +32,7 @@ impl Account {
         // HWKS v16 lists spent coins, then created coins. Each list starts
         // with a one-byte count. Vault only reviews shielded transfers.
         if r.byte()? != 0 || r.byte()? != 0 {
-            return Err(Error::InvalidShape);
+            return Err(Error::UnsupportedCoins);
         }
         r.end()?;
         let rule = FeeInputs::Payment {

@@ -256,7 +256,7 @@ fn hybrid_payment_binds_keys_payloads_address_and_review() {
     for pos in [body.len() - 2, body.len() - 1] {
         let mut bad = body.clone();
         bad[pos] = 1;
-        assert_eq!(reject(&bad), Error::InvalidShape);
+        assert_eq!(reject(&bad), Error::UnsupportedCoins);
     }
     assert_eq!(
         reject(&[body.as_slice(), &[0]].concat()),
@@ -305,8 +305,11 @@ fn hybrid_payment_requires_a_single_canonical_payable_receiver() {
         (invalid, Error::HybridNotSupported),
         (mixed, Error::HybridNotSupported),
         (ua.to_uppercase(), Error::HybridNotSupported),
-        (receiver.encode(NetworkType::Main), Error::OutputMismatch),
-        (receiver.encode(NetworkType::Regtest), Error::OutputMismatch),
+        (receiver.encode(NetworkType::Main), Error::NetworkMismatch),
+        (
+            receiver.encode(NetworkType::Regtest),
+            Error::NetworkMismatch,
+        ),
     ] {
         let mut bad = body[..ADDRESS_LEN].to_vec();
         prefix(&mut bad, address.as_bytes());

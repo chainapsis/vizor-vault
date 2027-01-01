@@ -171,6 +171,8 @@ fn receive_address_is_of_the_switched_key_on_both_networks() {
                 switched.address_at(zip32::DiversifierIndex::from(index), Scope::External);
             assert_eq!(address, &orchard_only_address(network, &expected));
             assert_ne!(address, &account.orchard_receive_address(index));
+            assert_eq!(account.orchard_scope(&expected), Some(Scope::External));
+            assert_eq!(account.orchard_spend_scope(&expected), None);
             let checked = verify_address(&account, address, |_| true).unwrap();
             assert_eq!(checked.verdict(), AddressVerdict::OwnedReceive);
             assert_eq!(checked.evidence().orchard_keys, OrchardKeys::Switched);

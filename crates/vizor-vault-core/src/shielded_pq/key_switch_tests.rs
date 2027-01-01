@@ -171,18 +171,20 @@ fn rejects_oversize_truncated_wrong_kind_and_trailing_bytes() {
 fn only_live_nu9_transactions() {
     let a = account();
     let mut host = build(&a, Options::default());
-    for expiry in [0, 999, 500_000_000] {
+    for (expiry, expected) in [
+        (0, Error::ExpiryOutOfRange),
+        (998, Error::ConsensusBranchExpiry),
+        (999, Error::ConsensusBranchExpiry),
+        (500_000_000, Error::ExpiryOutOfRange),
+    ] {
         host.header.expiry_height = expiry;
-        assert_eq!(
-            a.review(&host.bytes(), 999).unwrap_err(),
-            Error::InvalidExpiry
-        );
+        assert_eq!(a.review(&host.bytes(), 999).unwrap_err(), expected);
     }
     host.header.expiry_height = 1000;
     host.header.consensus_branch_id = zcash_protocol::consensus::BranchId::Nu8.into();
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
-        Error::InvalidShape
+        Error::UnsupportedConsensusBranch
     );
 }
 
@@ -233,7 +235,7 @@ fn legacy_ownership_includes_padding() {
     host.notes[padding..padding + 43].copy_from_slice(&address);
     assert_eq!(
         a.review(&host.bytes(), 999).unwrap_err(),
-        Error::InvalidInput
+        Error::WrongAccount
     );
 }
 

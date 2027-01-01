@@ -84,7 +84,7 @@ impl PaymentReview {
         if s.hybrid_encrypted {
             w.uint(5, 1)?;
         }
-        Ok(())
+        w.uint(6, s.rule_min_fee)
     }
 }
 

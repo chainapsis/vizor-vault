@@ -11,13 +11,10 @@ pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
 }
 
 pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, count: usize) -> Result<(), Error> {
-    if !nu9 || !(1..=3).contains(&count) {
+    if !(1..=3).contains(&count) {
         return Err(Error::InvalidShape);
     }
-    if expiry <= tip || expiry >= 500_000_000 {
-        return Err(Error::InvalidExpiry);
-    }
-    Ok(())
+    super::validate_header(nu9, expiry, tip)
 }
 
 pub struct PaymentReview {
@@ -89,9 +86,14 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             }
             if i == 0 {
                 let to = output.recipient.as_ref().ok_or(Error::OutputMismatch)?;
-                if output.value == 0
-                    || recipient.get_or_insert((to, output.hybrid)) != &(to, output.hybrid)
-                {
+                if output.value == 0 {
+                    return Err(Error::OutputMismatch);
+                }
+                let (first, hybrid) = *recipient.get_or_insert((to, output.hybrid));
+                if first != to {
+                    return Err(Error::ExternalRecipient);
+                }
+                if hybrid != output.hybrid {
                     return Err(Error::OutputMismatch);
                 }
                 amount += output.value;

@@ -328,14 +328,10 @@ fn sixteen_coin_round_verifies_and_selects_the_large_response_budget() {
             .approved_payment_member(checked.review().binding(), 0)
             .unwrap()
     };
-    let account = PqAccount {
-        account_index: c.account_context().account_index(),
-        network: c.account_context().network(),
-        commitment: c.account_context().account_commitment(),
-        seed_fingerprint: c.transparent_context().seed_fingerprint(),
-        transparent_account: c.account_context().transparent_account_pubkey(),
-        orchard_viewing_key: c.account_context().orchard_fvk_bytes(),
-    };
+    let account = PqAccount::from_context(
+        c.account_context(),
+        c.transparent_context().seed_fingerprint(),
+    );
     let absent = bonsai::ProvenPqOwnKeys::prove(w.seed(), account, &[]).unwrap();
     assert_eq!(
         absent.sign_coin_member(member(), approval()),

@@ -112,9 +112,23 @@ pub struct PqAccount {
     pub transparent_account: [u8; 65],
     /// The raw Orchard full viewing key, which also views Ironwood.
     pub orchard_viewing_key: [u8; 96],
+    /// Verified field 25 binding, used only to recognize shielded outputs.
+    pub switched_viewing_key: Option<[u8; 96]>,
 }
 
 impl PqAccount {
+    pub fn from_context(ctx: &crate::AccountContext, seed_fingerprint: [u8; 32]) -> Self {
+        Self {
+            network: ctx.network(),
+            account_index: ctx.account_index(),
+            commitment: ctx.account_commitment(),
+            transparent_account: ctx.transparent_account_pubkey(),
+            orchard_viewing_key: ctx.orchard_fvk_bytes(),
+            switched_viewing_key: ctx.switched_fvk.as_ref().map(|fvk| fvk.to_bytes()),
+            seed_fingerprint,
+        }
+    }
+
     fn params(&self) -> Network {
         network_parameters(self.network)
     }

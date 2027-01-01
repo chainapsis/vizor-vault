@@ -780,5 +780,4 @@ pub fn verify_hwks_response_json(
 }
 
 #[cfg(test)]
-#[path = "nu9_tests.rs"]
 mod tests;

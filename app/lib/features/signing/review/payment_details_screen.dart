@@ -78,11 +78,7 @@ class PaymentDetailsScreen extends StatelessWidget {
             DetailRow(
               label: ScreenCopy.networkLabel,
               textStyle: context.type.callout,
-              value: _shielded != null
-                  ? (network == SpendNetwork.testnet
-                        ? 'Zcash Testnet'
-                        : 'Zcash Mainnet')
-                  : network == SpendNetwork.testnet
+              value: network == SpendNetwork.testnet
                   ? ScreenCopy.zcashTestnet
                   : ScreenCopy.zcashMainnet,
             ),
@@ -312,7 +308,7 @@ class PaymentDetailsScreen extends StatelessWidget {
       sectionGap,
       Section(
         label: 'Transaction',
-        footer: 'Vault is offline. It verifies destination ownership, empty padding memos, and fee rules, but cannot check whether this covers your full wallet balance.',
+        footer: 'Vault checks that change belongs to you and padding memos are empty. It warns about unusual fees. Offline, it cannot check whether this covers your full wallet balance.',
         children: [
           DetailRow(
             label: 'Request',

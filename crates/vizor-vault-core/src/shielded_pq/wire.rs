@@ -110,7 +110,7 @@ impl<'a> Reader<'a> {
                 let (network, receiver) =
                     crate::address_check::hybrid_receiver(text).ok_or(Error::HybridNotSupported)?;
                 if network != account.network.network_type() {
-                    return Err(Error::OutputMismatch);
+                    return Err(Error::NetworkMismatch);
                 }
                 (*receiver.ironwood(), Destination::Address(text.to_owned()))
             }
@@ -146,10 +146,10 @@ fn review_address(network: Network, bytes: &[u8]) -> Result<(Address, String), E
     }) {
         return Err(Error::HybridNotSupported);
     }
-    if chain != network.network_type()
-        || !ua.metadata_items().is_empty()
-        || ua.encode(&chain) != text
-    {
+    if chain != network.network_type() {
+        return Err(Error::NetworkMismatch);
+    }
+    if !ua.metadata_items().is_empty() || ua.encode(&chain) != text {
         return Err(Error::OutputMismatch);
     }
     let to = ua

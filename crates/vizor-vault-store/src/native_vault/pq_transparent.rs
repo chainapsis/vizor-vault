@@ -20,14 +20,10 @@ impl VaultProcessViewingIdentity {
         {
             return Err(PqError::WrongAccount);
         }
-        Ok(PqAccount {
-            account_index: self.binding.account_index,
-            network: self.binding.network,
-            commitment: self.binding.account_commitment,
-            seed_fingerprint: self.binding.seed_fingerprint,
-            transparent_account: self.binding.transparent_account_pubkey,
-            orchard_viewing_key: self.binding.orchard_fvk,
-        })
+        Ok(PqAccount::from_context(
+            selected.account_context(),
+            self.binding.seed_fingerprint,
+        ))
     }
 }
 

@@ -1,6 +1,7 @@
 use super::{
     Account, ApprovedKeySwitch, ApprovedPqShieldedPayment, KeySwitchError as Error, sighash, signer,
 };
+use crate::inline_key_slot::InlineKeySlot;
 use orchard::{
     hardware_wallet::device::{Device, KEY, KeySwitchDeviceKey},
     note::Nullifier,
@@ -53,10 +54,11 @@ impl Account {
     /// ```
     pub fn authorize(&self, approved: ApprovedKeySwitch) -> Result<Proof, Error> {
         let first = self.checked_first(&approved)?;
-        let sk = self.spending_key()?;
+        let mut slot = InlineKeySlot::empty();
+        let sk = self.spending_key(&mut slot)?;
         let key = KeySwitchDeviceKey::decode(KEY).map_err(|_| Error::ProofFailed)?;
         let witness = key
-            .synthesize_for_key_switch(&sk, &first, &approved.statement().0.sighash)
+            .synthesize_for_key_switch(sk, &first, &approved.statement().0.sighash)
             .map_err(|_| Error::ProofFailed)?;
         let device = Device {
             fill_random: |seed| OsRng.try_fill_bytes(seed).is_ok(),
@@ -117,8 +119,9 @@ impl Account {
             return Err(Error::ReviewChanged);
         }
         let message = payment_message(&summary.sighash, &(0..summary.total_inputs));
+        let mut slot = InlineKeySlot::empty();
         let key = signer(&mut orchard::hardware_wallet::DeviceSecrets::derive(
-            &self.spending_key()?,
+            self.spending_key(&mut slot)?,
         ));
         let bytes = Zeroizing::new(
             key.sign(&message, BONSAI_V2.context)

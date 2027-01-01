@@ -582,8 +582,8 @@ impl VaultProcessViewingIdentity {
         &self.binding
     }
 
-    /// The offline signer has no live tip. Reject expiries at or
-    /// before the last scheduled upgrade, never taking a tip from the QR.
+    /// HWKS requires expiry strictly above a local floor. Until NU9 has
+    /// a published height, use NU8. Never trust a tip from the QR.
     pub fn prepare_hwks_request(
         &self,
         request: vizor_vault_protocol::signing_round::SigningRoundRequest,
@@ -593,9 +593,11 @@ impl VaultProcessViewingIdentity {
     > {
         use vizor_vault_core::shielded_pq::KeySwitchError;
         use zcash_protocol::consensus::NetworkUpgrade;
-        let floor = crate::network_params(self.binding.network)
-            .activation_height(NetworkUpgrade::Nu8)
-            .ok_or(KeySwitchError::InvalidExpiry)?;
+        let params = crate::network_params(self.binding.network);
+        let floor = params
+            .activation_height(NetworkUpgrade::Nu9)
+            .or_else(|| params.activation_height(NetworkUpgrade::Nu8))
+            .ok_or(KeySwitchError::UnsupportedConsensusBranch)?;
         crate::native_operation::PreparedHwksRound::prepare(self, request, floor.into())
     }
 
@@ -922,10 +924,7 @@ impl VaultMaterial {
         )
         .map(crate::inline_key_slot::InlineKeySlot::new)
         .map_err(|_| VaultError::DerivationFailed)?;
-        let shielded = PreparedShieldedKeys::derive(key.as_ref());
-        let sapling = crate::derive_sapling_dfvk(self.network, self.account_index, seed)
-            .map_err(|_| VaultError::DerivationFailed)?;
-        self.disclosure_export(seed, shielded, sapling.to_bytes(), transparent.as_ref())
+        self.account_export_from_keys(seed, key.as_ref(), transparent.as_ref())
     }
 
     fn disclosure_export(
@@ -982,9 +981,10 @@ impl VaultMaterial {
     ) -> Result<AccountExport, VaultError> {
         let sapling = crate::derive_sapling_dfvk(self.network, self.account_index, seed)
             .map_err(|_| VaultError::DerivationFailed)?;
-        self.export_viewing_keys(
+        // Fresh signing and initial review must recognize the same receiving keys.
+        self.disclosure_export(
             seed,
-            FullViewingKey::from(key).to_bytes(),
+            PreparedShieldedKeys::derive(key),
             sapling.to_bytes(),
             transparent,
         )

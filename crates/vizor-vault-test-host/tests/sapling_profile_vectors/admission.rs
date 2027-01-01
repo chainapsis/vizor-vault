@@ -20,6 +20,7 @@ pub(super) fn issue(export: &AccountExport) -> AccountPqKeys {
         seed_fingerprint: *export.seed_fingerprint.as_bytes(),
         transparent_account: *profile.transparent(),
         orchard_viewing_key: *profile.orchard(),
+        switched_viewing_key: None,
     };
     vizor_vault_core::bonsai::account_keys(&SYNTHETIC_VAULT_SEED, &account).unwrap()
 }

@@ -69,10 +69,17 @@ pub(super) fn check(
     if pczt.spends_ironwood_notes().map_err(map_parse)? {
         return Err(PqError::InputCount);
     }
-    let key =
-        FullViewingKey::from_bytes(&account.orchard_viewing_key).ok_or(PqError::WrongAccount)?;
-    let ivks = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope));
-    let keys = ivks.each_ref().map(IncomingViewingKey::prepare);
+    let mut ivks = Vec::with_capacity(2);
+    for bytes in std::iter::once(&account.orchard_viewing_key).chain(&account.switched_viewing_key)
+    {
+        let key = FullViewingKey::from_bytes(bytes).ok_or(PqError::WrongAccount)?;
+        ivks.push([Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope)));
+    }
+    let keys: Vec<_> = ivks
+        .iter()
+        .flatten()
+        .map(IncomingViewingKey::prepare)
+        .collect();
     let outputs = pczt.ironwood_outputs().map_err(map_parse)?;
     let bundle = pczt
         .ironwood_bundle()
@@ -124,7 +131,10 @@ pub(super) fn check(
             crate::verify_user_address(account.network, address, &output.recipient)
                 .map_err(|_| PqError::Unsupported)?;
         }
-        let kind = if let Some(scope) = owned_scope(&ivks, &output.recipient) {
+        let kind = if let Some(scope) = ivks
+            .iter()
+            .find_map(|pair| owned_scope(pair, &output.recipient))
+        {
             // A failed scan of our own address cannot become a payment.
             let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
             if recipient != output.recipient {

@@ -790,7 +790,7 @@ fn all_lists_each_rust_status_in_declaration_order() {
         .map(|status| (name(*status), *status as u32))
         .collect();
     assert_eq!(listed, declared);
-    for reserved in [12, 17, 18, 32, 34] {
+    for reserved in [12, 17, 18, 32, 34, 36] {
         assert!(
             listed.iter().all(|(_, number)| *number != reserved),
             "reserved ABI status {reserved} was reused"

@@ -223,7 +223,7 @@ message MemberChangeIndex {
 message HwksContext {
   required bytes request_fingerprint = 1;
   required bytes sighash = 2;
-  required uint32 network = 3; // testnet 2, regtest 3
+  required uint32 network = 3; // mainnet 1, testnet 2, regtest 3
   required uint32 account = 4;
   required uint32 expiry_height = 5;
   required uint32 joinsplits = 6;
@@ -253,4 +253,5 @@ message PqShieldedReview {
   required ShieldedRecipient payment = 3;
   required uint64 change_zat = 4;
   optional bool hybrid_encrypted = 5; // Present only for a v16 hybrid payment recipient, always true.
+  required uint64 rule_min_fee_zat = 6;
 }

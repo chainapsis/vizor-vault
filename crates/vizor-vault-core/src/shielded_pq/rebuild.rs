@@ -18,6 +18,19 @@ use zcash_primitives::transaction::v7::{ironwood_joinsplit::JoinSplit, pq_shield
 use zcash_protocol::{consensus::BranchId, memo::MemoBytes, value::ZatBalance};
 use zip32::Scope;
 
+// Common returns untyped failures. Classify only after a rejection so
+// successful requests need no additional ownership checks.
+fn input_error(key: &orchard::keys::FullViewingKey, notes: &[orchard::Note]) -> Error {
+    if notes
+        .iter()
+        .any(|note| key.scope_for_address(&note.recipient()).is_none())
+    {
+        Error::WrongAccount
+    } else {
+        Error::InvalidInput
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Transaction {
     pub splits: Vec<JoinSplit>,
@@ -51,7 +64,7 @@ impl Transaction {
             notes,
             std::array::from_fn::<_, M, _>(|i| fields[i].parts),
         )
-        .map_err(|_| Error::InvalidInput)?;
+        .map_err(|_| input_error(key, &notes))?;
         let mut outputs = Vec::with_capacity(M);
         let mut sealed = Vec::with_capacity(M);
         for (field, note) in fields.into_iter().zip(checked.outputs()) {
@@ -143,8 +156,8 @@ pub(super) fn facts(account: &Account, bytes: &[u8], tip: u32) -> Result<Facts, 
     let mut spends = Vec::with_capacity(count);
     for _ in 0..count {
         let inputs = r.inputs::<KEY_SWITCH_ORCHARD_INPUTS>(NoteVersion::V2)?;
-        let checked =
-            OrchardRecoveryNotes::new(&account.legacy, inputs).map_err(|_| Error::InvalidInput)?;
+        let checked = OrchardRecoveryNotes::new(&account.legacy, inputs)
+            .map_err(|_| input_error(&account.legacy, &inputs))?;
         spends.push(Group {
             inputs: inputs.each_ref().map(|n| n.value().inner()),
             nullifiers: checked.nullifiers().map(|nf| nf.to_bytes()),

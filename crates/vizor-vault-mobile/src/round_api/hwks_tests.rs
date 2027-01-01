@@ -54,6 +54,14 @@ impl rqrr::BitGrid for &RoundResponseFrameSnapshot {
 
 #[test]
 fn hwks_refusals_are_terminal_before_approval() {
+    let mut wrong_branch = SELF.to_vec();
+    wrong_branch[6] ^= 1;
+    let mut early = PAYMENT.to_vec();
+    early[10..14].copy_from_slice(&1u32.to_le_bytes());
+    let mut zero = SELF.to_vec();
+    zero[10..14].fill(0);
+    let mut too_late = PAYMENT.to_vec();
+    too_late[10..14].copy_from_slice(&500_000_000u32.to_le_bytes());
     let mut with_coin = PAYMENT.to_vec();
     *with_coin.last_mut().unwrap() = 1;
     let mut changed = MAIN_HYBRID_PAYMENT.to_vec();
@@ -73,14 +81,35 @@ fn hwks_refusals_are_terminal_before_approval() {
         (
             NetworkId::Testnet,
             with_coin.as_slice(),
-            VaultNativeStatus::InvalidInput,
+            VaultNativeStatus::UnsupportedRequest,
         ),
         (
             NetworkId::Testnet,
             &PAYMENT[..PAYMENT.len() - 2],
             VaultNativeStatus::InvalidInput,
         ),
-        (NetworkId::Mainnet, PAY, VaultNativeStatus::InvalidInput),
+        (NetworkId::Mainnet, PAY, VaultNativeStatus::NetworkMismatch),
+        (NetworkId::Mainnet, SELF, VaultNativeStatus::BindingMismatch),
+        (
+            NetworkId::Testnet,
+            wrong_branch.as_slice(),
+            VaultNativeStatus::UnsupportedVersion,
+        ),
+        (
+            NetworkId::Testnet,
+            early.as_slice(),
+            VaultNativeStatus::ConsensusBranchExpiry,
+        ),
+        (
+            NetworkId::Testnet,
+            zero.as_slice(),
+            VaultNativeStatus::ExpiryOutOfRange,
+        ),
+        (
+            NetworkId::Testnet,
+            too_late.as_slice(),
+            VaultNativeStatus::ExpiryOutOfRange,
+        ),
         (
             NetworkId::Testnet,
             HYBRID,

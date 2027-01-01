@@ -837,7 +837,7 @@ fn spends_foreign_note(bytes: &[u8], account: &AccountContext) -> bool {
         };
         value.inner() != 0
             && match hint.map(|hint| hint.derive(fvk)) {
-                None => account.orchard_scope(recipient).is_none(),
+                None => account.orchard_spend_scope(recipient).is_none(),
                 Some(Ok(derived)) => *recipient != derived.address_at(0u64, Scope::External),
                 Some(Err(_)) => false,
             }

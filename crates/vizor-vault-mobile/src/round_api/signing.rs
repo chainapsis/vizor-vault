@@ -295,8 +295,16 @@ fn review_hwks(
         .prepare_hwks_request(request)
         .map_err(|error| match error {
             Error::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
-            Error::InvalidExpiry => VaultNativeStatus::ExpiryOutOfRange,
-            Error::InvalidKey | Error::ReviewChanged => VaultNativeStatus::BindingMismatch,
+            Error::ExternalRecipient | Error::UnsupportedCoins => {
+                VaultNativeStatus::UnsupportedRequest
+            }
+            Error::UnsupportedConsensusBranch => VaultNativeStatus::UnsupportedVersion,
+            Error::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
+            Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+            Error::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
+            Error::InvalidKey | Error::WrongAccount | Error::ReviewChanged => {
+                VaultNativeStatus::BindingMismatch
+            }
             Error::TooLarge => VaultNativeStatus::ResourceLimit,
             Error::InvalidMemo | Error::NonEmptyMemo => VaultNativeStatus::UnreviewableMemo,
             _ => VaultNativeStatus::InvalidInput,

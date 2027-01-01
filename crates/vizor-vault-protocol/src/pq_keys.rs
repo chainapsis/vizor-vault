@@ -129,6 +129,32 @@ pub struct ShieldedPqKeys {
     pub binding_signature: [u8; 64],
 }
 
+impl Drop for ShieldedPqKeys {
+    fn drop(&mut self) {
+        self.public_key.zeroize();
+        self.binding_signature.zeroize();
+        // The trapdoor secret has its own Zeroizing owner.
+        #[cfg(test)]
+        SHIELDED_KEYS_CLEARED.set(self.public_key == [0; 36] && self.binding_signature == [0; 64]);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static SHIELDED_KEYS_CLEARED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[test]
+fn shielded_key_drop_clears_both_public_fields() {
+    SHIELDED_KEYS_CLEARED.set(false);
+    drop(ShieldedPqKeys {
+        public_key: [1; 36],
+        trapdoor_secret: Zeroizing::new([2; 32]),
+        binding_signature: [3; 64],
+    });
+    assert!(SHIELDED_KEYS_CLEARED.get());
+}
+
 impl ShieldedPqKeys {
     /// Fixed-width v1 transcript, including the implicit regular profile byte.
     pub fn binding_digest(

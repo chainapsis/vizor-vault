@@ -71,6 +71,19 @@ impl Network {
     }
 }
 
+fn validate_header(nu9: bool, expiry: u32, tip: u32) -> Result<(), KeySwitchError> {
+    if !nu9 {
+        return Err(KeySwitchError::UnsupportedConsensusBranch);
+    }
+    if expiry == 0 || expiry > crate::consensus_branch::MAX_EXPIRY_HEIGHT {
+        return Err(KeySwitchError::ExpiryOutOfRange);
+    }
+    if expiry <= tip {
+        return Err(KeySwitchError::ConsensusBranchExpiry);
+    }
+    Ok(())
+}
+
 fn signer(secrets: &mut DeviceSecrets) -> SigningKey {
     SigningKey::from_seed(
         KeyMode::Regular,
@@ -193,7 +206,10 @@ impl Account {
     ) -> Result<(ReviewedRequest, ReviewHash), KeySwitchError> {
         if self.network != Network::from(request.network())
             || context.network() != request.network()
-            || context.account_index().value() != self.index
+        {
+            return Err(KeySwitchError::NetworkMismatch);
+        }
+        if context.account_index().value() != self.index
             || context.account_commitment() != request.account_commitment()
             || context.orchard_fvk.to_bytes() != self.legacy.to_bytes()
             || !context

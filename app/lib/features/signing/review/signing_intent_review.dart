@@ -129,6 +129,20 @@ class SigningIntentReview extends StatelessWidget {
   Widget _build(BuildContext context) {
     final round = roundReview;
     final shielded = round?.shielded;
+
+    String recipientKind(_Recipient recipient) {
+      if (shielded?.hybridEncrypted == true) {
+        return ScreenCopy.shieldedHybridKind;
+      }
+      if (recipient.owned) return ScreenCopy.verifiedThisAccount;
+      // Signing proves the ownership claim shown on the card.
+      if (recipient.claimedOwn) return ScreenCopy.paymentToOwnAddress;
+      return reviewRecipientKind(
+        addressKind: recipient.addressKind,
+        transparent: recipient.public,
+      );
+    }
+
     final changeLabel = shielded?.keySwitch == true
         ? 'Moved to new keys'
         : ScreenCopy.change;
@@ -370,17 +384,7 @@ class SigningIntentReview extends StatelessWidget {
           VaultIdentifiedSemantics(
             identifier: VaultSemanticIds.reviewOutputSummary(0),
             child: PayeeCard(
-              kind: shielded?.hybridEncrypted == true
-                  ? ScreenCopy.shieldedHybridKind
-                  : recipient.owned
-                  ? ScreenCopy.verifiedThisAccount
-                  // The card names a claimed own address; signing proves the claim.
-                  : recipient.claimedOwn
-                  ? ScreenCopy.paymentToOwnAddress
-                  : reviewRecipientKind(
-                      addressKind: recipient.addressKind,
-                      transparent: recipient.public,
-                    ),
+              kind: recipientKind(recipient),
               address: recipient.address,
               transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,
@@ -457,17 +461,7 @@ class SigningIntentReview extends StatelessWidget {
             key: ValueKey('verified-value-output-summary-$index'),
             identifier: VaultSemanticIds.reviewOutputSummary(index),
             child: PayeeCard(
-              kind: shielded?.hybridEncrypted == true
-                  ? ScreenCopy.shieldedHybridKind
-                  : recipient.owned
-                  ? ScreenCopy.verifiedThisAccount
-                  // The card names a claimed own address; signing proves the claim.
-                  : recipient.claimedOwn
-                  ? ScreenCopy.paymentToOwnAddress
-                  : reviewRecipientKind(
-                      addressKind: recipient.addressKind,
-                      transparent: recipient.public,
-                    ),
+              kind: recipientKind(recipient),
               address: recipient.address,
               transparentAlias: recipient.transparentAlias,
               transparent: recipient.public,

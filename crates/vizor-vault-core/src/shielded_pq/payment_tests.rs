@@ -167,6 +167,26 @@ impl Host {
 }
 
 #[test]
+fn payment_review_commits_the_rule_minimum_as_field_six() {
+    let a = account();
+    let host = Host::build(&a, 0, true, Options::default());
+    let review = a.review_pq_shielded(&host.bytes(), 999).unwrap();
+    let hash = review.review_hash().unwrap();
+    let bytes = ReviewedRequest::PqShielded(review)
+        .canonical_review_bytes()
+        .unwrap();
+    // Field 6, varint 64,000.
+    assert!(bytes.ends_with(&[0x30, 0x80, 0xf4, 0x03]));
+    use sha2::{Digest, Sha256};
+    let expected: [u8; 32] = Sha256::new()
+        .chain_update(vizor_vault_protocol::hash_domains::PQ_SHIELDED_REVIEW)
+        .chain_update(&*bytes)
+        .finalize()
+        .into();
+    assert_eq!(hash.as_bytes(), &expected);
+}
+
+#[test]
 fn payment_requires_a_positive_fee_but_allows_rule_deviations() {
     let a = account();
     for fee in [0, 63_999, 64_000, 64_001] {
@@ -362,7 +382,7 @@ fn checks_late_inputs_and_padding_across_splits() {
     host.notes[last..last + 43].copy_from_slice(&legacy);
     assert_eq!(
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
-        Error::InvalidInput
+        Error::WrongAccount
     );
 }
 
@@ -523,7 +543,7 @@ fn rejects_transparent_and_pq_transparent_coins() {
         super::test_host::prefix(&mut payment, receiver.encode().as_bytes());
         assert_eq!(
             a.review_pq_shielded(&payment, 999).unwrap_err(),
-            Error::InvalidShape
+            Error::UnsupportedCoins
         );
     }
     for chain in [0, 1, 2] {
@@ -537,7 +557,7 @@ fn rejects_transparent_and_pq_transparent_coins() {
         payment.push(0);
         assert_eq!(
             a.review_pq_shielded(&payment, 999).unwrap_err(),
-            Error::InvalidShape
+            Error::UnsupportedCoins
         );
     }
 }
@@ -583,13 +603,18 @@ fn bounded_v7_payment_only() {
         assert_eq!(bad(&host.bytes()), Error::InvalidShape);
     }
     host.notes[0] = 1;
-    for expiry in [0, 999, 500_000_000] {
+    for (expiry, expected) in [
+        (0, Error::ExpiryOutOfRange),
+        (998, Error::ConsensusBranchExpiry),
+        (999, Error::ConsensusBranchExpiry),
+        (500_000_000, Error::ExpiryOutOfRange),
+    ] {
         host.header.expiry_height = expiry;
-        assert_eq!(bad(&host.bytes()), Error::InvalidExpiry);
+        assert_eq!(bad(&host.bytes()), expected);
     }
     host.header.expiry_height = 1000;
     host.header.consensus_branch_id = BranchId::Nu8.into();
-    assert_eq!(bad(&host.bytes()), Error::InvalidShape);
+    assert_eq!(bad(&host.bytes()), Error::UnsupportedConsensusBranch);
 }
 
 #[test]
@@ -644,7 +669,7 @@ fn typed_testnet_round_binds_the_account_operation_and_actual_authorization() {
         ));
         assert!(matches!(
             regtest.review_request(&ctx, &request, 999),
-            Err(Error::InvalidKey)
+            Err(Error::NetworkMismatch)
         ));
         let (review, binding) = a.review_request(&ctx, &request, 999).unwrap();
         assert_ne!(binding, a.review_request(&ctx, &build(2), 999).unwrap().1);

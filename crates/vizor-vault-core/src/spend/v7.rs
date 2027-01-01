@@ -227,14 +227,7 @@ fn analyze_with_params<R: SpendRequestView>(
     if pczt.has_sapling_or_orchard() {
         return Err(SpendError::UnsupportedInputPool);
     }
-    let pq_account = PqAccount {
-        account_index: account.account_index(),
-        network: policy.network,
-        commitment: account.account_commitment(),
-        seed_fingerprint: transparent.seed_fingerprint(),
-        transparent_account: account.transparent_account_pubkey(),
-        orchard_viewing_key: account.orchard_fvk.to_bytes(),
-    };
+    let pq_account = PqAccount::from_context(account, transparent.seed_fingerprint());
     let fee_zat = pczt
         .fee()
         .map_err(|_| SpendError::InvalidBalance)?
@@ -469,7 +462,7 @@ fn ironwood_member(
             && action
                 .spend()
                 .recipient()
-                .is_some_and(|to| account.orchard_scope(&to).is_none())
+                .is_some_and(|to| account.orchard_spend_scope(&to).is_none())
     }) {
         return Err(SpendError::AccountMismatch);
     }
@@ -586,7 +579,7 @@ fn ironwood_member(
                 let recipient = spend
                     .recipient()
                     .ok_or(SpendError::MissingData(MissingData::NoteData))?;
-                if account.orchard_scope(&recipient).is_none() {
+                if account.orchard_spend_scope(&recipient).is_none() {
                     return Err(SpendError::AccountMismatch);
                 }
                 let note = Note::from_parts(
@@ -1219,14 +1212,10 @@ mod tests {
             .unwrap();
         let claims = validated.pq_own_key_claims();
         assert_eq!(claims.len(), 1);
-        let account = PqAccount {
-            account_index: context.account_context().account_index(),
-            network: NetworkId::Testnet,
-            commitment: context.account_context().account_commitment(),
-            seed_fingerprint: context.transparent_context().seed_fingerprint(),
-            transparent_account: context.account_context().transparent_account_pubkey(),
-            orchard_viewing_key: context.account_context().orchard_fvk_bytes(),
-        };
+        let account = PqAccount::from_context(
+            context.account_context(),
+            context.transparent_context().seed_fingerprint(),
+        );
         assert_eq!(
             bonsai::prove_own_keys(wallet.seed(), &account, claims),
             Err(PqError::NotOwned)

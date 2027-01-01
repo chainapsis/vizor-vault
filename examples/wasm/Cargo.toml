@@ -50,6 +50,7 @@ secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 opt-level = "s"
 lto = "thin"
 codegen-units = 1
+strip = "debuginfo"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

@@ -2202,7 +2202,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(PaymentDetailsScreen), findsOneWidget);
       expect(
-        find.text(mainnet ? 'Zcash Mainnet' : 'Zcash Testnet'),
+        find.text(mainnet ? ScreenCopy.zcashMainnet : ScreenCopy.zcashTestnet),
         findsOneWidget,
       );
       expect(find.text('Main Vault'), findsOneWidget);
@@ -2253,6 +2253,11 @@ void main() {
       }
       if (mode == 'hybrid') expect(find.text('Hybrid PQ'), findsOneWidget);
       await capture('details');
+      final feeNotice = find.textContaining('warns about unusual fees');
+      await tester.ensureVisible(feeNotice);
+      await tester.pumpAndSettle();
+      expect(feeNotice.hitTestable(), findsOneWidget);
+      await capture('details-fee');
       await tester.tap(find.text('Back to review'));
       await tester.pumpAndSettle();
       expect(value.controller.review, same(frozen));
