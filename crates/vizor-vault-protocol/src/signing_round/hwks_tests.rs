@@ -4,8 +4,8 @@ use crate::{BONSAI_LITE_SIGNATURE_BYTES, QrFrameEncoder, RequestId, compute_body
 fn request(format: RequestFormat) -> SigningRoundRequest {
     let bytes = match format {
         RequestFormat::Pczt => b"PCZT".as_slice(),
-        RequestFormat::HwksKeySwitch => b"HWKS\x0f\x01",
-        RequestFormat::HwksPqShielded => b"HWKS\x0f\x03",
+        RequestFormat::HwksKeySwitch => b"HWKS\x10\x01",
+        RequestFormat::HwksPqShielded => b"HWKS\x10\x03",
     };
     let account = AccountCommitment::new([1; 32]);
     let network = NetworkId::Testnet;
@@ -226,7 +226,7 @@ fn hwks_version_and_kind_must_both_match() {
         (RequestFormat::HwksKeySwitch, 1),
         (RequestFormat::HwksPqShielded, 3),
     ] {
-        for (version, tag) in [(14, 3), (14, 5), (15, 4 - kind), (15, 5)] {
+        for (version, tag) in [(14, 3), (14, 5), (15, kind), (16, 4 - kind), (16, 5)] {
             let body = [b"HWKS".as_slice(), &[version, tag]].concat();
             assert_eq!(format.validate(&body), Err(Error::UnsupportedRequest));
         }

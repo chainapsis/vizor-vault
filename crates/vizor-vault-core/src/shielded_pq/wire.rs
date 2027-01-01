@@ -1,4 +1,4 @@
-//! HWKS v15 as emitted by wallet-libraries pq_shielded/keystone.rs.
+//! HWKS v16 as emitted by wallet-libraries pq_shielded/keystone.rs.
 use super::{Account, KeySwitchError as Error, Network};
 use orchard::{
     Address, Note, NoteVersion,
@@ -96,6 +96,7 @@ impl<'a> Reader<'a> {
                     .ok_or(Error::InvalidWire)?;
                 (to, Destination::Padding)
             }
+            3 | 4 => return Err(Error::HybridNotSupported),
             _ => return Err(Error::InvalidWire),
         };
         Ok(OpenOutput {

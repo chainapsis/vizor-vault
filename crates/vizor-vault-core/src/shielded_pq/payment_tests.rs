@@ -31,7 +31,8 @@ struct Options {
     expiry: Option<u32>,
     hybrid: bool,
     foreign_change: bool,
-    hidden_memo: bool,
+    change_memo: bool,
+    extra_recipients: u8,
     duplicate: bool,
     wrong_recipient: bool,
     oversized_address: bool,
@@ -99,10 +100,15 @@ impl Host {
         let fee = opt.fee.unwrap_or(if N == 2 { 64_000 } else { 80_000 });
         self.fee += fee;
         let change_value = if j == 0 { 100_000 } else { 0 };
+        let change_index = 1 + usize::from(opt.extra_recipients);
         let outputs = std::array::from_fn::<_, N, _>(|i| {
             let (addr, value) = match i {
-                0 => (to, 500_000 - fee as u64 - change_value),
-                1 if change_value > 0 => (change, change_value),
+                0 => (
+                    to,
+                    500_000 - fee as u64 - change_value - u64::from(opt.extra_recipients) * 10_000,
+                ),
+                i if i < change_index => (other.address_at(i as u32, Scope::External), 10_000),
+                i if i == change_index && change_value > 0 => (change, change_value),
                 _ => (other.address_at(2u32, Scope::External), 0),
             };
             (addr, NoteValue::from_raw(value), [30 + j * 5 + i as u8; 32])
@@ -113,19 +119,21 @@ impl Host {
         for (i, note) in js.outputs().iter().enumerate() {
             let memo = match (j, i) {
                 (0, 0) => MemoBytes::from_bytes(b"invoice 7").unwrap(),
-                (_, 1) if opt.hidden_memo => MemoBytes::from_bytes(b"hidden").unwrap(),
+                (_, i) if i == change_index && opt.change_memo => {
+                    MemoBytes::from_bytes(b"hidden").unwrap()
+                }
                 _ => MemoBytes::empty(),
             };
-            let address = if i != 0 {
+            let address = if i >= change_index {
                 String::new()
             } else if opt.oversized_address {
                 "x".repeat(2621)
             } else if opt.wrong_recipient {
                 ua(a.network, other.address_at(1u32, Scope::External))
             } else {
-                self.recipient.clone()
+                ua(a.network, note.recipient())
             };
-            let ovk = a.switched.to_ovk(if i == 1 && change_value > 0 {
+            let ovk = a.switched.to_ovk(if i == change_index && change_value > 0 {
                 Scope::Internal
             } else {
                 Scope::External
@@ -140,7 +148,7 @@ impl Host {
                 note,
                 ironwood_opaque_payload_hash(payload.as_bytes()),
                 &memo,
-                (i == 0).then_some(address.as_str()),
+                (i < change_index).then_some(address.as_str()),
                 note.value().inner() == 0 || opt.foreign_change,
             );
             sealed.push(ciphertext);
@@ -359,7 +367,7 @@ fn checks_late_inputs_and_padding_across_splits() {
 }
 
 #[test]
-fn rejects_inconsistent_recipient_memo_change_and_hybrid_delivery() {
+fn rejects_inconsistent_recipient_change_memo_and_hybrid_delivery() {
     let a = account();
     for (opt, expected) in [
         (
@@ -378,7 +386,7 @@ fn rejects_inconsistent_recipient_memo_change_and_hybrid_delivery() {
         ),
         (
             Options {
-                hidden_memo: true,
+                change_memo: true,
                 ..Default::default()
             },
             Error::InvalidMemo,
@@ -416,7 +424,7 @@ fn checks_last_padding_and_fee_and_requires_a_digest() {
         (last + 8, Error::SighashMismatch),
         (last + 40, Error::SighashMismatch),
         (last + 76, Error::NonEmptyMemo),
-        (last + 77, Error::InvalidWire),
+        (last + 77, Error::HybridNotSupported),
     ] {
         host.notes[offset] ^= 1;
         assert_eq!(
@@ -425,6 +433,12 @@ fn checks_last_padding_and_fee_and_requires_a_digest() {
         );
         host.notes[offset] ^= 1;
     }
+    host.notes[last + 77] = 0xff;
+    assert_eq!(
+        a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
+        Error::InvalidWire
+    );
+    host.notes[last + 77] = 2;
     let missing = request(3, host.header, host.fee, None, &host.notes);
     assert_eq!(
         a.review_pq_shielded(&missing, 999).unwrap_err(),
@@ -440,6 +454,111 @@ fn checks_last_padding_and_fee_and_requires_a_digest() {
         a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
         Error::BalanceMismatch
     );
+}
+
+#[test]
+fn v16_payment_requires_both_empty_coin_lists_and_rejects_v15() {
+    let a = account();
+    let host = Host::build(&a, 0, true, Options::default());
+    let mut bytes = host.bytes();
+    assert!(bytes.starts_with(b"HWKS\x10\x03"));
+    assert!(bytes.ends_with(&[0, 0]));
+    let review = a.review_pq_shielded(&bytes, 999).unwrap();
+    assert_eq!(review.summary().recipient, host.recipient);
+    assert_eq!(review.summary().sighash, host.digest);
+    for _ in 0..2 {
+        bytes.pop();
+        assert_eq!(
+            a.review_pq_shielded(&bytes, 999).unwrap_err(),
+            Error::InvalidWire
+        );
+    }
+    bytes[4] = 0x0f;
+    assert_eq!(
+        a.review_pq_shielded(&bytes, 999).unwrap_err(),
+        Error::InvalidWire
+    );
+}
+
+#[test]
+fn rejects_two_to_four_shielded_recipients_even_with_a_matching_digest() {
+    let a = account();
+    for recipients in 2..=4 {
+        let host = Host::build(
+            &a,
+            1,
+            false,
+            Options {
+                extra_recipients: recipients - 1,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            a.review_pq_shielded(&host.bytes(), 999).unwrap_err(),
+            Error::ExternalRecipient
+        );
+    }
+}
+
+#[test]
+fn rejects_transparent_and_pq_transparent_coins() {
+    use zcash_address::{ToAddress, ZcashAddress, unified::PqScheme};
+    use zcash_keys::address::UnifiedAddress;
+
+    let a = account();
+    let net = a.network.network_type();
+    let host = Host::build(&a, 0, true, Options::default());
+    let bytes = host.bytes();
+    let without_coins = &bytes[..bytes.len() - 2];
+    for receiver in [
+        ZcashAddress::from_transparent_p2pkh(net, [5; 20]),
+        ZcashAddress::from_transparent_p2sh(net, [5; 20]),
+        UnifiedAddress::from_pq_transparent_receiver(PqScheme::Bonsai, [6; 32], None, None)
+            .to_zcash_address(net),
+    ] {
+        let mut payment = without_coins.to_vec();
+        payment.extend([0, 1]);
+        payment.extend(60_000u64.to_le_bytes());
+        payment.push(1);
+        super::test_host::prefix(&mut payment, receiver.encode().as_bytes());
+        assert_eq!(
+            a.review_pq_shielded(&payment, 999).unwrap_err(),
+            Error::InvalidShape
+        );
+    }
+    for chain in [0, 1, 2] {
+        let mut payment = without_coins.to_vec();
+        payment.push(1);
+        payment.extend([7; 32]);
+        payment.extend(0u32.to_le_bytes());
+        payment.extend(60_000u64.to_le_bytes());
+        payment.push(chain);
+        payment.extend(0u32.to_le_bytes());
+        payment.push(0);
+        assert_eq!(
+            a.review_pq_shielded(&payment, 999).unwrap_err(),
+            Error::InvalidShape
+        );
+    }
+}
+
+#[test]
+fn rejects_hybrid_address_and_change_tags_before_review() {
+    let a = account();
+    let host = Host::build(&a, 0, true, Options::default());
+    let end = host.notes.len();
+    let address_end = end - OUTPUT;
+    let address_tag = address_end - host.recipient.len() - 4 - 1;
+    for (offset, key_at, tag) in [(address_tag, address_end, 3), (end - 1, end, 4)] {
+        let mut notes = host.notes.clone();
+        notes[offset] = tag;
+        notes.splice(key_at..key_at, [7; 32]);
+        let bytes = request(3, host.header, host.fee, Some(host.digest), &notes);
+        assert_eq!(
+            a.review_pq_shielded(&bytes, 999).unwrap_err(),
+            Error::HybridNotSupported
+        );
+    }
 }
 
 #[test]

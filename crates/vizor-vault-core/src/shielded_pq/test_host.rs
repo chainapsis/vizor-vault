@@ -62,7 +62,7 @@ pub(super) fn request(
     digest: Option<[u8; 32]>,
     notes: &[u8],
 ) -> Vec<u8> {
-    let mut bytes = b"HWKS\x0f".to_vec();
+    let mut bytes = b"HWKS\x10".to_vec();
     bytes.push(kind);
     bytes.extend(header.consensus_branch_id.to_le_bytes());
     bytes.extend(header.expiry_height.to_le_bytes());
@@ -70,6 +70,9 @@ pub(super) fn request(
     bytes.push(digest.is_some().into());
     bytes.extend(digest.iter().flatten());
     bytes.extend(notes);
+    if kind == 3 {
+        bytes.extend([0, 0]); // No coins spent or made.
+    }
     bytes
 }
 

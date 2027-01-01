@@ -15,8 +15,8 @@ for (const [format, kind, length] of [
     const operationId = new Uint8Array(32).fill(1);
     const accountCommitment = new Uint8Array(32).fill(2);
     const requestId = new Uint8Array(32).fill(3);
-    const hwks = new Uint8Array([72, 87, 75, 83, 15, kind]);
-    for (const [version, type] of [[14, 3], [14, 5], [15, kind === 1 ? 3 : 1], [15, 5]]) {
+    const hwks = new Uint8Array([72, 87, 75, 83, 16, kind]);
+    for (const [version, type] of [[14, 3], [14, 5], [15, kind], [16, kind === 1 ? 3 : 1], [16, 5]]) {
       const wrong = new Uint8Array([72, 87, 75, 83, version, type]);
       expect(() => computeRequestDigest(requestId, network, accountCommitment, wrong, format)).toThrow();
     }

@@ -9,6 +9,7 @@ fn device_proof_round_trip() {
     let account = account();
     let host = build(&account, Options::default());
     let bytes = host.bytes();
+    assert!(bytes.starts_with(b"HWKS\x10\x01"));
     let review = account.review(&bytes, 999).unwrap();
     let shown = review.summary().clone();
     assert!(shown.self_upgrade_only);
@@ -158,6 +159,9 @@ fn rejects_oversize_truncated_wrong_kind_and_trailing_bytes() {
         bad[offset] ^= 1;
         assert!(a.review(&bad, 999).is_err());
     }
+    let mut v15 = bytes.clone();
+    v15[4] = 0x0f;
+    assert_eq!(a.review(&v15, 999).unwrap_err(), Error::InvalidWire);
     let mut bad = bytes;
     bad.push(0);
     assert_eq!(a.review(&bad, 999).unwrap_err(), Error::InvalidWire);

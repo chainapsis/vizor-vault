@@ -116,7 +116,7 @@ mod tests {
         signing_round::{ShieldedAuthorization, SigningRoundRequestChild},
     };
 
-    // Synthetic HWKS v15 from the core host builders with the public
+    // Synthetic HWKS v16 from the core host builders with the public
     // 24-word zero-entropy vector, account zero and expiry 5,000,000.
     const MAIN_PAY: &[u8] = include_bytes!("../../tests/hwks/mainnet-pay.hwks");
     const MAIN_PAYMENT: &[u8] = include_bytes!("../../tests/hwks/mainnet-payment.hwks");

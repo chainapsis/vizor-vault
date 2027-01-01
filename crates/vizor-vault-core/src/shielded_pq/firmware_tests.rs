@@ -1,4 +1,4 @@
-//! Fixed wire and SigHash pairs from wallet-libraries 6dcfc04a,
+//! Fixed wire and SigHash pairs from wallet-libraries 00184698,
 //! pq_shielded/keystone.rs::requests_match_the_firmware. These Mainnet
 //! samples exercise encoding and hashing only, never review or authorization.
 use super::{
@@ -46,7 +46,9 @@ fn sample<const N: usize, const M: usize>(
     let payment = N == 5;
     let key = if payment { new } else { old };
     let mut amounts = [0; N];
-    amounts[..2].copy_from_slice(&[70_000, 40_000]);
+    if !orchard {
+        amounts[..2].copy_from_slice(&[70_000, 40_000]);
+    }
     let inputs = notes(&mut body, key, NoteVersion::V3, 1, amounts);
     let made = std::array::from_fn::<_, M, _>(|i| {
         (
@@ -166,7 +168,7 @@ fn requests_match_the_firmware() {
             false
         ),
         [
-            "b38f6a827f50fe9de3a15e15f061a877a16e8cda2f1895ef478e22bbe85c09ce",
+            "69137d0ab8925531f251742e5dd41544a9f0913422e4d86fb229cfd6ecc2f15f",
             "42a63d1971cc599169b5964a2913e282d80f0b9a5738d389645be540a3b86cbe",
         ]
     );
@@ -182,7 +184,7 @@ fn requests_match_the_firmware() {
             false
         ),
         [
-            "4550389a78ab111c04d5aee7998df1b8b25520be7b67a88364b7dd91642cb90e",
+            "fade9528340ca8258252e5ab960691ec145c6cc34574d4e1b695f001a6b6b6f8",
             "df1324f02c5c2e16aa7a3ccfdd9a218afdb32d0a355b3d02fdbcd1f8a52dfb9c",
         ]
     );
@@ -191,12 +193,12 @@ fn requests_match_the_firmware() {
             &old,
             &new,
             &secret,
-            [(change, None, 190_000, empty), (theirs, None, 0, empty),],
+            [(change, None, 80_000, empty), (theirs, None, 0, empty),],
             true
         ),
         [
-            "8482ccc99cab080add40e080c90a80af5b461aa5f04a9ebb9dc179c6f69c862c",
-            "1fb2f55bb2fe118ea3d990cd5f2f78f1d117786236db214f52469a9dfc6e3361",
+            "abb95f6ecfb531baf852d2e19badc87edc1a6d35812f82b7afc4f0969f9c62c1",
+            "d08f79967715ca358722cb2fe89b6501f72eccacdc22b9d4c60abaa73fc40f11",
         ]
     );
 }
