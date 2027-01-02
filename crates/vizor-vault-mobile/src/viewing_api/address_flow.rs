@@ -174,6 +174,7 @@ fn faults(refusal: VaultNativeStatus) -> bool {
         refusal,
         VaultNativeStatus::Ok
             | VaultNativeStatus::InvalidInput
+            | VaultNativeStatus::HybridNotSupported
             | VaultNativeStatus::InvalidHandle
             | VaultNativeStatus::Pending
             | VaultNativeStatus::Expired
@@ -632,7 +633,12 @@ pub(super) fn fragment_bytes(
 ) -> VaultLifecycleResult {
     let _network_entry = crate::network_api::entry();
     let mut result = VaultLifecycleResult::new(0, 0);
-    if bytes.is_empty() || bytes.len() > address_api::MAX_CANDIDATE_BYTES {
+    // A PIR prefix can be refused without retaining an oversized candidate.
+    if bytes.is_empty()
+        || bytes.len() > crate::MAX_ADDRESS_SCAN_INPUT_BYTES
+        || (bytes.len() > address_api::MAX_CANDIDATE_BYTES
+            && !vizor_vault_core::address_check::is_pir_address(bytes))
+    {
         result.reply = super::camera::VAULT_CAMERA_FRAME_IGNORED;
         return result;
     }
@@ -655,7 +661,7 @@ pub(super) fn fragment_bytes(
         }
     };
     let invalid_input = recognized == Err(VaultNativeStatus::InvalidInput);
-    let candidate = if invalid_input {
+    let candidate = if recognized.is_err() {
         Zeroizing::new(Vec::new())
     } else {
         Zeroizing::new(bytes.to_vec())
@@ -707,7 +713,10 @@ pub(super) fn fragment_bytes(
     }
     let refusal = match (interruption, recognized) {
         (Some(refusal), _) => Err(refusal),
-        (None, Err(VaultNativeStatus::Internal)) => Err(VaultNativeStatus::Internal),
+        (
+            None,
+            Err(status @ (VaultNativeStatus::Internal | VaultNativeStatus::HybridNotSupported)),
+        ) => Err(status),
         (None, Err(_)) => Err(VaultNativeStatus::InvalidHandle),
         (None, Ok(())) => {
             native_api::with_owner(|session| session.address_candidate(&flow_handle, candidate))

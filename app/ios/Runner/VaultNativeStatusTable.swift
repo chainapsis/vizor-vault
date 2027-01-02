@@ -862,7 +862,7 @@ enum VaultNativeStatusTable {
     case 31: return .storage // ExpiryOutOfRange
     case 33: return .storage // PqTransparentNotOwned
     case 35: return .storage // UnreviewableMemo
-    case 37: return .storage // HybridNotSupported
+    case 37: return .rustStatus(status) // HybridNotSupported
     default: return .storage
     }
   }
@@ -901,7 +901,7 @@ enum VaultNativeStatusTable {
     case 31: return .native // ExpiryOutOfRange
     case 33: return .native // PqTransparentNotOwned
     case 35: return .native // UnreviewableMemo
-    case 37: return .native // HybridNotSupported
+    case 37: return .rustStatus(status) // HybridNotSupported
     default: return .native
     }
   }

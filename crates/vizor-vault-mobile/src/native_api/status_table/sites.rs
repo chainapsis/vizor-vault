@@ -462,7 +462,7 @@ pub(super) const SITES: &[Site] = &[
         doc: "Address proof. An unrecognised status is a malformed packet.",
         unknown: Local("storage"),
         action: policy! {
-            Own => [Pending, Expired, Unavailable, Internal, ViewingUnavailable, ViewingStale],
+            Own => [Pending, Expired, Unavailable, Internal, ViewingUnavailable, ViewingStale, HybridNotSupported],
             Native => [InvalidInput, InvalidHandle],
             Local("storage") => [
                 Ok, BindingMismatch, InvalidLease, SigningFailed, ResponseLimit, NetworkMismatch,
@@ -471,7 +471,7 @@ pub(super) const SITES: &[Site] = &[
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
                 ExpiryOutOfRange, UnreviewableMemo,
-                HybridNotSupported, PqTransparentNotOwned,
+                PqTransparentNotOwned,
             ],
         },
     },
@@ -481,7 +481,7 @@ pub(super) const SITES: &[Site] = &[
         doc: "Address classification. Ignore success and non-address input.",
         unknown: Native,
         action: policy! {
-            Own => [Internal],
+            Own => [Internal, HybridNotSupported],
             Reject => [Ok, InvalidInput],
             Native => [
                 InvalidHandle, BindingMismatch, Pending, Expired, InvalidLease, Unavailable,
@@ -491,7 +491,7 @@ pub(super) const SITES: &[Site] = &[
                 BackupMismatch, BackupExhausted, RoundContinuationUnavailable,
                 ExternalSaplingRecipient, OrchardInflow, SaplingNewFunds, MixedPurpose,
                 ExpiryOutOfRange, UnreviewableMemo,
-                HybridNotSupported, PqTransparentNotOwned,
+                PqTransparentNotOwned,
             ],
         },
     },
