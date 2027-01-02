@@ -552,7 +552,7 @@ void main() {
           .value,
       SpendNetwork.testnet.amount(0),
     );
-    expect(find.text('hello'), findsOneWidget);
+    expect(find.text('“hello”'), findsOneWidget);
   });
 
   test('keeps self payment in Amount but out of external debit', () {

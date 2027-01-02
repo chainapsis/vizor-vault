@@ -78,6 +78,8 @@ pub const FLOW_CODE_STORAGE: u32 = 14;
 pub const FLOW_CODE_NATIVE: u32 = 15;
 pub const FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED: u32 = 16;
 pub const FLOW_CODE_CONTEXT_CHANGED: u32 = 17;
+/// A PIR discovery address. It names no receiver Vault can check offline.
+pub const FLOW_CODE_ADDRESS_PIR_DISCOVERY: u32 = 18;
 
 pub const FLOW_FLAG_CONSUMED: u32 = 1;
 pub const FLOW_FLAG_RETAINED: u32 = 2;
@@ -117,6 +119,7 @@ fn flow_code_name(code: u32) -> &'static std::ffi::CStr {
         FLOW_CODE_NATIVE => c"native",
         FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED => c"scan_purpose_request_not_allowed",
         FLOW_CODE_CONTEXT_CHANGED => c"context_changed",
+        FLOW_CODE_ADDRESS_PIR_DISCOVERY => c"address_pir_discovery",
         _ => c"native",
     }
 }
@@ -140,6 +143,7 @@ fn flow_code_for_name(name: &str) -> Option<u32> {
         "native" => FLOW_CODE_NATIVE,
         "scan_purpose_request_not_allowed" => FLOW_CODE_SCAN_PURPOSE_REQUEST_NOT_ALLOWED,
         "context_changed" => FLOW_CODE_CONTEXT_CHANGED,
+        "address_pir_discovery" => FLOW_CODE_ADDRESS_PIR_DISCOVERY,
         _ => return None,
     })
 }

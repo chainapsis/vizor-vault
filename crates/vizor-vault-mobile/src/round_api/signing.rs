@@ -285,30 +285,13 @@ fn review_hwks(
     limits: SigningRoundLimits,
     request_identity: RoundRequestIdentity,
 ) -> Result<ReviewedRequest, VaultNativeStatus> {
-    use vizor_vault_core::shielded_pq::{KeySwitchError as Error, ReviewedRequest as Hwks};
+    use vizor_vault_core::shielded_pq::ReviewedRequest as Hwks;
     use vizor_vault_protocol::{
         BONSAI_LITE_SIGNATURE_BYTES, ReviewHash,
         signing_limits::PQ_RESPONSE,
         signing_round::{SigningRoundResponse, SigningRoundResponseItem},
     };
-    let prepared = identity
-        .prepare_hwks_request(request)
-        .map_err(|error| match error {
-            Error::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
-            Error::ExternalRecipient | Error::UnsupportedCoins => {
-                VaultNativeStatus::UnsupportedRequest
-            }
-            Error::UnsupportedConsensusBranch => VaultNativeStatus::UnsupportedVersion,
-            Error::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
-            Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
-            Error::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
-            Error::InvalidKey | Error::WrongAccount | Error::ReviewChanged => {
-                VaultNativeStatus::BindingMismatch
-            }
-            Error::TooLarge => VaultNativeStatus::ResourceLimit,
-            Error::InvalidMemo | Error::NonEmptyMemo => VaultNativeStatus::UnreviewableMemo,
-            _ => VaultNativeStatus::InvalidInput,
-        })?;
+    let prepared = identity.prepare_hwks_request(request).map_err(map_hwks)?;
     let (purpose, fee_zat, total_leaving_zat, bytes) = match prepared.review() {
         Hwks::KeySwitch(r) => (
             2,

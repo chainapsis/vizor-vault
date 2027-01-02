@@ -1,8 +1,10 @@
 use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Output, Split, Summary};
 
 pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, splits: usize) -> Result<(), Error> {
-    if !(1..=2).contains(&splits) {
-        return Err(Error::InvalidShape);
+    match splits {
+        0 => return Err(Error::InvalidShape),
+        1..=2 => {}
+        _ => return Err(Error::TooLarge),
     }
     super::validate_header(nu9, expiry, tip)
 }

@@ -185,7 +185,7 @@ class _AddressKindSwitch extends StatelessWidget {
     ScreenCopy.shieldedAddressKind,
     ScreenCopy.transparent,
   ];
-  static const _icon = 18.0, _iconGap = 6.0;
+  static const _icon = 18.0, _iconGap = 6.0, _inset = 4.0;
 
   @override
   Widget build(BuildContext context) {
@@ -204,38 +204,43 @@ class _AddressKindSwitch extends StatelessWidget {
         onPressed: onChanged == null || selected
             ? null
             : () => onChanged!(value),
-        child: AnimatedContainer(
-          duration: VaultMotion.reduced(context)
-              ? Duration.zero
-              : VaultMotion.base,
-          curve: VaultMotion.easeOut,
-          constraints: const BoxConstraints(minHeight: 40),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          // In a row one shared thumb slides under the choices instead.
-          decoration: BoxDecoration(
-            color: selected && !sliding ? colors.surface : null,
-            borderRadius: BorderRadius.circular(999),
-            boxShadow: selected && !sliding
-                ? VaultShadows.raised(colors)
-                : null,
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              PoolIcon(shielded: !value, size: _icon),
-              const SizedBox(width: _iconGap),
-              Flexible(
-                child: AnimatedDefaultTextStyle(
-                  duration: VaultMotion.reduced(context)
-                      ? Duration.zero
-                      : VaultMotion.shortFade,
-                  curve: Curves.easeOut,
-                  style: styleFor(selected),
-                  child: Text(label, textAlign: TextAlign.center),
+        // In a row the track's own inset is part of the target: 40pt drawn,
+        // 48pt tapped. A stacked choice draws its whole target.
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: sliding ? _inset : 0),
+          child: AnimatedContainer(
+            duration: VaultMotion.reduced(context)
+                ? Duration.zero
+                : VaultMotion.base,
+            curve: VaultMotion.easeOut,
+            constraints: BoxConstraints(minHeight: sliding ? 40 : 48),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            // In a row one shared thumb slides under the choices instead.
+            decoration: BoxDecoration(
+              color: selected && !sliding ? colors.surface : null,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: selected && !sliding
+                  ? VaultShadows.raised(colors)
+                  : null,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PoolIcon(shielded: !value, size: _icon),
+                const SizedBox(width: _iconGap),
+                Flexible(
+                  child: AnimatedDefaultTextStyle(
+                    duration: VaultMotion.reduced(context)
+                        ? Duration.zero
+                        : VaultMotion.shortFade,
+                    curve: Curves.easeOut,
+                    style: styleFor(selected),
+                    child: Text(label, textAlign: TextAlign.center),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
@@ -257,7 +262,7 @@ class _AddressKindSwitch extends StatelessWidget {
               return width;
             })
             .reduce(math.max);
-        // The track's 4pt padding on each side, then the gap between choices.
+        // The track's inset on each side, then the gap between choices.
         final side = (constraints.maxWidth - 8 - 4) / 2;
         final stacked = widest + _icon + _iconGap + 24 > side;
         return DecoratedBox(
@@ -267,13 +272,16 @@ class _AddressKindSwitch extends StatelessWidget {
             borderRadius: BorderRadius.circular(stacked ? 24 : 999),
           ),
           child: Padding(
-            padding: const EdgeInsets.all(4),
+            padding: EdgeInsets.symmetric(
+              horizontal: _inset,
+              vertical: stacked ? _inset : 0,
+            ),
             child: stacked
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       option(false, VaultSemanticIds.receiveAddressShielded),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: _inset),
                       option(true, VaultSemanticIds.receiveAddressPostQuantum),
                     ],
                   )
@@ -284,8 +292,8 @@ class _AddressKindSwitch extends StatelessWidget {
                             ? Duration.zero
                             : VaultMotion.shortFade,
                         curve: Curves.easeOut,
-                        top: 0,
-                        bottom: 0,
+                        top: _inset,
+                        bottom: _inset,
                         left: postQuantum ? side + 4 : 0,
                         width: side,
                         child: DecoratedBox(

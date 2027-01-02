@@ -15,7 +15,6 @@ enum VaultGlyph {
   document,
   flashlight,
   flask,
-  globe,
   info,
   lock,
   pause,
@@ -49,7 +48,6 @@ Path vaultIconPath(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.document => _document,
   VaultGlyph.flashlight => _flashlight,
   VaultGlyph.flask => _flask,
-  VaultGlyph.globe => _globe,
   VaultGlyph.info => _info,
   VaultGlyph.lock => _lock,
   VaultGlyph.pause => _pause,
@@ -368,46 +366,6 @@ final Path _flask = Path()
   ..quadraticBezierTo(17, 13.93137, 17, 13.6)
   ..quadraticBezierTo(17, 13.268629, 16.765686, 13.034314)
   ..quadraticBezierTo(16.53137, 12.8, 16.200001, 12.8)
-  ..close();
-
-final Path _globe = Path()
-  ..moveTo(22.5, 12)
-  ..quadraticBezierTo(22.5, 16.349243, 19.424622, 19.424622)
-  ..quadraticBezierTo(16.349243, 22.5, 12, 22.5)
-  ..quadraticBezierTo(7.650757, 22.5, 4.575379, 19.424622)
-  ..quadraticBezierTo(1.500001, 16.349243, 1.500001, 12)
-  ..quadraticBezierTo(1.5, 7.650758, 4.575379, 4.575379)
-  ..quadraticBezierTo(7.650757, 1.500001, 12, 1.500001)
-  ..quadraticBezierTo(16.349243, 1.5, 19.424622, 4.575379)
-  ..quadraticBezierTo(22.5, 7.650757, 22.5, 12)
-  ..close()
-  ..moveTo(2.6, 11.05)
-  ..lineTo(2.6, 12.95)
-  ..lineTo(6.868257, 12.95)
-  ..quadraticBezierTo(7.004814, 16.442678, 8.162793, 19.034346)
-  ..quadraticBezierTo(9.644257, 22.35, 11.999996, 22.35)
-  ..quadraticBezierTo(14.355743, 22.35, 15.837207, 19.034348)
-  ..quadraticBezierTo(16.995188, 16.44268, 17.131744, 12.95)
-  ..lineTo(21.4, 12.95)
-  ..lineTo(21.4, 11.05)
-  ..lineTo(17.131744, 11.05)
-  ..quadraticBezierTo(16.995188, 7.557322, 15.837207, 4.965653)
-  ..quadraticBezierTo(14.355744, 1.65, 12.000001, 1.650002)
-  ..quadraticBezierTo(9.644256, 1.65, 8.162793, 4.965653)
-  ..quadraticBezierTo(7.004814, 7.55732, 6.868257, 11.05)
-  ..close()
-  ..moveTo(8.769787, 12.95)
-  ..lineTo(15.230214, 12.95)
-  ..quadraticBezierTo(15.099318, 16.028271, 14.10249, 18.259262)
-  ..quadraticBezierTo(13.12365, 20.449999, 11.999996, 20.449999)
-  ..quadraticBezierTo(10.87635, 20.449999, 9.89751, 18.25926)
-  ..quadraticBezierTo(8.900683, 16.028269, 8.769787, 12.95)
-  ..close()
-  ..moveTo(8.769787, 11.05)
-  ..quadraticBezierTo(8.900683, 7.971732, 9.89751, 5.74074)
-  ..quadraticBezierTo(10.87635, 3.550001, 11.999999, 3.550002)
-  ..quadraticBezierTo(13.123649, 3.55, 14.10249, 5.740739)
-  ..quadraticBezierTo(15.099318, 7.971733, 15.230214, 11.05)
   ..close();
 
 final Path _info = Path()

@@ -6,7 +6,6 @@ import '../theme/theme.dart';
 import '../theme/design_tokens.dart';
 import 'vault_sheet.dart' show VaultRowPress;
 import 'vault_icon.dart';
-import '../theme/tokens.dart';
 
 /// An in-place disclosure; custom titles retain their existing presentation.
 class VaultDisclosureRow extends StatefulWidget {
@@ -161,7 +160,7 @@ class _VaultDisclosureRowState extends State<VaultDisclosureRow> {
                     child: VaultIcon(
                       VaultGlyph.chevronDown,
                       size: 16,
-                      color: VaultColors.light.inkTertiary,
+                      color: context.colors.inkTertiary,
                     ),
                   ),
                 ),

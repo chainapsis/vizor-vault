@@ -509,6 +509,9 @@ final class UnifiedScanController extends ChangeNotifier {
       const ControllerMessage(
         ControllerMessageCode.addressTooLongUnsupportedNetwork,
       ),
+    UnifiedScanGuidanceCode.addressPirDiscovery => const ControllerMessage(
+      ControllerMessageCode.addressPirDiscovery,
+    ),
   };
 
   static ControllerNetworkLabel _networkLabel(

@@ -248,7 +248,7 @@ class _VaultChevron extends StatelessWidget {
       VaultGlyph.chevronRight,
       key: const ValueKey('vault-chevron'),
       size: 16,
-      color: VaultColors.light.inkTertiary,
+      color: context.colors.inkTertiary,
     ),
   );
 }

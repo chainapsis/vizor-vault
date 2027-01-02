@@ -25,6 +25,7 @@ pub(super) fn map_prepare(
         // Scanning again cannot help: the wallet has to prepare a new request.
         SigningRoundPrepareError::InvalidTransaction(
             SpendError::MissingData(_)
+            | SpendError::UnsupportedShape(_)
             | SpendError::InvalidCommitment(_)
             | SpendError::TransparentInput(_),
         ) => VaultNativeStatus::UnsupportedRequest,
@@ -45,6 +46,38 @@ pub(super) fn map_prepare(
             VaultNativeStatus::ResourceLimit
         }
         _ => VaultNativeStatus::InvalidInput,
+    }
+}
+
+pub(super) fn map_hwks(error: vizor_vault_core::shielded_pq::KeySwitchError) -> VaultNativeStatus {
+    use vizor_vault_core::shielded_pq::KeySwitchError as Error;
+    match error {
+        Error::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
+        // Readable, but not a transaction Vault signs. Scanning it again cannot help.
+        Error::ExternalRecipient
+        | Error::UnsupportedCoins
+        | Error::InvalidShape
+        | Error::OutputMismatch
+        | Error::MissingChange
+        | Error::ZeroFee => VaultNativeStatus::UnsupportedRequest,
+        Error::UnsupportedConsensusBranch => VaultNativeStatus::UnsupportedVersion,
+        Error::NetworkMismatch => VaultNativeStatus::NetworkMismatch,
+        Error::ConsensusBranchExpiry => VaultNativeStatus::ConsensusBranchExpiry,
+        Error::ExpiryOutOfRange => VaultNativeStatus::ExpiryOutOfRange,
+        Error::InvalidKey | Error::WrongAccount | Error::ReviewChanged => {
+            VaultNativeStatus::BindingMismatch
+        }
+        Error::TooLarge => VaultNativeStatus::ResourceLimit,
+        Error::InvalidMemo | Error::NonEmptyMemo => VaultNativeStatus::UnreviewableMemo,
+        // Damaged or inconsistent bytes.
+        Error::InvalidWire
+        | Error::InvalidInput
+        | Error::InvalidInputRange
+        | Error::DuplicateNullifier
+        | Error::SighashMismatch
+        | Error::BalanceMismatch
+        | Error::ProofFailed
+        | Error::SigningFailed => VaultNativeStatus::InvalidInput,
     }
 }
 

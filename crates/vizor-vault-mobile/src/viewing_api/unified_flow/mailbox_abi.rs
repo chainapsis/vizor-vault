@@ -649,8 +649,11 @@ pub(super) fn notice_buffer(ticket: u64, ios: bool) -> crate::VaultMobileBuffer 
     let snapshot = flow.snapshot();
     let mut notice = serde_json::Map::new();
     if snapshot.phase == UNIFIED_PHASE_SCANNING
-        && (FLOW_CODE_UNSUPPORTED_QR..=FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK)
-            .contains(&snapshot.guidance)
+        && matches!(
+            snapshot.guidance,
+            FLOW_CODE_UNSUPPORTED_QR
+                ..=FLOW_CODE_ADDRESS_TOO_LONG_UNAVAILABLE_NETWORK | FLOW_CODE_ADDRESS_PIR_DISCOVERY
+        )
         && flow.notice_guidance != Some((snapshot.guidance, snapshot.detected_network))
     {
         flow.notice_guidance = Some((snapshot.guidance, snapshot.detected_network));

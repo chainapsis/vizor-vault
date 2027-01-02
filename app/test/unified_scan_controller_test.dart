@@ -1464,6 +1464,32 @@ void main() {
     },
   );
 
+  for (final purpose in UnifiedScanPurpose.values) {
+    test(
+      'a PIR discovery address guides a live ${purpose.name} scan',
+      () async {
+        final value = rig();
+        await value.controller.start(purpose: purpose);
+        value.service.eventsController.add(
+          _event(
+            value.service.session,
+            'unsupported',
+            guidanceCode: 'address_pir_discovery',
+          ),
+        );
+        await _flush();
+        expect(value.controller.phase, UnifiedScanPhase.scanning);
+        expect(value.controller.terminalFailure, isNull);
+        expect(
+          controllerMessageText(value.controller.message!),
+          'Vault can’t check PIR discovery addresses offline. '
+          'Show a standard or hybrid receiving address in Vizor Wallet.',
+        );
+        await value.controller.close();
+      },
+    );
+  }
+
   test(
     'terminal error retains fixed message and support code after cleanup',
     () async {

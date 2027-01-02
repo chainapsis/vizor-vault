@@ -419,6 +419,9 @@ class _FoldableAddressState extends State<FoldableAddress> {
               textAlign: TextAlign.start,
               softWrap: true,
               overflow: TextOverflow.visible,
+              semanticsLabel: ScreenCopy.shortenedAddress(
+                widget.semanticsLabel ?? FoldableAddress.summary(address),
+              ),
               style: VaultType.reviewCode.copyWith(color: context.colors.ink),
             ),
           ),

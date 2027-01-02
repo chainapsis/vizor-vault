@@ -64,6 +64,14 @@ fn hwks_refusals_are_terminal_before_approval() {
     too_late[10..14].copy_from_slice(&500_000_000u32.to_le_bytes());
     let mut with_coin = PAYMENT.to_vec();
     *with_coin.last_mut().unwrap() = 1;
+    // The JoinSplit count follows the header, fee and sighash.
+    const COUNT: usize = 6 + 4 + 4 + 8 + 1 + 32;
+    let mut no_splits = PAYMENT.to_vec();
+    no_splits[COUNT] = 0;
+    let mut too_many_payment_splits = PAYMENT.to_vec();
+    too_many_payment_splits[COUNT] = 4;
+    let mut too_many_switch_splits = SELF.to_vec();
+    too_many_switch_splits[COUNT] = 3;
     let mut changed = MAIN_HYBRID_PAYMENT.to_vec();
     let last_key = changed.len() - 3;
     changed[last_key] ^= 1;
@@ -72,6 +80,21 @@ fn hwks_refusals_are_terminal_before_approval() {
             NetworkId::Mainnet,
             changed.as_slice(),
             VaultNativeStatus::InvalidInput,
+        ),
+        (
+            NetworkId::Testnet,
+            no_splits.as_slice(),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
+        (
+            NetworkId::Testnet,
+            too_many_payment_splits.as_slice(),
+            VaultNativeStatus::ResourceLimit,
+        ),
+        (
+            NetworkId::Testnet,
+            too_many_switch_splits.as_slice(),
+            VaultNativeStatus::ResourceLimit,
         ),
         (
             NetworkId::Testnet,
@@ -123,6 +146,23 @@ fn hwks_refusals_are_terminal_before_approval() {
         let hidden = camera_stopped(&scan).unwrap().hidden;
         assert_eq!(acknowledge_hidden(&hidden).map(|_| ()), Err(status));
         cancel_intake(&product_begin()).unwrap();
+    }
+}
+
+#[test]
+fn only_damaged_hwks_bytes_ask_for_another_scan() {
+    use vizor_vault_core::shielded_pq::KeySwitchError as Error;
+    for (error, status) in [
+        (Error::InvalidShape, VaultNativeStatus::UnsupportedRequest),
+        (Error::OutputMismatch, VaultNativeStatus::UnsupportedRequest),
+        (Error::MissingChange, VaultNativeStatus::UnsupportedRequest),
+        (Error::ZeroFee, VaultNativeStatus::UnsupportedRequest),
+        (Error::TooLarge, VaultNativeStatus::ResourceLimit),
+        (Error::InvalidWire, VaultNativeStatus::InvalidInput),
+        (Error::SighashMismatch, VaultNativeStatus::InvalidInput),
+        (Error::BalanceMismatch, VaultNativeStatus::InvalidInput),
+    ] {
+        assert_eq!(map_hwks(error), status);
     }
 }
 

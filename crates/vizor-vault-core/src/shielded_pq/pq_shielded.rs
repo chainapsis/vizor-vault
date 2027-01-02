@@ -14,8 +14,10 @@ pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
 }
 
 pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, count: usize) -> Result<(), Error> {
-    if !(1..=3).contains(&count) {
-        return Err(Error::InvalidShape);
+    match count {
+        0 => return Err(Error::InvalidShape),
+        1..=3 => {}
+        _ => return Err(Error::TooLarge),
     }
     super::validate_header(nu9, expiry, tip)
 }

@@ -635,9 +635,14 @@ fn bounded_v7_payment_only() {
     let mut trailing = bytes;
     trailing.push(0);
     assert_eq!(bad(&trailing), Error::InvalidWire);
-    for count in [0, 2, 4, 255] {
+    for (count, expected) in [
+        (0, Error::InvalidShape),
+        (2, Error::InvalidShape),
+        (4, Error::TooLarge),
+        (255, Error::TooLarge),
+    ] {
         host.notes[0] = count;
-        assert_eq!(bad(&host.bytes()), Error::InvalidShape);
+        assert_eq!(bad(&host.bytes()), expected);
     }
     host.notes[0] = 1;
     for (expiry, expected) in [

@@ -180,6 +180,39 @@ fn classification_guidance_dedupes_and_keeps_scanning() {
 }
 
 #[test]
+fn a_pir_discovery_address_guides_and_keeps_scanning() {
+    let _guard = crate::global_c_abi_test_guard();
+    let _payload = install_viewing();
+    for address_only in [true, false] {
+        for prefix in ["zd1", "zdtest1"] {
+            let (ticket, _) = start(address_only);
+            let address = format!("{prefix}{}", "q".repeat(2600));
+            let scanned = fragment(ticket, address.as_str());
+            assert_eq!(scanned.scan_commands(), SCAN_SIGNAL_UNIFIED_CHANGED);
+            let state = snapshot(ticket);
+            assert_eq!(state.phase, UNIFIED_PHASE_SCANNING);
+            assert_eq!(state.kind, UNIFIED_KIND_NONE);
+            assert_eq!(state.refusal, 0);
+            assert_eq!(state.guidance, FLOW_CODE_ADDRESS_PIR_DISCOVERY);
+            assert_eq!(fragment(ticket, address.as_str()).scan_commands(), 0);
+            let notice = crate::vault_flow_notice(ticket);
+            // SAFETY: The buffer is released once below.
+            let text = unsafe { std::slice::from_raw_parts(notice.data, notice.len) };
+            let text = std::str::from_utf8(text).unwrap();
+            assert!(text.contains("\"phase\":\"unsupported\""), "{text}");
+            assert!(
+                text.contains("\"code\":\"address_pir_discovery\""),
+                "{text}"
+            );
+            assert!(text.contains("\"detectedNetwork\":null"), "{text}");
+            // SAFETY: The pointer came from this library and is released once here.
+            unsafe { crate::vault_mobile_free(notice) };
+            finish_close(ticket, true, false);
+        }
+    }
+}
+
+#[test]
 fn overlong_address_guidance_reports_network_and_notice() {
     let _guard = crate::global_c_abi_test_guard();
     let _payload = install_viewing();

@@ -151,7 +151,7 @@ pub(super) fn facts(account: &Account, bytes: &[u8], tip: u32) -> Result<Facts, 
     }
     let count = usize::from(r.byte()?);
     if count > 3 - terms.count {
-        return Err(Error::InvalidShape);
+        return Err(Error::TooLarge);
     }
     let mut spends = Vec::with_capacity(count);
     for _ in 0..count {

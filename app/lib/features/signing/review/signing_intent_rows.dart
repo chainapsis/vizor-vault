@@ -4,28 +4,39 @@ class ReviewMessageRow extends StatelessWidget {
   const ReviewMessageRow({
     super.key,
     required this.value,
+    this.status = ScreenCopy.intentNone,
     this.label = ScreenCopy.memo,
   });
   final String label;
-  final String value;
+
+  /// The memo's own words, or null when there are none to show.
+  final String? value;
+
+  /// What Vault says in place of a missing [value]. It is never quoted.
+  final String status;
 
   @override
-  Widget build(BuildContext context) => reviewMemoDisclosure(
-    text: value,
-    label: label,
-    summaryRow: true,
-    disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpace.md),
-    style: context.type.body,
-    shortContent: DetailRow(
+  Widget build(BuildContext context) {
+    final memo = value;
+    if (memo == null || memo.isEmpty) {
+      return DetailRow(
+        label: label,
+        value: status,
+        valueColor: context.colors.inkSecondary,
+      );
+    }
+    return reviewMemoDisclosure(
+      text: memo,
       label: label,
-      valueContent: Text(
-        memoDirectionalText(value),
-        semanticsLabel: value,
-        textDirection: TextDirection.ltr,
-        textAlign: TextAlign.end,
+      summaryRow: true,
+      disclosurePadding: const EdgeInsets.symmetric(horizontal: VaultSpace.md),
+      style: context.type.body,
+      shortContent: DetailRow(
+        label: label,
+        valueContent: ReviewMemoText(memo, textAlign: TextAlign.end),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Reuses the shared disclosure only when the existing memo needs more than
@@ -40,16 +51,12 @@ Widget reviewMemoDisclosure({
   EdgeInsetsGeometry disclosurePadding = EdgeInsets.zero,
 }) => LayoutBuilder(
   builder: (context, bounds) {
-    if (text == ScreenCopy.intentNone || text == ScreenCopy.memoDataDetails) {
-      return shortContent;
-    }
     final stacked = summaryRow && VaultFactRow.stacks(context, bounds.maxWidth);
     final valueWidth = summaryRow && !stacked
         ? (bounds.maxWidth - 12) * 2 / 3
         : bounds.maxWidth;
-    final visibleText = memoDirectionalText(text);
     final painter = TextPainter(
-      text: TextSpan(text: visibleText, style: style),
+      text: TextSpan(text: ReviewMemoText.visible(text), style: style),
       textDirection: TextDirection.ltr,
       textScaler: MediaQuery.textScalerOf(context),
       locale: Localizations.maybeLocaleOf(context),
@@ -70,11 +77,9 @@ Widget reviewMemoDisclosure({
           ? CrossAxisAlignment.start
           : CrossAxisAlignment.end,
       children: [
-        Text(
-          visibleText,
+        ReviewMemoText(
+          text,
           style: style,
-          semanticsLabel: text,
-          textDirection: TextDirection.ltr,
           textAlign: stackPreview ? TextAlign.start : TextAlign.end,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
@@ -109,14 +114,7 @@ Widget reviewMemoDisclosure({
               ],
             ),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          visibleText,
-          style: style,
-          semanticsLabel: text,
-          textDirection: TextDirection.ltr,
-        ),
-      ],
+      children: [ReviewMemoText(text, style: style)],
     );
   },
 );

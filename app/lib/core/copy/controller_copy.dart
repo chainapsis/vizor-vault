@@ -126,6 +126,8 @@ String controllerMessageText(
     'This address is for ${_networkText(message.network)} and is too long to check. '
         'Use a shorter receiving address from Vizor Wallet on this vault’s network.',
   ControllerMessageCode.addressTooLongUnsupportedNetwork => "This address uses a network Vault doesn't support and is too long to check. Show a shorter address for the current network in Vizor Wallet.",
+  ControllerMessageCode.addressPirDiscovery =>
+    ScreenCopy.addressPirDiscoveryBody,
   ControllerMessageCode.scannerResourceBusy => 'The scanner is unavailable because another scan is active. Close the other scan, then try again.',
   ControllerMessageCode.scanStopped => 'The scan stopped before it could finish. Start a new scan when you are ready.',
   ControllerMessageCode.scanNotApproved =>

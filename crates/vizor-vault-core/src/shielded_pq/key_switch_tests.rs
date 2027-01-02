@@ -218,12 +218,13 @@ fn only_live_nu9_transactions() {
 fn only_key_switch_bundles_and_proof_budget() {
     let a = account();
     let mut host = build(&a, Options::default());
-    for count in [0, 3, 255] {
+    for (count, expected) in [
+        (0, Error::InvalidShape),
+        (3, Error::TooLarge),
+        (255, Error::TooLarge),
+    ] {
         host.notes[0] = count;
-        assert_eq!(
-            a.review(&host.bytes(), 999).unwrap_err(),
-            Error::InvalidShape
-        );
+        assert_eq!(a.review(&host.bytes(), 999).unwrap_err(), expected);
     }
     host.notes[0] = 1;
     host.notes[1] = 5;
@@ -241,10 +242,7 @@ fn only_key_switch_bundles_and_proof_budget() {
     );
     let count = host.notes.len() - 10 * NOTE - 1;
     host.notes[count] = 2;
-    assert_eq!(
-        a.review(&host.bytes(), 999).unwrap_err(),
-        Error::InvalidShape
-    );
+    assert_eq!(a.review(&host.bytes(), 999).unwrap_err(), Error::TooLarge);
 }
 
 const FIRST_OUTPUT: usize = 1 + 2 + 10 * NOTE;

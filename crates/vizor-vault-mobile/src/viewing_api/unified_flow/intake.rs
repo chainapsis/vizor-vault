@@ -167,6 +167,17 @@ pub(crate) fn fragment_for_epoch(
     // Address classification for every other ASCII input.
     if bytes.is_ascii() {
         let classified = address_api::classify_bytes(bytes);
+        // Only a PIR discovery address has this status here. No request was read, so
+        // guide to another address instead of closing with a signing refusal.
+        if classified.status == VaultNativeStatus::HybridNotSupported {
+            result.merge_scan(set_guidance(
+                &mut owner,
+                ticket,
+                FLOW_CODE_ADDRESS_PIR_DISCOVERY,
+                0,
+            ));
+            return result;
+        }
         if classified.status != VaultNativeStatus::Ok {
             result.merge_scan(close_flow(
                 &mut owner,

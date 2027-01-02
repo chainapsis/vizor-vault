@@ -113,7 +113,10 @@ void main() {
     await tester.tap(find.text(label));
     await tester.pumpAndSettle();
     final full = find.byWidgetPredicate(
-      (w) => w is Text && w.semanticsLabel == memo && w.maxLines == null,
+      (w) =>
+          w is Text &&
+          w.semanticsLabel == 'Memo text, $memo' &&
+          w.maxLines == null,
     );
     expect(full, findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -142,7 +145,7 @@ void main() {
     expect(find.byType(VaultDisclosureRow), findsNothing);
     final paragraph = tester.renderObject<RenderParagraph>(
       find.descendant(
-        of: find.text(memoDirectionalText(memo)),
+        of: find.text('“${memoDirectionalText(memo)}”'),
         matching: find.byType(RichText),
       ),
     );
@@ -226,7 +229,9 @@ void main() {
               expectInset();
               final full = find.byWidgetPredicate(
                 (w) =>
-                    w is Text && w.semanticsLabel == memo && w.maxLines == null,
+                    w is Text &&
+                    w.semanticsLabel == 'Memo text, $memo' &&
+                    w.maxLines == null,
               );
               expect(full, findsOneWidget);
               final paragraph = tester.renderObject<RenderParagraph>(
@@ -277,11 +282,14 @@ void main() {
         );
         expect(row, findsOneWidget);
         final preview = find.byWidgetPredicate(
-          (w) => w is Text && w.semanticsLabel == memo,
+          (w) => w is Text && w.semanticsLabel == 'Memo text, $memo',
         );
         expect(preview, findsOneWidget);
         expect(tester.widget<Text>(preview).maxLines, 2);
-        expect(tester.widget<Text>(preview).data, memoDirectionalText(memo));
+        expect(
+          tester.widget<Text>(preview).data,
+          '“${memoDirectionalText(memo)}”',
+        );
         expect(
           tester
               .getSemantics(toggle)
@@ -307,7 +315,10 @@ void main() {
           true,
         );
         expect(tester.widget<Text>(preview).maxLines, isNull);
-        expect(tester.widget<Text>(preview).data, memoDirectionalText(memo));
+        expect(
+          tester.widget<Text>(preview).data,
+          '“${memoDirectionalText(memo)}”',
+        );
         await tester.tap(find.text(ScreenCopy.memo));
         await tester.pumpAndSettle();
         expect(tester.widget<Text>(preview).maxLines, 2);
@@ -320,19 +331,49 @@ void main() {
     testWidgets('short empty and data memo rows have no disclosure $scale', (
       tester,
     ) async {
-      for (final memo in [
-        'Short memo',
-        'Line one\nLine two',
-        ScreenCopy.intentNone,
-        ScreenCopy.memoDataDetails,
+      for (final row in const [
+        ReviewMessageRow(value: 'Short memo'),
+        ReviewMessageRow(value: 'Line one\nLine two'),
+        ReviewMessageRow(value: null),
+        ReviewMessageRow(value: null, status: ScreenCopy.memoDataDetails),
       ]) {
-        await tester.pumpWidget(
-          host(ReviewMessageRow(value: memo), scale: scale),
+        await tester.pumpWidget(host(row, scale: scale));
+        expect(
+          find.byType(VaultDisclosureRow),
+          findsNothing,
+          reason: row.value ?? row.status,
         );
-        expect(find.byType(VaultDisclosureRow), findsNothing, reason: memo);
       }
     });
   }
+  for (final status in [
+    ScreenCopy.intentNone,
+    ScreenCopy.noTransparentMemo,
+    ScreenCopy.memoDataDetails,
+  ]) {
+    testWidgets('a memo that says "$status" cannot pass for that state', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await tester.pumpWidget(host(ReviewMessageRow(value: status)));
+      expect(find.text(status), findsNothing);
+      expect(find.text('“$status”'), findsOneWidget);
+      expect(
+        tester.getSemantics(find.text('“$status”')).label,
+        'Memo\nMemo text, $status',
+      );
+
+      for (final absent in [null, '']) {
+        await tester.pumpWidget(
+          host(ReviewMessageRow(value: absent, status: status)),
+        );
+        expect(find.textContaining('“'), findsNothing);
+        expect(tester.getSemantics(find.text(status)).label, 'Memo\n$status');
+      }
+      semantics.dispose();
+    });
+  }
+
   for (final unusual in [false, true]) {
     for (final expiry in [0, 10000050]) {
       testWidgets(

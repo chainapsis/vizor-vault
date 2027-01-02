@@ -70,6 +70,7 @@ enum ControllerMessageCode {
   addressTooLong,
   addressTooLongWrongNetwork,
   addressTooLongUnsupportedNetwork,
+  addressPirDiscovery,
   scannerResourceBusy,
   scanStopped,
   scanNotApproved,

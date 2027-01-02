@@ -525,7 +525,7 @@ class _HomeGuidanceAction extends StatelessWidget {
               VaultIcon(
                 VaultGlyph.chevronRight,
                 size: 16,
-                color: VaultColors.light.inkTertiary,
+                color: context.colors.inkTertiary,
               ),
             ],
           ),

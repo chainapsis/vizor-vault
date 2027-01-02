@@ -1,5 +1,4 @@
 import 'review_exposure.dart';
-import 'review_presentation.dart' show memoDirectionalText;
 import '../../../core/design/widgets/review_currency.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -18,7 +17,8 @@ import '../../../core/design/widgets/vault_window_layout.dart';
 import 'owned_move_presentation.dart';
 import 'review_pool_flow.dart';
 import 'review_decision_facts.dart';
-import 'review_details_components.dart' show ReviewSigningAccountValue;
+import 'review_details_components.dart'
+    show ReviewMemoText, ReviewSigningAccountValue;
 
 /// The product transaction facts still come from the immutable native review.
 class PaymentDetailsScreen extends StatelessWidget {
@@ -244,7 +244,7 @@ class PaymentDetailsScreen extends StatelessWidget {
             caption,
             textAlign: TextAlign.end,
             style: context.type.callout.copyWith(
-              color: context.colors.inkTertiary,
+              color: context.colors.inkSecondary,
             ),
           ),
       ],
@@ -277,7 +277,7 @@ class PaymentDetailsScreen extends StatelessWidget {
           ),
           if (review.orchardReleasedZat > 0)
             DetailRow(
-              label: 'Released from Orchard',
+              label: ScreenCopy.releasedFromOrchard,
               value: amount(review.orchardReleasedZat),
             ),
           for (final recipient in review.recipients) ...[
@@ -294,10 +294,22 @@ class PaymentDetailsScreen extends StatelessWidget {
             if (recipient.memo case final memo?)
               DetailRow(
                 label: ScreenCopy.memo,
-                below: Text(memoDirectionalText(memo)),
+                below: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ReviewMemoText(memo),
+                    if (review.splitAmountsZat.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        ScreenCopy.firstNoteCarriesMemo,
+                        style: context.type.callout.copyWith(
+                          color: context.colors.inkSecondary,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
               ),
-            if (recipient.memo != null && review.splitAmountsZat.isNotEmpty)
-              const DetailRow(label: 'Only the first note carries the memo.'),
           ],
           DetailRow(
             crossAxisAlignment: WrapCrossAlignment.start,

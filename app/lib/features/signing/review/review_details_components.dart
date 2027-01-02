@@ -5,6 +5,7 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/widgets/vault_identity.dart';
 import '../../../core/design/widgets/vault_icon.dart';
 import '../../../core/design/theme/theme.dart';
+import 'review_presentation.dart' show memoDirectionalText;
 
 /// Display categories only; native address purposes and policy stay unchanged.
 enum ReviewInputAddressKind { shielded, transparent, oneTime, tex, postQuantum }
@@ -25,7 +26,7 @@ class ReviewInputAddressBadge extends StatelessWidget {
       ),
       ReviewInputAddressKind.transparent => (
         ScreenCopy.transparentAddress,
-        VaultGlyph.globe,
+        VaultGlyph.poolTransparent,
         c.warnInk,
       ),
       ReviewInputAddressKind.tex => (
@@ -51,6 +52,38 @@ class ReviewInputAddressBadge extends StatelessWidget {
       icon: VaultIcon(icon, size: 16, color: tint),
     );
   }
+}
+
+/// A memo's own words. They are always quoted, and named as memo text for
+/// assistive technology, so a memo that says "None" cannot pass for no memo.
+class ReviewMemoText extends StatelessWidget {
+  const ReviewMemoText(
+    this.memo, {
+    super.key,
+    this.style,
+    this.textAlign,
+    this.maxLines,
+    this.overflow,
+  });
+  final String memo;
+  final TextStyle? style;
+  final TextAlign? textAlign;
+  final int? maxLines;
+  final TextOverflow? overflow;
+
+  static String visible(String memo) =>
+      ScreenCopy.quotedMemo(memoDirectionalText(memo));
+
+  @override
+  Widget build(BuildContext context) => Text(
+    visible(memo),
+    semanticsLabel: ScreenCopy.memoTextSemantics(memo),
+    textDirection: TextDirection.ltr,
+    style: style,
+    textAlign: textAlign,
+    maxLines: maxLines,
+    overflow: overflow,
+  );
 }
 
 /// The caller owns address classification and the associated semantics.
