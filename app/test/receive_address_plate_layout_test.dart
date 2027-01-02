@@ -173,6 +173,12 @@ void main() {
           final rect = tester.getRect(target);
           expect(rect.intersect(pane), rect, reason: target.toString());
         }
+        for (final choice in [
+          vaultControl(VaultSemanticIds.receiveAddressShielded),
+          vaultControl(VaultSemanticIds.receiveAddressPostQuantum),
+        ]) {
+          expect(tester.getSize(choice).height, greaterThanOrEqualTo(48));
+        }
         final plate = tester.getSize(qr);
         expect(plate.width, plate.height);
         expect(

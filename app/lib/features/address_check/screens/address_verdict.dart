@@ -7,11 +7,6 @@ class _AddressVerdictHeading extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final designed = _designedAddressResult(result);
-    final narrowLargeText =
-        !designed &&
-        MediaQuery.sizeOf(context).width <= 360 &&
-        MediaQuery.textScalerOf(context).scale(1) > 1.5;
     final tone = _addressTone(result);
     final body = _verdictBody(result, account);
     return Semantics(
@@ -19,34 +14,18 @@ class _AddressVerdictHeading extends StatelessWidget {
       liveRegion: true,
       child: Column(
         children: [
-          ExcludeSemantics(
-            child: ResultBadge(
-              tone: tone,
-              size: designed
-                  ? 72
-                  : narrowLargeText
-                  ? 44
-                  : 68,
-            ),
-          ),
-          SizedBox(
-            height: designed
-                ? 24
-                : narrowLargeText
-                ? 12
-                : 16,
-          ),
+          ExcludeSemantics(child: ResultBadge(tone: tone, size: 72)),
+          const SizedBox(height: 24),
           LayoutBuilder(
             builder: (context, bounds) {
               final title = _verdictTitle(result, account);
               final direction = Directionality.of(context);
-              final scaler = MediaQuery.textScalerOf(context);
+              final scaler = resultTitleScaler(context);
               final locale = Localizations.maybeLocaleOf(context);
               final layout = balancedTitleLayout(
                 title: title,
-                style: DefaultTextStyle.of(context).style.merge(
-                  narrowLargeText ? context.type.headline : context.type.title,
-                ),
+                style: DefaultTextStyle.of(context).style
+                    .merge(context.type.title),
                 scaler: scaler,
                 direction: direction,
                 locale: locale,

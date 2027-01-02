@@ -1,5 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+/// The title of a result grows with the system text size up to 1.5x, so what it
+/// reports about stays on a narrow phone.
+TextScaler resultTitleScaler(BuildContext context) =>
+    MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.5);
+
 /// Keeps the existing title role and line count while balancing wrapped words.
 ({TextStyle style, double width}) balancedTitleLayout({
   required String title,

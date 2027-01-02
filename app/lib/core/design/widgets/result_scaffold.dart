@@ -108,8 +108,7 @@ class ResultScaffold extends StatelessWidget {
         actions.isEmpty && Theme.of(context).platform == TargetPlatform.android
         ? StepScaffold.scrollBottomFor(context)
         : _footGap;
-    final titleScaler = MediaQuery.textScalerOf(context)
-        .clamp(maxScaleFactor: 1.5);
+    final titleScaler = resultTitleScaler(context);
     final titleStyle = (this.titleStyle ?? t.title).copyWith(color: c.ink);
     TextStyle fittedTitle(double width) => balancedTitleLayout(
       title: title,

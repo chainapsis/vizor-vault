@@ -704,6 +704,19 @@ void main() {
             lessThanOrEqualTo(clearBottom),
             reason: 'The complete result heading must be readable before scrolling.',
           );
+          if (name == 'rotated_external') {
+            // The title stops growing at 1.5x, so the address it names shows
+            // at least two lines before any scrolling.
+            final block = find.byType(AddressBlock);
+            expect(
+              tester.getTopLeft(block).dy + 2 * 24 * scale,
+              lessThan(clearBottom),
+            );
+            expect(
+              tester.widget<Text>(heading).textScaler!.scale(10),
+              scale == 1 ? 10 : 15,
+            );
+          }
           expect(
             find.byKey(const ValueKey('address-account-network')),
             findsNothing,

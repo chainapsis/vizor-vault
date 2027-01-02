@@ -205,7 +205,10 @@ void main() {
       // The two ends read left to right in either direction.
       expect(_painted(tester), FoldableAddress.summary(address));
       final paragraph = tester.renderObject<RenderParagraph>(
-        find.text(FoldableAddress.summary(address)),
+        find.descendant(
+          of: find.text(FoldableAddress.summary(address)),
+          matching: find.byType(RichText),
+        ),
       );
       expect(paragraph.textDirection, TextDirection.ltr);
       expect(paragraph.didExceedMaxLines, isFalse);
@@ -226,6 +229,28 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('a folded address is never announced as the full one', (
+    tester,
+  ) async {
+    final address = _hybridAddress('hybrid_payment.json');
+    final summary = FoldableAddress.summary(address);
+    final semantics = tester.ensureSemantics();
+    for (final (label, folded, whole) in [
+      (null, 'Shortened address, $summary', 'Full address, $address'),
+      ('Delegate', 'Shortened address, Delegate', 'Delegate'),
+    ]) {
+      await _pump(
+        tester,
+        FoldableAddress(key: UniqueKey(), address, semanticsLabel: label),
+      );
+      expect(tester.getSemantics(find.text(summary)).label, folded);
+      await tester.tap(find.text(_show));
+      await tester.pumpAndSettle();
+      expect(tester.getSemantics(find.byType(AddressBlock)).label, whole);
+    }
+    semantics.dispose();
+  });
 
   testWidgets('another address starts folded again', (tester) async {
     final first = _hybridAddress('hybrid_payment.json');
