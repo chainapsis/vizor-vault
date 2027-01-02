@@ -169,7 +169,7 @@ fn scan_hybrid_address(address: &str) -> VaultAddressVerificationResult {
 
 #[test]
 fn pir_prefixes_are_refused_independently_of_the_inline_address_lengths() {
-    for prefix in ["zpir1", "zpirtest1"] {
+    for prefix in ["zd1", "zdtest1"] {
         for len in [
             MAINNET_HYBRID_ADDRESS_BYTES,
             TESTNET_HYBRID_ADDRESS_BYTES,

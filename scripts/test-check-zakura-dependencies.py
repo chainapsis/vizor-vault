@@ -15,12 +15,12 @@ SPEC.loader.exec_module(CHECK)
 
 class DependencyFamilyTests(unittest.TestCase):
     def setUp(self):
-        rev = "9bd2a41c2021aca8a2b6cc26bbfaa7c6dfe04fcf"
+        rev = "402b11dd864b03ee5e500e0eb9309d25e6218914"
         wallet = f"git+https://github.com/zakura-core/wallet-libraries?rev={rev}"
         self.host = {
             "id": "host", "name": "vizor-vault-test-host",
             "dependencies": [
-                {"name": "zakura-keys", "source": CHECK.CRATES_IO, "req": "=8.0.0-alpha.13"},
+                {"name": "zakura-keys", "source": CHECK.CRATES_IO, "req": "=8.0.0-alpha.14"},
                 {"name": "zakura-pczt", "source": wallet, "req": "*"},
                 {"name": "zakura-transaction-wire", "source": wallet, "req": "*"},
             ],
@@ -28,10 +28,10 @@ class DependencyFamilyTests(unittest.TestCase):
         self.graph = {"workspace_members": ["host"], "packages": [self.host] + [
             {"id": name, "name": name, "version": version, "source": source}
             for name, version, source in (
-                ("zakura-protocol", "8.0.0-alpha.13", CHECK.CRATES_IO),
-                ("zakura-primitives", "8.0.0-alpha.13", CHECK.CRATES_IO),
-                ("zakura-keys", "8.0.0-alpha.13", CHECK.CRATES_IO),
-                ("zakura-hinoki", "0.7.2", CHECK.CRATES_IO),
+                ("zakura-protocol", "8.0.0-alpha.14", CHECK.CRATES_IO),
+                ("zakura-primitives", "8.0.0-alpha.14", CHECK.CRATES_IO),
+                ("zakura-keys", "8.0.0-alpha.14", CHECK.CRATES_IO),
+                ("zakura-hinoki", "0.8.0", CHECK.CRATES_IO),
                 ("zakura-zcash-script", "0.0.5", CHECK.CRATES_IO),
                 ("zpq-blake2-144", "0.1.0-alpha.1", CHECK.CRATES_IO),
                 ("zpq-blake2-160", "0.5.0-alpha.2", CHECK.CRATES_IO),

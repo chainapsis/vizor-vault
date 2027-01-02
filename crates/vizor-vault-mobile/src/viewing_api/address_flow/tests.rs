@@ -448,7 +448,7 @@ fn each_missing_receipt_keeps_the_flow_open_for_lock() {
 fn pir_scans_close_with_a_typed_refusal_without_a_work_fault() {
     let _guard = crate::global_c_abi_test_guard();
     install_viewing();
-    for prefix in ["zpir1", "zpirtest1"] {
+    for prefix in ["zd1", "zdtest1"] {
         let ticket = begun();
         let mut bytes = prefix.as_bytes().to_vec();
         bytes.resize(address_api::MAX_CANDIDATE_BYTES + 1, b'q');

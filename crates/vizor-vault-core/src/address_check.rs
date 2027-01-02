@@ -529,7 +529,7 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
 
 /// PIR discovery is a separate address family with no supported length yet.
 pub fn is_pir_address(input: &[u8]) -> bool {
-    input.starts_with(b"zpir1") || input.starts_with(b"zpirtest1")
+    input.starts_with(b"zd1") || input.starts_with(b"zdtest1")
 }
 
 pub(crate) fn hybrid_receiver(

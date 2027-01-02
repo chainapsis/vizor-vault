@@ -13,11 +13,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 WIRE = "zakura-transaction-wire"
-WALLET_REV = "9bd2a41c2021aca8a2b6cc26bbfaa7c6dfe04fcf"
+WALLET_REV = "402b11dd864b03ee5e500e0eb9309d25e6218914"
 WALLET_SOURCE = f"git+https://github.com/zakura-core/wallet-libraries?rev={WALLET_REV}"
 
 REGISTRY_VERSIONS = {
-    f"zakura-{name}": "8.0.0-alpha.13"
+    f"zakura-{name}": "8.0.0-alpha.14"
     for name in (
         "address", "bellman", "bls12-381", "equihash", "halo2-gadgets",
         "halo2-poseidon", "halo2-proofs", "jubjub", "keys", "note-encryption",
@@ -34,7 +34,7 @@ WALLET_VERSIONS = {
 }
 WALLET_VERSIONS.update({WIRE: "0.1.0", "zakura-filters": "0.0.1-rc2"})
 REGISTRY_VERSIONS.update({
-    "zakura-hinoki": "0.7.2",
+    "zakura-hinoki": "0.8.0",
     "zakura-zcash-script": "0.0.5",
     "zpq-blake2-144": "0.1.0-alpha.1",
     "zpq-blake2-160": "0.5.0-alpha.2",
