@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/custody_fault.dart';
@@ -33,8 +34,8 @@ class AddressScanSession {
 }
 
 class AddressVerification {
-  static const _pqReceive = 0x20;
-  static const _hybrid = 0x40;
+  static const _pqReceive = addressReceiverPqTransparent;
+  static const _hybrid = addressReceiverPqHybridIronwood;
   bool get isHybrid => receiverMask == _hybrid;
   bool get isPqTransparent => receiverMask == _pqReceive;
 

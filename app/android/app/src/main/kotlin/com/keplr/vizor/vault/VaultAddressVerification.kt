@@ -54,9 +54,9 @@ internal class VaultAddressVerification private constructor(
             val detected = values[3]; val receivers = values[4]; val orchard = values[5]
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val keys = values[10]; val count = values[11]
-            if (receivers == 0x40) {
-                if (active !in 1..2 || !((detected == 1 && count == 2621) ||
-                        (detected == 2 && count == 2625))) failClosed()
+            if (receivers == VaultAddressConstants.ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD) {
+                if (active !in 1..2 || !((detected == 1 && count == VaultAddressConstants.MAINNET_HYBRID_ADDRESS_BYTES) ||
+                        (detected == 2 && count == VaultAddressConstants.TESTNET_HYBRID_ADDRESS_BYTES))) failClosed()
             } else if (count !in 1..512) failClosed()
             return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
                 sapling, transparent, unsupported, limit, keys, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))

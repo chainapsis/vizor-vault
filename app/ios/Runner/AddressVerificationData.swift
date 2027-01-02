@@ -64,10 +64,10 @@ final class IOSAddressVerificationResult {
                   result.unsupported_mask, result.search_limit, result.orchard_keys]
     let status = result.status, count = result.address_len
     guard status == 0 else { return .failure(VaultNativeStatusTable.addressVerificationFailure(status)) }
-    if result.receiver_mask == 0x40 {
+    if result.receiver_mask == VAULT_ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD {
       guard (1...2).contains(result.active_network),
-            (result.detected_network == 1 && count == 2621) ||
-            (result.detected_network == 2 && count == 2625) else { return .failure(.storage) }
+            (result.detected_network == 1 && count == VAULT_MAINNET_HYBRID_ADDRESS_BYTES) ||
+            (result.detected_network == 2 && count == VAULT_TESTNET_HYBRID_ADDRESS_BYTES) else { return .failure(.storage) }
     } else if !(1...512).contains(count) { return .failure(.storage) }
     return withUnsafeBytes(of: &result.original_address) { bytes in
       guard (1...bytes.count).contains(Int(count)) else { return .failure(.storage) }

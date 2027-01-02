@@ -562,7 +562,11 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
             }
         }
     }
-    out.push_str("};\n");
+    out.push_str("};\n\n");
+    for (name, value) in constants::ADDRESS {
+        let key = camel(&name.to_ascii_lowercase());
+        out.push_str(&format!("const {key} = {value};\n"));
+    }
     out
 }
 

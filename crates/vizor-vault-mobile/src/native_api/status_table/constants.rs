@@ -33,6 +33,7 @@ use crate::wallet_api::{
     VAULT_WALLET_COMMAND_OBSERVE, VAULT_WALLET_COMMAND_READ_ROOT_RECORD,
     VAULT_WALLET_COMMAND_ROOT_RECORD,
 };
+use vizor_vault_core::address_check;
 use vizor_vault_store::multi_wallet::{
     ACTIVITY_MAX_DAY, COUNTER_BYTES, DOCUMENT_BYTES, PASSWORD_MAX_BYTES, PASSWORD_MIN_BYTES,
     PIN_DIGITS, WALLET_NAME_MAX_BYTES, security_log_sealed_bytes,
@@ -43,6 +44,25 @@ pub(super) const KOTLIN: &str =
     "app/android/app/src/main/kotlin/com/keplr/vizor/vault/VaultNativeConstants.kt";
 pub(super) const BEGIN: &str = "/* BEGIN generated constants */";
 pub(super) const END: &str = "/* END generated constants */";
+
+pub(super) const ADDRESS: [(&str, u64); 4] = [
+    (
+        "MAINNET_HYBRID_ADDRESS_BYTES",
+        address_check::MAINNET_HYBRID_ADDRESS_BYTES as u64,
+    ),
+    (
+        "TESTNET_HYBRID_ADDRESS_BYTES",
+        address_check::TESTNET_HYBRID_ADDRESS_BYTES as u64,
+    ),
+    (
+        "ADDRESS_RECEIVER_PQ_TRANSPARENT",
+        address_check::PQ_RECEIVE as u64,
+    ),
+    (
+        "ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD",
+        address_check::PQ_HYBRID_IRONWOOD as u64,
+    ),
+];
 
 struct Group {
     kotlin: &'static str,
@@ -616,6 +636,11 @@ fn groups() -> Vec<Group> {
                 ("EXHAUSTED", BackupQuizOutcome::Exhausted as u64),
                 ("COMPLETE", BackupQuizOutcome::Complete as u64),
             ],
+        },
+        Group {
+            kotlin: "VaultAddressConstants",
+            c: "",
+            rows: ADDRESS.to_vec(),
         },
         Group {
             kotlin: "VaultLimits",

@@ -150,3 +150,8 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_unreviewable_memo',
   'vault_hybrid_not_supported',
 };
+
+const mainnetHybridAddressBytes = 2621;
+const testnetHybridAddressBytes = 2625;
+const addressReceiverPqTransparent = 32;
+const addressReceiverPqHybridIronwood = 64;
