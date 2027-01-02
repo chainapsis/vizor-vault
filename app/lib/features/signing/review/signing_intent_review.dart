@@ -443,7 +443,8 @@ class SigningIntentReview extends StatelessWidget {
           centered: true,
           caption: round != null && round.memberCount > 1
               ? ScreenCopy.transactionCount(round.memberCount)
-              : recipients.length > 1
+              : recipients.length > 1 &&
+                    recipients.every((r) => !r.owned && !r.claimedOwn)
               ? 'to ${recipients.length} recipients'
               : null,
         ),
