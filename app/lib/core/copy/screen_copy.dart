@@ -204,6 +204,11 @@ abstract final class ScreenCopy {
   static const transparentAmounts = 'Transparent addresses and amounts';
   static const crossPoolAmounts = 'Amounts moving between pools';
   static const crossPoolDisclosure = '$crossPoolAmounts are public.';
+  static const releasedFromOrchard = 'Released from Orchard';
+
+  /// Names the public amount next to the warning it belongs to.
+  static String orchardReleaseDisclosure(String amount) =>
+      '$crossPoolDisclosure\n$releasedFromOrchard: $amount';
   static String publicRecipients(int count, {bool multipleRecipients = false}) {
     if (count == 1) {
       return multipleRecipients
@@ -250,6 +255,13 @@ abstract final class ScreenCopy {
   static const verifiedThisAccount = 'Verified as this account';
   static const votingRoundLabel = 'Voting round';
   static const memoDataDetails = 'Data · see transaction details';
+
+  /// A memo's own words are always quoted. Only Vault's words about a memo,
+  /// such as [intentNone], stand without quotes.
+  static String quotedMemo(String memo) => '“$memo”';
+  static String memoTextSemantics(String memo) => 'Memo text, $memo';
+  static const firstNoteCarriesMemo = 'Only the first note carries the memo.';
+  static String inNotes(int count) => 'in $count notes';
   static String intentTo(String type) => 'To · $type';
   static String intentMemo(int index) => 'Memo $index';
   static String toRecipientCount(int count) => 'To $count recipients';
@@ -504,6 +516,8 @@ abstract final class ScreenCopy {
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
   static String fullAddress(String address) => 'Full address, $address';
+  static String shortenedAddress(String address) =>
+      'Shortened address, $address';
   static const showFullMemo = 'Show full memo';
   static const showFullAddress = 'Show full address';
   static const hideFullAddress = 'Hide full address';

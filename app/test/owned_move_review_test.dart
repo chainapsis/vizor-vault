@@ -439,7 +439,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(ScreenCopy.movedWithinWallet), findsNothing);
-      expect(find.text('Public fixture message'), findsWidgets);
+      expect(find.text('“Public fixture message”'), findsWidgets);
       expect(find.text('Memo'), findsWidgets);
       expect(find.text('None'), findsNothing);
       expect(find.byType(PayeeCard), findsNothing);

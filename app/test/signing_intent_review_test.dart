@@ -201,7 +201,7 @@ void main() {
           ),
         );
         final field = find.byWidgetPredicate(
-          (w) => w is Text && w.semanticsLabel == memo,
+          (w) => w is Text && w.semanticsLabel == 'Memo text, $memo',
         );
         expect(field, findsOneWidget);
         final text = tester.widget<Text>(field).data!;
@@ -221,9 +221,13 @@ void main() {
           ),
         );
         expect(first.single.left, lessThan(second.single.left));
-        expect(tester.widget<Text>(field).semanticsLabel, memo);
+        // The isolates around numbers are painted, never read aloud.
+        expect(text, contains('\u2066'));
         // MergeSemantics embeds the LTR message within the RTL page.
-        expect(tester.getSemantics(field).label, 'Memo\n\u202a$memo\u202c');
+        expect(
+          tester.getSemantics(field).label,
+          'Memo\n\u202aMemo text, $memo\u202c',
+        );
         expect(tester.takeException(), isNull);
       } finally {
         semantics.dispose();

@@ -674,6 +674,11 @@ Map<String, dynamic> _event(
   'result': result,
 };
 
+double _contrast(Color a, Color b) {
+  final (x, y) = (a.computeLuminance(), b.computeLuminance());
+  return x > y ? (x + .05) / (y + .05) : (y + .05) / (x + .05);
+}
+
 Map<String, dynamic> _shieldedRound(
   String mode, {
   SpendNetwork network = SpendNetwork.testnet,
@@ -1682,7 +1687,7 @@ void main() {
                 .value,
             recipientMemo,
           );
-          expect(find.text('Internal record'), findsNothing);
+          expect(find.text('“Internal record”'), findsNothing);
           expect(find.text('Memo · Output 2'), findsNothing);
         }
 
@@ -1690,9 +1695,9 @@ void main() {
           await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
           expect(find.byType(PaymentDetailsScreen), findsOneWidget);
           expect(find.text('Memo · Output 1'), findsOneWidget);
-          expect(find.text(recipientMemo), findsOneWidget);
+          expect(find.text('“$recipientMemo”'), findsOneWidget);
           expect(find.text('Memo · Output 2'), findsOneWidget);
-          expect(find.text('Internal record'), findsOneWidget);
+          expect(find.text('“Internal record”'), findsOneWidget);
           expect(find.text(expiry), findsOneWidget);
           await open(find.text('Back to review'));
           expect(controller.review, same(frozen));
@@ -1730,7 +1735,7 @@ void main() {
                 VaultSemanticIds.reviewOutputSummary(index),
               );
               expect(
-                find.descendant(of: row, matching: find.text('Ironwood')),
+                find.descendant(of: row, matching: find.text('Shielded')),
                 findsOneWidget,
               );
               await open(row);
@@ -1761,9 +1766,9 @@ void main() {
           case 'owned':
             expect(find.text('Moves'), findsOneWidget);
             expect(find.text('Mixed'), findsOneWidget);
-            expect(find.text(recipientMemo), findsOneWidget);
+            expect(find.text('“$recipientMemo”'), findsOneWidget);
             await open(vaultControl(VaultSemanticIds.reviewTransactionDetails));
-            expect(find.text(recipientMemo), findsNWidgets(2));
+            expect(find.text('“$recipientMemo”'), findsNWidgets(2));
             expect(find.text('Memo · Output 1'), findsOneWidget);
             expect(find.text('Memo · Output 2'), findsOneWidget);
             await open(find.text('Back to review'));
@@ -2039,7 +2044,7 @@ void main() {
     'NU9 bounds the raw memo and shows escaped text on both screens',
     (tester) async {
       final memo = 'None\n\nCredit this deposit...'.padRight(512, 'x');
-      final escaped = memo.replaceAll('\n', r'\u000a');
+      final escaped = '“${memo.replaceAll('\n', r'\u000a')}”';
       final envelope = _shieldedRound('pq');
       final content = envelope['content'] as Map<String, dynamic>;
       final payment = content['payment'] as Map<String, dynamic>;
@@ -2091,8 +2096,14 @@ void main() {
       expect(tester.widget<Text>(find.text(escaped)).maxLines, isNull);
       expect(find.text('0.00001 TAZ'), findsOneWidget);
       expect(find.text('0.00335 TAZ'), findsOneWidget);
+      // A note under the memo it describes, not a row of its own.
       expect(
-        find.text('Only the first note carries the memo.'),
+        find.ancestor(
+          of: find.text('Only the first note carries the memo.'),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is DetailRow && widget.label == ScreenCopy.memo,
+          ),
+        ),
         findsOneWidget,
       );
       await tester.ensureVisible(find.text('Recipient note 1'));
@@ -2106,6 +2117,40 @@ void main() {
       );
     },
   );
+
+  for (final (splits, caption) in [
+    ([336000], null),
+    ([200000, 136000], 'in 2 notes'),
+    ([200000, 100000, 36000], 'in 3 notes'),
+  ]) {
+    testWidgets('NU9 payment in ${splits.length} notes says so on the review', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      final value = rig(
+        expectedNetwork: SpendNetwork.testnet,
+        roundTransform: (_) {
+          final envelope = _shieldedRound('pq');
+          if (splits.length > 1) {
+            (envelope['content'] as Map<String, dynamic>).addAll({
+              'joinsplits': splits.length,
+              'total_inputs': 5 * splits.length,
+              'split_amounts_zat': splits,
+            });
+          }
+          return envelope;
+        },
+      );
+      await _reachReview(tester, value);
+      final hero = find.byType(AmountHero);
+      expect(tester.widget<AmountHero>(hero).caption, caption);
+      expect(
+        tester.getSemantics(hero).label,
+        ['You send 0.00336 TAZ', ?caption].join('\n'),
+      );
+      semantics.dispose();
+    });
+  }
 
   test(
     'NU9 requires one positive amount per split matching the recipient total',
@@ -2156,10 +2201,12 @@ void main() {
           findsOneWidget,
         );
       }
-      expect(
-        find.text(ScreenCopy.crossPoolDisclosure, findRichText: true),
-        findsOneWidget,
+      final release = find.text(
+        'Amounts moving between pools are public.\n'
+        'Released from Orchard: 0.002 TAZ',
+        findRichText: true,
       );
+      expect(release.hitTestable(), findsOneWidget);
       await openNu9Details(tester);
       expect(find.text(ScreenCopy.crossPoolDisclosure), findsOneWidget);
       expect(find.textContaining('Stays shielded'), findsNothing);
@@ -2257,12 +2304,12 @@ void main() {
           expect(find.text(FoldableAddress.summary(address)), findsOneWidget);
         }
         expect(
-          find.text('invoice 7'),
+          find.text('“invoice 7”'),
           isPayment ? findsOneWidget : findsNothing,
         );
         if (mode == 'multiple') {
           expect(find.text('utest1second'), findsOneWidget);
-          expect(find.text('invoice 8'), findsOneWidget);
+          expect(find.text('“invoice 8”'), findsOneWidget);
           expect(find.text('0.0001 $unit'), findsOneWidget);
           expect(find.text('0.0009 $unit'), findsOneWidget);
         }
@@ -2400,6 +2447,16 @@ void main() {
         expect(find.text('0.005 $unit'), findsOneWidget);
       } else {
         checkPayment();
+      }
+      for (final caption in ['1 note', 'Your new keys', 'Rule minimum']) {
+        for (final element in find.text(caption).evaluate()) {
+          final ink = element.colors.inkSecondary;
+          expect((element.widget as Text).style?.color, ink, reason: caption);
+          expect(
+            _contrast(ink, element.colors.surface),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
       }
       if (isPayment) {
         expect(find.text('1 note'), findsOneWidget);
@@ -3088,7 +3145,7 @@ void main() {
           expect(
             (row.trailingBelow as PoolBadge).label,
             name == 'mixed_recipients' && i == 1
-                ? ScreenCopy.ironwood
+                ? ScreenCopy.shieldedAddressKind
                 : ScreenCopy.mixed,
           );
         }
@@ -7101,10 +7158,11 @@ void main() {
           final memo = find.byWidgetPredicate(
             (widget) =>
                 widget is ReviewMessageRow &&
-                widget.value ==
+                widget.value == expected.memo?.decodedText &&
+                widget.status ==
                     (expected.pool == SpendPool.transparent
                         ? ScreenCopy.noTransparentMemo
-                        : expected.memo?.decodedText ?? ScreenCopy.intentNone),
+                        : ScreenCopy.intentNone),
           );
           expect(memo, findsOneWidget);
           final position = tester

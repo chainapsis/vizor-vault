@@ -352,8 +352,8 @@ void main() {
             final memo = find.byWidgetPredicate(
               (widget) =>
                   widget is ReviewMessageRow &&
-                  widget.value ==
-                      (expected.memo?.decodedText ?? ScreenCopy.intentNone),
+                  widget.value == expected.memo?.decodedText &&
+                  widget.status == ScreenCopy.intentNone,
             );
             expect(memo, findsOneWidget);
             expect(find.byType(SlideToApprove), findsNothing);

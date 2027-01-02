@@ -136,14 +136,14 @@ class PaymentCollectionReview extends StatelessWidget {
           ? null
           : PoolBadge(
               shielded: !transparent,
-              label: pools.length == 1
+              label: !transparent
+                  ? ScreenCopy.shieldedAddressKind
+                  : pools.length == 1
                   ? reviewSourceName(
                       pools.single,
                       reviewTransparentOutputFunding(destinations),
                     )
-                  : transparent
-                  ? ScreenCopy.mixed
-                  : 'Shielded',
+                  : ScreenCopy.mixed,
             ),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
@@ -188,7 +188,10 @@ class PaymentCollectionReview extends StatelessWidget {
     final owned = output.role == SpendOutputRole.ownedExternalPayment;
     // A claimed own post-quantum address; signing proves the claim.
     final claimedOwn = output.role == SpendOutputRole.claimedOwnPayment;
-    final postQuantum = output.addressKind == SpendAddressKind.quantumSafe;
+    final kind = reviewRecipientKind(
+      addressKind: output.addressKind,
+      transparent: output.pool == SpendPool.transparent,
+    );
     return NavRow(
       identifier: VaultSemanticIds.reviewOutputSummary(index),
       title: owned
@@ -199,9 +202,7 @@ class PaymentCollectionReview extends StatelessWidget {
       subtitle: compactReviewAddress(output.address),
       trailingBelow: PoolBadge(
         shielded: output.pool != SpendPool.transparent,
-        label: postQuantum
-            ? ScreenCopy.postQuantumAddressKind
-            : reviewPoolName(output.pool),
+        label: kind,
       ),
       trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
@@ -221,10 +222,7 @@ class PaymentCollectionReview extends StatelessWidget {
                   ? ScreenCopy.verifiedThisAccount
                   : claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
-                  : reviewRecipientKind(
-                      addressKind: output.addressKind,
-                      transparent: output.pool == SpendPool.transparent,
-                    ),
+                  : kind,
               address: output.address,
               transparentAlias: output.transparentAlias,
               transparent: output.pool == SpendPool.transparent,
@@ -238,11 +236,12 @@ class PaymentCollectionReview extends StatelessWidget {
             Section(
               children: [
                 ReviewMessageRow(
-                  value: output.pool == SpendPool.transparent
+                  value: output.memo?.decodedText,
+                  status: output.pool == SpendPool.transparent
                       ? ScreenCopy.noTransparentMemo
                       : output.memo?.kind == ReviewMemoKind.arbitrary
                       ? ScreenCopy.memoDataDetails
-                      : output.memo?.decodedText ?? ScreenCopy.intentNone,
+                      : ScreenCopy.intentNone,
                 ),
               ],
             ),

@@ -10,6 +10,7 @@ import 'package:vizor_vault/core/design/theme/app_theme.dart';
 import 'package:vizor_vault/core/design/widgets/pool_badge.dart';
 import 'package:vizor_vault/core/design/widgets/review_currency.dart';
 import 'package:vizor_vault/core/design/widgets/review_parts.dart';
+import 'package:vizor_vault/core/design/widgets/vault_icon.dart';
 import 'package:vizor_vault/core/design/widgets/vault_sheet.dart';
 import 'package:vizor_vault/core/review/native_signing_round_review.dart';
 import 'package:vizor_vault/core/review/native_spend_review.dart';
@@ -233,6 +234,60 @@ void main() {
       semantics.dispose();
     },
   );
+
+  testWidgets('a pool control is a 48pt target that keeps its row height', (
+    tester,
+  ) async {
+    final service = RecordingSharedSpendService(canonicalRound: true);
+    addTearDown(service.dispose);
+    final raw = shieldingRoundForDisplay(service.defaultRoundReview('ab' * 32));
+    final mixed = NativeSigningRoundReview.fromNative(
+      raw,
+      expectedBinding: raw['review_binding'] as String,
+    ).members.single.review.review;
+    expect(ReviewPoolFlow.rowPadding([mixed]), isNotNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: DetailRow(
+              label: 'Moves',
+              mergeSemantics: false,
+              verticalPadding: ReviewPoolFlow.rowPadding([mixed]),
+              valueContent: ReviewPoolFlow(reviews: [mixed]),
+            ),
+          ),
+        ),
+      ),
+    );
+    final control = find.ancestor(
+      of: find.text('Mixed').first,
+      matching: find.byType(VaultRowPress),
+    );
+    expect(tester.getSize(control).height, 48);
+    // 44pt of control and 13pt above and below it before the target grew.
+    expect(tester.getSize(find.byType(DetailRow)).height, 44 + 2 * 13);
+  });
+
+  testWidgets('an ephemeral transparent input uses the transparent pool sign', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Brightness.light),
+        home: const Scaffold(
+          body: ReviewInputAddressBadge(
+            kind: ReviewInputAddressKind.transparent,
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.widget<VaultIcon>(find.byType(VaultIcon)).glyph,
+      VaultGlyph.poolTransparent,
+    );
+  });
 
   testWidgets('single pool sides retain names without a sheet control', (
     tester,

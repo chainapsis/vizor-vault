@@ -106,6 +106,23 @@ class ReviewPoolFlow extends StatefulWidget {
   final CoinFunding? memberCoinFunding;
   final List<SpendReview> reviews;
 
+  static Set<SpendPool> _pools(
+    Iterable<SpendReview> reviews, {
+    required bool input,
+  }) => {
+    for (final review in reviews)
+      for (final pool in review.poolBalances)
+        if ((input ? pool.inputZat : pool.outputZat) > 0) pool.pool,
+  };
+
+  /// The vertical padding of a [DetailRow] that holds this flow. A side with
+  /// several pools is a 48pt target, which takes 2pt from the row's own padding
+  /// on each edge instead of making the row taller.
+  static double? rowPadding(Iterable<SpendReview> reviews) =>
+      [true, false].any((input) => _pools(reviews, input: input).length > 1)
+      ? 11
+      : null;
+
   @override
   State<ReviewPoolFlow> createState() => _ReviewPoolFlowState();
 }
@@ -130,16 +147,8 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
   @override
   Widget build(BuildContext context) {
     final reviews = widget.reviews;
-    final from = {
-      for (final review in reviews)
-        for (final pool in review.poolBalances)
-          if (pool.inputZat > 0) pool.pool,
-    };
-    final to = {
-      for (final review in reviews)
-        for (final pool in review.poolBalances)
-          if (pool.outputZat > 0) pool.pool,
-    };
+    final from = ReviewPoolFlow._pools(reviews, input: true);
+    final to = ReviewPoolFlow._pools(reviews, input: false);
     String poolLabel(int index, SpendPool pool, bool input) {
       final name = input
           ? reviewSourceName(
@@ -250,7 +259,7 @@ class _ReviewPoolFlowState extends State<ReviewPoolFlow> {
           onTap: open,
           excludeFromSemantics: true,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 44, minWidth: 44),
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
             child: Center(widthFactor: 1, heightFactor: 1, child: tag),
           ),
         ),

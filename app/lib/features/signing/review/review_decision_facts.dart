@@ -10,9 +10,8 @@ import '../../../core/review/review_memo.dart';
 import '../../../core/review/spend_review.dart';
 import 'review_pool_flow.dart';
 import 'review_details_components.dart'
-    show ReviewInputAddressBadge, ReviewInputAddressKind;
-import 'review_presentation.dart'
-    show memoDirectionalText, compactReviewAddress;
+    show ReviewInputAddressBadge, ReviewInputAddressKind, ReviewMemoText;
+import 'review_presentation.dart' show compactReviewAddress;
 
 /// Decision facts are plain rows over the frozen native review, not a second
 /// technical rendering of that review or a source of approval authority.
@@ -63,7 +62,7 @@ List<Widget> reviewOutputRows(
       if (memo.decodedText?.isNotEmpty ?? false)
         DetailRow(
           label: '${ScreenCopy.memo} · ${ScreenCopy.outputOrdinal(index + 1)}',
-          below: Text(memoDirectionalText(memo.decodedText!)),
+          below: ReviewMemoText(memo.decodedText!),
         ),
     if (output.memo case final memo? when memo.kind == ReviewMemoKind.arbitrary)
       DetailRow(

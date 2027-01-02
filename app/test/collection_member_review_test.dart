@@ -324,16 +324,16 @@ void main() {
                 tester.widget<PayeeCard>(find.byType(PayeeCard)).address,
                 outputs[index].address,
               );
-              expect(
-                tester
-                    .widget<ReviewMessageRow>(find.byType(ReviewMessageRow))
-                    .value,
-                [
-                  'Studio deposit',
-                  'Invoice 2041',
-                  ScreenCopy.noTransparentMemo,
-                ][index],
+              final memo = tester.widget<ReviewMessageRow>(
+                find.byType(ReviewMessageRow),
               );
+              expect(
+                memo.value,
+                ['Studio deposit', 'Invoice 2041', null][index],
+              );
+              if (memo.value == null) {
+                expect(memo.status, ScreenCopy.noTransparentMemo);
+              }
             }
           }
           expect(

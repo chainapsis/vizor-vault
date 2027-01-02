@@ -209,7 +209,9 @@ class SpecialRequestReview extends StatelessWidget {
     final exposure = upgrade == null
         ? reviewExposure(spends, round: round)
         : upgrade.orchardReleasedZat > 0
-        ? ScreenCopy.crossPoolDisclosure
+        ? ScreenCopy.orchardReleaseDisclosure(
+            round.network.amount(upgrade.orchardReleasedZat),
+          )
         : null;
     final facts = <Widget>[
       ReviewFactWithWarning(
@@ -217,6 +219,7 @@ class SpecialRequestReview extends StatelessWidget {
           label: 'Moves',
           mergeSemantics: false,
           spacing: 8,
+          verticalPadding: ReviewPoolFlow.rowPadding(spends),
           crossAxisAlignment: WrapCrossAlignment.center,
           valueContent: upgrade == null
               ? ReviewPoolFlow(reviews: spends)

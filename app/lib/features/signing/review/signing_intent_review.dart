@@ -20,7 +20,7 @@ import 'review_action_amount.dart';
 import 'review_inline_warnings.dart';
 import 'review_layout.dart';
 import 'sapling_payment_chip.dart';
-import 'review_presentation.dart' show memoDirectionalText;
+import 'review_details_components.dart' show ReviewMemoText;
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
 import '../../../core/design/accessibility/vault_identified_semantics.dart';
 import '../../../core/design/widgets/disclosure_row.dart';
@@ -54,10 +54,14 @@ Iterable<Widget> reviewMoveMemoRows(List<SpendReview> spends) sync* {
       final memo = output.memo;
       if (memo == null || memo.kind == ReviewMemoKind.empty) continue;
       if (!seen.add(memo.hex)) continue;
-      final text = memo.kind == ReviewMemoKind.arbitrary
-          ? ScreenCopy.memoDataDetails
-          : memo.decodedText;
-      if (text != null && text.isNotEmpty) yield ReviewMessageRow(value: text);
+      if (memo.kind == ReviewMemoKind.arbitrary) {
+        yield const ReviewMessageRow(
+          value: null,
+          status: ScreenCopy.memoDataDetails,
+        );
+      } else if (memo.decodedText case final text? when text.isNotEmpty) {
+        yield ReviewMessageRow(value: text);
+      }
     }
   }
 }
@@ -198,9 +202,10 @@ class SigningIntentReview extends StatelessWidget {
           addressKind: output.addressKind,
           amountZat: output.amountZat,
           public: output.pool == SpendPool.transparent,
-          memo: output.memo?.kind == ReviewMemoKind.arbitrary
+          memo: output.memo?.decodedText,
+          memoStatus: output.memo?.kind == ReviewMemoKind.arbitrary
               ? ScreenCopy.memoDataDetails
-              : output.memo?.decodedText,
+              : ScreenCopy.intentNone,
           owned:
               output.role == SpendOutputRole.ownedExternalPayment ||
               output.role == SpendOutputRole.ownedInternal,
@@ -223,7 +228,9 @@ class SigningIntentReview extends StatelessWidget {
     final exposure = shielded == null
         ? reviewExposure(spends, round: round)
         : shielded.orchardReleasedZat > 0
-        ? ScreenCopy.crossPoolDisclosure
+        ? ScreenCopy.orchardReleaseDisclosure(
+            network.amount(shielded.orchardReleasedZat),
+          )
         : null;
     final internalOnly =
         ((round?.isPayment == true &&
@@ -304,6 +311,7 @@ class SigningIntentReview extends StatelessWidget {
                   label: 'Moves',
                   mergeSemantics: false,
                   spacing: 8,
+                  verticalPadding: ReviewPoolFlow.rowPadding(spends),
                   crossAxisAlignment: WrapCrossAlignment.center,
                   valueContent: ReviewPoolFlow(
                     reviews: spends.toList(),
@@ -353,6 +361,10 @@ class SigningIntentReview extends StatelessWidget {
     }
     if (singlePayment) {
       final recipient = recipients.single;
+      // One recipient paid in several notes, which Transaction details lists.
+      final noteCount = shielded != null && shielded.splitAmountsZat.isNotEmpty
+          ? ScreenCopy.inNotes(shielded.splitAmountsZat.length)
+          : null;
       return SigningReviewLayout(
         value: VaultIdentifiedSemantics(
           identifier: VaultSemanticIds.reviewSource,
@@ -367,11 +379,13 @@ class SigningIntentReview extends StatelessWidget {
                 excludeSemantics: true,
                 label: [
                   ScreenCopy.actionAmount(action, network.amount(amountZat)),
+                  ?noteCount,
                 ].join('\n'),
                 child: ReviewActionAmount(
                   action: action,
                   amountZat: amountZat,
                   centered: true,
+                  caption: noteCount,
                 ),
               ),
             ],
@@ -397,7 +411,10 @@ class SigningIntentReview extends StatelessWidget {
           sectionGap,
           Section(
             children: [
-              ReviewMessageRow(value: recipient.memo ?? ScreenCopy.intentNone),
+              ReviewMessageRow(
+                value: recipient.memo,
+                status: recipient.memoStatus,
+              ),
               if ((round?.network ?? review!.network) == SpendNetwork.testnet)
                 const DetailRow(
                   label: ScreenCopy.networkLabel,
@@ -483,7 +500,8 @@ class SigningIntentReview extends StatelessWidget {
                 ),
               },
               message: ReviewMessageRow(
-                value: recipient.memo ?? ScreenCopy.intentNone,
+                value: recipient.memo,
+                status: recipient.memoStatus,
               ),
             ),
           ),
@@ -545,6 +563,7 @@ class _Recipient {
     this.owned = false,
     this.claimedOwn = false,
     this.memo,
+    this.memoStatus = ScreenCopy.intentNone,
   });
   final String address;
   final String? transparentAlias;
@@ -554,5 +573,6 @@ class _Recipient {
   final bool claimedOwn;
   final bool public, owned;
   final String? memo;
+  final String memoStatus;
   final SpendAddressKind? addressKind;
 }
