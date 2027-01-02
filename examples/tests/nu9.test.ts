@@ -155,8 +155,8 @@ describe('NU9 key upgrade, shielded and hybrid scenarios', () => {
 
   it('derives the hybrid receive address Vault owns on each network', () => {
     for (const [name, prefix, length] of [
-      ['mainnet-key-upgrade', 'zu1', 2622],
-      ['testnet-hybrid-send', 'zutest1', 2626],
+      ['mainnet-key-upgrade', 'zu1', 2621],
+      ['testnet-hybrid-send', 'zutest1', 2625],
     ] as const) {
       const vector = load(name);
       const account = decodeAccountExportProtobuf(hexToBytes(vector.account));
@@ -170,7 +170,7 @@ describe('NU9 key upgrade, shielded and hybrid scenarios', () => {
   it('pays a hybrid recipient only with hybrid change and a printable memo', () => {
     const account = decodeAccountExportProtobuf(hexToBytes(load('testnet-hybrid-send').account));
     const hybrid = buildLiveNu9PaymentRequest({ account, amountZec: '1', memo: '', hybrid: true });
-    expect(hybrid.recipientAddress).toHaveLength(2626);
+    expect(hybrid.recipientAddress).toHaveLength(2625);
     expect(hybrid.recipientAddress).not.toBe(deriveHybridReceiveAddress(account));
     const classic = buildLiveNu9PaymentRequest({ account, amountZec: '1', memo: '', hybrid: false });
     expect(classic.recipientAddress).toMatch(/^utest1/);
@@ -186,7 +186,7 @@ describe('NU9 key upgrade, shielded and hybrid scenarios', () => {
     // The hybrid receiver replaces the classic address, and each hybrid
     // output adds its 32-byte note key.
     expect(body(hybrid).length - body(classic).length).toBe(
-      2626 - classic.recipientAddress!.length + 2 * 32
+      2625 - classic.recipientAddress!.length + 2 * 32
     );
     expect(() =>
       buildLiveNu9PaymentRequest({ account, amountZec: '1', memo: 'caf\u00e9', hybrid: true })

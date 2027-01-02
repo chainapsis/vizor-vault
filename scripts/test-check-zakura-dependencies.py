@@ -15,35 +15,35 @@ SPEC.loader.exec_module(CHECK)
 
 class DependencyFamilyTests(unittest.TestCase):
     def setUp(self):
-        rev = "2c7628ba6386af63cbc6352f0f605d560160e90f"
-        wire = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={rev}"
+        rev = "9bd2a41c2021aca8a2b6cc26bbfaa7c6dfe04fcf"
+        wallet = f"git+https://github.com/zakura-core/wallet-libraries?rev={rev}"
         self.host = {
             "id": "host", "name": "vizor-vault-test-host",
             "dependencies": [
-                {"name": "zakura-keys", "source": CHECK.CRATES_IO, "req": "=8.0.0-alpha.12"},
-                {"name": "zakura-pczt", "source": CHECK.CRATES_IO, "req": "=0.3.0-alpha.2"},
-                {"name": "zakura-transaction-wire", "source": wire, "req": "*"},
+                {"name": "zakura-keys", "source": CHECK.CRATES_IO, "req": "=8.0.0-alpha.13"},
+                {"name": "zakura-pczt", "source": wallet, "req": "*"},
+                {"name": "zakura-transaction-wire", "source": wallet, "req": "*"},
             ],
         }
         self.graph = {"workspace_members": ["host"], "packages": [self.host] + [
             {"id": name, "name": name, "version": version, "source": source}
             for name, version, source in (
-                ("zakura-protocol", "8.0.0-alpha.12", CHECK.CRATES_IO),
-                ("zakura-primitives", "8.0.0-alpha.12", CHECK.CRATES_IO),
-                ("zakura-keys", "8.0.0-alpha.12", CHECK.CRATES_IO),
-                ("zakura-hinoki", "0.7.1", CHECK.CRATES_IO),
+                ("zakura-protocol", "8.0.0-alpha.13", CHECK.CRATES_IO),
+                ("zakura-primitives", "8.0.0-alpha.13", CHECK.CRATES_IO),
+                ("zakura-keys", "8.0.0-alpha.13", CHECK.CRATES_IO),
+                ("zakura-hinoki", "0.7.2", CHECK.CRATES_IO),
                 ("zakura-zcash-script", "0.0.5", CHECK.CRATES_IO),
                 ("zpq-blake2-144", "0.1.0-alpha.1", CHECK.CRATES_IO),
                 ("zpq-blake2-160", "0.5.0-alpha.2", CHECK.CRATES_IO),
                 ("zpq-blake2-core", "0.1.0-alpha.1", CHECK.CRATES_IO),
-                ("zakura-client-backend", "0.3.0-alpha.2", CHECK.CRATES_IO),
-                ("zakura-client-sqlite", "0.3.0-alpha.2", CHECK.CRATES_IO),
-                ("zakura-one-time-ivk", "0.3.0-alpha.2", CHECK.CRATES_IO),
-                ("zakura-pir-protocol", "0.3.0-alpha.2", CHECK.CRATES_IO),
-                ("zakura-pq-keys", "0.3.0-alpha.2", CHECK.CRATES_IO),
-                ("zakura-filters", "0.0.1-rc2", CHECK.CRATES_IO),
-                ("zakura-transaction-wire", "0.1.0", f"{wire}#{rev}"),
-                ("zakura-pczt", "0.3.0-alpha.2", CHECK.CRATES_IO),
+                ("zakura-client-backend", "0.3.0-alpha.2", f"{wallet}#{rev}"),
+                ("zakura-client-sqlite", "0.3.0-alpha.2", f"{wallet}#{rev}"),
+                ("zakura-one-time-ivk", "0.3.0-alpha.2", f"{wallet}#{rev}"),
+                ("zakura-pir-protocol", "0.3.0-alpha.2", f"{wallet}#{rev}"),
+                ("zakura-pq-keys", "0.3.0-alpha.2", f"{wallet}#{rev}"),
+                ("zakura-filters", "0.0.1-rc2", f"{wallet}#{rev}"),
+                ("zakura-transaction-wire", "0.1.0", f"{wallet}#{rev}"),
+                ("zakura-pczt", "0.3.0-alpha.2", f"{wallet}#{rev}"),
             )
         ]}
 
@@ -51,16 +51,18 @@ class DependencyFamilyTests(unittest.TestCase):
         self.assertEqual(CHECK.violations(self.graph, False), [])
 
     def test_loose_manifest_requirements_are_refused_even_with_matching_lock(self):
-        for dep in self.host["dependencies"][:2]:
-            with self.subTest(name=dep["name"]):
-                dep["req"] = dep["req"][1:]
-                self.assertTrue(CHECK.violations(self.graph, False))
-                dep["req"] = "=" + dep["req"]
-
-    def test_requested_wire_revision_is_checked_independently_of_resolution(self):
-        wire = self.host["dependencies"][-1]
-        wire["source"] = wire["source"].split("?")[0]
+        dep = self.host["dependencies"][0]
+        dep["req"] = dep["req"][1:]
         self.assertTrue(CHECK.violations(self.graph, False))
+
+    def test_requested_wallet_revision_is_checked_independently_of_resolution(self):
+        for dep in self.host["dependencies"][1:]:
+            original = dep["source"]
+            for source in (original.split("?")[0], original[:-1] + "0", CHECK.CRATES_IO):
+                with self.subTest(name=dep["name"], source=source):
+                    dep["source"] = source
+                    self.assertTrue(CHECK.violations(self.graph, False))
+            dep["source"] = original
 
     def test_wire_is_exclusive_to_test_host(self):
         self.host["name"] = "vizor-demo-wasm"
@@ -74,7 +76,7 @@ class DependencyFamilyTests(unittest.TestCase):
     def test_mixed_sources_and_rev_drift_are_refused(self):
         for index, package in enumerate(self.graph["packages"][1:], start=1):
             source = package["source"]
-            alternatives = {None, CHECK.WIRE_SOURCE, CHECK.CRATES_IO} - {source}
+            alternatives = {None, CHECK.WALLET_SOURCE, CHECK.CRATES_IO} - {source}
             if source.startswith("git+"):
                 alternatives.update([source.split("?")[0], source.replace("?rev=", "?branch="),
                                      source[:-1] + "0", source.replace("?rev=", "?rev=0")])

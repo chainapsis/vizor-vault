@@ -1010,7 +1010,7 @@ fn malformed_r2_prefixes_retain_address_classification() {
     .unwrap();
     let raw = inline_receiver();
     for net in [NetworkType::Main, NetworkType::Test, NetworkType::Regtest] {
-        for address in [hybrid::encode(net, &raw).unwrap(), pq.encode(&net)] {
+        for address in [hybrid::encode(net, &raw, false).unwrap(), pq.encode(&net)] {
             let mut bad = address.into_bytes();
             bad[0].make_ascii_uppercase();
             assert_malformed_r2(std::str::from_utf8(&bad).unwrap());
@@ -1029,10 +1029,26 @@ fn invalid_inline_hybrid_receivers_are_malformed_before_length_classification() 
     let raw = inline_receiver();
     let mut bad_key = raw;
     bad_key[hybrid::DATA_OFFSET..].fill(0xff);
-    let mut reserved_flags = raw;
-    reserved_flags[hybrid::FLAGS_OFFSET] = 2;
-    for invalid in [bad_key, reserved_flags] {
-        assert_malformed_r2(&hybrid::encode(NetworkType::Test, &invalid).unwrap());
+    let mut bad_ironwood = raw;
+    bad_ironwood[..hybrid::SCHEME_OFFSET].fill(0xff);
+    for invalid in [bad_key, bad_ironwood] {
+        assert_malformed_r2(&hybrid::encode(NetworkType::Test, &invalid, false).unwrap());
+    }
+}
+
+#[test]
+fn pir_discovery_is_refused_before_ownership_checks() {
+    let f = Fixture::new(NetworkId::Testnet, "address");
+    for net in [NetworkType::Main, NetworkType::Test] {
+        let address = unified::hybrid::encode(net, &inline_receiver(), true).unwrap();
+        assert_eq!(
+            recognize_address(&address),
+            Err(AddressCheckError::HybridNotSupported)
+        );
+        assert_eq!(
+            verify_hybrid_address(&f.account, &address, |_| true).err(),
+            Some(AddressCheckError::HybridNotSupported)
+        );
     }
 }
 

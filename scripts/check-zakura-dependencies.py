@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Require one coordinated Zakura source family in the workspace and WASM example.
 
-Only the test host uses the unpublished transaction wire crate. Check both
-the requested revision and the commit Cargo resolved for that exception.
+Check both the requested wallet-libraries revision and the commit Cargo resolved.
+Only the test host uses the transaction wire crate.
 """
 
 from pathlib import Path
@@ -13,11 +13,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 WIRE = "zakura-transaction-wire"
-WIRE_REV = "2c7628ba6386af63cbc6352f0f605d560160e90f"
-WIRE_SOURCE = f"git+https://github.com/zakura-core/wallet-libraries.git?rev={WIRE_REV}"
+WALLET_REV = "9bd2a41c2021aca8a2b6cc26bbfaa7c6dfe04fcf"
+WALLET_SOURCE = f"git+https://github.com/zakura-core/wallet-libraries?rev={WALLET_REV}"
 
 REGISTRY_VERSIONS = {
-    f"zakura-{name}": "8.0.0-alpha.12"
+    f"zakura-{name}": "8.0.0-alpha.13"
     for name in (
         "address", "bellman", "bls12-381", "equihash", "halo2-gadgets",
         "halo2-poseidon", "halo2-proofs", "jubjub", "keys", "note-encryption",
@@ -26,22 +26,24 @@ REGISTRY_VERSIONS = {
         "sinsemilla", "transparent", "zip321",
     )
 }
-REGISTRY_VERSIONS.update({
+WALLET_VERSIONS = {
     f"zakura-{name}": "0.3.0-alpha.2"
     for name in (
         "client-backend", "client-sqlite", "one-time-ivk", "pczt", "pir-protocol", "pq-keys",
     )
-})
+}
+WALLET_VERSIONS.update({WIRE: "0.1.0", "zakura-filters": "0.0.1-rc2"})
 REGISTRY_VERSIONS.update({
-    "zakura-hinoki": "0.7.1",
+    "zakura-hinoki": "0.7.2",
     "zakura-zcash-script": "0.0.5",
-    "zakura-filters": "0.0.1-rc2",
     "zpq-blake2-144": "0.1.0-alpha.1",
     "zpq-blake2-160": "0.5.0-alpha.2",
     "zpq-blake2-core": "0.1.0-alpha.1",
 })
 EXPECTED = {name: (CRATES_IO, version) for name, version in REGISTRY_VERSIONS.items()}
-EXPECTED[WIRE] = (f"{WIRE_SOURCE}#{WIRE_REV}", "0.1.0")
+EXPECTED.update({
+    name: (f"{WALLET_SOURCE}#{WALLET_REV}", version) for name, version in WALLET_VERSIONS.items()
+})
 
 
 def manifest_violations(package):
@@ -51,9 +53,11 @@ def manifest_violations(package):
         errors.append("test host must pin transaction wire")
     for dep in package["dependencies"]:
         name = dep["name"]
-        if name == WIRE:
-            if not is_host or dep["source"] != WIRE_SOURCE:
-                errors.append(f"unexpected transaction wire dependency: {package['name']}")
+        if name == WIRE and not is_host:
+            errors.append(f"unexpected transaction wire dependency: {package['name']}")
+        if name in WALLET_VERSIONS:
+            if dep["source"] != WALLET_SOURCE:
+                errors.append(f"expected exact wallet-libraries revision: {package['name']}/{name}")
         elif name in REGISTRY_VERSIONS:
             if dep["source"] != CRATES_IO or dep["req"] != "=" + REGISTRY_VERSIONS[name]:
                 errors.append(f"expected exact crates.io pin: {package['name']}/{name}")

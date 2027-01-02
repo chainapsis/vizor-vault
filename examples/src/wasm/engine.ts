@@ -300,7 +300,7 @@ export function buildLiveNu9PaymentRequest(params: {
   );
 }
 
-/** The account's own hybrid receive address (2,622 characters on Mainnet, 2,626 on Testnet). */
+/** The account's own hybrid receive address (2,621 characters on Mainnet, 2,625 on Testnet). */
 export function deriveHybridReceiveAddress(account: AccountExport): string {
   return derive_hybrid_address_from_account(nu9AccountBytes(account));
 }

@@ -1807,7 +1807,7 @@ final class CameraHostDeviceTests: XCTestCase {
 
     func check(_ address: String, verdict: UInt32, state: UInt32, keys: UInt32,
                expectedVerdict: String, expectedKeys: String) throws {
-      XCTAssertEqual(address.utf8.count, 2626)
+      XCTAssertEqual(address.utf8.count, 2625)
       var result = VaultAddressVerificationResult()
       result.verdict = verdict
       result.address_kind = 1

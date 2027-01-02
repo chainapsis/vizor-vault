@@ -66,8 +66,8 @@ final class IOSAddressVerificationResult {
     guard status == 0 else { return .failure(VaultNativeStatusTable.addressVerificationFailure(status)) }
     if result.receiver_mask == 0x40 {
       guard (1...2).contains(result.active_network),
-            (result.detected_network == 1 && count == 2622) ||
-            (result.detected_network == 2 && count == 2626) else { return .failure(.storage) }
+            (result.detected_network == 1 && count == 2621) ||
+            (result.detected_network == 2 && count == 2625) else { return .failure(.storage) }
     } else if !(1...512).contains(count) { return .failure(.storage) }
     return withUnsafeBytes(of: &result.original_address) { bytes in
       guard (1...bytes.count).contains(Int(count)) else { return .failure(.storage) }

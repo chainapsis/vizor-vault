@@ -24,7 +24,7 @@ class HybridAddressVerificationTest {
         receiverMask = 0x40, orchardKeys = keys,
     ).also {
         assertEquals(2680, it.size)
-        assertEquals(2626, ByteBuffer.wrap(it).getInt(48))
+        assertEquals(2625, ByteBuffer.wrap(it).getInt(48))
     }
 
     @Test fun ownedAndForeignPacketsPreserveTheFullTestnetAddressAndKeyEvidence() {
