@@ -119,6 +119,8 @@ String? _verdictBody(AddressVerification result, String account) =>
         AddressVerdict.ownedChange => ScreenCopy.useReceivingAddressInstead,
         AddressVerdict.ownedMixed => ScreenCopy.addressOwnedMixedBody,
         AddressVerdict.foreign => ScreenCopy.doNotReceiveAtForeignAddress,
+        AddressVerdict.inconclusive when result.isHybrid =>
+          ScreenCopy.addressHybridInconclusiveBody,
         AddressVerdict.inconclusive when result.unsupportedMask != 0 =>
           ScreenCopy.addressInconclusiveWithUnsupportedBody,
         AddressVerdict.inconclusive => ScreenCopy.addressInconclusiveBody,

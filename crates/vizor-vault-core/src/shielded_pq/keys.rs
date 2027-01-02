@@ -38,7 +38,7 @@ fn derive_key<'a>(
 pub struct Account {
     pub(super) network: Network,
     pub(super) index: u32,
-    sk: Option<Zeroizing<[u8; 32]>>,
+    sk: Option<Box<Zeroizing<[u8; 32]>>>,
     pub(super) legacy: FullViewingKey,
     pub(super) switched: FullViewingKey,
     pub(super) secret: TrapdoorSecret,
@@ -52,6 +52,8 @@ impl Account {
         let id = AccountId::try_from(index).map_err(|_| Error::InvalidKey)?;
         let mut slot = KeySlot::empty();
         let sk = derive_key(&mut slot, seed, network.network_type().coin_type(), id)?;
+        let mut stored_sk = Box::new(Zeroizing::new([0; 32]));
+        stored_sk.copy_from_slice(sk.to_bytes());
         let legacy = FullViewingKey::from(sk);
         let mut secrets = DeviceSecrets::derive(sk);
         let public = signer(&mut secrets).public_key();
@@ -61,8 +63,8 @@ impl Account {
             index,
             legacy,
             switched,
-            secret: TrapdoorSecret::from_spending_key(sk),
-            sk: Some(Zeroizing::new(*sk.to_bytes())),
+            secret: secrets.trapdoor_secret.clone(),
+            sk: Some(stored_sk),
             public: Zeroizing::new(public),
         })
     }

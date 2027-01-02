@@ -187,6 +187,42 @@ fn payment_review_commits_the_rule_minimum_as_field_six() {
 }
 
 #[test]
+fn payment_binds_small_split_amounts_and_rejects_offsetting_public_balances() {
+    use super::facts::{Output, PaymentFacts, Split};
+    let facts = |first, second| PaymentFacts {
+        network: Network::Testnet,
+        account: 0,
+        public: [0; 36],
+        expiry: 1000,
+        splits: [(5000, first), (10000, second)]
+            .into_iter()
+            .map(|(input, value)| Split {
+                inputs: vec![(input, [0; 32])],
+                outputs: vec![Output {
+                    value,
+                    recipient: Some("recipient".into()),
+                    hybrid: false,
+                    is_padding: false,
+                    memo: None,
+                }],
+            })
+            .collect(),
+        fee: 5000,
+        rule_min_fee: 5000,
+        request_id: [0; 32],
+        sighash: [0; 32],
+    };
+    let a = super::pq_shielded::review(facts(1, 9999)).unwrap();
+    let b = super::pq_shielded::review(facts(5000, 5000)).unwrap();
+    assert_eq!(a.summary().split_amounts_zat, [1, 9999]);
+    assert_ne!(a.review_hash().unwrap(), b.review_hash().unwrap());
+    assert_eq!(
+        super::pq_shielded::review(facts(5001, 4999)).unwrap_err(),
+        Error::BalanceMismatch
+    );
+}
+
+#[test]
 fn payment_requires_a_positive_fee_but_allows_rule_deviations() {
     let a = account();
     for fee in [0, 63_999, 64_000, 64_001] {
@@ -260,6 +296,7 @@ fn check_payment_signature(a: Account) {
     assert_eq!(summary.recipient, host.recipient);
     assert_eq!(summary.memo.as_deref(), Some("invoice 7"));
     assert_eq!((summary.joinsplits, summary.total_inputs), (2, 7));
+    assert_eq!(summary.split_amounts_zat, [320_000, 436_000]);
     assert_eq!(review.funded_notes(), 2);
     assert_eq!(
         (

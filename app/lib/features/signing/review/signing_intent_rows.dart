@@ -65,14 +65,29 @@ Widget reviewMemoDisclosure({
     // Indexed batch labels can fill the disclosure width by themselves.
     // Stack only the disclosure so the two-line memo threshold is unchanged.
     final stackPreview = stacked || (summaryRow && label != ScreenCopy.memo);
-    final preview = Text(
-      visibleText,
-      style: style,
-      semanticsLabel: text,
-      textDirection: TextDirection.ltr,
-      textAlign: stackPreview ? TextAlign.start : TextAlign.end,
-      maxLines: 2,
-      overflow: TextOverflow.ellipsis,
+    final preview = Column(
+      crossAxisAlignment: stackPreview
+          ? CrossAxisAlignment.start
+          : CrossAxisAlignment.end,
+      children: [
+        Text(
+          visibleText,
+          style: style,
+          semanticsLabel: text,
+          textDirection: TextDirection.ltr,
+          textAlign: stackPreview ? TextAlign.start : TextAlign.end,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 4),
+        Text(
+          ScreenCopy.showFullMemo,
+          style: context.type.callout.copyWith(
+            color: context.colors.ink,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
     );
     return VaultDisclosureRow(
       tilePadding: disclosurePadding,

@@ -245,6 +245,7 @@ message KeySwitchReview {
   repeated ShieldedRecipient external_outputs = 4;
   required uint32 orchard_spends = 5;
   required uint64 rule_min_fee_zat = 6;
+  required uint64 orchard_released_zat = 7;
 }
 
 message PqShieldedReview {
@@ -254,4 +255,5 @@ message PqShieldedReview {
   required uint64 change_zat = 4;
   optional bool hybrid_encrypted = 5; // Present only for a v16 hybrid payment recipient, always true.
   required uint64 rule_min_fee_zat = 6;
+  repeated uint64 split_amounts_zat = 7; // In JoinSplit order for multi-note payments only.
 }

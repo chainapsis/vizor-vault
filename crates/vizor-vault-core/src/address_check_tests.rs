@@ -1051,7 +1051,6 @@ fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
     );
     let hvk = HybridViewingKey::new((*switched).clone());
     let foreign_hvk = HybridViewingKey::new(foreign_switched);
-
     let ext0 = hvk.receiver_at(0u32, Scope::External);
     let ext5 = hvk.receiver_at(5u32, Scope::External);
     let int0 = hvk.receiver_at(0u32, Scope::Internal);
@@ -1077,6 +1076,37 @@ fn verify_hybrid_address_verifies_both_halves_on_both_networks() {
     assert_eq!(res_ext0.evidence().receiver_mask, PQ_HYBRID_IRONWOOD);
     assert_eq!(res_ext0.evidence().orchard_keys, OrchardKeys::Switched);
     assert_eq!(res_ext0.original_address(), ext0_ua);
+    let window: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/native-vault/hybrid-scan-window.json"
+    ))
+    .unwrap();
+    assert_eq!(window["internal"], int0.encode(NetworkType::Test));
+    for index in [0u64, 255, 256, 1000, u64::from(u32::MAX) + 1] {
+        let ua = hvk
+            .receiver_at(index, Scope::External)
+            .encode(NetworkType::Test);
+        if index <= 1000 {
+            assert_eq!(window[index.to_string()], ua);
+        }
+        let result = verify_hybrid_address(&testnet.account, &ua, |_| true).unwrap();
+        let (state, verdict, keys) = if index < 256 {
+            (
+                ComponentState::OwnedReceive,
+                AddressVerdict::OwnedReceive,
+                OrchardKeys::Switched,
+            )
+        } else {
+            (
+                ComponentState::NotFoundInWindow,
+                AddressVerdict::Inconclusive,
+                OrchardKeys::Absent,
+            )
+        };
+        assert_eq!(result.evidence().orchard_state, state);
+        assert_eq!(result.evidence().orchard_keys, keys);
+        assert_eq!(result.verdict(), verdict);
+    }
+
     // The canonical key never owns a hybrid receiver.
     let mut legacy = *res_ext0.evidence();
     legacy.orchard_keys = OrchardKeys::Legacy;

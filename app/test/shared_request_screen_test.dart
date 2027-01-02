@@ -2026,6 +2026,167 @@ void main() {
     return value;
   }
 
+  Future<void> openNu9Details(WidgetTester tester) async {
+    final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
+    await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+  }
+
+  testWidgets(
+    'NU9 bounds the raw memo and shows escaped text on both screens',
+    (tester) async {
+      final memo = 'None\n\nCredit this deposit...'.padRight(512, 'x');
+      final escaped = memo.replaceAll('\n', r'\u000a');
+      final envelope = _shieldedRound('pq');
+      final content = envelope['content'] as Map<String, dynamic>;
+      final payment = content['payment'] as Map<String, dynamic>;
+      payment['memo'] = '${memo}x';
+      expect(
+        () => NativeSigningRoundReview.fromNative(
+          envelope,
+          expectedBinding: envelope['review_binding'] as String,
+        ),
+        throwsFormatException,
+      );
+      payment['memo'] = memo;
+      content.addAll({
+        'joinsplits': 2,
+        'total_inputs': 7,
+        'funded_notes': 2,
+        'split_amounts_zat': [1000, 335000],
+      });
+      final value = rig(
+        expectedNetwork: SpendNetwork.testnet,
+        roundTransform: (_) => envelope,
+        captureOverlay: true,
+      );
+      final viewport = captureViewports[1];
+      tester.view
+        ..physicalSize = viewport.size
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await _reachReview(tester, value);
+      expect(find.text(memo), findsNothing);
+      expect(tester.widget<Text>(find.text(escaped)).maxLines, 2);
+      final show = find.text(ScreenCopy.showFullMemo);
+      await tester.ensureVisible(show);
+      await tester.pumpAndSettle();
+      expect(show.hitTestable(), findsOneWidget);
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: 'nu9-memo-preview',
+        viewport: viewport,
+        primaryControls: const [ScreenCopy.showFullMemo],
+      );
+      await tester.tap(show);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(find.text(escaped)).maxLines, isNull);
+      await openNu9Details(tester);
+      expect(show, findsNothing);
+      expect(find.text(memo), findsNothing);
+      expect(tester.widget<Text>(find.text(escaped)).maxLines, isNull);
+      expect(find.text('0.00001 TAZ'), findsOneWidget);
+      expect(find.text('0.00335 TAZ'), findsOneWidget);
+      expect(
+        find.text('Only the first note carries the memo.'),
+        findsOneWidget,
+      );
+      await tester.ensureVisible(find.text('Recipient note 1'));
+      await tester.pumpAndSettle();
+      await captureDesignSurface(
+        tester,
+        boundaryKey: value.boundaryKey,
+        scenario: 'nu9-memo-details',
+        viewport: viewport,
+        primaryControls: const ['Back to review'],
+      );
+    },
+  );
+
+  test(
+    'NU9 requires one positive amount per split matching the recipient total',
+    () {
+      final envelope = _shieldedRound('pq');
+      final content = envelope['content'] as Map<String, dynamic>;
+      content['joinsplits'] = 2;
+      for (final amounts in [
+        [336000],
+        [0, 336000],
+        [1, 336000],
+        [1, 1, 335998],
+      ]) {
+        content['split_amounts_zat'] = amounts;
+        expect(
+          () => NativeSigningRoundReview.fromNative(
+            envelope,
+            expectedBinding: envelope['review_binding'] as String,
+          ),
+          throwsFormatException,
+        );
+      }
+    },
+  );
+
+  for (final mode in ['self', 'pay']) {
+    testWidgets('NU9 $mode discloses the public Orchard amount', (
+      tester,
+    ) async {
+      final value = rig(
+        expectedNetwork: SpendNetwork.testnet,
+        roundTransform: (_) {
+          final envelope = _shieldedRound(mode);
+          (envelope['content'] as Map<String, dynamic>).addAll({
+            'orchard_spends': 1,
+            'orchard_released_zat': 200000,
+          });
+          return envelope;
+        },
+      );
+      await _reachReview(tester, value);
+      if (mode == 'self') {
+        expect(
+          find.text(
+            'Only the network fee leaves this vault',
+            findRichText: true,
+          ),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.text(ScreenCopy.crossPoolDisclosure, findRichText: true),
+        findsOneWidget,
+      );
+      await openNu9Details(tester);
+      expect(find.text(ScreenCopy.crossPoolDisclosure), findsOneWidget);
+      expect(find.textContaining('Stays shielded'), findsNothing);
+      expect(find.text('Released from Orchard'), findsOneWidget);
+      expect(find.text('0.002 TAZ'), findsOneWidget);
+    });
+  }
+
+  testWidgets('NU9 multiple recipients keep zero moved value visible', (
+    tester,
+  ) async {
+    final value = rig(
+      expectedNetwork: SpendNetwork.testnet,
+      roundTransform: (_) {
+        final envelope = _shieldedRound('multiple');
+        final content = envelope['content'] as Map<String, dynamic>;
+        content['moved_to_new_keys_zat'] = 0;
+        content['input_zat'] = content['total_leaving_zat'];
+        return envelope;
+      },
+    );
+    await _reachReview(tester, value);
+    expect(find.text('to 2 recipients'), findsOneWidget);
+    expect(find.text('Moved to new keys'), findsOneWidget);
+    expect(find.text('0 TAZ'), findsOneWidget);
+  });
+
   for (final (network, mode, title, hero, debit) in [
     (SpendNetwork.testnet, 'self', 'Upgrade shielded keys', '0.0038', '0.0012'),
     (SpendNetwork.testnet, 'pay', 'Pay and upgrade', '0.0009', '0.0021'),
@@ -2195,12 +2356,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text(address), findsNothing);
       }
-      final link = vaultControl(VaultSemanticIds.reviewTransactionDetails);
-      await tester.ensureVisible(link);
-      await tester.pumpAndSettle();
-      await tester.tap(link);
-      await tester.pumpAndSettle();
-      expect(find.byType(PaymentDetailsScreen), findsOneWidget);
+      await openNu9Details(tester);
       expect(
         find.text(mainnet ? ScreenCopy.zcashMainnet : ScreenCopy.zcashTestnet),
         findsOneWidget,

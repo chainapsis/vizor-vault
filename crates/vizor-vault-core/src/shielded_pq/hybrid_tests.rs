@@ -26,6 +26,34 @@ fn account(network: Network) -> Account {
     Account::derive(network, 0, PqWallet::public("").unwrap().seed()).unwrap()
 }
 
+#[test]
+fn kind_three_accepts_only_scannable_own_receivers() {
+    let a = account(Network::Testnet);
+    let viewing = HybridViewingKey::new(a.switched.clone());
+    for (scope, index, accepted) in [
+        (Scope::External, 0u64, true),
+        (Scope::External, 255, true),
+        (Scope::External, 256, false),
+        (Scope::External, 1000, false),
+        (Scope::External, u64::from(u32::MAX) + 1, false),
+        (Scope::Internal, 0, false),
+    ] {
+        let receiver = viewing.receiver_at(index, scope);
+        let mut bytes = vec![1; 8 + 32 + 32];
+        bytes[..8].copy_from_slice(&1u64.to_le_bytes());
+        prefix(&mut bytes, MemoBytes::empty().as_slice());
+        bytes.push(3);
+        prefix(&mut bytes, receiver.encode(NetworkType::Test).as_bytes());
+        bytes.extend([1; 32]);
+        let result = super::wire::Reader(&bytes).output(&a, true);
+        if accepted {
+            assert_eq!(result.unwrap().parts.0, *receiver.ironwood());
+        } else {
+            assert_eq!(result.err(), Some(Error::HybridNotSupported));
+        }
+    }
+}
+
 fn payment<const N: usize>(a: &Account, firmware: bool) -> Vec<u8> {
     payment_with_kinds::<N>(a, firmware, [3, 4])
 }

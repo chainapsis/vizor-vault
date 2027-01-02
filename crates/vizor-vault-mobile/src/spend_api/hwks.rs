@@ -36,6 +36,7 @@ enum Details<'a> {
         external_outputs: Vec<Recipient<'a>>,
         funded_notes: usize,
         orchard_spends: usize,
+        orchard_released_zat: u64,
         rule_min_fee_zat: u64,
     },
     PqShielded {
@@ -45,6 +46,8 @@ enum Details<'a> {
         funded_notes: usize,
         rule_min_fee_zat: u64,
         payment: Recipient<'a>,
+        #[serde(skip_serializing_if = "<[u64]>::is_empty")]
+        split_amounts_zat: &'a [u64],
         change_zat: u64,
     },
 }
@@ -94,6 +97,7 @@ pub(crate) fn encode_hwks_review(
                             .collect(),
                         funded_notes: r.funded_notes(),
                         orchard_spends: s.orchard_spends,
+                        orchard_released_zat: s.orchard_released_zat,
                         rule_min_fee_zat: s.rule_min_fee,
                     },
                 },
@@ -124,6 +128,7 @@ pub(crate) fn encode_hwks_review(
                             amount_zat: s.amount,
                             memo: s.memo.as_deref(),
                         },
+                        split_amounts_zat: &s.split_amounts_zat,
                         change_zat: s.change,
                     },
                 },

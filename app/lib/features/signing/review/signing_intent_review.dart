@@ -222,6 +222,8 @@ class SigningIntentReview extends StatelessWidget {
     final debit = round?.totalLeavingZat ?? review!.externalDebitZat;
     final exposure = shielded == null
         ? reviewExposure(spends, round: round)
+        : shielded.orchardReleasedZat > 0
+        ? ScreenCopy.crossPoolDisclosure
         : null;
     final internalOnly =
         ((round?.isPayment == true &&
@@ -441,6 +443,8 @@ class SigningIntentReview extends StatelessWidget {
           centered: true,
           caption: round != null && round.memberCount > 1
               ? ScreenCopy.transactionCount(round.memberCount)
+              : recipients.length > 1
+              ? 'to ${recipients.length} recipients'
               : null,
         ),
       ),
@@ -498,7 +502,8 @@ class SigningIntentReview extends StatelessWidget {
               ),
               warning: feeWarning,
             ),
-            if (internalChange > 0 ||
+            if (shielded?.keySwitch == true ||
+                internalChange > 0 ||
                 changeIndexUnusual ||
                 (spends.length == 1 && !internalOnly))
               ReviewFactWithWarning(

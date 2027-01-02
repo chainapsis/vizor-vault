@@ -1494,8 +1494,9 @@ typedef struct VaultRoundHiddenAcknowledgeResult {
 } VaultRoundHiddenAcknowledgeResult;
 
 /* One HWKS member uses purpose "key_switch" or "pq_shielded". The first
- * includes self_upgrade_only, moved_to_new_keys_zat and external_outputs in
- * content. The second includes total_inputs, payment and change_zat. Both
+ * includes self_upgrade_only, moved_to_new_keys_zat, orchard_released_zat
+ * and external_outputs in content. The second includes total_inputs, payment,
+ * change_zat and, for multiple JoinSplits, split_amounts_zat in order. Both
  * carry fee_zat and total_leaving_zat. When response_size_is_upper_bound
  * is true, use redisplay metadata for the actual QR frame count. Key Switch
  * offers only the primary 882-byte cycle and its repair slots. */

@@ -22,6 +22,8 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     required this.returnedZat,
     required this.recipients,
     required this.orchardSpends,
+    required this.orchardReleasedZat,
+    required this.splitAmountsZat,
     required this.ruleMinFeeZat,
   });
 
@@ -33,6 +35,8 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
   final ShieldedFeeWarning? feeWarning;
   final List<ShieldedRecipient> recipients;
   final int? orchardSpends;
+  final int orchardReleasedZat;
+  final List<int> splitAmountsZat;
   final int ruleMinFeeZat;
 
   bool get keySwitch => purpose == NativeSigningRoundPurpose.keySwitch;
@@ -50,6 +54,8 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     if (hybrid && (switching || content['hybrid_encrypted'] != true)) {
       throw const FormatException();
     }
+    final splits = _positiveUint(content['joinsplits'], switching ? 2 : 3);
+    final splitPayment = !switching && splits > 1;
     _keys(content, {
       if (hybrid) 'hybrid_encrypted',
       'request_fingerprint',
@@ -69,13 +75,14 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
         'moved_to_new_keys_zat',
         'external_outputs',
         'orchard_spends',
+        'orchard_released_zat',
       } else ...{
         'total_inputs',
         'payment',
         'change_zat',
+        if (splitPayment) 'split_amounts_zat',
       },
     });
-    final splits = _positiveUint(content['joinsplits'], switching ? 2 : 3);
     final orchard = switching
         ? _uint(content['orchard_spends'], 3 - splits)
         : null;
@@ -99,6 +106,21 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
     final returned = switching
         ? _uint(content['moved_to_new_keys_zat'], _maximumMoney)
         : _uint(content['change_zat'], _maximumMoney);
+    final released = switching
+        ? _uint(content['orchard_released_zat'], orchard == 0 ? 0 : input)
+        : 0;
+    final splitAmounts = splitPayment
+        ? _list(
+            content['split_amounts_zat'],
+            splits,
+          ).map(_positiveMoney).toList()
+        : const <int>[];
+    if (splitPayment &&
+        (splitAmounts.length != splits ||
+            splitAmounts.fold<int>(0, (sum, value) => sum + value) !=
+                recipients.single.amountZat)) {
+      throw const FormatException();
+    }
     // Never show a self-only confirmation if any recipient or debit disagrees.
     if (content['response_size_is_upper_bound'] != switching ||
         (switching && content['self_upgrade_only'] != recipients.isEmpty) ||
@@ -134,6 +156,8 @@ final class ShieldedRoundReview extends NativeSigningRoundContent {
       returnedZat: returned,
       recipients: List.unmodifiable(recipients),
       orchardSpends: orchard,
+      orchardReleasedZat: released,
+      splitAmountsZat: List.unmodifiable(splitAmounts),
       ruleMinFeeZat: _uint(content['rule_min_fee_zat'], _maximumMoney),
     );
   }
@@ -162,7 +186,7 @@ final class ShieldedRecipient {
           ? address as String
           : _boundedText(address, ResponseLimits.maximumReviewAddressBytes),
       _positiveMoney(value['amount_zat']),
-      memo == null ? null : _boundedText(memo, 512),
+      memo == null ? null : escapeMemoControls(_boundedText(memo, 512)),
     );
   }
 }

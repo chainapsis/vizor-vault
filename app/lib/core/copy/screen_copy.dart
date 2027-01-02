@@ -313,6 +313,8 @@ abstract final class ScreenCopy {
       'Show a receiving address from Vizor Wallet instead.';
   static const addressInconclusiveWithUnsupportedBody =
       "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in Vizor Wallet before using it.";
+  static const addressHybridInconclusiveBody =
+      "Vault can only confirm the first 256 hybrid receiving addresses. Use a receiving address shown in Vizor Wallet.";
   static const addressInconclusiveBody =
       "This phone couldn't confirm the public option. Check the account in Vizor Wallet, or use a shielded receiving address.";
   static const addressPartialBody =
@@ -500,6 +502,7 @@ abstract final class ScreenCopy {
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
   static String fullAddress(String address) => 'Full address, $address';
+  static const showFullMemo = 'Show full memo';
   static const showFullAddress = 'Show full address';
   static const hideFullAddress = 'Hide full address';
   static const rawMemoBytes = 'Raw memo bytes';

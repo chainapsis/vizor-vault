@@ -56,6 +56,7 @@ pub struct Summary {
     pub expiry: u32,
     pub joinsplits: usize,
     pub orchard_spends: usize,
+    pub orchard_released_zat: u64,
     pub input_value: u64,
     pub self_upgrade_only: bool,
     pub moved_to_new_keys_zat: u64,
@@ -115,6 +116,7 @@ pub struct PaymentSummary {
     pub input_value: u64,
     pub recipient: String,
     pub amount: u64,
+    pub split_amounts_zat: Vec<u64>,
     pub memo: Option<String>,
     pub change: u64,
     pub total_leaving_zat: u64,
@@ -127,6 +129,15 @@ pub struct PaymentSummary {
 pub(super) struct Split {
     pub inputs: Vec<(u64, [u8; 32])>,
     pub outputs: Vec<Output>,
+}
+
+impl Split {
+    // Bounds and money ranges are checked while reconstructing the notes.
+    pub(super) fn released(&self) -> u64 {
+        let inputs: u64 = self.inputs.iter().map(|(value, _)| value).sum();
+        let outputs = self.outputs.iter().map(|output| output.value).sum();
+        inputs.saturating_sub(outputs)
+    }
 }
 
 pub(super) struct PaymentFacts {

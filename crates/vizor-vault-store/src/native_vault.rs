@@ -251,13 +251,15 @@ impl FreshVaultSigningContext {
         )?);
         // A process account is immutable and was decoded and canonicalized at
         // construction. Reuse its public tables only on exact UFVK, network,
-        // index, commitment AND seed fingerprint equality. Rebuild the binding
-        // from the fresh export and compare it independently with both snapshots.
+        // index, commitment, Bonsai key and seed fingerprint equality. Rebuild
+        // the binding from the fresh export and compare it with both snapshots.
         let identity = match authorized {
             Some(view)
                 if export
                     .export()
-                    .same_account_and_fingerprint(view.signing_account.account_export()) =>
+                    .same_account_and_fingerprint(view.signing_account.account_export())
+                    && bonsai_public_key(export.export())
+                        == bonsai_public_key(view.signing_account.account_export()) =>
             {
                 VaultMaterial::bind_identity(export, view.signing_account.clone())
             }
@@ -300,6 +302,7 @@ impl FreshVaultSigningContext {
         let base = context.account_export();
         self.verify_account(context.account_context())
             && self.verify_transparent_context(context.transparent_context())
+            && bonsai_public_key(base) == self.identity.binding.bonsai_public_key
             && base.network == self.identity.binding.network
             && base.account_index == self.identity.binding.account_index.value()
             && base.account_commitment == self.identity.binding.account_commitment
@@ -482,6 +485,7 @@ pub(crate) struct VaultViewingIdentityBinding {
     account_index: VaultAccountIndex,
     account_commitment: vizor_vault_protocol::AccountCommitment,
     orchard_fvk: [u8; 96],
+    bonsai_public_key: Option<[u8; 36]>,
     sapling_dfvk: [u8; 128],
     seed_fingerprint: [u8; 32],
     transparent_account_pubkey: [u8; 65],
@@ -498,6 +502,7 @@ impl Drop for VaultViewingIdentityBinding {
     fn drop(&mut self) {
         self.account_commitment.0.zeroize();
         self.orchard_fvk.zeroize();
+        self.bonsai_public_key.zeroize();
         self.sapling_dfvk.zeroize();
         self.seed_fingerprint.zeroize();
         self.transparent_account_pubkey.zeroize();
@@ -505,6 +510,10 @@ impl Drop for VaultViewingIdentityBinding {
         #[cfg(test)]
         tests::observe_binding_drop(self);
     }
+}
+
+fn bonsai_public_key(export: &AccountExport) -> Option<[u8; 36]> {
+    export.shielded_pq_keys.as_ref().map(|keys| keys.public_key)
 }
 
 impl VaultViewingIdentityBinding {
@@ -557,6 +566,7 @@ impl VaultProcessViewingIdentity {
             || bound != context.account_commitment()
             || export.network != context.network()
             || export.seed_fingerprint != self.signing_account.account_export().seed_fingerprint
+            || binding.bonsai_public_key != bonsai_public_key(self.signing_account.account_export())
         {
             export.canonical_ufvk.zeroize();
             return Err(VaultError::DerivationFailed);
@@ -1125,6 +1135,7 @@ impl VaultMaterial {
             account_index: account.account_index(),
             account_commitment: exported.account_commitment,
             orchard_fvk: account.orchard_fvk_bytes(),
+            bonsai_public_key: bonsai_public_key(exported),
             sapling_dfvk: account.sapling_dfvk().to_bytes(),
             seed_fingerprint: *exported.seed_fingerprint.as_bytes(),
             transparent_account_pubkey,
@@ -1705,6 +1716,7 @@ mod tests {
     pub(super) fn observe_binding_drop(binding: &VaultViewingIdentityBinding) {
         let cleared = binding.account_commitment.as_bytes() == &[0; 32]
             && binding.orchard_fvk == [0; 96]
+            && binding.bonsai_public_key.is_none()
             && binding.sapling_dfvk == [0; 128]
             && binding.seed_fingerprint == [0; 32]
             && binding.transparent_account_pubkey == [0; 65];
@@ -2049,6 +2061,27 @@ mod tests {
         view.binding.seed_fingerprint[0] ^= 1;
         view.binding.transparent_account_pubkey[1] ^= 1;
         assert!(!view.matches(fresh(&view, Some(&passphrase)).identity()));
+    }
+
+    #[test]
+    fn fresh_context_does_not_reuse_an_account_without_the_derived_bonsai_key() {
+        let words = synthetic_words();
+        let mut view = confirmed(&words).into_process_viewing_identity().unwrap();
+        let mut export = view.account_export().unwrap();
+        export.shielded_pq_keys = None;
+        view.signing_account = SigningAccountContext::from_account_export(&export).unwrap();
+        view.binding.bonsai_public_key = None;
+        let fresh = FreshVaultSigningContext::derive(confirmed(&words), None, Some(&view)).unwrap();
+        assert!(!view.matches(fresh.identity()));
+        assert!(!fresh.verify_signing_account(&view.signing_account));
+        assert!(
+            fresh
+                .identity()
+                .signing_account()
+                .account_export()
+                .shielded_pq_keys
+                .is_some()
+        );
     }
 
     #[test]

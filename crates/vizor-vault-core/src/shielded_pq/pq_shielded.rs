@@ -1,6 +1,9 @@
 //! Only this module can issue a payment approval. HWKS carries no input
 //! selection, so the only admissible range covers all reconstructed notes.
-use super::{KeySwitchError as Error, PaymentSummary, facts::PaymentFacts};
+use super::{
+    KeySwitchError as Error, PaymentSummary,
+    facts::{PaymentFacts, Split},
+};
 use std::ops::Range;
 
 pub(super) fn memo_text(bytes: &[u8]) -> Result<String, Error> {
@@ -67,6 +70,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
     let mut funded_notes = 0;
     let mut input_value = 0;
     let mut amount = 0;
+    let mut split_amounts_zat = Vec::new();
     let mut change = 0;
     let mut recipient = None;
     let mut memo = None;
@@ -97,6 +101,9 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
                     return Err(Error::OutputMismatch);
                 }
                 amount += output.value;
+                if f.splits.len() > 1 {
+                    split_amounts_zat.push(output.value);
+                }
             } else {
                 if output.recipient.is_some() {
                     return Err(Error::ExternalRecipient);
@@ -109,7 +116,9 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             }
         }
     }
-    if input_value.checked_sub(amount + change) != Some(f.fee) {
+    if input_value.checked_sub(amount + change) != Some(f.fee)
+        || f.splits.iter().map(Split::released).sum::<u64>() > f.fee
+    {
         return Err(Error::BalanceMismatch);
     }
     if f.fee == 0 {
@@ -128,6 +137,7 @@ pub(super) fn review(f: PaymentFacts) -> Result<PaymentReview, Error> {
             input_value,
             recipient: recipient.clone(),
             amount,
+            split_amounts_zat,
             memo,
             change,
             total_leaving_zat: amount + f.fee,

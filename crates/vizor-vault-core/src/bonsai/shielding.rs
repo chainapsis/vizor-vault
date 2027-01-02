@@ -151,7 +151,6 @@ pub(super) fn check(
             if *memo != *MemoBytes::empty().as_array() {
                 return Err(PqError::UnreviewableMemo);
             }
-            declared.ok_or(PqError::Unsupported)?;
             PqOutputKind::ShieldedPayment
         };
         review.push(reviewed(output, network, kind, declared)?);
@@ -190,9 +189,10 @@ fn reviewed(
     kind: PqOutputKind,
     declared: Option<&str>,
 ) -> Result<CoinOutput, PqError> {
-    let address = match declared {
-        Some(address) => address.to_owned(),
-        None => {
+    let address = match (kind, declared) {
+        (PqOutputKind::ShieldedPayment, Some(address)) => address.to_owned(),
+        (PqOutputKind::ShieldedPayment, None) => return Err(PqError::Unsupported),
+        _ => {
             let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
             unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
                 .map_err(|_| PqError::Unsupported)?
@@ -223,6 +223,44 @@ mod tests {
         FullViewingKey::from(
             &SpendingKey::from_zip32_seed(&[seed; 32], 1, zip32::AccountId::ZERO).unwrap(),
         )
+    }
+
+    #[test]
+    fn owned_notes_display_only_the_verified_receiver() {
+        for (scope, kind) in [
+            (Scope::External, PqOutputKind::ShieldedReceive),
+            (Scope::Internal, PqOutputKind::Shielded),
+        ] {
+            let output = IronwoodOutput {
+                recipient: viewing_key(1).address_at(0u32, scope),
+                value: zcash_protocol::value::Zatoshis::from_u64(42).unwrap(),
+            };
+            let composite = unified::Address::try_from_items(
+                Revision::R0,
+                vec![
+                    Uitem::Data(Receiver::Orchard(output.recipient.to_raw_address_bytes())),
+                    Uitem::Data(Receiver::P2pkh([7; 20])),
+                ],
+            )
+            .unwrap()
+            .encode(&NetworkType::Test);
+            let row = reviewed(&output, NetworkType::Test, kind, Some(&composite)).unwrap();
+            assert_eq!(
+                row.address,
+                crate::orchard_only_address(
+                    vizor_vault_protocol::NetworkId::Testnet,
+                    &output.recipient
+                )
+            );
+            let external = reviewed(
+                &output,
+                NetworkType::Test,
+                PqOutputKind::ShieldedPayment,
+                Some(&composite),
+            )
+            .unwrap();
+            assert_eq!(external.address, composite);
+        }
     }
 
     #[test]

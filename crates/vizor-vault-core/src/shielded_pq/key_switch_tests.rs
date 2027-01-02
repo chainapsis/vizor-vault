@@ -72,10 +72,36 @@ fn two_splits_and_an_orchard_spend_match_the_full_transaction() {
     let s = r.summary();
     assert_eq!((s.joinsplits, s.orchard_spends), (2, 1));
     assert_eq!(s.input_value, 1_500_000);
+    assert_eq!(s.orchard_released_zat, 500_000);
+    let mut changed = s.clone();
+    changed.orchard_released_zat = 0;
+    assert!(matches!(
+        a.review(&host.bytes(), 999).unwrap().approve(&changed),
+        Err(Error::ReviewChanged)
+    ));
     assert_eq!(s.moved_to_new_keys_zat, 1_380_000);
     assert_eq!(s.fee, 120_000);
     assert_eq!(s.rule_min_fee, 260_000);
     assert_eq!(s.sighash, host.digest);
+}
+
+#[test]
+fn key_switch_refuses_offsetting_public_joinsplit_balances() {
+    let a = account();
+    let host = build(
+        &a,
+        Options {
+            extra_split: true,
+            ..Default::default()
+        },
+    );
+    let mut facts = super::rebuild::facts(&a, &host.bytes(), 999).unwrap();
+    facts.splits[0].outputs[0].value -= 1;
+    facts.splits[1].outputs[0].value += 1;
+    assert_eq!(
+        super::key_switch::review(facts).unwrap_err(),
+        Error::BalanceMismatch
+    );
 }
 
 #[test]

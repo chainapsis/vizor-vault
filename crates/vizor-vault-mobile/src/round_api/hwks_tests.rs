@@ -271,6 +271,7 @@ fn hwks_round_review_authorization_and_display() {
                 hybrid.then_some(true)
             );
             assert_eq!(json["purpose"], "pq_shielded");
+            assert!(content.get("split_amounts_zat").is_none());
             assert_eq!(content["total_inputs"], 2);
             assert_eq!(content["funded_notes"], 1);
             assert_eq!(content["rule_min_fee_zat"], 64_000);
@@ -280,6 +281,7 @@ fn hwks_round_review_authorization_and_display() {
             assert_eq!(snapshot.total_leaving_zat(), 400_000);
         } else {
             assert_eq!(json["purpose"], "key_switch");
+            assert_eq!(content["orchard_released_zat"], 0);
             assert_eq!(content["self_upgrade_only"], body == SELF);
             assert_eq!(
                 content["moved_to_new_keys_zat"],

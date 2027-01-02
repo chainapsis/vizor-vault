@@ -314,6 +314,97 @@ void main() {
     );
   }
 
+  testWidgets(
+    'hybrid verification distinguishes the scan window and internal change',
+    (tester) async {
+      final window = jsonDecode(
+        File('../fixtures/native-vault/hybrid-scan-window.json')
+            .readAsStringSync(),
+      ) as Map<String, dynamic>;
+      AddressVerification result(
+        String id,
+        String handle,
+        String verdict,
+        String state, {
+        String index = '256',
+      }) => _verification(
+        id,
+        handle,
+        receiverMask: 0x40,
+        address: window[index] as String,
+        verdict: verdict,
+        orchardState: state,
+      );
+      // The addresses are checked against their indices in Rust. Only the
+      // verdict and component state cross the ABI alongside the address.
+      for (final index in ['0', '255']) {
+        expect(
+          result(
+            'scan',
+            'handle',
+            'ownedReceive',
+            'ownedReceive',
+            index: index,
+          ).verdict,
+          AddressVerdict.ownedReceive,
+        );
+      }
+      for (final index in ['256', '1000']) {
+        expect(
+          result(
+            'scan',
+            'handle',
+            'inconclusive',
+            'notFoundInWindow',
+            index: index,
+          ).verdict,
+          AddressVerdict.inconclusive,
+        );
+      }
+      expect(
+        result(
+          'scan',
+          'handle',
+          'ownedChange',
+          'ownedChange',
+          index: 'internal',
+        ).verdict,
+        AddressVerdict.ownedChange,
+      );
+      expect(
+        () => result(
+          'scan',
+          'handle',
+          'ownedReceive',
+          'ownedChange',
+          index: 'internal',
+        ),
+        throwsA(isA<NativeFailure>()),
+      );
+      for (final state in ['ownedReceive', 'ownedChange', 'foreign']) {
+        expect(
+          () => result('scan', 'handle', 'inconclusive', state),
+          throwsA(isA<NativeFailure>()),
+        );
+      }
+      expect(
+        () => result('scan', 'handle', 'ownedReceive', 'notFoundInWindow'),
+        throwsA(isA<NativeFailure>()),
+      );
+      await _showVerification(
+        tester,
+        result: (id, handle) =>
+            result(id, handle, 'inconclusive', 'notFoundInWindow'),
+      );
+      expect(find.text(ScreenCopy.addressNotConfirmed), findsOneWidget);
+      expect(
+        find.text(ScreenCopy.addressHybridInconclusiveBody),
+        findsOneWidget,
+      );
+      expect(find.textContaining('public option'), findsNothing);
+    },
+  );
+
   // The Type row names an owned address from the one label table. Shielded
   // funds on new keys and standard transparent ones carry no qualifier.
   for (final (name, build, label, shielded)

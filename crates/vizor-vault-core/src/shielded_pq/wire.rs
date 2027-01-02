@@ -112,6 +112,13 @@ impl<'a> Reader<'a> {
                 if network != account.network.network_type() {
                     return Err(Error::NetworkMismatch);
                 }
+                use crate::address_check::{ComponentState, hybrid_state};
+                if matches!(
+                    hybrid_state(&account.switched, &receiver),
+                    ComponentState::OwnedChange | ComponentState::NotFoundInWindow
+                ) {
+                    return Err(Error::HybridNotSupported);
+                }
                 (*receiver.ironwood(), Destination::Address(text.to_owned()))
             }
             _ => return Err(Error::InvalidWire),

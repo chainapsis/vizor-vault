@@ -7,7 +7,7 @@ use orchard::{
     note::Nullifier,
 };
 use rand_core::{OsRng, RngCore};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 /// Device authorization only. The companion verifies against the complete transaction.
 pub struct Proof {
@@ -79,7 +79,7 @@ impl Account {
 /// fn copy_out(s: PaymentSignature) { let _copy = s.bytes; }
 /// ```
 pub struct PaymentSignature {
-    bytes: Zeroizing<[u8; bonsai_lite::SIGNATURE_BYTES]>,
+    bytes: Box<Zeroizing<[u8; bonsai_lite::SIGNATURE_BYTES]>>,
 }
 
 impl PaymentSignature {
@@ -123,11 +123,24 @@ impl Account {
         let key = signer(&mut orchard::hardware_wallet::DeviceSecrets::derive(
             self.spending_key(&mut slot)?,
         ));
-        let bytes = Zeroizing::new(
-            key.sign(&message, BONSAI_V2.context)
-                .map_err(|_| Error::SigningFailed)?,
-        );
-        if !bonsai_lite::verify(public, &message, BONSAI_V2.context, bytes.as_slice()) {
+        let mut bytes = Box::new(Zeroizing::new([0; bonsai_lite::SIGNATURE_BYTES]));
+        // Borrow the return slot directly so moving the array cannot leave an
+        // unwiped stack copy. Repeat the deterministic computation independently.
+        for pass in 0..2 {
+            let mut result = key.sign(&message, BONSAI_V2.context);
+            let signature = result.as_mut().map_err(|_| Error::SigningFailed)?;
+            let matches = if pass == 0 {
+                bytes.copy_from_slice(signature);
+                true
+            } else {
+                bytes.as_slice() == signature
+            };
+            signature.zeroize();
+            if !matches {
+                return Err(Error::SigningFailed);
+            }
+        }
+        if !bonsai_lite::is_canonical(public, &message, BONSAI_V2.context, bytes.as_slice()) {
             return Err(Error::SigningFailed);
         }
         Ok(PaymentSignature { bytes })

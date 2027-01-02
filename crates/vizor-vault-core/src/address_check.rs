@@ -211,6 +211,7 @@ impl AddressEvidence {
                     match self.orchard_state {
                         S::OwnedReceive => Ok(V::OwnedReceive),
                         S::OwnedChange => Ok(V::OwnedChange),
+                        S::NotFoundInWindow => Ok(V::Inconclusive),
                         S::Foreign => Ok(V::Foreign),
                         _ => Err(invalid),
                     }
@@ -657,14 +658,29 @@ fn sapling_scope(
     }
 }
 
+pub(crate) fn hybrid_state(
+    switched: &orchard::keys::FullViewingKey,
+    receiver: &zcash_keys::hybrid::PQHybridIronwood,
+) -> ComponentState {
+    let viewing = zcash_keys::hybrid::HybridViewingKey::new(switched.clone());
+    match viewing.diversifier_index(receiver) {
+        Some((Scope::External, index))
+            if u32::try_from(index).is_ok_and(|i| i < TRANSPARENT_SEARCH_LIMIT) =>
+        {
+            ComponentState::OwnedReceive
+        }
+        Some((Scope::External, _)) => ComponentState::NotFoundInWindow,
+        Some((Scope::Internal, _)) => ComponentState::OwnedChange,
+        None => ComponentState::Foreign,
+    }
+}
+
 /// Check both the Ironwood receiver and its ML-KEM key against the switched account.
 pub fn verify_hybrid_address(
     account: &AccountContext,
     encoded: &str,
     mut current: impl FnMut(CheckProgress) -> bool,
 ) -> Result<AddressVerification, AddressCheckError> {
-    use zcash_keys::hybrid::HybridViewingKey;
-
     let progress = CheckProgress {
         branch_derivations: 0,
         child_derivations: 0,
@@ -686,12 +702,7 @@ pub fn verify_hybrid_address(
     let orchard_state = if detected_net != AddressNetwork::from(account.network) {
         ComponentState::NotChecked
     } else {
-        let viewing = HybridViewingKey::new((**switched).clone());
-        match viewing.diversifier_index(&hybrid) {
-            Some((Scope::External, _)) => ComponentState::OwnedReceive,
-            Some((Scope::Internal, _)) => ComponentState::OwnedChange,
-            None => ComponentState::Foreign,
-        }
+        hybrid_state(switched, &hybrid)
     };
 
     checkpoint(&mut current, progress)?;

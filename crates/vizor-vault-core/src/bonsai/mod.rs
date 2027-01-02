@@ -663,32 +663,6 @@ fn outputs(
     for output in pczt.transparent().outputs() {
         let receiver = TransparentAddress::from_script_pubkey(output.script_pubkey())
             .ok_or(PqError::Unsupported)?;
-        let address = match output.user_address() {
-            Some(entered) => {
-                use zcash_keys::address::Address;
-                crate::validate_review_address_input(entered).map_err(|_| PqError::Unsupported)?;
-                let parsed =
-                    ZcashAddress::try_from_encoded(entered).map_err(|_| PqError::Unsupported)?;
-                if parsed.encode() != *entered {
-                    return Err(PqError::Unsupported);
-                }
-                match Address::decode(&account.params(), entered) {
-                    Some(Address::Transparent(t)) if t == receiver => (),
-                    Some(Address::Unified(ua)) if ua.transparent() == Some(&receiver) => (),
-                    _ => return Err(PqError::Unsupported),
-                }
-                entered.clone()
-            }
-            None => match receiver {
-                TransparentAddress::PublicKeyHash(hash) => {
-                    ZcashAddress::from_transparent_p2pkh(network, hash)
-                }
-                TransparentAddress::ScriptHash(hash) => {
-                    ZcashAddress::from_transparent_p2sh(network, hash)
-                }
-            }
-            .encode(),
-        };
         // Without a path it is a recipient. With one, the account's key must prove it.
         let own_key = if output.bip32_derivation().is_empty() {
             None
@@ -699,6 +673,32 @@ fn outputs(
                 output.bip32_derivation(),
                 &script,
             )?)
+        };
+        if let Some(entered) = output.user_address() {
+            use zcash_keys::address::Address;
+            crate::validate_review_address_input(entered).map_err(|_| PqError::Unsupported)?;
+            let parsed =
+                ZcashAddress::try_from_encoded(entered).map_err(|_| PqError::Unsupported)?;
+            if parsed.encode() != *entered {
+                return Err(PqError::Unsupported);
+            }
+            match Address::decode(&account.params(), entered) {
+                Some(Address::Transparent(t)) if t == receiver => (),
+                Some(Address::Unified(ua)) if ua.transparent() == Some(&receiver) => (),
+                _ => return Err(PqError::Unsupported),
+            }
+        }
+        let address = match output.user_address() {
+            Some(entered) if own_key.is_none() => entered.clone(),
+            _ => match receiver {
+                TransparentAddress::PublicKeyHash(hash) => {
+                    ZcashAddress::from_transparent_p2pkh(network, hash)
+                }
+                TransparentAddress::ScriptHash(hash) => {
+                    ZcashAddress::from_transparent_p2sh(network, hash)
+                }
+            }
+            .encode(),
         };
         reviewed.push(CoinOutput {
             kind: match own_key {
@@ -777,6 +777,56 @@ fn signing_messages(pczt: &mut Pczt) -> Result<Vec<SigningMessage>, PqError> {
     })
     .map_err(|_| PqError::Malformed)?;
     Ok(messages)
+}
+
+#[test]
+fn own_transparent_change_displays_only_the_proven_script() {
+    use vizor_vault_test_host::pq_wallet::{PqWallet, Receiver};
+    use zcash_address::unified::{Address, Encoding, Receiver as Item, Revision, Uitem};
+    let wallet = PqWallet::public("").unwrap();
+    let export =
+        vizor_vault_test_host::round_fixture::account_from_seed(NetworkId::Testnet, wallet.seed())
+            .unwrap();
+    let context =
+        crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+    let account = PqAccount::from_context(
+        context.account_context(),
+        *export.seed_fingerprint.as_bytes(),
+    );
+    let params = account.params();
+    let network = params.network_type();
+    let mut payment = wallet.move_out(1, 7).unwrap();
+    let Receiver::PublicKeyHash(hash) = payment.outputs[0].to else {
+        panic!()
+    };
+    let composite = Address::try_from_items(
+        Revision::R0,
+        vec![
+            Uitem::Data(Item::P2pkh(hash)),
+            Uitem::Data(Item::Orchard([7; 43])),
+        ],
+    )
+    .unwrap()
+    .encode(&network);
+    for own in [true, false] {
+        if !own {
+            payment.paths.clear();
+        }
+        let request = wallet
+            .build_with_transparent_address(&payment, composite.clone())
+            .unwrap();
+        let parsed = Pczt::parse(&request.pczt, &params, nu8_target(params).unwrap()).unwrap();
+        let (review, _) = outputs(&parsed, &account, PqKeyIndex::ZERO).unwrap();
+        if own {
+            assert_eq!(review[0].kind, PqOutputKind::TransparentChange);
+            assert_eq!(
+                review[0].address,
+                ZcashAddress::from_transparent_p2pkh(network, hash).encode()
+            );
+        } else {
+            assert_eq!(review[0].address, composite);
+        }
+    }
 }
 
 #[cfg(test)]

@@ -54,7 +54,8 @@ impl KeySwitchReview {
             })?;
         }
         w.uint(5, s.orchard_spends as u64)?;
-        w.uint(6, s.rule_min_fee)
+        w.uint(6, s.rule_min_fee)?;
+        w.uint(7, s.orchard_released_zat)
     }
 }
 
@@ -84,7 +85,11 @@ impl PaymentReview {
         if s.hybrid_encrypted {
             w.uint(5, 1)?;
         }
-        w.uint(6, s.rule_min_fee)
+        w.uint(6, s.rule_min_fee)?;
+        for amount in &s.split_amounts_zat {
+            w.uint(7, *amount)?;
+        }
+        Ok(())
     }
 }
 

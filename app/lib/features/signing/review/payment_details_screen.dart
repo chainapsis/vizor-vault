@@ -1,5 +1,5 @@
 import 'review_exposure.dart';
-import 'signing_intent_review.dart' show ReviewMessageRow;
+import 'review_presentation.dart' show memoDirectionalText;
 import '../../../core/design/widgets/review_currency.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -256,6 +256,9 @@ class PaymentDetailsScreen extends StatelessWidget {
           style: context.type.headline.copyWith(color: context.colors.ink),
           child: ReviewPoolFlow.shielded(review),
         ),
+        exposure: review.orchardReleasedZat > 0
+            ? ScreenCopy.crossPoolDisclosure
+            : null,
         selfUpgrade: review.selfUpgrade,
       ),
       sectionGap,
@@ -272,13 +275,29 @@ class PaymentDetailsScreen extends StatelessWidget {
               notes == 1 ? '1 note' : '$notes notes',
             ),
           ),
+          if (review.orchardReleasedZat > 0)
+            DetailRow(
+              label: 'Released from Orchard',
+              value: amount(review.orchardReleasedZat),
+            ),
           for (final recipient in review.recipients) ...[
             DetailRow(
               label: ScreenCopy.toRecipient,
               value: amount(recipient.amountZat),
               below: AddressBlock(recipient.address),
             ),
-            if (recipient.memo case final memo?) ReviewMessageRow(value: memo),
+            for (final (index, zat) in review.splitAmountsZat.indexed)
+              DetailRow(
+                label: 'Recipient note ${index + 1}',
+                value: amount(zat),
+              ),
+            if (recipient.memo case final memo?)
+              DetailRow(
+                label: ScreenCopy.memo,
+                below: Text(memoDirectionalText(memo)),
+              ),
+            if (recipient.memo != null && review.splitAmountsZat.isNotEmpty)
+              const DetailRow(label: 'Only the first note carries the memo.'),
           ],
           DetailRow(
             crossAxisAlignment: WrapCrossAlignment.start,

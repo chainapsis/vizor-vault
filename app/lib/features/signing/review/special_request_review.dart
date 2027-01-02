@@ -208,6 +208,8 @@ class SpecialRequestReview extends StatelessWidget {
     );
     final exposure = upgrade == null
         ? reviewExposure(spends, round: round)
+        : upgrade.orchardReleasedZat > 0
+        ? ScreenCopy.crossPoolDisclosure
         : null;
     final facts = <Widget>[
       ReviewFactWithWarning(

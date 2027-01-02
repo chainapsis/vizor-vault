@@ -1,4 +1,4 @@
-use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Output, Summary};
+use super::facts::{ExternalOutput, Facts, KeySwitchError as Error, Output, Split, Summary};
 
 pub(super) fn shape(nu9: bool, expiry: u32, tip: u32, splits: usize) -> Result<(), Error> {
     if !(1..=2).contains(&splits) {
@@ -103,7 +103,9 @@ pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
     for group in &f.spends {
         totals.add_inputs(group.inputs.into_iter());
     }
-    if totals.inputs.checked_sub(totals.outputs) != Some(f.fee) {
+    if totals.inputs.checked_sub(totals.outputs) != Some(f.fee)
+        || f.splits.iter().map(Split::released).sum::<u64>() > f.fee
+    {
         return Err(Error::BalanceMismatch);
     }
     if f.fee == 0 {
@@ -127,6 +129,8 @@ pub(super) fn review(f: Facts) -> Result<KeySwitchReview, Error> {
             expiry: f.expiry,
             joinsplits: f.splits.len(),
             orchard_spends: f.spends.len(),
+            orchard_released_zat: u64::try_from(f.spends.iter().map(|g| g.balance).sum::<i64>())
+                .map_err(|_| Error::BalanceMismatch)?,
             input_value: totals.inputs,
             self_upgrade_only: totals.external.is_empty(),
             external_outputs: totals.external,

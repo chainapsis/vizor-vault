@@ -174,6 +174,8 @@ class AddressVerification {
                 orchard == AddressComponentState.ownedReceive,
               AddressVerdict.ownedChange =>
                 orchard == AddressComponentState.ownedChange,
+              AddressVerdict.inconclusive =>
+                orchard == AddressComponentState.notFoundInWindow,
               AddressVerdict.foreign =>
                 orchard == AddressComponentState.foreign,
               _ => false,

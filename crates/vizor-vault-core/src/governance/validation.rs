@@ -318,7 +318,11 @@ fn validate_inner(
         return Err(GovernanceValidationError::Witness);
     }
     let fvk = &context.account_context().orchard_fvk;
-    if fvk.scope_for_address(&recipient).is_some() {
+    if context
+        .account_context()
+        .orchard_scope(&recipient)
+        .is_some()
+    {
         return Err(GovernanceValidationError::Witness);
     }
     let bindings = witness

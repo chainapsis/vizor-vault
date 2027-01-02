@@ -1629,7 +1629,13 @@ fn analyze_pool(
                     has_delegation_action = true;
                 }
 
-                if pool == ReviewPool::Ironwood && owned_scope == Some(Scope::Internal) {
+                if has_one_time
+                    && pool == ReviewPool::Ironwood
+                    && action
+                        .output()
+                        .recipient()
+                        .is_some_and(|to| account.orchard_spend_scope(&to) == Some(Scope::Internal))
+                {
                     has_base_internal_marker = true;
                 }
                 if output_value == 0 {
