@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import sys
 
@@ -31,8 +32,8 @@ class AddressResult(ctypes.Structure):
     _fields_ = [(name, ctypes.c_uint32) for name in
                 ("status", "verdict", "address_kind", "active_network", "detected_network",
                  "receiver_mask", "orchard_state", "sapling_state", "transparent_state", "unsupported_mask",
-                 "search_limit", "address_len")]
-    _fields_.append(("original_address", ctypes.c_uint8 * 512))
+                 "search_limit", "orchard_keys", "address_len")]
+    _fields_.append(("original_address", ctypes.c_uint8 * 2628))
 
 
 def main():
@@ -82,7 +83,7 @@ def main():
         function = getattr(library, name)
         function.argtypes, function.restype = arguments, result
     assert ctypes.sizeof(AddressClassification) == 20
-    assert ctypes.sizeof(AddressResult) == 560 and AddressResult.original_address.offset == 48
+    assert ctypes.sizeof(AddressResult) == 2680 and AddressResult.original_address.offset == 52
     assert ctypes.sizeof(LeaseResult) == 36
 
     def bytes_array(data):
@@ -126,6 +127,26 @@ def main():
         flow.close_camera()
         assert flow.event(flow.CAMERA_CLOSED).status == 0
         return check(flow)
+
+    header = (ROOT / "crates/vizor-vault-mobile/include/vault_mobile.h").read_text()
+    constants = dict(re.findall(r"^#define VAULT_(\w+) (\d+)u$", header, re.M))
+    hybrid = json.loads((ROOT / "fixtures/native-vault/hybrid-receive-addresses.json").read_text())
+    assert hybrid["syntheticOnly"] is True
+
+    def check_hybrid(network, code):
+        encoded = hybrid[network].encode("ascii")
+        assert len(encoded) == int(constants[f"{network.upper()}_HYBRID_ADDRESS_BYTES"])
+        flow = begin()
+        result = verify(flow, encoded)
+        try:
+            assert (result.status, result.verdict, result.active_network, result.detected_network,
+                    result.receiver_mask) == (0, 1, code, code, int(constants["ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD"]))
+            assert result.address_len == len(encoded)
+            assert bytes(result.original_address[:result.address_len]) == encoded
+            assert not any(result.original_address[result.address_len:])
+        finally:
+            flow.close()
+            ctypes.memset(ctypes.addressof(result), 0, ctypes.sizeof(result))
 
     def prepare_viewing(install, data):
         # Match the native platform boundary: protected plaintext is erased
@@ -181,6 +202,7 @@ def main():
         install_viewing(bytes(payload))
         initial_network = library.vault_network_state()
         assert (initial_network.status, initial_network.network, initial_network.epoch) == (0, 1, 1)
+        check_hybrid("mainnet", 1)
         generation, authorization = TYPES["authorize_public_testnet_fixture"](library)
         switch = library.vault_network_switch_begin(2, generation, len(generation), authorization.bytes, 32)
         ctypes.memset(authorization.bytes, 0, 32)
@@ -197,6 +219,7 @@ def main():
         assert (selected_network.status, selected_network.network) == (0, 2)
         assert selected_network.epoch == initial_network.epoch + 1
         ctypes.memset(generation, 0, len(generation))
+        check_hybrid("testnet", 2)
         vectors = json.loads(vector_path.read_text())
         manifest = json.loads(manifest_path.read_text())
         assert vectors["syntheticOnly"] is True and vectors["network"] == "testnet" and vectors["accountIndex"] == 0
@@ -226,6 +249,8 @@ def main():
                     result.detected_network, result.receiver_mask, result.orchard_state,
                     result.sapling_state, result.transparent_state, result.unsupported_mask,
                     result.search_limit) == (0, verdict, 1, 2, 2, 1, state, 0, 0, 0, 0)
+            # These vectors come from the canonical UFVK key, never the switched one.
+            assert result.orchard_keys == (0 if state == 3 else 1)
             assert bytes(result.original_address[:result.address_len]) == encoded
             assert not any(result.original_address[result.address_len:])
             assert not call({"op":"verifyaddress","handle":"00" * 32,"address":case["address"]})["ok"]
@@ -311,7 +336,8 @@ def main():
     output.write_text(json.dumps({"schema":"vault.mobile-address-abi.v3","result":"passed","syntheticOnly":True,
         "librarySha256":hashlib.sha256(Path(library._name).read_bytes()).hexdigest(),"cases":results,
         "fixtureSha256":hashlib.sha256(vector_path.read_bytes()).hexdigest(),
-        "checks":["fixed C560 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
+        "checks":["fixed C2680 verifier and C20 classifier zero-failure shapes","bounded address classification before viewing verification",
+                  "mainnet and testnet hybrid address lengths and receiver mask match the generated C header",
                   "confirmed public vault, exact returned address and external/internal/not-owned distinction",
                   "one-use address ownership with no exported handle","draft exclusion and forbidden JSON command",
                   "process viewing unavailable and staged-not-ready rejection",

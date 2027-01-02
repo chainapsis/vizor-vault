@@ -154,7 +154,7 @@ fn check_one(
             let owned = if hint.is_some() {
                 recipient == input_fvk.address_at(0u64, orchard::keys::Scope::External)
             } else {
-                input_scope = account.orchard_scope(&recipient);
+                input_scope = account.orchard_spend_scope(&recipient);
                 input_scope.is_some()
             };
             if !owned {

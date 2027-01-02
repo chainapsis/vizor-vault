@@ -224,14 +224,14 @@ fn clear_exact(lease: &VaultNativeToken) {
 fn prepare_disclosure(
     viewing: &viewing_api::SelectedDisclosureClaim,
     kind: ExportKind,
-) -> Result<Vec<u8>, VaultNativeStatus> {
+) -> Result<Zeroizing<Vec<u8>>, VaultNativeStatus> {
     let identity = viewing.identity();
     match kind {
         ExportKind::Account => {
             let message = ZeroizingExportMessage(Message::AccountExport(viewing.account_export()?));
             message
                 .0
-                .encode()
+                .encode_zeroizing()
                 .map_err(|_| VaultNativeStatus::ResponseLimit)
         }
         ExportKind::ReceiveAddress => {
@@ -241,11 +241,17 @@ fn prepare_disclosure(
             if index == [0; 11] {
                 return Err(VaultNativeStatus::Unavailable);
             }
-            let address = Zeroizing::new(account.orchard_receive_address(index));
+            // Only the switched key receives; without it there is no address.
+            let address = Zeroizing::new(
+                account
+                    .shielded_receive_address(index)
+                    .ok_or(VaultNativeStatus::Unavailable)?,
+            );
             let quantum_safe = identity
                 .prepared_pq_receive_address()
                 .ok_or(VaultNativeStatus::Unavailable)?;
             display::receive_address_display(&address, quantum_safe, account.network())
+                .map(Zeroizing::new)
                 .map_err(|_| VaultNativeStatus::ResponseLimit)
         }
     }
@@ -263,7 +269,7 @@ impl Drop for ZeroizingExportMessage {
 
 fn finish(lease: &VaultNativeToken) -> Result<VaultNativeFinishResult, VaultNativeStatus> {
     let (authorization, kind) = take_authorization(lease)?;
-    let encoded = prepare_disclosure(authorization.viewing(), kind).map(Zeroizing::new);
+    let encoded = prepare_disclosure(authorization.viewing(), kind);
     let mut encoded = match encoded {
         Ok(bytes) if !bytes.is_empty() && bytes.len() <= MAX_OUTPUT_BYTES => bytes,
         Ok(_) => {

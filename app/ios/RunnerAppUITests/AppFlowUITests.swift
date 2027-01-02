@@ -1701,7 +1701,8 @@ final class AppFlowUITests: XCTestCase {
     prepareCanonicalSigningRoundWallet()
     tap(identifier: "vault.action.scan_request")
     allowCameraIfPrompted()
-    waitForScreen(identifier: "vault.screen.review", expectedText: "Send from post-quantum funds")
+    waitForScreen(
+      identifier: "vault.screen.review", expectedText: "Send from post-quantum transparent funds")
     reveal("Your recipient and amount are public.")
     XCTAssertFalse(app.alerts["vault.test.auth.dialog"].exists)
     slideToApprove(identifier: "vault.review.approve")
@@ -2381,16 +2382,24 @@ final class AppFlowUITests: XCTestCase {
     case password(String)
   }
 
+  /// Sets Connect Vizor Wallet's one switch, which is off by default.
+  private func setPostQuantumKeys(_ include: Bool) {
+    let keys = element(identifier: "vault.account_export.quantum_safe")
+    XCTAssertTrue(keys.waitForExistence(timeout: 10))
+    if (keys.value as? String == "1") != include { tap(identifier: keys.identifier) }
+    XCTAssertEqual(keys.value as? String, include ? "1" : "0")
+  }
+
   private func tapAccountExportButton(credential: AccountExportCredential) {
     waitForScreen(
       identifier: "vault.screen.account_export",
       expectedText: "Connect Vizor Wallet"
     )
-    let action = element(identifier: "vault.account_export.shielded_only")
-    XCTAssertEqual(action.label, "Shielded only. You can add post-quantum keys later.")
-    XCTAssertTrue(action.isEnabled && waitForStableAction(identifier: action.identifier))
+    let keys = element(identifier: "vault.account_export.quantum_safe")
+    XCTAssertEqual(keys.label, "Post-quantum transparent")
+    XCTAssertTrue(keys.isEnabled && waitForStableAction(identifier: keys.identifier))
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
-    tap(identifier: action.identifier)
+    setPostQuantumKeys(false)
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
     let show = element(identifier: "vault.account_export.approve")
     XCTAssertEqual(show.label, "Show QR")
@@ -2714,7 +2723,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertEqual(selectedPINPromptCount, 0)
     if !own {
       reveal(spokenAddress(destination))
-      reveal(scenario == "sapling-p2pkh" ? "Transparent address" : "Shielded address")
+      reveal(scenario == "sapling-p2pkh" ? "Transparent" : "Shielded")
     }
     reveal(identifier: "vault.review.transaction_details")
     tap(identifier: "vault.review.transaction_details")
@@ -4135,7 +4144,7 @@ final class AppFlowUITests: XCTestCase {
   func testWalletJourneyProtectedRevealSwitch() throws {
     journeyHome()
     tap(identifier: "vault.home.connect_wallet")
-    tap(identifier: "vault.account_export.shielded_only")
+    setPostQuantumKeys(false)
     tap(identifier: "vault.account_export.approve")
     wait("Enter your PIN")
     waitForCredentialExit()
@@ -4270,7 +4279,7 @@ final class AppFlowUITests: XCTestCase {
     XCTAssertTrue(!decoded.isEmpty && element(identifier: "vault.receive_address.value").label.contains(decoded))
     try receiveAddressDockFrames().doneButton.tap()
     tap(identifier: "vault.home.connect_wallet")
-    tap(identifier: "vault.account_export.quantum_safe")
+    setPostQuantumKeys(true)
     tap(identifier: "vault.account_export.approve")
     wait("Enter your PIN")
     XCTAssertFalse(element(identifier: "vault.screen.account_qr").exists)
@@ -5890,7 +5899,8 @@ final class AppFlowUITests: XCTestCase {
       reveal(address)
       XCTAssertEqual(element(address).label, address)
       if name == "rotated_external" { reveal(walletName) }
-      reveal("Shielded")
+      // The public vectors come from the canonical UFVK keys.
+      reveal(name == "other_account" ? "Shielded" : "Shielded · old keys")
       XCTAssertFalse(element("\(walletName) · Zcash testnet").exists)
       if name != "rotated_external" {
         XCTAssertFalse(element("This address belongs to \(walletName)").exists)

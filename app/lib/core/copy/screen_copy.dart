@@ -26,23 +26,26 @@ abstract final class ScreenCopy {
   static String shieldedReceiveWallet(String wallet) => '$wallet · shielded';
   static String postQuantumReceiveWallet(String wallet) =>
       '$wallet · transparent';
+
+  // The one table that names an address or its funds. Shielded funds on new
+  // keys and standard transparent ones carry no qualifier; the other three do.
   static const shieldedAddressKind = 'Shielded';
-  static const postQuantumAddressKind = 'Post-quantum';
-  static const postQuantumKeys = 'Shielded + post-quantum keys';
-  static const postQuantumPublic = 'Post-quantum payments are public on chain.';
+  static const shieldedOldKeysKind = 'Shielded · old keys';
+  static const shieldedHybridKind = 'Shielded · Hybrid';
+  static const postQuantumAddressKind = 'Transparent · Post-quantum';
+  static const postQuantumTransparent = 'Post-quantum transparent';
+  static const postQuantumTransparentDetail =
+      'Turn on only if you need a transparent address.';
   static const showQr = 'Show QR';
-  static const shieldedOnly = 'Shielded only';
-  static const addKeysLater = 'You can add post-quantum keys later.';
   static const chooseAccountQr =
       'Choose what to include in the QR. Tap Show QR, then confirm.';
-  static const carriesShielded = 'Shielded';
-  static const carriesPostQuantumKeys = 'Post-quantum keys';
   static const networkLabel = 'Network';
-  static const postQuantumAddress = 'Post-quantum address';
-  static const moveToPostQuantumFunds = 'Move to post-quantum funds';
+  static const moveToPostQuantumFunds =
+      'Move to post-quantum transparent funds';
   static const withdrawFromPostQuantumFunds =
-      'Withdraw from post-quantum funds';
-  static const sendFromPostQuantumFunds = 'Send from post-quantum funds';
+      'Withdraw from post-quantum transparent funds';
+  static const sendFromPostQuantumFunds =
+      'Send from post-quantum transparent funds';
   static const sendFromTransparentFunds = 'Send from transparent funds';
   static const sendFromMixedFunds = 'Send from mixed funds';
   static const withdrawFromMixedFunds = 'Withdraw from mixed funds';
@@ -50,11 +53,11 @@ abstract final class ScreenCopy {
   static const paymentToOwnAddress = 'Payment to your own address';
   static const toOwnAddress = 'To your own address';
   static const postQuantumOwnPaymentCheckedAtSigning =
-      'Vault checks that payments to your own post-quantum addresses use your keys when you sign.';
+      'Vault checks that payments to your own post-quantum transparent addresses use your keys when you sign.';
   static const postQuantumAddressNotOwnedTitle =
-      "Post-quantum address doesn't match";
+      "Post-quantum transparent address doesn't match";
   static const postQuantumFundsMoveInNote =
-      'Post-quantum funds are public. Moving them out costs a higher fee.';
+      'These funds will be public on chain.';
   static const postQuantumFundsShieldNote =
       'This move is public. Once shielded, your funds stay private.';
   static const postQuantumFundsMoveOutNote =
@@ -247,7 +250,6 @@ abstract final class ScreenCopy {
   static const verifiedThisAccount = 'Verified as this account';
   static const votingRoundLabel = 'Voting round';
   static const memoDataDetails = 'Data · see transaction details';
-  static const saplingAddress = 'Sapling address';
   static String intentTo(String type) => 'To · $type';
   static String intentMemo(int index) => 'Memo $index';
   static String toRecipientCount(int count) => 'To $count recipients';
@@ -291,7 +293,6 @@ abstract final class ScreenCopy {
   static const scanReceiveAddressInVizor = 'Scan an address';
   static const addressQrOnly = 'Open Receive in Vizor Wallet.';
   static const addressResultType = 'Type';
-  static const addressResultShielded = 'Shielded';
   static const addressResultWallet = 'Vault';
   static const changeAddress = 'This is a change address';
   static const checkReceivingAddress = 'Check this receiving address';
@@ -312,6 +313,8 @@ abstract final class ScreenCopy {
       'Show a receiving address from Vizor Wallet instead.';
   static const addressInconclusiveWithUnsupportedBody =
       "This phone couldn't confirm the public option and can't check every other option. Check the account and full address in Vizor Wallet before using it.";
+  static const addressHybridInconclusiveBody =
+      "Vault can only confirm the first 256 hybrid receiving addresses. Use a receiving address shown in Vizor Wallet.";
   static const addressInconclusiveBody =
       "This phone couldn't confirm the public option. Check the account in Vizor Wallet, or use a shielded receiving address.";
   static const addressPartialBody =
@@ -489,6 +492,7 @@ abstract final class ScreenCopy {
   static const shieldedPayment = 'Shielded payment';
   static const toRecipient = 'To recipient';
   static const networkFee = 'Network fee';
+  static const feeBelowStandardWarning = 'Lower than the usual network fee';
   static const feeAboveStandardWarning = 'Higher than the usual network fee';
   static const changeIndexUnusualWarning =
       'Change returns to an address a wallet restore may not find.';
@@ -498,6 +502,9 @@ abstract final class ScreenCopy {
   static String amountSemantics(String label, String amount) =>
       '$label, $amount';
   static String fullAddress(String address) => 'Full address, $address';
+  static const showFullMemo = 'Show full memo';
+  static const showFullAddress = 'Show full address';
+  static const hideFullAddress = 'Hide full address';
   static const rawMemoBytes = 'Raw memo bytes';
   static const amount = 'Amount';
   static String transactionCount(int count) => '$count transactions';
@@ -645,6 +652,9 @@ abstract final class ScreenCopy {
   static const unreadableQrRefusal = 'Vault can’t read this QR';
   static const unreadableQrRefusalDetail =
       'Part of the code was damaged or missed. On Vizor Wallet, show the request again, then scan it from the start.';
+  static const hybridNotSupportedTitle = 'Unsupported shielded format';
+  static const hybridNotSupportedDetail =
+      'Vault can’t verify this type of shielded transaction yet. Create a new request in Vizor Wallet using a supported format.';
   static const unreviewableMemoRefusal = 'Vault can’t review a hidden memo';
   static const unreviewableMemoRefusalDetail =
       'Vault won’t sign a request with a hidden memo. $prepareNewRequest';

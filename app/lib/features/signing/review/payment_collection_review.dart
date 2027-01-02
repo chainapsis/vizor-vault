@@ -16,8 +16,6 @@ import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_window_layout.dart';
 import '../../wallet/state/account_display_name_controller.dart';
-import 'review_details_components.dart'
-    show ReviewInputAddressBadge, ReviewInputAddressKind;
 import 'review_presentation.dart';
 import 'payment_details_screen.dart';
 import 'review_action_amount.dart';
@@ -199,14 +197,12 @@ class PaymentCollectionReview extends StatelessWidget {
           ? ScreenCopy.toOwnAddress
           : 'Recipient $recipientNumber',
       subtitle: compactReviewAddress(output.address),
-      trailingBelow: postQuantum
-          ? const ReviewInputAddressBadge(
-              kind: ReviewInputAddressKind.postQuantum,
-            )
-          : PoolBadge(
-              shielded: output.pool != SpendPool.transparent,
-              label: reviewPoolName(output.pool),
-            ),
+      trailingBelow: PoolBadge(
+        shielded: output.pool != SpendPool.transparent,
+        label: postQuantum
+            ? ScreenCopy.postQuantumAddressKind
+            : reviewPoolName(output.pool),
+      ),
       trailing: round.network.amount(output.amountZat),
       onTap: () => openPage(
         (back) => _PaymentCollectionItem(
@@ -225,17 +221,13 @@ class PaymentCollectionReview extends StatelessWidget {
                   ? ScreenCopy.verifiedThisAccount
                   : claimedOwn
                   ? ScreenCopy.paymentToOwnAddress
-                  : postQuantum
-                  ? ScreenCopy.postQuantumAddress
-                  : output.addressKind == SpendAddressKind.tex
-                  ? ScreenCopy.texAddress
-                  : output.pool == SpendPool.transparent
-                  ? ScreenCopy.transparentAddress
-                  : ScreenCopy.shieldedAddress,
+                  : reviewRecipientKind(
+                      addressKind: output.addressKind,
+                      transparent: output.pool == SpendPool.transparent,
+                    ),
               address: output.address,
               transparentAlias: output.transparentAlias,
               transparent: output.pool == SpendPool.transparent,
-              postQuantum: postQuantum,
               addressIdentifier: VaultSemanticIds.reviewOutputAddress(index),
             ),
             if (claimedOwn) ...[

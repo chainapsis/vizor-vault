@@ -108,7 +108,7 @@ fn stage_fixture(source: &Path, destination: &Path) -> Result<()> {
         .as_str()
         .context("producer canonical UFVK")?;
     verify_account_provenance(label, producer, producer_ufvk, &account)?;
-    let account_bytes = Message::AccountExport(account.clone()).encode()?;
+    let account_bytes = Message::AccountExport(account.clone()).encode_zeroizing()?;
     let Message::AccountExport(source_account) =
         Message::decode_for_kind(MessageKind::Account, &fs::read(source.join("account.pb"))?)?
     else {

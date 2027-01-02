@@ -101,3 +101,18 @@ SemanticsFinder vaultSemanticsControl(String identifier) =>
       describeMatch: (plurality) =>
           '${plurality.name} control with semantic identifier "$identifier"',
     );
+
+/// Sets the one switch on Connect Vizor Wallet, so a test asks for the
+/// account QR it means.
+Future<void> setAccountQrPostQuantumKeys(
+  WidgetTester tester,
+  bool include,
+) async {
+  final control = vaultControl(VaultSemanticIds.accountExportPostQuantum);
+  if (tester.widget<Semantics>(control).properties.toggled == include) return;
+  await tester.ensureVisible(control);
+  await tester.pumpAndSettle();
+  await tester.tap(control);
+  await tester.pumpAndSettle();
+  expect(tester.widget<Semantics>(control).properties.toggled, include);
+}

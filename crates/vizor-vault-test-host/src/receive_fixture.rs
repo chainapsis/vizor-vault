@@ -14,6 +14,32 @@ use zcash_keys::{
 use zcash_protocol::consensus::Network;
 use zip32::{AccountId, DiversifierIndex};
 
+/// Derive the first external hybrid receiver from a public test account.
+pub fn hybrid_receive_address(
+    account: &vizor_vault_core::signing_account::SigningAccountContext,
+) -> Result<String> {
+    use orchard::{hardware_wallet::bonsai_viewing_key, keys::FullViewingKey};
+    use zcash_keys::hybrid::HybridViewingKey;
+    use zcash_protocol::consensus::NetworkType;
+
+    let export = account.account_export();
+    let keys = export
+        .shielded_pq_keys
+        .as_ref()
+        .context("missing shielded PQ keys")?;
+    let legacy = FullViewingKey::from_bytes(&account.account_context().orchard_fvk_bytes())
+        .context("invalid Orchard FVK")?;
+    let switched_fvk =
+        bonsai_viewing_key(&legacy, &keys.public_key).context("invalid switched FVK")?;
+    let network = match export.network {
+        NetworkId::Mainnet => NetworkType::Main,
+        NetworkId::Testnet => NetworkType::Test,
+    };
+    Ok(HybridViewingKey::new(switched_fvk)
+        .receiver_at(0u32, Scope::External)
+        .encode(network))
+}
+
 fn fixture_for(
     network_id: NetworkId,
     account_bytes: &[u8],

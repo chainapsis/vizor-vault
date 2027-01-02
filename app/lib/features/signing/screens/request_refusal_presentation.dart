@@ -118,6 +118,11 @@ RequestRefusalPresentation? requestRefusalPresentation(
     ResultTone.danger,
     detail: ScreenCopy.requestSizeRefusalDetail,
   ),
+  ControllerMessageCode.hybridNotSupported => _refusal(
+    ScreenCopy.hybridNotSupportedTitle,
+    ResultTone.warn,
+    detail: ScreenCopy.hybridNotSupportedDetail,
+  ),
   ControllerMessageCode.unreviewableMemo => _refusal(
     ScreenCopy.unreviewableMemoRefusal,
     ResultTone.warn,

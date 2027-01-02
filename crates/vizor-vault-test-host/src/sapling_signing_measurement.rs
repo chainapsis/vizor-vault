@@ -168,7 +168,7 @@ pub fn package_app_case(output: &Path, case: &str, destination: &str) -> Result<
     let root = output.join(case);
     std::fs::create_dir(&root)?;
     std::fs::create_dir(root.join("rounds"))?;
-    let account_bytes = vizor_vault_protocol::Message::AccountExport(export).encode()?;
+    let account_bytes = vizor_vault_protocol::Message::AccountExport(export).encode_zeroizing()?;
     let case_bytes = serde_json::to_vec_pretty(&case_json)?;
     let review_bytes = serde_json::to_vec_pretty(&review_json)?;
     let projection_bytes = serde_json::to_vec_pretty(&projection)?;
@@ -596,15 +596,7 @@ pub fn measure_capture_for_branch(
     params: Option<&Path>,
     capture: Option<&Path>,
 ) -> Result<Value> {
-    let target = match branch {
-        vizor_vault_core::SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
-        vizor_vault_core::SupportedConsensusBranch::Nu7 => {
-            crate::fixture::synthetic_nu7_target_height(network)
-        }
-        vizor_vault_core::SupportedConsensusBranch::Nu8 => {
-            crate::fixture::synthetic_nu8_target_height(network)
-        }
-    }?;
+    let target = crate::fixture::synthetic_target_height(network, branch)?;
     let original = build_notes_with_version(network, spends, destination, None, target, version)?;
     measure_original(network, spends, destination, original, params, capture)
 }
@@ -1111,18 +1103,7 @@ mod tests {
                 vizor_vault_core::SupportedConsensusBranch::Nu7,
                 vizor_vault_core::SupportedConsensusBranch::Nu8,
             ] {
-                let target = match branch {
-                    vizor_vault_core::SupportedConsensusBranch::Nu6_3 => {
-                        synthetic_nu6_3_target_height(network)
-                    }
-                    vizor_vault_core::SupportedConsensusBranch::Nu7 => {
-                        crate::fixture::synthetic_nu7_target_height(network)
-                    }
-                    vizor_vault_core::SupportedConsensusBranch::Nu8 => {
-                        crate::fixture::synthetic_nu8_target_height(network)
-                    }
-                }
-                .unwrap();
+                let target = crate::fixture::synthetic_target_height(network, branch).unwrap();
                 for destination in [
                     Destination::Transparent,
                     Destination::OwnedTransparent,
@@ -1160,18 +1141,7 @@ mod tests {
                 vizor_vault_core::SupportedConsensusBranch::Nu7,
                 vizor_vault_core::SupportedConsensusBranch::Nu8,
             ] {
-                let target = match branch {
-                    vizor_vault_core::SupportedConsensusBranch::Nu6_3 => {
-                        synthetic_nu6_3_target_height(network)
-                    }
-                    vizor_vault_core::SupportedConsensusBranch::Nu7 => {
-                        crate::fixture::synthetic_nu7_target_height(network)
-                    }
-                    vizor_vault_core::SupportedConsensusBranch::Nu8 => {
-                        crate::fixture::synthetic_nu8_target_height(network)
-                    }
-                }
-                .unwrap();
+                let target = crate::fixture::synthetic_target_height(network, branch).unwrap();
                 for destination in [
                     Destination::ExternalIronwood,
                     Destination::Transparent,
@@ -1540,18 +1510,7 @@ mod tests {
                 vizor_vault_core::SupportedConsensusBranch::Nu7,
                 vizor_vault_core::SupportedConsensusBranch::Nu8,
             ] {
-                let target = match branch {
-                    vizor_vault_core::SupportedConsensusBranch::Nu6_3 => {
-                        synthetic_nu6_3_target_height(network)
-                    }
-                    vizor_vault_core::SupportedConsensusBranch::Nu7 => {
-                        crate::fixture::synthetic_nu7_target_height(network)
-                    }
-                    vizor_vault_core::SupportedConsensusBranch::Nu8 => {
-                        crate::fixture::synthetic_nu8_target_height(network)
-                    }
-                }
-                .unwrap();
+                let target = crate::fixture::synthetic_target_height(network, branch).unwrap();
                 let original = mixed_original(network, target, 0);
                 assert_eq!(*original.global().consensus_branch_id(), u32::from(branch));
                 let mut words = [0; 24];
@@ -1649,16 +1608,7 @@ mod tests {
                 SupportedConsensusBranch::Nu7,
                 SupportedConsensusBranch::Nu8,
             ] {
-                let target = match branch {
-                    SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
-                    SupportedConsensusBranch::Nu7 => {
-                        crate::fixture::synthetic_nu7_target_height(network)
-                    }
-                    SupportedConsensusBranch::Nu8 => {
-                        crate::fixture::synthetic_nu8_target_height(network)
-                    }
-                }
-                .unwrap();
+                let target = crate::fixture::synthetic_target_height(network, branch).unwrap();
                 let mut words = [0; 24];
                 words[23] = 102;
                 let material = VaultDraft::restore_for_network(&words, network)

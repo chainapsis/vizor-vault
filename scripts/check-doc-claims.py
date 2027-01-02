@@ -21,6 +21,7 @@ EXPORT = "crates/vizor-vault-core/src/bonsai/keys.rs"
 REVEAL = "crates/vizor-vault-mobile/src/viewing_api/reveal_flow.rs"
 STORE = "crates/vizor-vault-store/src/multi_wallet/mod.rs"
 SPEND = "crates/vizor-vault-core/src/spend.rs"
+SPEND_POOLS = "crates/vizor-vault-core/src/spend/pools.rs"
 ANDROID = "app/android/app/src/main/kotlin/com/keplr/vizor/vault/AndroidWalletSession.kt"
 IOS = "app/ios/Runner/VaultStore.swift"
 ADMISSION = "app/lib/core/native/credential_admission_failure.dart"
@@ -130,7 +131,10 @@ def inflow(root):
     one(block(source, SPEND, "pub enum SpendError {"), r"^ +OrchardInflow,", SPEND)
     require(block(source, SPEND, "fn require_no_orchard_inflow("), SPEND,
             "if output_zat > input_zat { Err(SpendError::OrchardInflow) } else { Ok(()) }")
-    require(source, SPEND, "if pool == ReviewPool::Orchard { require_no_orchard_inflow(input_zat, output_zat)?; }")
+    require(block(source, SPEND, "fn validate_pool_balance("), SPEND,
+            "if pool == ReviewPool::Orchard { require_no_orchard_inflow(input_zat, output_zat)?; }")
+    require(block(read(root, SPEND_POOLS), SPEND_POOLS, "pub(super) fn analyze_pool("), SPEND_POOLS,
+            "validate_pool_balance(pool, input_zat, output_zat, declared)?;")
 
 
 def admission(root):

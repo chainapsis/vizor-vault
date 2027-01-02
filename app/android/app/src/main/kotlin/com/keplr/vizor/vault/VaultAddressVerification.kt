@@ -21,7 +21,7 @@ internal class VaultAddressVerification private constructor(
     private val activeNetwork: Int, private val detectedNetwork: Int,
     private val receiverMask: Int, private val orchardState: Int,
     private val saplingState: Int, private val transparentState: Int, private val unsupportedMask: Int,
-    private val searchLimit: Int, private val address: ByteArray,
+    private val searchLimit: Int, private val orchardKeys: Int, private val address: ByteArray,
 ) : AutoCloseable {
     fun presentation(handle: String): Map<String, Any> = mapOf(
         "handle" to handle, "accountIndex" to 0,
@@ -31,6 +31,7 @@ internal class VaultAddressVerification private constructor(
         "detectedNetwork" to addressNetworkLabels.getValue(detectedNetwork),
         "receiverMask" to receiverMask,
         "orchardState" to addressComponentStateLabels.getValue(orchardState),
+        "orchardKeys" to addressOrchardKeysLabels.getValue(orchardKeys),
         "saplingState" to addressComponentStateLabels.getValue(saplingState),
         "transparentState" to addressComponentStateLabels.getValue(transparentState),
         "unsupportedMask" to unsupportedMask, "searchLimit" to searchLimit,
@@ -39,23 +40,26 @@ internal class VaultAddressVerification private constructor(
     override fun close() { address.fill(0) }
 
     companion object {
-        private const val PACKET_BYTES = 560
-        private const val HEADER_BYTES = 48
+        private const val PACKET_BYTES = 2680
+        private const val HEADER_BYTES = 52
 
         /** Rust binds the address and network to the check; this bounds the copy. */
         fun parse(packet: ByteArray): VaultAddressVerification {
             if (packet.size != PACKET_BYTES) failClosed()
             val fields = packet.packetReader()
             val status = fields.int
-            val values = IntArray(11) { fields.int }
+            val values = IntArray(12) { fields.int }
             if (status != 0) throw VaultFailure(addressVerificationFailure(status))
             val verdict = values[0]; val kind = values[1]; val active = values[2]
             val detected = values[3]; val receivers = values[4]; val orchard = values[5]
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
-            val limit = values[9]; val count = values[10]
-            if (count !in 1..PACKET_BYTES - HEADER_BYTES) failClosed()
+            val limit = values[9]; val keys = values[10]; val count = values[11]
+            if (receivers == VaultAddressConstants.ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD) {
+                if (active !in 1..2 || !((detected == 1 && count == VaultAddressConstants.MAINNET_HYBRID_ADDRESS_BYTES) ||
+                        (detected == 2 && count == VaultAddressConstants.TESTNET_HYBRID_ADDRESS_BYTES))) failClosed()
+            } else if (count !in 1..512) failClosed()
             return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
-                sapling, transparent, unsupported, limit, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
+                sapling, transparent, unsupported, limit, keys, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
         }
     }
 }

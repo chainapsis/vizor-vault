@@ -16,6 +16,8 @@ const ACCOUNT: &[u8] =
 const CURRENT_ACCOUNT: &[u8] = include_bytes!(
     "../../../fixtures/hash-domains-v1/native-producer-roundtrip/testnet-ordinary/account-export.pb"
 );
+const SHIELDED_ACCOUNT: &[u8] =
+    include_bytes!("../../../fixtures/sapling-viewing-account/testnet-shielded-pq.pb");
 const VAULT_REQUEST: &[u8] =
     include_bytes!("../../../fixtures/hash-domains-v1/native-vault/request.pb");
 const ACCOUNT_FRAGMENT_DATA_BYTES: usize = 400;
@@ -62,7 +64,7 @@ pub fn write_account_fixture(destination: &Path) -> Result<()> {
 
 /// Write the canonical unnamed identity fixture for the public synthetic vault.
 /// This is not the runtime selected-slot export: native account QR evidence
-/// must independently check its selected name and exact six-key plain map.
+/// must independently check its selected name and exact shielded disclosure.
 pub fn write_vault_compiled_account_fixture(destination: &Path) -> Result<()> {
     fs::create_dir_all(destination)?;
     fs::write(
@@ -585,7 +587,7 @@ pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> 
     let message = Message::decode_for_kind(MessageKind::Account, original)
         .context("decode account export")?;
     ensure!(
-        message.encode()? == original,
+        message.encode_zeroizing()?.as_slice() == original,
         "account export is not canonical"
     );
     let Message::AccountExport(envelope) = &message else {
@@ -594,7 +596,9 @@ pub fn verify_account_export_frames(path: &Path, original: &[u8]) -> Result<()> 
     vizor_vault_core::AccountContext::from_account_export(envelope)
         .context("validate paired viewing components")?;
     let base = Message::AccountExport(envelope.clone());
-    let base_bytes = base.encode().context("encode canonical base account")?;
+    let base_bytes = base
+        .encode_zeroizing()
+        .context("encode canonical base account")?;
     ensure!(
         matches!(
             Message::decode_for_kind(MessageKind::Account, &base_bytes)?,
@@ -623,18 +627,20 @@ pub fn verify_vault_account_context_frames_named(
 ) -> Result<()> {
     let known = synthetic_vault_account_context_named(display_name)?;
     ensure!(
-        expected == known,
+        expected == known.as_slice(),
         "expected account PROTOBUF differs from the public entropy-zero protected-vault context"
     );
     verify_account_export_frames(path, &known)
 }
 
 #[cfg(test)]
-fn synthetic_vault_account_context() -> Result<Vec<u8>> {
+fn synthetic_vault_account_context() -> Result<zeroize::Zeroizing<Vec<u8>>> {
     synthetic_vault_account_context_named(None)
 }
 
-fn synthetic_vault_account_context_named(display_name: Option<&str>) -> Result<Vec<u8>> {
+fn synthetic_vault_account_context_named(
+    display_name: Option<&str>,
+) -> Result<zeroize::Zeroizing<Vec<u8>>> {
     let material = synthetic_vault_material()?;
     let mut paired_account = material
         .account_export()
@@ -644,7 +650,7 @@ fn synthetic_vault_account_context_named(display_name: Option<&str>) -> Result<V
             .with_display_name(Some(name.to_owned()))
             .map_err(|_| anyhow::anyhow!("attach public account export display name"))?;
     }
-    Ok(Message::AccountExport(paired_account).encode()?)
+    Ok(Message::AccountExport(paired_account).encode_zeroizing()?)
 }
 
 fn synthetic_vault_material() -> Result<VaultMaterial> {
@@ -661,7 +667,7 @@ fn synthetic_vault_material() -> Result<VaultMaterial> {
 }
 
 #[cfg(test)]
-fn foreign_synthetic_vault_account_context() -> Result<Vec<u8>> {
+fn foreign_synthetic_vault_account_context() -> Result<zeroize::Zeroizing<Vec<u8>>> {
     use sha2::{Digest, Sha256};
 
     let entropy = [1_u8; 32];
@@ -687,10 +693,11 @@ fn foreign_synthetic_vault_account_context() -> Result<Vec<u8>> {
     let account = material
         .account_export()
         .map_err(|_| anyhow::anyhow!("derive foreign public account export"))?;
-    Ok(Message::AccountExport(account).encode()?)
+    Ok(Message::AccountExport(account).encode_zeroizing()?)
 }
 
-fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, Vec<u8>)> {
+fn synthetic_vault_compiled_account()
+-> Result<(VaultMaterial, AccountExport, zeroize::Zeroizing<Vec<u8>>)> {
     let material = synthetic_vault_material()?;
     let compiled = material
         .account_export()
@@ -709,20 +716,23 @@ fn synthetic_vault_compiled_account() -> Result<(VaultMaterial, AccountExport, V
     ensure!(
         compiled.display_name.is_none()
             && compiled.pq_keys.is_none()
-            && compiled == frozen
+            && compiled.shielded_pq_keys.is_some()
+            && compiled.same_account_and_fingerprint(&frozen)
+            && SHIELDED_ACCOUNT.len() == canonical.len() + 144
+            && SHIELDED_ACCOUNT.starts_with(canonical)
             && Message::AccountExport(compiled.clone())
-                .encode()?
+                .encode_zeroizing()?
                 .as_slice()
-                == canonical,
+                == SHIELDED_ACCOUNT,
         "public BIP39 projection differs from the canonical current fixture"
     );
-    let bytes = Message::AccountExport(compiled.clone()).encode()?;
+    let bytes = Message::AccountExport(compiled.clone()).encode_zeroizing()?;
     let Message::AccountExport(decoded) = Message::decode_for_kind(MessageKind::Account, &bytes)?
     else {
         anyhow::bail!("compiled protected-vault fixture is not an account message");
     };
     ensure!(
-        decoded == compiled && Message::AccountExport(decoded).encode()? == bytes,
+        decoded == compiled && Message::AccountExport(decoded).encode_zeroizing()? == bytes,
         "compiled protected-vault fixture is not canonical"
     );
     Ok((material, compiled, bytes))
@@ -906,7 +916,7 @@ fn verify_frames(
                 "unexpected frames after completion"
             );
             ensure!(
-                message.encode()? == original,
+                message.encode_zeroizing()?.as_slice() == original,
                 "decoded message differs from original public fixture"
             );
             complete = true;

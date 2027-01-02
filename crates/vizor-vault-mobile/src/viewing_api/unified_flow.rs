@@ -7,7 +7,6 @@
 
 use super::{admission::*, lifecycle::*, private_work::*, *};
 use crate::{address_api, native_api, unified_scan_api};
-use vizor_vault_core::address_check::MAX_SCANNED_ADDRESS_BYTES;
 
 pub const LIFECYCLE_UNIFIED_SCAN_START: u32 = 47;
 /// The request candidate's source capture was fenced and drained.
@@ -178,7 +177,7 @@ pub unsafe extern "C" fn vault_flow_code_named(bytes: *const u8, len: usize) -> 
 fn unified_refusal_status(status: u32) -> bool {
     matches!(
         status,
-        1 | 3 | 8 | 11 | 13 | 19 | 20 | 21 | 22 | 23 | 26 | 27 | 28 | 29 | 30 | 31 | 35
+        1 | 3 | 8 | 11 | 13 | 19 | 20 | 21 | 22 | 23 | 26 | 27 | 28 | 29 | 30 | 31 | 35 | 37
     )
 }
 
@@ -201,6 +200,7 @@ fn unified_refusal_status_for_name(name: &str) -> u32 {
         VaultNativeStatus::MixedPurpose,
         VaultNativeStatus::ExpiryOutOfRange,
         VaultNativeStatus::UnreviewableMemo,
+        VaultNativeStatus::HybridNotSupported,
     ] {
         if status.refusal_name() == Some(name) {
             return status as u32;

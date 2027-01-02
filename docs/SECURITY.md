@@ -16,13 +16,13 @@ Evidence must be classified by the layer actually exercised (Rust unit/integrati
 
 | Boundary | Vizor Vault guarantees | Wallet or user responsibility |
 | --- | --- | --- |
-| Offline validation | Vault checks each partially created Zcash transaction (PCZT) against the selected account, network and supported transaction rules. | The wallet must check live chain state, including height, accepted Merkle roots and whether inputs remain unspent. |
+| Offline validation | Vault checks each partially created Zcash transaction (PCZT) or HWKS request against the selected account, network and supported transaction rules. | The wallet must check live chain state, including height, accepted Merkle roots and whether inputs remain unspent. |
 | Pool policy | Vault rejects valued external Sapling recipients, nonempty Sapling bundles with no positive input or a net inflow, and net inflows to Orchard. | The wallet must build a supported transaction. The user must check that the proposed movement between pools is intentional. |
 | Post-quantum ownership | After approval and seed unlock, Vault derives the keys for all post-quantum inputs and outputs claimed as its own. It checks their commitments before signing any member. | Review reflects the request’s ownership claims. The user must verify external destinations, since an address alone cannot establish the recipient’s identity. |
 | Payment approval | Review makes each external recipient, amount and fee available from the parsed payments. A summary may abbreviate an address or group recipients. | Open the details to compare full addresses and amounts with the intended payment and check the fee before approval. |
 | Air gap | QR codes are the only product data channel. Vault treats scanned data as untrusted. | The user must keep the device offline and protect its screen. App permissions cannot establish device isolation. |
 | Secret handling | Seeds and spending keys stay out of Dart. Each layer must clear its owned mutable secret buffers. | Protect the device and backup. Flutter handles transient credentials, BIP39 passphrases and recovery words. Erasure of every runtime copy cannot be guaranteed. |
-| Signature release | Locking Vault ends local access to the response. Vault cannot recall a signature already copied from the QR. | The wallet must generate proofs, broadcast and track confirmations. A signature alone guarantees neither acceptance nor settlement. |
+| Signature release | Locking Vault ends local access to the response. Vault cannot recall a signature already copied from the QR. | The wallet must verify device authorizations, generate the remaining transaction proofs, broadcast and track confirmations. A signature alone guarantees neither acceptance nor settlement. |
 
 ## Wallet custody and authorization
 
@@ -76,13 +76,15 @@ Rust holds the raw shielded-only account body or a rendered post-quantum account
 
 ### Account profile and disclosure
 
-The [account QR](../crates/vizor-vault-protocol/PROTOCOL.md#account) (kind 1) discloses the unified full viewing key (UFVK), network, ZIP 32 seed fingerprint, account commitment and account name. Choosing **Shielded + post-quantum keys** also includes one public key (`ACCOUNT_QR_PQ_KEYS = 1`, index 0) and its binding signature. For the base account, Vault uses a valid whole-grapheme prefix of the stored name within 64 UTF-8 bytes when available. Otherwise, and for passphrase accounts, Vault derives a device-local label. Treat both exports as private wallet data. Spending keys and seeds never leave native custody.
+The [account QR](../crates/vizor-vault-protocol/PROTOCOL.md#account) (kind 1) discloses the unified full viewing key (UFVK), network, ZIP 32 seed fingerprint, account commitment and account name. Both export modes always include AccountExport field 25 (`shielded_pq_keys`), which contains the 36-byte Bonsai Lite public key, a 32-byte private viewing trapdoor secret and a 64-byte binding signature. Vault verifies the signature from transparent child 0/0 before using the switched viewing key. **My address** uses the switched key. PCZT output review recognizes both viewing keys. HWKS displays external recipients without claiming ownership. Input authorization remains bound to the spending key for the selected pool and request type. Turning on **Post-quantum transparent** also includes one public key (`ACCOUNT_QR_PQ_KEYS = 1`, index 0) and its binding signature. For the base account, Vault uses a valid whole-grapheme prefix of the stored name within 64 UTF-8 bytes when available. Otherwise, and for passphrase accounts, Vault derives a device-local label. Treat both exports as private wallet data. Spending keys and seeds never leave native custody.
 
 The vault ID shown under the vault name encodes the first four bytes of the selected account’s ZIP 32 seed fingerprint in order as uppercase hex (`XXXX XXXX`). The same seed gives the same ID across networks and after recovery. Another BIP39 passphrase can change it, but short IDs can collide. The first byte selects the fallback avatar when there is no saved avatar. Use these cues only for recognition. The display lookup returns the short ID, avatar and name without the rest of the fingerprint.
 
 ### Receive address verification
 
-The shielded receive address comes from the viewing identity. Rust prepares the index-0 post-quantum address from the seed while constructing that identity. Opening **My address** requires an open vault and no fresh credential prompt. Flutter receives both addresses and QR matrices together. Its shielded prefix check validates display format only. Native verification determines ownership when checking a scanned address.
+The shielded receive address comes from the viewing identity. On Mainnet and Testnet alike, Rust derives it from the switched key only and shows no address when that key is missing. It never falls back to the canonical UFVK key. Rust prepares the index-0 post-quantum address from the seed while constructing that identity. Opening **My address** requires an open vault and no fresh credential prompt. Flutter receives both addresses and QR matrices together. Its shielded prefix check validates display format only. Native verification determines ownership when checking a scanned address, and names which of the two keys owns a shielded receiver.
+
+Vault checks both parts of a hybrid receiver against the switched viewing key. It confirms external receiving indices 0 through 255 only. Higher indices are inconclusive because the companion wallet may not scan them. HWKS rejects internal and out-of-window hybrid receivers of this account as payment destinations. Upstream must finalize the key-derivation domain constants before Mainnet deployment.
 
 ### Scoped Sapling signing responses
 
@@ -142,4 +144,12 @@ Vault may warn when OS radio/network indicators are active, while treating Airpl
 
 ## Offline app and offline device
 
-QR is the sole product data channel. No network sync, RPC, proving, broadcast, telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport is permitted. Production builds exclude test custody and E2E actors.
+Vault supports NU9 Key Switch and shielded payment requests for Mainnet and Testnet identities. Mainnet deployment waits for NU9 activation. HWKS v16 carries no network, so the selected account determines the ZIP 32 coin type and recipient network. The signing round must match that account and network. Regtest is available only for raw HWKS.
+
+HWKS payments must have one shielded recipient and no transparent or PQ transparent inputs or outputs. Vault rejects change memos. For HWKS v16 hybrid payments, Vault derives the change address and checks the reconstructed transaction sighash using the supplied note keys and payload hashes. This does not verify that the wallet made those keys recoverable by the receiver. Sender OVK recovery of hybrid change (kind 4) allows the wallet to detect and read the note. Spending it also requires the companion wallet library to index its tree position and nullifier.
+
+For v7 PCZT, [branch validation](../crates/vizor-vault-core/src/consensus_branch.rs) requires an activation height for the exact branch and an expiry at or above that height. Without a published NU9 height, Vault refuses NU9 PCZT. For HWKS, [offline preparation](../crates/vizor-vault-store/src/native_vault.rs) requires the NU9 branch and expiry strictly above the local NU9 activation height, using the NU8 height while NU9 is unpublished. This floor cannot establish live chain height. Both paths reject zero and heights of 500,000,000 or more as out of range.
+
+After approval, [Key Switch authorization](../crates/vizor-vault-core/src/shielded_pq/authorize.rs) synthesizes the witness and generates a Hinoki authorization proof on the device. The wallet verifies it against the complete transaction. Independent Hinoki review and verification of erasure of witness advice containing `sk` and prover working memory on every exit remain separate security work.
+
+QR is the sole product data channel. No network sync, RPC, proving beyond the Key Switch authorization proof, broadcast, telemetry, remote crash upload, WebView, deep-link import, share/clipboard export, Bluetooth, NFC, or runtime USB transport is permitted. Production builds exclude test custody and E2E actors.

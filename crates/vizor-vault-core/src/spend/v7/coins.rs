@@ -155,7 +155,9 @@ pub(super) fn analyze(
             .map_err(|_| invalid("Ironwood effects"))?
             .flatten(),
         fields,
-        pczt.pq_transparent().extract_effects(),
+        pczt.pq_transparent()
+            .extract_effects()
+            .map_err(|_| invalid("PQ effects"))?,
     )
     .map_err(|_| invalid("effects"))?;
     effects

@@ -69,10 +69,17 @@ pub(super) fn check(
     if pczt.spends_ironwood_notes().map_err(map_parse)? {
         return Err(PqError::InputCount);
     }
-    let key =
-        FullViewingKey::from_bytes(&account.orchard_viewing_key).ok_or(PqError::WrongAccount)?;
-    let ivks = [Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope));
-    let keys = ivks.each_ref().map(IncomingViewingKey::prepare);
+    let mut ivks = Vec::with_capacity(2);
+    for bytes in std::iter::once(&account.orchard_viewing_key).chain(&account.switched_viewing_key)
+    {
+        let key = FullViewingKey::from_bytes(bytes).ok_or(PqError::WrongAccount)?;
+        ivks.push([Scope::External, Scope::Internal].map(|scope| key.to_ivk(scope)));
+    }
+    let keys: Vec<_> = ivks
+        .iter()
+        .flatten()
+        .map(IncomingViewingKey::prepare)
+        .collect();
     let outputs = pczt.ironwood_outputs().map_err(map_parse)?;
     let bundle = pczt
         .ironwood_bundle()
@@ -124,7 +131,10 @@ pub(super) fn check(
             crate::verify_user_address(account.network, address, &output.recipient)
                 .map_err(|_| PqError::Unsupported)?;
         }
-        let kind = if let Some(scope) = owned_scope(&ivks, &output.recipient) {
+        let kind = if let Some(scope) = ivks
+            .iter()
+            .find_map(|pair| owned_scope(pair, &output.recipient))
+        {
             // A failed scan of our own address cannot become a payment.
             let (_, recipient, _) = opened.ok_or(PqError::Unsupported)?;
             if recipient != output.recipient {
@@ -141,7 +151,6 @@ pub(super) fn check(
             if *memo != *MemoBytes::empty().as_array() {
                 return Err(PqError::UnreviewableMemo);
             }
-            declared.ok_or(PqError::Unsupported)?;
             PqOutputKind::ShieldedPayment
         };
         review.push(reviewed(output, network, kind, declared)?);
@@ -180,9 +189,10 @@ fn reviewed(
     kind: PqOutputKind,
     declared: Option<&str>,
 ) -> Result<CoinOutput, PqError> {
-    let address = match declared {
-        Some(address) => address.to_owned(),
-        None => {
+    let address = match (kind, declared) {
+        (PqOutputKind::ShieldedPayment, Some(address)) => address.to_owned(),
+        (PqOutputKind::ShieldedPayment, None) => return Err(PqError::Unsupported),
+        _ => {
             let receiver = Receiver::Orchard(output.recipient.to_raw_address_bytes());
             unified::Address::try_from_items(Revision::R0, vec![Uitem::Data(receiver)])
                 .map_err(|_| PqError::Unsupported)?
@@ -213,6 +223,44 @@ mod tests {
         FullViewingKey::from(
             &SpendingKey::from_zip32_seed(&[seed; 32], 1, zip32::AccountId::ZERO).unwrap(),
         )
+    }
+
+    #[test]
+    fn owned_notes_display_only_the_verified_receiver() {
+        for (scope, kind) in [
+            (Scope::External, PqOutputKind::ShieldedReceive),
+            (Scope::Internal, PqOutputKind::Shielded),
+        ] {
+            let output = IronwoodOutput {
+                recipient: viewing_key(1).address_at(0u32, scope),
+                value: zcash_protocol::value::Zatoshis::from_u64(42).unwrap(),
+            };
+            let composite = unified::Address::try_from_items(
+                Revision::R0,
+                vec![
+                    Uitem::Data(Receiver::Orchard(output.recipient.to_raw_address_bytes())),
+                    Uitem::Data(Receiver::P2pkh([7; 20])),
+                ],
+            )
+            .unwrap()
+            .encode(&NetworkType::Test);
+            let row = reviewed(&output, NetworkType::Test, kind, Some(&composite)).unwrap();
+            assert_eq!(
+                row.address,
+                crate::orchard_only_address(
+                    vizor_vault_protocol::NetworkId::Testnet,
+                    &output.recipient
+                )
+            );
+            let external = reviewed(
+                &output,
+                NetworkType::Test,
+                PqOutputKind::ShieldedPayment,
+                Some(&composite),
+            )
+            .unwrap();
+            assert_eq!(external.address, composite);
+        }
     }
 
     #[test]

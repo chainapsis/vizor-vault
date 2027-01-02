@@ -14,15 +14,16 @@ crate-type = ["cdylib", "rlib"]
 vizor-vault-protocol = { path = "../../crates/vizor-vault-protocol" }
 
 # Exact Zakura / Zcash crates pinned to match the root workspace.
-orchard = { package = "zakura-orchard", version = "=7.0.1-rc.3", default-features = false, features = ["backend-halo2", "zip32-addresses", "std"] }
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.9", default-features = false, features = ["signer", "v3-signer", "io-finalizer", "zcp-builder"] }
-transparent = { package = "zakura-transparent", version = "=7.0.1-rc.3", default-features = false, features = ["transparent-inputs"] }
-zcash_address = { package = "zakura-address", version = "=7.0.1-rc.3", default-features = false }
-zcash_keys = { package = "zakura-keys", version = "=7.0.1-rc.3", default-features = false, features = ["orchard", "std", "transparent-inputs"] }
-zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.1-rc.3", default-features = false }
-zcash_primitives = { package = "zakura-primitives", version = "=7.0.1-rc.3", default-features = false }
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.1-rc.3", default-features = false, features = ["std"] }
-zakura-pq-keys = { version = "=0.2.0-rc.11", default-features = false }
+orchard = { package = "zakura-orchard", version = "=8.0.0-alpha.14", default-features = false, features = ["backend-halo2", "zip32-addresses", "std", "hardware-wallet", "pq-shielded-proofs"] }
+pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914", default-features = false, features = ["signer", "v3-signer", "io-finalizer", "zcp-builder"] }
+transparent = { package = "zakura-transparent", version = "=8.0.0-alpha.14", default-features = false, features = ["transparent-inputs"] }
+zcash_address = { package = "zakura-address", version = "=8.0.0-alpha.14", default-features = false, features = ["hybrid-kem"] }
+zcash_keys = { package = "zakura-keys", version = "=8.0.0-alpha.14", default-features = false, features = ["orchard", "std", "transparent-inputs", "hybrid-kem", "hybrid-delivery"] }
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=8.0.0-alpha.14", default-features = false }
+zcash_primitives = { package = "zakura-primitives", version = "=8.0.0-alpha.14", default-features = false, features = ["pq-shielded-verification"] }
+zcash_protocol = { package = "zakura-protocol", version = "=8.0.0-alpha.14", default-features = false, features = ["std"] }
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914", default-features = false }
+bonsai_lite = { package = "zpq-blake2-144", version = "=0.1.0-alpha.1", default-features = false }
 incrementalmerkletree = "0.8"
 shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }
 zip32 = { version = "=0.2.1", default-features = false }
@@ -49,6 +50,7 @@ secrecy = { version = "0.8", default-features = false, features = ["alloc"] }
 opt-level = "s"
 lto = "thin"
 codegen-units = 1
+strip = "debuginfo"
 
 [package.metadata.wasm-pack.profile.release]
 wasm-opt = false

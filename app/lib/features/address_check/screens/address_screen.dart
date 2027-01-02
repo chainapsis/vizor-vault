@@ -16,7 +16,7 @@ import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/theme/theme.dart';
 import '../../../core/design/widgets/grouped.dart';
 import '../../../core/design/widgets/review_parts.dart'
-    show AddressBlock, DetailRow;
+    show DetailRow, FoldableAddress;
 import '../../../core/design/widgets/result_badge.dart';
 import '../../../core/design/widgets/result_scaffold.dart';
 import '../../../core/design/widgets/vault_components.dart';
@@ -105,8 +105,12 @@ class AddressScreen extends StatelessWidget {
                                     _AddressWell(
                                       address: result.address,
                                       kind: _addressKindLabel(result),
-                                      postQuantum: result.isPostQuantum,
                                       shielded: switch (result.kind) {
+                                        AddressKind.ua when result.isHybrid =>
+                                          true,
+                                        AddressKind.ua
+                                            when result.isPqTransparent =>
+                                          false,
                                         AddressKind.ua
                                             when result.receiverMask & ~0x05 ==
                                                 0 =>

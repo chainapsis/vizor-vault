@@ -167,7 +167,9 @@ fn capture_voting_with_authority_faults(
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing")
         };
-        let prepared = &reviewing.prepared.0;
+        let RoundPrepared::Pczt(prepared) = &reviewing.prepared else {
+            panic!("expected PCZT")
+        };
         assert_eq!(reviewing.binding.request, identity);
         assert_eq!(
             snapshot.review_binding().as_bytes(),

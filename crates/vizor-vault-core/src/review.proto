@@ -160,12 +160,14 @@ message QuantumSafeInput {
 
 message IndependentReview {
   required bytes round_digest = 1;
-  required uint32 purpose = 2;       // payment 1, voting delegation 2
+  required uint32 purpose = 2;       // payment 1, voting delegation 2, key switch 3, PQ shielded 4
   repeated ReviewedMember members = 3;
   // Exactly one summary matching purpose.
   oneof summary {
     PaymentSummary payment = 4;
     VotingSummary voting = 5;
+    KeySwitchReview key_switch = 6;
+    PqShieldedReview pq_shielded = 7;
   }
 }
 
@@ -215,4 +217,43 @@ message Intermediate {
 message MemberChangeIndex {
   required uint32 ordinal = 1;
   required bool unusual = 2;
+}
+
+// HWKS request fingerprints cover all bytes, including anchors outside SigHash.
+message HwksContext {
+  required bytes request_fingerprint = 1;
+  required bytes sighash = 2;
+  required uint32 network = 3; // mainnet 1, testnet 2, regtest 3
+  required uint32 account = 4;
+  required uint32 expiry_height = 5;
+  required uint32 joinsplits = 6;
+  required uint64 input_zat = 7;
+  required uint64 fee_zat = 8;
+  required uint64 total_leaving_zat = 9;
+}
+
+message ShieldedRecipient {
+  required string address = 1;
+  required uint64 amount_zat = 2;
+  optional string memo = 3;
+}
+
+message KeySwitchReview {
+  required HwksContext context = 1;
+  required bool self_upgrade_only = 2;
+  required uint64 moved_to_new_keys_zat = 3;
+  repeated ShieldedRecipient external_outputs = 4;
+  required uint32 orchard_spends = 5;
+  required uint64 rule_min_fee_zat = 6;
+  required uint64 orchard_released_zat = 7;
+}
+
+message PqShieldedReview {
+  required HwksContext context = 1;
+  required uint32 total_inputs = 2; // signs 0..total_inputs
+  required ShieldedRecipient payment = 3;
+  required uint64 change_zat = 4;
+  optional bool hybrid_encrypted = 5; // Present only for a v16 hybrid payment recipient, always true.
+  required uint64 rule_min_fee_zat = 6;
+  repeated uint64 split_amounts_zat = 7; // In JoinSplit order for multi-note payments only.
 }

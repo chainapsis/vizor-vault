@@ -134,8 +134,7 @@ Future<void> _revealAccountQr(WidgetTester tester, _Rig rig) async {
   rig.app.openAccountReveal();
   await tester.pumpAndSettle();
   expect(_shown(), contains('connect'));
-  await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
-  await tester.pumpAndSettle();
+  await setAccountQrPostQuantumKeys(tester, false);
   await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
   await tester.pumpAndSettle();
   expect(_shown(), {'account QR'});
@@ -247,8 +246,7 @@ void main() {
     rig.account.onReveal = null;
     rig.app.openAccountReveal();
     await tester.pumpAndSettle();
-    await tester.tap(vaultControl(VaultSemanticIds.accountExportShieldedOnly));
-    await tester.pumpAndSettle();
+    await setAccountQrPostQuantumKeys(tester, false);
     final cleanup = Completer<void>();
     rig.account.onCancel = () => cleanup.future;
     await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));

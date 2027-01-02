@@ -181,7 +181,9 @@ pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects
         None,
         None,
         fields,
-        pczt.pq_transparent().extract_effects(),
+        pczt.pq_transparent()
+            .extract_effects()
+            .map_err(|_| PqError::Unsupported)?,
     )
     .map_err(|_| PqError::Unsupported)?;
     effects
@@ -190,7 +192,7 @@ pub(super) fn transparent_effects(pczt: &Pczt) -> Result<TransactionData<Effects
     Ok(effects)
 }
 
-// zakura-transparent 7.0.1-rc.3 AccountPrivKey wraps bip32 0.6.0
+// zakura-transparent 8.0.0-alpha.10 AccountPrivKey wraps bip32 0.6.0
 // ExtendedPrivateKey<secp256k1 0.33.1 SecretKey>, the same inline layout that
 // vizor-vault-store's InlineKeySlot audits. No allocation, reference or nested
 // destructor. Re-audit both slots together.
@@ -274,6 +276,7 @@ mod tests {
             seed_fingerprint: wallet.origin(0).unwrap().seed_fingerprint,
             transparent_account: wallet.account_public_key().unwrap(),
             orchard_viewing_key: wallet.orchard_viewing_key().unwrap(),
+            switched_viewing_key: None,
         }
     }
 

@@ -24,6 +24,8 @@ const SIGNING_REVIEW_SCHEMA_VERSION: u8 = 1;
 
 // These are review envelope purposes. PQ input/output kinds are separate.
 pub(crate) const PAYMENT_PURPOSE: &str = "payment";
+const KEY_SWITCH_PURPOSE: &str = "key_switch";
+const PQ_SHIELDED_PURPOSE: &str = "pq_shielded";
 pub(crate) const VOTING_PURPOSE: &str = "voting_delegation";
 
 const MAX_REVIEW_JSON_BYTES: usize = vizor_vault_protocol::signing_limits::MEMBER_JSON_BYTES;
@@ -1392,9 +1394,10 @@ fn decode_round_envelope<Content: serde::de::DeserializeOwned>(
     Ok(value)
 }
 
+mod hwks;
 #[cfg(test)]
 pub(crate) mod review_codes;
-#[path = "spend_api/voting.rs"]
+pub(super) use hwks::encode_hwks_review;
 mod voting;
 use voting::encode_voting_round_review_json;
 

@@ -23,6 +23,11 @@ use crate::{AccountContext, MAX_REVIEW_ADDRESS_BYTES, NetworkId};
 
 pub const MAX_ADDRESS_RECOGNITION_BYTES: usize = 4096;
 pub const MAX_SCANNED_ADDRESS_BYTES: usize = MAX_REVIEW_ADDRESS_BYTES;
+/// Exact ASCII lengths of standalone inline Revision 2 hybrid receivers.
+pub const MAINNET_HYBRID_ADDRESS_BYTES: usize = 2621;
+pub const TESTNET_HYBRID_ADDRESS_BYTES: usize = 2625;
+/// Bounded parsing also supports diagnosing a different network prefix.
+pub const MAX_HYBRID_ADDRESS_BYTES: usize = 3072;
 /// Provisional, pending host measurement and Root's candidate-default review.
 pub const TRANSPARENT_SEARCH_LIMIT: u32 = 256;
 const CHECK_INTERVAL: u32 = 8;
@@ -33,6 +38,8 @@ pub const P2SH: u32 = 0x08;
 pub const OTHER: u32 = 0x10;
 /// Verification only. Recognition and unmatched PQ receivers retain OTHER.
 pub const PQ_RECEIVE: u32 = 0x20;
+/// Standalone PQHybridIronwood R2 UA verification mask.
+pub const PQ_HYBRID_IRONWOOD: u32 = 0x40;
 const UNSUPPORTED: u32 = P2SH | OTHER;
 const ALL_RECEIVERS: u32 = ORCHARD | P2PKH | SAPLING | UNSUPPORTED;
 
@@ -93,6 +100,15 @@ impl ComponentState {
         matches!(self, Self::OwnedReceive | Self::OwnedChange)
     }
 }
+/// Which of the account's keys owns a matched Orchard receiver. The canonical
+/// UFVK key is checked first, then the switched key of a verified export.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum OrchardKeys {
+    Absent = 0,
+    Legacy = 1,
+    Switched = 2,
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum AddressVerdict {
@@ -114,6 +130,8 @@ pub enum AddressCheckError {
     InvalidInput,
     #[error("address-check input exceeds its resource bound")]
     ResourceLimit,
+    #[error("PIR discovery addresses are not supported")]
+    HybridNotSupported,
     #[error("address cannot be retained for verification")]
     NotAdmitted,
     #[error("paired public address context is unavailable")]
@@ -141,6 +159,8 @@ pub struct AddressEvidence {
     pub detected_network: AddressNetwork,
     pub receiver_mask: u32,
     pub orchard_state: ComponentState,
+    /// Present exactly when the Orchard receiver is owned.
+    pub orchard_keys: OrchardKeys,
     pub sapling_state: ComponentState,
     pub transparent_state: ComponentState,
     pub unsupported_mask: u32,
@@ -152,6 +172,9 @@ impl AddressEvidence {
         use AddressVerdict as V;
         use ComponentState as S;
         let invalid = AddressCheckError::InvalidEvidence;
+        if (self.orchard_keys != OrchardKeys::Absent) != self.orchard_state.owned() {
+            return Err(invalid);
+        }
         if self.receiver_mask == PQ_RECEIVE {
             return if self.kind == AddressKind::Ua
                 && self.active_network != AddressNetwork::Regtest
@@ -163,6 +186,38 @@ impl AddressEvidence {
                 && self.search_limit == 0
             {
                 Ok(V::OwnedReceive)
+            } else {
+                Err(invalid)
+            };
+        }
+        if self.receiver_mask == PQ_HYBRID_IRONWOOD {
+            // Only the switched key can own a hybrid receiver.
+            return if self.kind == AddressKind::Ua
+                && self.active_network != AddressNetwork::Regtest
+                && self.orchard_keys != OrchardKeys::Legacy
+                && self.sapling_state == S::Absent
+                && self.transparent_state == S::Absent
+                && self.unsupported_mask == 0
+                && self.search_limit == 0
+            {
+                if self.detected_network != self.active_network
+                    && self.orchard_state != S::NotChecked
+                {
+                    return Err(invalid);
+                }
+                if self.detected_network == AddressNetwork::Regtest {
+                    Ok(V::UnavailableNetwork)
+                } else if self.detected_network != self.active_network {
+                    Ok(V::WrongNetwork)
+                } else {
+                    match self.orchard_state {
+                        S::OwnedReceive => Ok(V::OwnedReceive),
+                        S::OwnedChange => Ok(V::OwnedChange),
+                        S::NotFoundInWindow => Ok(V::Inconclusive),
+                        S::Foreign => Ok(V::Foreign),
+                        _ => Err(invalid),
+                    }
+                }
             } else {
                 Err(invalid)
             };
@@ -371,10 +426,21 @@ impl TryFromAddress for ParsedAddress {
                     parsed.mask |= SAPLING;
                 }
                 unified::Uitem::Data(unified::Receiver::P2sh(_)) => parsed.mask |= P2SH,
-                unified::Uitem::Data(
-                    unified::Receiver::Unknown { .. } | unified::Receiver::PqTransparent(_),
-                )
-                | unified::Uitem::Metadata(_) => parsed.mask |= OTHER,
+                unified::Uitem::Data(unified::Receiver::PQHybridIronwood(receiver)) => {
+                    use unified::hybrid::HybridScheme;
+                    // Unknown schemes remain opaque. Validate known receivers before
+                    // applying the ordinary address length limit.
+                    if receiver.scheme() == HybridScheme::InlineMlKem1024
+                        && receiver
+                            .inline_bytes()
+                            .and_then(zcash_keys::hybrid::PQHybridIronwood::from_bytes)
+                            .is_none()
+                    {
+                        return Err(ConversionError::User("invalid receiver"));
+                    }
+                    parsed.mask |= OTHER;
+                }
+                _ => parsed.mask |= OTHER,
             }
         }
         Ok(parsed)
@@ -426,10 +492,16 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
             Err(RecognitionCategory::Malformed)
         }
         Err(zcash_address::ParseError::NotZcash) => {
-            const HRPS: [&str; 9] = [
+            const HRPS: &[&str] = &[
                 "u1",
                 "utest1",
                 "uregtest1",
+                "zu1",
+                "zutest1",
+                "zuregtest1",
+                "tu1",
+                "tutest1",
+                "turegtest1",
                 "zs1",
                 "ztestsapling1",
                 "zregtestsapling1",
@@ -455,12 +527,45 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
     }
 }
 
+/// PIR discovery is a separate address family with no supported length yet.
+pub fn is_pir_address(input: &[u8]) -> bool {
+    input.starts_with(b"zd1") || input.starts_with(b"zdtest1")
+}
+
+pub(crate) fn hybrid_receiver(
+    encoded: &str,
+) -> Option<(NetworkType, zcash_keys::hybrid::PQHybridIronwood)> {
+    let network = match encoded.len() {
+        MAINNET_HYBRID_ADDRESS_BYTES if encoded.starts_with("zu1") => NetworkType::Main,
+        TESTNET_HYBRID_ADDRESS_BYTES if encoded.starts_with("zutest1") => NetworkType::Test,
+        _ if encoded.starts_with("zuregtest1") && encoded.len() <= MAX_HYBRID_ADDRESS_BYTES => {
+            NetworkType::Regtest
+        }
+        _ => return None,
+    };
+    let receiver = zcash_keys::hybrid::PQHybridIronwood::parse(network, encoded)?;
+    (receiver.encode(network) == encoded).then_some((network, receiver))
+}
+
 pub fn recognize_address(encoded: &str) -> Result<AddressRecognition, AddressCheckError> {
     if encoded.len() > MAX_ADDRESS_RECOGNITION_BYTES {
         return Err(AddressCheckError::ResourceLimit);
     }
     if encoded.is_empty() || !encoded.is_ascii() {
         return Err(AddressCheckError::InvalidInput);
+    }
+    if is_pir_address(encoded.as_bytes()) {
+        return Err(AddressCheckError::HybridNotSupported);
+    }
+    if let Some((network, _)) = hybrid_receiver(encoded)
+        && network != NetworkType::Regtest
+    {
+        return Ok(AddressRecognition {
+            category: RecognitionCategory::Valid,
+            detected_network: Some(network.into()),
+            kind: Some(AddressKind::Ua),
+            receiver_mask: PQ_HYBRID_IRONWOOD,
+        });
     }
     Ok(match parse(encoded) {
         Ok(parsed) => AddressRecognition {
@@ -562,6 +667,81 @@ fn sapling_scope(
     }
 }
 
+pub(crate) fn hybrid_state(
+    switched: &orchard::keys::FullViewingKey,
+    receiver: &zcash_keys::hybrid::PQHybridIronwood,
+) -> ComponentState {
+    let viewing = zcash_keys::hybrid::HybridViewingKey::new(switched.clone());
+    match viewing.diversifier_index(receiver) {
+        Some((Scope::External, index))
+            if u32::try_from(index).is_ok_and(|i| i < TRANSPARENT_SEARCH_LIMIT) =>
+        {
+            ComponentState::OwnedReceive
+        }
+        Some((Scope::External, _)) => ComponentState::NotFoundInWindow,
+        Some((Scope::Internal, _)) => ComponentState::OwnedChange,
+        None => ComponentState::Foreign,
+    }
+}
+
+/// Check both the Ironwood receiver and its ML-KEM key against the switched account.
+pub fn verify_hybrid_address(
+    account: &AccountContext,
+    encoded: &str,
+    mut current: impl FnMut(CheckProgress) -> bool,
+) -> Result<AddressVerification, AddressCheckError> {
+    let progress = CheckProgress {
+        branch_derivations: 0,
+        child_derivations: 0,
+    };
+    checkpoint(&mut current, progress)?;
+    if encoded.len() > MAX_HYBRID_ADDRESS_BYTES {
+        return Err(AddressCheckError::ResourceLimit);
+    }
+    if encoded.is_empty() || !encoded.is_ascii() || encoded.trim() != encoded {
+        return Err(AddressCheckError::InvalidInput);
+    }
+    if is_pir_address(encoded.as_bytes()) {
+        return Err(AddressCheckError::HybridNotSupported);
+    }
+    let switched = account
+        .switched_fvk
+        .as_ref()
+        .ok_or(AddressCheckError::Unavailable)?;
+
+    let (network, hybrid) = hybrid_receiver(encoded).ok_or(AddressCheckError::NotAdmitted)?;
+    let detected_net = AddressNetwork::from(network);
+    let orchard_state = if detected_net != AddressNetwork::from(account.network) {
+        ComponentState::NotChecked
+    } else {
+        hybrid_state(switched, &hybrid)
+    };
+
+    checkpoint(&mut current, progress)?;
+    let evidence = AddressEvidence {
+        kind: AddressKind::Ua,
+        active_network: account.network.into(),
+        detected_network: detected_net,
+        receiver_mask: PQ_HYBRID_IRONWOOD,
+        orchard_state,
+        orchard_keys: if orchard_state.owned() {
+            OrchardKeys::Switched
+        } else {
+            OrchardKeys::Absent
+        },
+        sapling_state: ComponentState::Absent,
+        transparent_state: ComponentState::Absent,
+        unsupported_mask: 0,
+        search_limit: 0,
+    };
+    let verdict = evidence.verdict()?;
+    Ok(AddressVerification {
+        evidence,
+        verdict,
+        original: Zeroizing::new(encoded.to_owned()),
+    })
+}
+
 /// The caller supplies the selected semantic account authority; this function
 /// never selects another context or exports a UFVK. Required transparent material
 /// prevents an Orchard-only fallback, while the adapter owns pairing/session identity.
@@ -608,6 +788,7 @@ pub fn verify_address_with_prepared_pq(
         } else {
             ComponentState::Absent
         },
+        orchard_keys: OrchardKeys::Absent,
         sapling_state: if parsed.mask & SAPLING != 0 {
             ComponentState::NotChecked
         } else {
@@ -628,23 +809,23 @@ pub fn verify_address_with_prepared_pq(
             evidence.transparent_state = ComponentState::OwnedReceive;
         }
         if let Some(receiver) = parsed.orchard {
-            evidence.orchard_state = if account
+            let owned = account
                 .orchard_fvk
-                .to_ivk(Scope::External)
-                .diversifier_index(&receiver)
-                .is_some()
-            {
-                ComponentState::OwnedReceive
-            } else if account
-                .orchard_fvk
-                .to_ivk(Scope::Internal)
-                .diversifier_index(&receiver)
-                .is_some()
-            {
-                ComponentState::OwnedChange
-            } else {
-                ComponentState::Foreign
+                .scope_for_address(&receiver)
+                .map(|scope| (scope, OrchardKeys::Legacy))
+                .or_else(|| {
+                    let scope = account
+                        .switched_fvk
+                        .as_ref()?
+                        .scope_for_address(&receiver)?;
+                    Some((scope, OrchardKeys::Switched))
+                });
+            evidence.orchard_state = match owned {
+                Some((Scope::External, _)) => ComponentState::OwnedReceive,
+                Some((Scope::Internal, _)) => ComponentState::OwnedChange,
+                None => ComponentState::Foreign,
             };
+            evidence.orchard_keys = owned.map_or(OrchardKeys::Absent, |(_, keys)| keys);
         }
         if let Some(receiver) = parsed.sapling {
             evidence.sapling_state = match sapling_scope(account.sapling_dfvk(), &receiver) {

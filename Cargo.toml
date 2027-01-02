@@ -20,25 +20,27 @@ license = "Apache-2.0"
 # examples/wasm/Cargo.toml and refresh both lockfiles.
 [workspace.dependencies]
 # zakura-core/common.
-orchard = { package = "zakura-orchard", version = "=7.0.1-rc.3", default-features = false }
-pasta_curves = { package = "zakura-pasta-curves", version = "=7.0.1-rc.3", default-features = false }
-poseidon = { package = "zakura-halo2-poseidon", version = "=7.0.1-rc.3", default-features = false }
-sapling = { package = "zakura-sapling-crypto", version = "=7.0.1-rc.3", default-features = false }
-sinsemilla = { package = "zakura-sinsemilla", version = "=7.0.1-rc.3", default-features = false }
-transparent = { package = "zakura-transparent", version = "=7.0.1-rc.3", default-features = false }
-zcash_address = { package = "zakura-address", version = "=7.0.1-rc.3", default-features = false }
-zcash_keys = { package = "zakura-keys", version = "=7.0.1-rc.3", default-features = false }
-zcash_note_encryption = { package = "zakura-note-encryption", version = "=7.0.1-rc.3", default-features = false }
-zcash_primitives = { package = "zakura-primitives", version = "=7.0.1-rc.3", default-features = false }
-zcash_proofs = { package = "zakura-proofs", version = "=7.0.1-rc.3", default-features = false }
-zcash_protocol = { package = "zakura-protocol", version = "=7.0.1-rc.3", default-features = false }
-# zakura-core/wallet-libraries and the Zakura script fork.
-one_time_ivk = { package = "zakura-one-time-ivk", version = "=0.2.0-rc.7" }
-pczt = { package = "zakura-pczt", version = "=0.2.0-rc.9", default-features = false }
-zakura-pq-keys = { version = "=0.2.0-rc.11", default-features = false }
-zcash_client_backend = { package = "zakura-client-backend", version = "=0.2.0-rc.14", default-features = false }
-zcash_client_sqlite = { package = "zakura-client-sqlite", version = "=0.2.0-rc.14", default-features = false }
-zcash_script = { package = "zakura-zcash-script", version = "=0.0.4", default-features = false }
+orchard = { package = "zakura-orchard", version = "=8.0.0-alpha.14", default-features = false }
+pasta_curves = { package = "zakura-pasta-curves", version = "=8.0.0-alpha.14", default-features = false }
+poseidon = { package = "zakura-halo2-poseidon", version = "=8.0.0-alpha.14", default-features = false }
+sapling = { package = "zakura-sapling-crypto", version = "=8.0.0-alpha.14", default-features = false }
+sinsemilla = { package = "zakura-sinsemilla", version = "=8.0.0-alpha.14", default-features = false }
+transparent = { package = "zakura-transparent", version = "=8.0.0-alpha.14", default-features = false }
+zcash_address = { package = "zakura-address", version = "=8.0.0-alpha.14", default-features = false }
+zcash_keys = { package = "zakura-keys", version = "=8.0.0-alpha.14", default-features = false }
+zcash_note_encryption = { package = "zakura-note-encryption", version = "=8.0.0-alpha.14", default-features = false }
+zcash_primitives = { package = "zakura-primitives", version = "=8.0.0-alpha.14", default-features = false }
+zcash_proofs = { package = "zakura-proofs", version = "=8.0.0-alpha.14", default-features = false }
+zcash_protocol = { package = "zakura-protocol", version = "=8.0.0-alpha.14", default-features = false }
+zcash_script = { package = "zakura-zcash-script", version = "=0.0.5", default-features = false }
+# zakura-core/wallet-libraries.
+# Only the test host needs this unpublished crate.
+transaction_wire = { package = "zakura-transaction-wire", git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914" }
+one_time_ivk = { package = "zakura-one-time-ivk", git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914" }
+pczt = { package = "zakura-pczt", git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914", default-features = false }
+zakura-pq-keys = { git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914", default-features = false }
+zcash_client_backend = { package = "zakura-client-backend", git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914", default-features = false }
+zcash_client_sqlite = { package = "zakura-client-sqlite", git = "https://github.com/zakura-core/wallet-libraries", rev = "402b11dd864b03ee5e500e0eb9309d25e6218914", default-features = false }
 # Other Zcash crates.
 incrementalmerkletree = "0.8"
 shardtree = { package = "zcashlabs-shardtree", version = "=0.7.2" }
@@ -74,11 +76,15 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.blake2s_simd]
 opt-level = 3
+[profile.release.package.blake3]
+opt-level = 3
 [profile.release.package.chacha20]
 opt-level = 3
 [profile.release.package.chacha20poly1305]
 opt-level = 3
 [profile.release.package.secp256k1]
+opt-level = 3
+[profile.release.package.zakura-hinoki]
 opt-level = 3
 [profile.release.package.zakura-orchard]
 opt-level = 3
@@ -90,7 +96,11 @@ opt-level = 3
 opt-level = 3
 [profile.release.package.zakura-transparent]
 opt-level = 3
+[profile.release.package.zpq-blake2-144]
+opt-level = 3
 [profile.release.package.zpq-blake2-160]
+opt-level = 3
+[profile.release.package.zpq-blake2-core]
 opt-level = 3
 [profile.release.package.qrcode]
 opt-level = 3

@@ -338,6 +338,7 @@ enum {
   VAULT_STATUS_EXPIRY_OUT_OF_RANGE = 31,
   VAULT_STATUS_PQ_TRANSPARENT_NOT_OWNED = 33,
   VAULT_STATUS_UNREVIEWABLE_MEMO = 35,
+  VAULT_STATUS_HYBRID_NOT_SUPPORTED = 37,
 };
 /* END generated VaultNativeStatus */
 
@@ -1160,6 +1161,10 @@ enum {
 #define VAULT_QUIZ_RETRY 2u
 #define VAULT_QUIZ_EXHAUSTED 3u
 #define VAULT_QUIZ_COMPLETE 4u
+#define VAULT_MAINNET_HYBRID_ADDRESS_BYTES 2621u
+#define VAULT_TESTNET_HYBRID_ADDRESS_BYTES 2625u
+#define VAULT_ADDRESS_RECEIVER_PQ_TRANSPARENT 32u
+#define VAULT_ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD 64u
 #define VAULT_LIMIT_PROTECTED_ACTION_MS 300000u
 #define VAULT_LIMIT_CLEANUP_MS 120000u
 #define VAULT_LIMIT_CAMERA_START_MS 10000u
@@ -1492,6 +1497,13 @@ typedef struct VaultRoundHiddenAcknowledgeResult {
   VaultRoundResponseHandle response;
 } VaultRoundHiddenAcknowledgeResult;
 
+/* One HWKS member uses purpose "key_switch" or "pq_shielded". The first
+ * includes self_upgrade_only, moved_to_new_keys_zat, orchard_released_zat
+ * and external_outputs in content. The second includes total_inputs, payment,
+ * change_zat and, for multiple JoinSplits, split_amounts_zat in order. Both
+ * carry fee_zat and total_leaving_zat. When response_size_is_upper_bound
+ * is true, use redisplay metadata for the actual QR frame count. Key Switch
+ * offers only the primary 882-byte cycle and its repair slots. */
 typedef struct VaultRoundReviewResult {
   uint32_t status;
   VaultNativeToken review;
@@ -2055,8 +2067,9 @@ uint32_t vault_passphrase_context_cancel(VaultNativeToken context);
 VaultPassphraseContextStateResult vault_passphrase_context_status(void);
 /* Bounded address recognition and selected-context verification. Recognition
  * accepts at most 4096 bytes and is network-independent. Verification retains
- * at most 512 exact printable ASCII bytes and uses the installed paired viewing
- * signing-account context without authentication or seed access. */
+ * up to 512 printable ASCII bytes for ordinary addresses or 2,625 for hybrid
+ * addresses. It uses the installed paired viewing signing-account context
+ * without authentication or seed access. */
 typedef struct VaultAddressClassificationResult {
   uint32_t status;
   uint32_t category;
@@ -2078,8 +2091,10 @@ typedef struct VaultAddressVerificationResult {
   uint32_t transparent_state;
   uint32_t unsupported_mask;
   uint32_t search_limit;
+  /* 1 legacy or 2 switched for an owned Orchard receiver, otherwise 0. */
+  uint32_t orchard_keys;
   uint32_t address_len;
-  uint8_t original_address[512];
+  uint8_t original_address[2628];
 } VaultAddressVerificationResult;
 /* Failure fields and the address tail are zero. Wrong-network and unsupported
  * address options are successful domain verdicts, not operational failures.

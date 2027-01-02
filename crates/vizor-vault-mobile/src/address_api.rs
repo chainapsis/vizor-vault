@@ -2,11 +2,14 @@
 
 use super::*;
 use vizor_vault_core::address_check::{
-    AddressCheckError, AddressRecognition, AddressVerification, MAX_ADDRESS_RECOGNITION_BYTES,
-    MAX_SCANNED_ADDRESS_BYTES, recognize_address, verify_address_with_prepared_pq,
+    AddressCheckError, AddressRecognition, AddressVerification, MAINNET_HYBRID_ADDRESS_BYTES,
+    MAX_ADDRESS_RECOGNITION_BYTES, MAX_SCANNED_ADDRESS_BYTES, TESTNET_HYBRID_ADDRESS_BYTES,
+    is_pir_address, recognize_address, verify_address_with_prepared_pq, verify_hybrid_address,
 };
 
-pub(super) const MAX_CANDIDATE_BYTES: usize = MAX_SCANNED_ADDRESS_BYTES;
+pub(super) const MAX_CANDIDATE_BYTES: usize = TESTNET_HYBRID_ADDRESS_BYTES;
+// Keep the C layout free of implicit trailing padding, including on failure.
+const ADDRESS_STORAGE: usize = MAX_CANDIDATE_BYTES.next_multiple_of(4);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AddressStage {
@@ -78,8 +81,10 @@ pub struct VaultAddressVerificationResult {
     pub transparent_state: u32,
     pub unsupported_mask: u32,
     pub search_limit: u32,
+    /// Which account key owns the Orchard receiver; zero unless it is owned.
+    pub orchard_keys: u32,
     pub address_len: u32,
-    pub original_address: [u8; MAX_SCANNED_ADDRESS_BYTES],
+    pub original_address: [u8; ADDRESS_STORAGE],
 }
 
 const _: () = {
@@ -90,7 +95,7 @@ const _: () = {
     assert!(std::mem::offset_of!(VaultAddressClassificationResult, detected_network) == 8);
     assert!(std::mem::offset_of!(VaultAddressClassificationResult, address_kind) == 12);
     assert!(std::mem::offset_of!(VaultAddressClassificationResult, receiver_mask) == 16);
-    assert!(std::mem::size_of::<VaultAddressVerificationResult>() == 560);
+    assert!(std::mem::size_of::<VaultAddressVerificationResult>() == 2680);
     assert!(std::mem::align_of::<VaultAddressVerificationResult>() == 4);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, status) == 0);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, verdict) == 4);
@@ -103,14 +108,16 @@ const _: () = {
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, transparent_state) == 32);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, unsupported_mask) == 36);
     assert!(std::mem::offset_of!(VaultAddressVerificationResult, search_limit) == 40);
-    assert!(std::mem::offset_of!(VaultAddressVerificationResult, address_len) == 44);
-    assert!(std::mem::offset_of!(VaultAddressVerificationResult, original_address) == 48);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, orchard_keys) == 44);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, address_len) == 48);
+    assert!(std::mem::offset_of!(VaultAddressVerificationResult, original_address) == 52);
 };
 
 impl Drop for VaultAddressVerificationResult {
     fn drop(&mut self) {
         self.original_address.zeroize();
         self.address_len = 0;
+        self.orchard_keys = 0;
         self.search_limit = 0;
         self.unsupported_mask = 0;
         self.transparent_state = 0;
@@ -138,8 +145,9 @@ impl VaultAddressVerificationResult {
             transparent_state: 0,
             unsupported_mask: 0,
             search_limit: 0,
+            orchard_keys: 0,
             address_len: 0,
-            original_address: [0; MAX_SCANNED_ADDRESS_BYTES],
+            original_address: [0; ADDRESS_STORAGE],
         }
     }
 
@@ -156,7 +164,11 @@ impl VaultAddressVerificationResult {
         result.transparent_state = evidence.transparent_state as u32;
         result.unsupported_mask = evidence.unsupported_mask;
         result.search_limit = evidence.search_limit;
+        result.orchard_keys = evidence.orchard_keys as u32;
         let address = verification.original_address();
+        if address.len() > ADDRESS_STORAGE {
+            return Self::failure(VaultNativeStatus::ResourceLimit);
+        }
         result.address_len = address.len() as u32;
         result.original_address[..address.len()].copy_from_slice(address.as_bytes());
         result
@@ -170,7 +182,7 @@ pub(super) fn deliver_address_result<T, H>(
     deliver: impl FnOnce(VaultNativeStatus, &[u8]) -> Result<T, VaultNativeStatus>,
     cancel: impl FnOnce(H) -> VaultNativeStatus,
 ) -> Result<T, VaultNativeStatus> {
-    let mut packet = Zeroizing::new([0u8; 556]);
+    let mut packet = Zeroizing::new([0u8; 48 + ADDRESS_STORAGE]);
     for (index, value) in [
         result.verdict,
         result.address_kind,
@@ -182,6 +194,7 @@ pub(super) fn deliver_address_result<T, H>(
         result.transparent_state,
         result.unsupported_mask,
         result.search_limit,
+        result.orchard_keys,
         result.address_len,
     ]
     .into_iter()
@@ -189,7 +202,7 @@ pub(super) fn deliver_address_result<T, H>(
     {
         packet[index * 4..index * 4 + 4].copy_from_slice(&value.to_be_bytes());
     }
-    packet[44..].copy_from_slice(&result.original_address);
+    packet[48..].copy_from_slice(&result.original_address);
     let delivered = catch_unwind(AssertUnwindSafe(|| {
         deliver(result.status, packet.as_slice())
     }))
@@ -333,7 +346,15 @@ impl SessionOwner {
 }
 
 pub(super) fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
-    if input.len() > MAX_SCANNED_ADDRESS_BYTES {
+    if input.len() <= MAX_ADDRESS_RECOGNITION_BYTES && is_pir_address(input) {
+        return Err(VaultNativeStatus::HybridNotSupported);
+    }
+    if input.len() > MAX_SCANNED_ADDRESS_BYTES
+        && !matches!(
+            input.len(),
+            MAINNET_HYBRID_ADDRESS_BYTES | TESTNET_HYBRID_ADDRESS_BYTES
+        )
+    {
         return Err(VaultNativeStatus::ResourceLimit);
     }
     if input.is_empty() {
@@ -370,6 +391,7 @@ fn map_check_error(error: AddressCheckError) -> VaultNativeStatus {
         AddressCheckError::InvalidInput | AddressCheckError::NotAdmitted => {
             VaultNativeStatus::InvalidInput
         }
+        AddressCheckError::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
         AddressCheckError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         AddressCheckError::Unavailable => VaultNativeStatus::Unavailable,
         AddressCheckError::Cancelled => VaultNativeStatus::ViewingStale,
@@ -382,12 +404,18 @@ fn compute(
     address: &str,
     current: impl FnMut(vizor_vault_core::address_check::CheckProgress) -> bool,
 ) -> Result<VaultAddressVerificationResult, VaultNativeStatus> {
-    verify_address_with_prepared_pq(
-        identity.signing_account().account_context(),
-        address,
-        identity.prepared_pq_receive_address(),
-        current,
-    )
+    // The selected account already verified field 25 and prepared its switched FVK.
+    let account = identity.signing_account().account_context();
+    if address.len() > MAX_SCANNED_ADDRESS_BYTES {
+        verify_hybrid_address(account, address, current)
+    } else {
+        verify_address_with_prepared_pq(
+            account,
+            address,
+            identity.prepared_pq_receive_address(),
+            current,
+        )
+    }
     .map(VaultAddressVerificationResult::completed)
     .map_err(map_check_error)
 }

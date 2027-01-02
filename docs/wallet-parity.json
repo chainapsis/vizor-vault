@@ -35,7 +35,6 @@
       "quantumSafeToOwnTransparent",
       "donation",
       "swapDeposit",
-      "privateSwap",
       "giftCard",
       "giftCardBatch",
       "voting",
@@ -163,8 +162,8 @@
       "software": "works", "keystone": "not supported", "ledger": "not supported",
       "capability": "privateSwap",
       "rows": [],
-      "vault": "partial",
-      "notes": "Vault can sign standard inputs but refuses one-time and refund inputs while one-time signing is paused for NU9"
+      "vault": "not built",
+      "notes": "Paused while NU9 HWKS does not cover per-swap one-time keys"
     },
     {
       "feature": "Gift Card, single",

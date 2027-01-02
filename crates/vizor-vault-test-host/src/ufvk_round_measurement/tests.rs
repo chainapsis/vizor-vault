@@ -31,8 +31,15 @@ fn source_part_round_uses_the_public_testnet_reference_pairing_and_payment_oracl
     assert_eq!(source.pairing.account_index, 0);
     assert_eq!(
         Message::AccountExport(source.pairing.clone())
-            .encode()
-            .unwrap(),
+            .encode_zeroizing()
+            .unwrap()
+            .as_slice(),
+        include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-shielded-pq.pb")
+            .as_slice()
+    );
+    assert_eq!(
+        &include_bytes!("../../../../fixtures/sapling-viewing-account/testnet-shielded-pq.pb")
+            [..587],
         include_bytes!("../../../../fixtures/hash-domains-v1/native-vault/account-export.pb")
             .as_slice()
     );
@@ -310,7 +317,7 @@ fn exact_shapes_use_ufvk_only_and_verify_actual_signatures() {
 #[test]
 fn private_account_input_rejects_network_permissions_and_corruption() {
     let pairing = public_mainnet_pairing();
-    let bytes = Message::AccountExport(pairing).encode().unwrap();
+    let bytes = Message::AccountExport(pairing).encode_zeroizing().unwrap();
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("pairing.pb");
     fs::write(&path, &bytes).unwrap();

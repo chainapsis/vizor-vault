@@ -86,8 +86,7 @@ internal class AndroidSharedSpendCoordinator(
 
     private fun show(current: Operation, review: Review, pair: ByteArray): Map<String, Any?> {
         requirePair(pair)
-        current.response = Response(pair.copyOf(), review.requestDigest, review.binding.hex(),
-            review.itemCount, review.canonicalBytes, review.frameCount)
+        current.response = Response(pair.copyOf(), review.binding.hex(), review.facts)
         review.erase(); current.review = null
         return responseReply(current)
     }
@@ -104,13 +103,12 @@ internal class AndroidSharedSpendCoordinator(
             requireStatus(packet)
             val metadata = RoundResponseMetadata.parse(decodeObject(packet.copyOfRange(4, packet.size)),
                 checkNotNull(current.nativeOperationId))
-            if (metadata.requestDigest != response.requestDigest || metadata.aggregateReviewHash != response.reviewBinding ||
-                metadata.itemCount != response.itemCount ||
-                metadata.canonicalBytes != response.canonicalBytes || metadata.frameCount != response.frameCount ||
+            if (metadata.aggregateReviewHash != response.reviewBinding || !response.facts.matches(metadata) ||
                 response.metadata?.let { it != metadata } == true) fail(VaultFailureCode.NATIVE)
             response.metadata = metadata
             response.displayId = randomId()
             return mapOf("version" to 1, "id" to current.id, "phase" to "response", "displayId" to response.displayId,
+                "canonicalBytes" to metadata.canonicalBytes,
                 "frameCount" to metadata.frameCount, "coarserFrameCounts" to metadata.coarserFrameCounts,
                 "repairFrameCount" to metadata.repairFrameCount)
         } finally { packet.fill(0) }

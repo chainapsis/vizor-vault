@@ -26,6 +26,7 @@ pub fn account() -> PqAccount {
         seed_fingerprint: wallet().origin(0).unwrap().seed_fingerprint,
         transparent_account: wallet().account_public_key().unwrap(),
         orchard_viewing_key: wallet().orchard_viewing_key().unwrap(),
+        switched_viewing_key: None,
     }
 }
 
@@ -40,14 +41,7 @@ pub fn selected_with(network: NetworkId, passphrase: &str) -> (PqWallet, PqAccou
     let export =
         vizor_vault_test_host::round_fixture::account_from_seed(network, wallet.seed()).unwrap();
     let context = vizor_vault_core::AccountContext::from_account_export(&export).unwrap();
-    let account = PqAccount {
-        account_index: context.account_index(),
-        network,
-        commitment: export.account_commitment,
-        seed_fingerprint: *export.seed_fingerprint.as_bytes(),
-        transparent_account: context.transparent_account_pubkey(),
-        orchard_viewing_key: context.orchard_fvk_bytes(),
-    };
+    let account = PqAccount::from_context(&context, *export.seed_fingerprint.as_bytes());
     assert!(account.transparent_account == wallet.account_public_key().unwrap());
     assert!(account.orchard_viewing_key == wallet.orchard_viewing_key().unwrap());
     (wallet, account)

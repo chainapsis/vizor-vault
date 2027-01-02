@@ -6,13 +6,13 @@ Normative QR wire contract implemented by `crates/vizor-vault-protocol` and veri
 
 - Each QR contains one binary [Protobuf Frame](src/frame.proto) in QR Byte Mode. Its payload carries shards of a [Protobuf message](src/protobuf/body.proto).
 - The default request target is 800 bytes per QR. The mobile response schedule targets 882 canonical bytes per primary QR. These targets exclude frame overhead and can differ from padded shard sizes. The hard frame payload cap is 1536 bytes.
-- The signing request body limit is 128 KiB. The mobile response schedule admits 57,570 canonical bytes and up to 66 primary frames for ordinary responses. Only a locally verified request requiring a Bonsai signature raises those limits to 131,072 bytes and 149 primary frames. Repair slots are separate.
+- The signing request body limit is 128 KiB. The mobile response schedule admits 57,570 canonical bytes and up to 66 primary frames for ordinary responses. A locally verified PCZT requiring a Bonsai signature or an HWKS request raises those limits to 131,072 bytes and 149 primary frames. Repair slots are separate.
 - Post-quantum account export enforces `ACCOUNT_QR_PQ_KEYS = 1`; decoder upper bound is `MAX_PQ_KEYS = 10`.
 - Version 1 admits exactly three kinds. Account has kind 1, signing request has kind 4 and signing response has kind 5. Reject unknown versions and kinds.
 
 ### Canonical Protobuf and QR framing
 
-Fields occur in numeric order with shortest varints. Unknown fields, duplicate singular fields, wrong wire types and trailing bytes fail closed. Frame fields 1 through 8 must each occur once, even for a zero start index or CRC. Body scalars use proto3 default omission. A response member carries one packed pool list, one packed action-index list and one signature per action in matching order. All three lists must have the same nonzero length.
+Fields occur in numeric order with shortest varints. Unknown fields, duplicate singular fields, wrong wire types and trailing bytes fail closed. Frame fields 1 through 8 must each occur once, even for a zero start index or CRC. Body scalars use proto3 default omission. A PCZT response member carries one packed pool list, one packed action-index list and one signature per action in matching order. All three lists must have the same nonzero length.
 
 Every frame repeats version, kind, unpadded message length, message CRC and source shard count K. The remaining fields identify the first shard index, carry consecutive equal-length shards and end with the frame CRC. Both CRCs use CRC-32/ISO-HDLC as little-endian fixed32. The message CRC covers the entire original Protobuf body before padding. The frame CRC covers the exact encoding of fields 1 through 7. These checks detect corruption. Authenticity and authorization depend on the independent binding and review checks below.
 
@@ -34,15 +34,27 @@ An Account body (up to 2,048 bytes) carries private viewing information for one 
 
 #### Quantum-safe keys
 
-The optional post-quantum export includes one key at index zero. Fields 23 and 24 must appear together. Field 23 carries Bonsai scheme 1 and one to ten 40-byte keys. The profile and start index are zero and omitted. Field 24 carries a compact 64-byte signature. Its digest is SHA-256 over the ASCII bytes of `VizorVault/PQKeys/v1`, the 32-byte account commitment and the encoded `PqKeys` submessage, excluding field 23’s tag and length.
+The optional post-quantum export includes one key at index zero. Fields 23 and 24 must appear together. Field 23 carries Bonsai scheme 1 and one to ten 40-byte keys. The profile and start index are zero and omitted. Field 24 carries a compact 64-byte signature. Its digest is SHA-256 over the ASCII bytes of `vizor-vault/account-pq-keys/v1\0`, the 32-byte account commitment and the encoded `PqKeys` submessage, excluding field 23’s tag and length.
 
 The protocol decoder attaches the signature without authenticating it. Before deriving a receive address, call `SigningAccountContext::verified_quantum_safe_key` in `vizor-vault-core`. It accepts a single key when present and verifies the low-S ECDSA signature with the account’s external transparent child 0/0.
 
+Vault always includes AccountExport field 25 (`shielded_pq_keys`) in both export modes, independently of fields 23 and 24. The codec accepts its absence, but Vault requires a verified binding for HWKS review and switched receive addresses. Its 140-byte submessage contains scheme 1, a 36-byte Bonsai Lite public key, a 32-byte trapdoor secret and a compact 64-byte low-S ECDSA signature from transparent child 0/0. Hash the concatenation of `vizor-vault/account-shielded-pq-keys/v1\0` (including the final NUL), the account commitment, the seed fingerprint, bytes 01 00 (scheme and regular profile), the public key and the trapdoor secret with SHA-256. Treat the secret as private viewing data. Core verifies the binding before using the switched FVK for address checks. Neither extension enters AccountPreimage.
+
 ### Signing request
 
-A request carries a 32-byte operation ID, network, 32-byte account commitment and one to 64 ordered transaction children. Each child has a consecutive zero-based ordinal, a unique 32-byte request ID, the exact PCZT and a unique 32-byte request digest. A single PCZT is at most 65,536 bytes. Their sum is at most 130,843 bytes. Both that limit and the encoded message limit apply independently. Transaction shape can impose tighter limits.
+A request carries a 32-byte operation ID, network, 32-byte account commitment and one to 64 ordered transaction children. Each child has a consecutive zero-based ordinal, a unique 32-byte request ID, the exact body (field 3), a unique 32-byte request digest and a format (field 5). All children must have the same format. The request digest commits to the body and format.
 
-The request header is 70 bytes. For a PCZT of n bytes at ordinal i, the child size is `s = 68 + 1 + varint_size(n) + n` plus two bytes when i is nonzero. Each child contributes `1 + varint_size(s) + s` bytes including its field tag and length.
+| Format | Body | Response member |
+| --- | --- | --- |
+| 0 (omitted) | PCZT | Packed pools and action indices with signatures (fields 1–3) |
+| 1 | ASCII `HWKS` + hex `10 01`, v16 NU9 Key Switch | Hinoki device authorization proof (field 5) |
+| 2 | ASCII `HWKS` + hex `10 03`, v16 NU9 shielded payment including hybrid delivery | 8,954-byte Bonsai Lite signature (field 4) |
+
+Vault reviews one HWKS child per round, at most 16,384 bytes. It requires the wallet's expected sighash and reconstructs the effects before approval. Key Switch can upgrade the account alone or pay and upgrade. A shielded payment must have a single recipient, no spent or created coins, and authorization for the full input range. Neither HWKS format carries network or chain tip. The round and selected account supply the network.
+
+A single PCZT is at most 65,536 bytes. Their sum is at most 130,843 bytes. Both that limit and the encoded message limit apply independently. Transaction shape can impose tighter limits.
+
+For PCZT, the request header is 70 bytes. For a PCZT of n bytes at ordinal i, the child size is `s = 68 + 1 + varint_size(n) + n` plus two bytes when i is nonzero. Each child contributes `1 + varint_size(s) + s` bytes including its field tag and length.
 
 #### Coin-funded version 7 members
 
@@ -58,7 +70,9 @@ For a linked TEX payment, Vault verifies the intermediate output and its spend, 
 
 ### Signing response
 
-The response echoes the operation ID, network and account commitment. It includes the round digest, aggregate review hash, ordered per-member signatures and any required scoped Sapling proof keys. Signature width depends on the pool. The length projection includes packed index widths and every nested length prefix. The pending request determines the response budget. `SigningRoundResponse::decode` uses the ordinary profile. Use `decode_for_pending` with the locally verified Bonsai requirement. Verify the response against the retained request and review before using signatures.
+The response echoes the operation ID, network and account commitment. It includes the round digest, aggregate review hash and ordered members. PCZT signature width depends on the pool. Only PCZT responses may include scoped Sapling proof keys. An HWKS member contains exactly one authorization matching the request format, without action lists. A Key Switch proof must be nonempty and fit the response budget.
+
+Use `SigningRoundResponse::decode_for_request(bytes, request, has_bonsai)` with the retained request and the locally verified PCZT Bonsai requirement. This checks format and request metadata and selects the larger budget automatically for HWKS. `decode` and `decode_for_pending` accept only PCZT responses. The wallet must still verify the review binding and each authorization against the complete transaction.
 
 #### Scoped Sapling proof-key responses
 
@@ -75,7 +89,7 @@ The account commitment, request digest and round digest each use SHA-256 over th
 | Binding | Domain constant | Preimage |
 | --- | --- | --- |
 | Account commitment | `ACCOUNT` | `AccountPreimage` with network, account index and canonical UFVK |
-| Child request digest | `REQUEST` | `RequestPreimage` with request ID, network, account commitment and exact PCZT |
+| Child request digest | `REQUEST` | `RequestPreimage` with request ID, network, account commitment, exact body and format (zero omitted) |
 | Round digest | `INDEPENDENT_REQUEST` | `RoundPreimage` with operation ID, network, account commitment and each ordered `ChildPreimage` containing ordinal, request ID and request digest |
 
 The seed fingerprint and display name do not affect the account commitment. Approval binds the aggregate review hash separately. `scripts/check-hash-domains.py` verifies the domain definitions.

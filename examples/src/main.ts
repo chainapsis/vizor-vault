@@ -17,6 +17,7 @@ import {
   decodeSigningRoundResponseProtobuf,
   describeVerificationOutcome,
   formatZatoshisAsZec,
+  hasShieldedPqKeys,
   hasVerifiedPqKeys,
   networkLabel,
   verifySigningRoundResponse,
@@ -26,11 +27,16 @@ import type { DemoScenario } from './protocol/sample';
 import { renderQrToSvg } from './qr/render';
 import { CameraDevice, QrScannerCallbacks, WebcamQrScanner } from './qr/scanner';
 import {
+  BuiltNu9Request,
+  buildLiveKeyUpgradeRequest,
+  buildLiveNu9PaymentRequest,
   buildLiveOrchardRequest,
   buildLivePostQuantumRequest,
+  deriveHybridReceiveAddress,
   deriveReceiveAddress,
   initWasmEngine,
   isWasmReady,
+  verifyLiveHwksResponse,
   verifyLiveRoundResponse,
 } from './wasm/engine';
 
@@ -43,6 +49,37 @@ const DENSITY_BYTES: Record<Density, number> = {
 };
 
 const FOUNTAIN_INTERVAL_MS = 280;
+const COPIED_LABEL_MS = 1600;
+
+const SCENARIO_LABELS: Record<DemoScenario, string> = {
+  shielded: 'Ironwood',
+  postQuantum: 'Post-quantum',
+  'verify-addr': 'Unified Address',
+  'wrong-net': 'Ironwood',
+  'key-upgrade': 'Key upgrade',
+  'nu9-shielded': 'NU9 shielded',
+  'hybrid-send': 'Hybrid',
+  'verify-hybrid': 'Hybrid address',
+};
+
+/** Scenarios that show an address to check and sign nothing. */
+function isAddressScenario(scenario: DemoScenario): boolean {
+  return scenario === 'verify-addr' || scenario === 'verify-hybrid';
+}
+
+/** NU9 requests: a key upgrade, or a payment from the upgraded keys. */
+function isNu9RequestScenario(scenario: DemoScenario): boolean {
+  return scenario === 'key-upgrade' || scenario === 'nu9-shielded' || scenario === 'hybrid-send';
+}
+
+function needsShieldedPqKeys(scenario: DemoScenario): boolean {
+  return isNu9RequestScenario(scenario) || scenario === 'verify-hybrid';
+}
+
+/** Vault shows an NU9 memo only as printable ASCII and refuses any other. */
+function isPrintableAscii(text: string): boolean {
+  return /^[\n\x20-\x7e]*$/.test(text);
+}
 
 export interface CachedVerification {
   result: VerificationResult;
@@ -157,6 +194,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const requestQrSvg = doc.getElementById('requestQr') as unknown as SVGSVGElement;
   const qrReadout = doc.getElementById('qrReadout') as HTMLDivElement;
   const qrControls = doc.getElementById('qrControls') as HTMLDivElement;
+  const addressPanel = doc.getElementById('addressPanel') as HTMLDivElement | null;
+  const addressText = doc.getElementById('addressText') as HTMLTextAreaElement | null;
+  const qrZoomBtn = doc.getElementById('qrZoomBtn') as HTMLButtonElement | null;
+  const copyAddressBtn = doc.getElementById('copyAddressBtn') as HTMLButtonElement | null;
   const editDisclosureBtn = doc.getElementById('editDisclosureBtn') as HTMLButtonElement;
   const inlineEditor = doc.getElementById('inlineEditor') as HTMLDivElement;
   const amountInput = doc.getElementById('amountInput') as HTMLInputElement;
@@ -187,6 +228,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   const resultFootnote = doc.getElementById('resultFootnote') as HTMLParagraphElement | null;
   const kvBinding = doc.getElementById('kvBinding') as HTMLElement;
   const kvDigest = doc.getElementById('kvDigest') as HTMLElement;
+  const kvDigestLabel = doc.getElementById('kvDigestLabel');
   const kvAccount = doc.getElementById('kvAccount') as HTMLElement;
   const tryAnotherBtn = doc.getElementById('tryAnotherBtn') as HTMLButtonElement;
 
@@ -200,6 +242,9 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   let currentScenario: DemoScenario = 'shielded';
   let currentDensity: Density = 'med';
   let activeRequest: SigningRoundRequest | null = null;
+  // Set with the NU9 request it describes. Any other active request ignores it.
+  let activeNu9: BuiltNu9Request | null = null;
+  let copiedTimer: ReturnType<typeof setTimeout> | null = null;
   let activeAmountDisplay = '0.25';
   let activePqPubKey: Uint8Array | undefined;
   let activeEncoder: QrFrameEncoder | null = null;
@@ -219,8 +264,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
   function getValidCachedVerification(): VerificationResult | null {
     if (!lastVerification || !connectedAccount || !activeRequest) return null;
-    if (currentScenario === 'verify-addr' || currentScenario === 'wrong-net') return null;
-    if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) return null;
+    if (!scenarioCanBeVerified()) return null;
     if (
       lastVerification.accountCommitmentHex !== bytesToHex(connectedAccount.accountCommitment) ||
       lastVerification.scenario !== currentScenario ||
@@ -231,14 +275,24 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     return lastVerification.result;
   }
 
+  /** The scenario returns a signed response, and the account has the keys it needs. */
+  function scenarioCanBeVerified(): boolean {
+    if (isAddressScenario(currentScenario) || currentScenario === 'wrong-net') return false;
+    if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) return false;
+    if (needsShieldedPqKeys(currentScenario) && !hasShieldedPqKeys(connectedAccount)) return false;
+    return true;
+  }
+
+  function currentNu9Request(): BuiltNu9Request | null {
+    return activeNu9 && activeNu9.request === activeRequest ? activeNu9 : null;
+  }
+
   function canEnterStep(step: number): boolean {
     if (step === 1) return true;
     if (!connectedAccount) return false;
     if (step === 2) return true;
     if (step === 3) {
-      if (currentScenario === 'verify-addr' || currentScenario === 'wrong-net') return false;
-      if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) return false;
-      return activeRequest !== null;
+      return scenarioCanBeVerified() && activeRequest !== null;
     }
     return false;
   }
@@ -320,7 +374,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
               throw new Error('Different account. Scan the QR for your connected account.');
             }
             if (!hasVerifiedPqKeys(account)) {
-              throw new Error('Select Shielded + post-quantum keys in Vault and show the new QR.');
+              throw new Error('Turn on Post-quantum transparent in Vault and show the new QR.');
             }
           }
           connectedAccount = account;
@@ -367,13 +421,26 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
         verifyScanError.hidden = true;
         const progress = responseReassembler.receive(raw);
         if (progress.status === 'complete' && progress.payload) {
-          const pendingBonsai = currentScenario === 'postQuantum';
-          const response = decodeSigningRoundResponseProtobuf(progress.payload, {
-            pendingBonsai,
-          });
-          const result = checkWasmReady()
-            ? verifyLiveRoundResponse(activeRequest, response, activePqPubKey)
-            : verifySigningRoundResponse(activeRequest, response, { simulated: false });
+          const nu9 = currentNu9Request();
+          let result: VerificationResult;
+          if (nu9) {
+            const response = decodeSigningRoundResponseProtobuf(progress.payload, {
+              pendingFormat: nu9.format,
+            });
+            // Only the engine that built the transaction can check its authorization.
+            if (!connectedAccount || !checkWasmReady()) {
+              throw new Error('The offline verifier is unavailable. Reload the page and try again.');
+            }
+            result = verifyLiveHwksResponse(connectedAccount, nu9, response);
+          } else {
+            const pendingBonsai = currentScenario === 'postQuantum';
+            const response = decodeSigningRoundResponseProtobuf(progress.payload, {
+              pendingBonsai,
+            });
+            result = checkWasmReady()
+              ? verifyLiveRoundResponse(activeRequest, response, activePqPubKey)
+              : verifySigningRoundResponse(activeRequest, response, { simulated: false });
+          }
           verifyProgress.hidden = true;
           showVerificationResult(result);
         } else {
@@ -428,7 +495,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   function renderVerifyContextBar(): void {
     if (!activeRequest) return;
     const amount = escapeHtml(activeAmountDisplay);
-    const poolText = currentScenario === 'postQuantum' ? 'Post-quantum' : 'Ironwood';
+    const poolText = SCENARIO_LABELS[currentScenario];
     const digest = shortHex(bytesToHex(activeRequest.roundDigest));
     verifyContextMeta.innerHTML =
       `<span>Verifying: ` +
@@ -449,6 +516,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
   function clearAmountError(): void {
     amountInput.removeAttribute('aria-invalid');
+    memoInput.removeAttribute('aria-invalid');
     if (requestError) {
       requestError.hidden = true;
       requestError.textContent = '';
@@ -456,29 +524,86 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   }
 
   function showAmountValidationError(message: string): void {
+    showRequestInputError(amountInput, 'amount', message);
+  }
+
+  /** Keep the editor open on the field that stops the request from being built. */
+  function showRequestInputError(
+    input: HTMLInputElement,
+    field: 'amount' | 'memo',
+    message: string
+  ): void {
     stopFountain();
     clearVerificationCache();
+    clearAmountError();
     activeRequest = null;
     activePqPubKey = undefined;
     activeEncoder = null;
     stageGuardCard.hidden = true;
     stepInstruction.hidden = false;
-    stepInstruction.textContent = 'Enter a valid ZEC amount to generate a signing request QR.';
+    stepInstruction.textContent =
+      field === 'amount'
+        ? 'Enter a valid ZEC amount to generate a signing request QR.'
+        : 'Enter a plain-text memo to generate a signing request QR.';
     qrPlate.hidden = true;
     requestQrSvg.innerHTML = '';
     qrReadout.hidden = false;
-    qrReadout.textContent = 'Waiting for a valid amount';
+    qrReadout.textContent = `Waiting for a valid ${field}`;
     qrControls.hidden = true;
     editDisclosureBtn.hidden = false;
     inlineEditor.classList.add('is-open');
     editDisclosureBtn.setAttribute('aria-expanded', 'true');
-    amountInput.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-invalid', 'true');
     if (requestError) {
       requestError.hidden = false;
       requestError.textContent = message;
     }
     scanResponseBtn.hidden = true;
     syncStepperState();
+  }
+
+  // ── Verify Hybrid: dense single QR, enlarge and copy ─────────────────────────
+  function setQrZoomed(zoomed: boolean): void {
+    qrPlate.classList.toggle('is-zoomed', zoomed);
+    if (qrZoomBtn) {
+      qrZoomBtn.setAttribute('aria-pressed', String(zoomed));
+      qrZoomBtn.textContent = zoomed ? 'Shrink QR' : 'Enlarge QR';
+    }
+  }
+
+  function resetCopyLabel(): void {
+    if (copiedTimer !== null) {
+      clearTimeout(copiedTimer);
+      copiedTimer = null;
+    }
+    if (copyAddressBtn) copyAddressBtn.textContent = 'Copy address';
+  }
+
+  /** Show the address text under a QR too dense for the standard plate, or hide it. */
+  function setAddressPanel(address: string | null): void {
+    const dense = address !== null;
+    setQrZoomed(false);
+    resetCopyLabel();
+    qrPlate.classList.toggle('is-dense', dense);
+    stages[1].classList.toggle('is-dense-qr', dense);
+    if (addressPanel) addressPanel.hidden = !dense;
+    if (addressText) addressText.value = address ?? '';
+  }
+
+  async function copyAddress(): Promise<void> {
+    const address = addressText?.value;
+    if (!address || !copyAddressBtn) return;
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(address);
+      copied = true;
+    } catch {
+      // Clipboard access can be denied. Leave the text selected to copy by hand.
+      addressText?.select?.();
+    }
+    resetCopyLabel();
+    copyAddressBtn.textContent = copied ? 'Copied' : 'Press Ctrl/⌘+C to copy';
+    copiedTimer = setTimeout(resetCopyLabel, COPIED_LABEL_MS);
   }
 
   function showStageGuard(title: string, body: string, addKeys = false): void {
@@ -522,11 +647,9 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     renderQr(requestQrSvg, fragment);
 
     const poolText =
-      currentScenario === 'postQuantum'
-        ? 'Post-quantum'
-        : currentScenario === 'wrong-net'
-          ? `${connectedAccount?.network === NetworkId.Mainnet ? 'Testnet' : 'Mainnet'} Mismatch`
-          : 'Ironwood';
+      currentScenario === 'wrong-net'
+        ? `${connectedAccount?.network === NetworkId.Mainnet ? 'Testnet' : 'Mainnet'} Mismatch`
+        : SCENARIO_LABELS[currentScenario];
 
     const frameLabel =
       total === 1
@@ -549,15 +672,20 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       b.classList.toggle('is-active', active);
       b.setAttribute('aria-selected', String(active));
     });
-    // The post-quantum request pays a transparent output, which has no memo.
+    // The post-quantum request pays a transparent output, which has no memo,
+    // and a key upgrade only moves the account's own funds.
     // The typed memo stays in the hidden field for the shielded scenarios.
-    const hasMemo = currentScenario !== 'postQuantum';
+    const hasMemo = currentScenario !== 'postQuantum' && currentScenario !== 'key-upgrade';
     memoField.hidden = !hasMemo;
     memoNote.hidden = hasMemo;
+    memoNote.textContent =
+      currentScenario === 'key-upgrade'
+        ? 'A key upgrade moves your own funds and carries no memo.'
+        : 'This post-quantum payment can’t carry a memo.';
     editDisclosureLabel.textContent = hasMemo ? 'Edit amount / memo' : 'Edit amount';
     if (currentScenario === 'postQuantum') {
       amountInput.value = '0.50';
-    } else if (currentScenario === 'shielded' || currentScenario === 'wrong-net') {
+    } else if (!isAddressScenario(currentScenario)) {
       amountInput.value = '0.25';
     }
     if (currentStep === 2) rebuildRequestStage();
@@ -574,6 +702,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     }
 
     renderConnectedAccountBar();
+    setAddressPanel(null);
 
     // post-quantum guard requires BOTH PQ keys and a verified transparent ECDSA binding signature.
     if (currentScenario === 'postQuantum' && !hasVerifiedPqKeys(connectedAccount)) {
@@ -593,6 +722,16 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       return;
     }
 
+    // The NU9 scenarios need the shielded keys a current Vault adds to its account QR.
+    if (needsShieldedPqKeys(currentScenario) && !hasShieldedPqKeys(connectedAccount)) {
+      showStageGuard(
+        'Connect NU9 keys',
+        'This account QR has no NU9 shielded keys. In a Vizor Vault build with NU9 support, open Connect Vizor Wallet, show the QR and scan it again.',
+        true
+      );
+      return;
+    }
+
     clearAmountError();
     hideStageGuard();
 
@@ -600,8 +739,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     // so we never silently swap an already-displayed QR mid-scan.
     if (!wasmInitSettled && !checkWasmReady() && connectedAccount.rawProtobuf) {
       activeRequest = null;
-      setRequestControlsVisible(currentScenario !== 'verify-addr');
-      scanResponseBtn.hidden = currentScenario === 'wrong-net' || currentScenario === 'verify-addr';
+      setRequestControlsVisible(!isAddressScenario(currentScenario));
+      scanResponseBtn.hidden = currentScenario === 'wrong-net' || isAddressScenario(currentScenario);
       qrReadout.textContent = 'Preparing request…';
       stepInstruction.textContent = 'Initializing offline signing engine…';
       syncStepperState();
@@ -613,7 +752,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       return;
     }
 
-    if (currentScenario === 'verify-addr') {
+    if (isAddressScenario(currentScenario)) {
+      const hybrid = currentScenario === 'verify-hybrid';
       activeRequest = null;
       activePqPubKey = undefined;
       activeEncoder = null;
@@ -622,15 +762,28 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
       let addr: string;
       try {
-        addr = deriveReceiveAddress(connectedAccount);
+        addr = hybrid
+          ? deriveHybridReceiveAddress(connectedAccount)
+          : deriveReceiveAddress(connectedAccount);
       } catch {
         showStageGuard('Unable to derive address', 'Reload the page and reconnect your account.');
         return;
       }
-      renderQr(requestQrSvg, addr);
-      qrReadout.innerHTML = `${escapeHtml(shortAddress(addr))}<span class="mid">·</span>Unified Address`;
-      stepInstruction.innerHTML =
-        'In Vizor Vault, open <strong>My address</strong> and tap the scan icon at the top right. Scan this QR to confirm the address belongs to your vault.';
+      if (hybrid) {
+        // One byte-mode QR carries the whole lowercase address, exactly as Vault checks it.
+        renderQr(requestQrSvg, new TextEncoder().encode(addr));
+        setAddressPanel(addr);
+        qrReadout.innerHTML =
+          `${escapeHtml(shortAddress(addr))}<span class="mid">·</span>Hybrid address` +
+          `<span class="qr-frame"><span class="mid">·</span>${addr.length.toLocaleString('en-US')} characters</span>`;
+        stepInstruction.innerHTML =
+          'In Vizor Vault, open <strong>My address</strong> and tap the scan icon at the top right. Scan this QR to confirm the hybrid address belongs to your vault.';
+      } else {
+        renderQr(requestQrSvg, addr);
+        qrReadout.innerHTML = `${escapeHtml(shortAddress(addr))}<span class="mid">·</span>Unified Address`;
+        stepInstruction.innerHTML =
+          'In Vizor Vault, open <strong>My address</strong> and tap the scan icon at the top right. Scan this QR to confirm the address belongs to your vault.';
+      }
       syncStepperState();
       return;
     }
@@ -649,21 +802,48 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     }
     activeAmountDisplay = formatZatoshisAsZec(amountZat);
     const escapedAmount = escapeHtml(activeAmountDisplay);
+    const nu9Payment = currentScenario === 'nu9-shielded' || currentScenario === 'hybrid-send';
+    if (nu9Payment && !isPrintableAscii(memoInput.value.trim())) {
+      showRequestInputError(
+        memoInput,
+        'memo',
+        'Use plain English letters, digits and punctuation. Vault shows an NU9 memo as plain text only.'
+      );
+      return;
+    }
     setRequestControlsVisible(true);
 
     if (currentScenario === 'wrong-net') {
       stepInstruction.innerHTML =
         'On your phone, tap <strong>Scan request</strong> in Vizor Vault and scan the QR. The app should reject this request because the network doesn’t match.';
       scanResponseBtn.hidden = true;
+    } else if (currentScenario === 'key-upgrade') {
+      stepInstruction.innerHTML = `On your phone, tap <strong>Scan request</strong> in Vizor Vault and scan the QR. Review the key upgrade moving <strong>${escapedAmount} ZEC</strong> to your new keys and slide to sign.`;
+      scanResponseBtn.hidden = false;
     } else {
       stepInstruction.innerHTML = `On your phone, tap <strong>Scan request</strong> in Vizor Vault and scan the QR. Review <strong>${escapedAmount} ZEC</strong> and slide to sign.`;
       scanResponseBtn.hidden = false;
     }
 
     activePqPubKey = undefined;
+    activeNu9 = null;
     if (checkWasmReady() && connectedAccount.rawProtobuf) {
       try {
-        if (currentScenario === 'postQuantum' && hasVerifiedPqKeys(connectedAccount)) {
+        if (currentScenario === 'key-upgrade') {
+          activeNu9 = buildLiveKeyUpgradeRequest({
+            account: connectedAccount,
+            amountZec: activeAmountDisplay,
+          });
+          activeRequest = activeNu9.request;
+        } else if (nu9Payment) {
+          activeNu9 = buildLiveNu9PaymentRequest({
+            account: connectedAccount,
+            amountZec: activeAmountDisplay,
+            memo: memoInput.value,
+            hybrid: currentScenario === 'hybrid-send',
+          });
+          activeRequest = activeNu9.request;
+        } else if (currentScenario === 'postQuantum' && hasVerifiedPqKeys(connectedAccount)) {
           const built = buildLivePostQuantumRequest({
             account: connectedAccount,
             amountZec: activeAmountDisplay,
@@ -688,7 +868,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
           'Unable to build live request',
           err instanceof Error
             ? err.message
-            : 'The offline WASM engine could not construct a PCZT for this account.'
+            : 'The offline WASM engine could not construct a request for this account.'
         );
         return;
       }
@@ -754,6 +934,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
       resultFootnote.textContent = presentation.footnote;
     }
 
+    if (kvDigestLabel) {
+      kvDigestLabel.textContent =
+        result.authorization === 'key-switch-proof' ? 'Proof digest' : 'Signature digest';
+    }
     kvDigest.textContent = `0x${result.signatureDigestHex.slice(0, 8)}…${result.signatureDigestHex.slice(-6)}`;
     const name = escapeHtml(connectedAccount?.displayName || 'Vault 1');
     const shortId = connectedAccount
@@ -765,7 +949,10 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
 
   function showVerifyScanner(): void {
     clearVerificationCache();
-    responseReassembler.setPendingBonsai(currentScenario === 'postQuantum');
+    // A key upgrade proof is as large as a post-quantum response.
+    responseReassembler.setPendingBonsai(
+      currentScenario === 'postQuantum' || currentNu9Request() !== null
+    );
     verifyScanError.hidden = true;
     verifyProgress.hidden = true;
     verifyResultSubstage.hidden = true;
@@ -778,6 +965,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
   function switchAccount(): void {
     connectedAccount = null;
     activeRequest = null;
+    activeNu9 = null;
     activePqPubKey = undefined;
     activeEncoder = null;
     clearVerificationCache();
@@ -795,6 +983,7 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     connectScanner.stop();
     verifyScanner.stop();
     stopFountain();
+    setQrZoomed(false);
 
     stages.forEach((el, idx) => {
       el.classList.toggle('is-active', idx + 1 === currentStep);
@@ -883,6 +1072,19 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     if (currentStep === 2) rebuildRequestStage();
   });
 
+  qrZoomBtn?.addEventListener('click', () => {
+    setQrZoomed(!qrPlate.classList.contains('is-zoomed'));
+  });
+  // The enlarged plate covers the page, so a tap anywhere on it closes it.
+  qrPlate.addEventListener('click', () => {
+    if (qrPlate.classList.contains('is-zoomed')) setQrZoomed(false);
+  });
+  copyAddressBtn?.addEventListener('click', () => void copyAddress());
+  const onKeydown = (event: KeyboardEvent): void => {
+    if (event.key === 'Escape') setQrZoomed(false);
+  };
+  doc.addEventListener?.('keydown', onKeydown);
+
   scanResponseBtn.addEventListener('click', () => {
     if (!canEnterStep(3)) return;
     clearVerificationCache();
@@ -924,6 +1126,8 @@ export function mountCompanionApp(opts?: CompanionAppOptions): CompanionAppContr
     verifyCallbacks,
     destroy() {
       stopFountain();
+      resetCopyLabel();
+      doc.removeEventListener?.('keydown', onKeydown);
       connectScanner.stop();
       verifyScanner.stop();
     },

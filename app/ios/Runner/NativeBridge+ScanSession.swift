@@ -436,7 +436,7 @@ extension NativeBridge {
       }
       addressScans.verify(id: id) { completion in
         switch completion {
-        case .success(let verification): result(["version": 2, "id": id, "verification": verification])
+        case .success(let verification): result(["version": 3, "id": id, "verification": verification])
         case .failure(let failure): result(Self.flutterError(failure: failure, message: "Address verification did not complete."))
         }
       }

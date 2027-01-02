@@ -78,6 +78,10 @@ void main() {
       (32, null),
       (33, null),
       (35, 'unreviewable_memo'),
+      (36, null),
+      (37, 'hybrid_not_supported'),
+      (38, null),
+      (39, null),
       (34, null),
     ]) {
       test(

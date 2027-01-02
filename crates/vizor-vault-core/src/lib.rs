@@ -2,7 +2,7 @@
 //!
 //! Account-bound validators derive immutable member and round reviews.
 //! Viewing-only contexts grant no approval or signing authority.
-//! The crate has no database, network, proving, finalization, or broadcast dependency.
+//! The crate has no database, network, transaction proving (except Key Switch device authorization), finalization, or broadcast dependency.
 
 #![cfg_attr(not(test), deny(unsafe_code))]
 
@@ -28,6 +28,7 @@ mod inline_key_slot;
 mod one_time_spend;
 pub use consensus_branch::{SupportedConsensusBranch, TransactionBranch};
 pub mod governance;
+pub mod shielded_pq;
 pub mod signing_account;
 pub mod spend;
 pub mod transparent_inputs;
@@ -101,8 +102,7 @@ pub(crate) fn validate_review_address_input(encoded: &str) -> Result<(), ReviewA
 
 use consensus_parameters::network_parameters as network_params;
 
-/// Domain parameters for the store's fixed Orchard account path. The store
-/// owns all secret inputs. Only this crate directly depends on zcash_spec.
+/// Domain parameters shared by the store and HWKS Orchard account paths.
 #[doc(hidden)]
 pub enum OrchardZip32 {}
 
@@ -171,6 +171,8 @@ pub struct AccountContext {
     network: NetworkId,
     account_commitment: AccountCommitment,
     orchard_fvk: FullViewingKey,
+    // Verified switched address checks and HWKS account binding. PCZT retains the canonical UFVK.
+    switched_fvk: Option<Arc<FullViewingKey>>,
     sapling_dfvk: sapling::zip32::DiversifiableFullViewingKey,
     transparent_account_pubkey: [u8; 65],
     transparent_children: [address_check::PublicChildren; 2],
@@ -284,6 +286,7 @@ impl AccountContext {
             account_index,
             account_commitment: actual,
             orchard_fvk,
+            switched_fvk: None,
             sapling_dfvk,
             transparent_account_pubkey,
             transparent_children: Default::default(),
@@ -301,12 +304,16 @@ impl AccountContext {
         let index = export.checked_index().map_err(|_| {
             Error::InvalidAccountContext("account export is not for account zero".to_owned())
         })?;
-        let context = Self::from_indexed_ufvk(
+        let mut context = Self::from_indexed_ufvk(
             export.network,
             index,
             &export.canonical_ufvk,
             export.account_commitment,
         )?;
+        if let Some(keys) = &export.shielded_pq_keys {
+            context.switched_fvk =
+                Some(Arc::new(shielded_pq::switched_fvk(&context, export, keys)?));
+        }
         #[cfg(test)]
         let context = Self {
             fixture_seed_fingerprint: Some(*export.seed_fingerprint.as_bytes()),
@@ -353,8 +360,14 @@ impl AccountContext {
             )
     }
 
-    // Match FullViewingKey::scope_for_address exactly, including precedence.
+    // Both viewing keys can receive. Only the original FVK can authorize
+    // ordinary PCZT spends. Switched notes require HWKS authorization.
     fn orchard_scope(&self, address: &orchard::Address) -> Option<Scope> {
+        self.orchard_spend_scope(address)
+            .or_else(|| self.switched_fvk.as_ref()?.scope_for_address(address))
+    }
+
+    fn orchard_spend_scope(&self, address: &orchard::Address) -> Option<Scope> {
         if let Some(first) = self
             .first_receivers()
             .iter()
@@ -380,6 +393,18 @@ impl AccountContext {
             .orchard_fvk
             .address_at(zip32::DiversifierIndex::from(index), Scope::External);
         orchard_only_address(self.network, &receiver)
+    }
+
+    /// The shielded address this account shows for receiving. Only the
+    /// switched key receives, on every network. A context without that
+    /// verified key has no address to show and never falls back to the
+    /// canonical UFVK key.
+    pub fn shielded_receive_address(&self, index: [u8; 11]) -> Option<String> {
+        let receiver = self
+            .switched_fvk
+            .as_ref()?
+            .address_at(zip32::DiversifierIndex::from(index), Scope::External);
+        Some(orchard_only_address(self.network, &receiver))
     }
 }
 
@@ -526,7 +551,7 @@ pub enum Error {
     UnsupportedConsensusBranch,
     #[error("transaction expires before its network upgrade can activate")]
     ConsensusBranchExpiry,
-    #[error("NU8 transaction expiry height is zero or above the node maximum")]
+    #[error("transaction expiry height is zero or above the node maximum")]
     ExpiryOutOfRange,
     #[error("request digest mismatch")]
     RequestDigestMismatch,

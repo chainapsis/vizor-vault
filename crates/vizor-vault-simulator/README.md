@@ -145,8 +145,10 @@ for subsequent requests. Mobile owns switch authorization and admission.
 An idle verify_address runs a fresh address-only scan and retires the result
 before replying. The address_verified event echoes the exact address and
 returns the mobile ABI verdict, address_kind, active_network, detected_network,
-receiver_mask, unsupported_mask, orchard_state, sapling_state, transparent_state
-and search_limit. Mainnet is 1 and Testnet is 2 in this result.
+receiver_mask, unsupported_mask, orchard_state, sapling_state, transparent_state,
+search_limit and orchard_keys. Mainnet is 1 and Testnet is 2 in this result.
+orchard_keys is 1 when the canonical UFVK key owns the Orchard receiver, 2 when
+the switched key does, and 0 otherwise.
 
 Only verdict 1 means owned receive. Preserve 2 change, 3 mixed ownership,
 4 foreign, 5 inconclusive, 6 partial, 7 mixed mismatch, 8 unsupported,

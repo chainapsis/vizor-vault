@@ -119,7 +119,12 @@ pub(crate) fn check(root: &std::path::Path) {
         &mut round,
         "NativeSigningRoundPurpose",
         "_roundPurpose",
-        &[PAYMENT_PURPOSE, VOTING_PURPOSE],
+        &[
+            PAYMENT_PURPOSE,
+            VOTING_PURPOSE,
+            KEY_SWITCH_PURPOSE,
+            PQ_SHIELDED_PURPOSE,
+        ],
     );
     check_file(
         &app.join("lib/core/review/round_codes.dart"),

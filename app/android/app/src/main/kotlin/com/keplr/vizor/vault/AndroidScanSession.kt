@@ -221,7 +221,7 @@ internal class AndroidScanSession(activity: MainActivity, host: Host) : AndroidC
                 else if (activity.unifiedScans.passiveSelection(id)) result.error("vault_busy", "Finish opening this address check first.", null)
                 else if (!retireDirectCapture(id)) result.error("vault_storage", "Camera closure was not confirmed.", null)
                 else activity.addressScans.verify(id) { completion -> completion.fold(
-                    { verification -> result.success(mapOf("version" to 2, "id" to id, "verification" to verification)) },
+                    { verification -> result.success(mapOf("version" to 3, "id" to id, "verification" to verification)) },
                     { failure -> result.error(androidVaultChannelCode((failure as? VaultFailure)?.code ?: VaultFailureCode.NATIVE), "Address verification did not complete.", null) },
                 ) }
             }

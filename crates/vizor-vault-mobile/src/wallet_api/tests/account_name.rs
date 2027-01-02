@@ -161,8 +161,8 @@ fn assert_forms(
     let expected_message = Message::AccountExport(account.with_pq_keys(Some(keys)));
     let canonical = expected_message.encode_sensitive().unwrap();
     if id == "testnet-named64" {
-        assert_eq!(plain.len(), 654);
-        assert_eq!(canonical.len(), 768);
+        assert_eq!(plain.len(), 654 + 144);
+        assert_eq!(canonical.len(), 768 + 144);
     }
     let actual = copied_native(unsafe {
         // SAFETY: The test-owned protected record lives for this synchronous call.
@@ -289,7 +289,7 @@ fn mainnet_generated_and_named64_producers_keep_all_three_density_bounds() {
     edit_name(&root, &mut current, &name);
     let (plain, account) = plain_account();
     assert_eq!(account.display_name.as_deref(), Some(name.as_str()));
-    assert_eq!(plain.len(), 650);
+    assert_eq!(plain.len(), 650 + 144);
     record_vector(
         "mainnet-named64-plain",
         Message::AccountExport(account),

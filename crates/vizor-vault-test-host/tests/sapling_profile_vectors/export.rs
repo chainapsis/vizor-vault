@@ -163,7 +163,7 @@ fn different_account_densities_repack_the_same_eight_shards() {
                 .with_display_name(Some("é".repeat(32)))
                 .unwrap();
             let message = Message::AccountExport(account);
-            let body = message.encode().unwrap();
+            let body = message.encode_zeroizing().unwrap();
             for count in [2, 4, 8] {
                 let piece = body.len().div_ceil(count);
                 let mut product = QrFrameEncoder::for_account_multipart(&message, piece).unwrap();

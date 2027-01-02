@@ -106,11 +106,12 @@ final class DesktopSigning implements SigningRoundClient {
       'id': _session!.id,
       'displayId': newPrivateOperationId(),
       'phase': 'response',
+      'canonicalBytes': receipt['canonical_bytes'],
       'frameCount': receipt['frame_count'],
       'coarserFrameCounts': receipt['coarser'],
       'repairFrameCount': receipt['repair'],
     });
-    _check(response.frameCount == _review!.review.projectedResponseFragments);
+    _check(response.matchesProjection(_review!.review));
     return _response = response;
   }
 

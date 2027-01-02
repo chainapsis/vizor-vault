@@ -91,6 +91,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
       SharedRequestController.unsupportedAddressMessage,
       SharedRequestController.oneTimeAddressVerificationDisabledMessage,
       SharedRequestController.consensusBranchExpiryMessage,
+      const ControllerMessage(ControllerMessageCode.hybridNotSupported),
       SharedRequestController.unreviewableMemoMessage,
       SharedRequestController.expiryOutOfRangeMessage,
       const ControllerMessage(ControllerMessageCode.unsupportedRequest),
@@ -154,7 +155,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   }
   if (message == SharedRequestController.postQuantumNotOwnedMessage) {
     return (
-      icon: VaultGlyph.poolPostQuantum,
+      icon: VaultGlyph.poolTransparent,
       title: ScreenCopy.postQuantumAddressNotOwnedTitle,
     );
   }
@@ -194,6 +195,7 @@ bool _needsNewPreparation(SharedRequestController controller) =>
   if ({
     ControllerMessageCode.unsupportedRequest,
     ControllerMessageCode.unsupportedRequestVersion,
+    ControllerMessageCode.hybridNotSupported,
     ControllerMessageCode.unreviewableMemo,
     ControllerMessageCode.roundContinuationUnavailable,
   }.contains(message.code)) {

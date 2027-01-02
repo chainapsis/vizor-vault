@@ -1,9 +1,11 @@
 import '../../../core/wallet/wallet_context.dart';
+import '../../../core/wallet/hybrid_address.dart';
 
 import 'dart:convert';
 
 import 'package:flutter/services.dart';
 
+import '../../../core/native/generated/vault_native_status.dart';
 import '../../../core/native/native_client.dart';
 import '../../../core/native/native_support_diagnostic.dart';
 import '../../../core/native/custody_fault.dart';
@@ -32,8 +34,10 @@ class AddressScanSession {
 }
 
 class AddressVerification {
-  static const _pqReceive = 0x20;
-  bool get isPostQuantum => receiverMask == _pqReceive;
+  static const _pqReceive = addressReceiverPqTransparent;
+  static const _hybrid = addressReceiverPqHybridIronwood;
+  bool get isHybrid => receiverMask == _hybrid;
+  bool get isPqTransparent => receiverMask == _pqReceive;
 
   AddressVerification._({
     required this.handle,
@@ -43,6 +47,7 @@ class AddressVerification {
     required this.detectedNetwork,
     required this.receiverMask,
     required this.orchardState,
+    required this.orchardKeys,
     required this.saplingState,
     required this.transparentState,
     required this.unsupportedMask,
@@ -56,6 +61,10 @@ class AddressVerification {
   final AddressNetwork detectedNetwork;
   final int receiverMask;
   final AddressComponentState orchardState;
+
+  /// Which of the account's keys owns the shielded receiver. Rust names one
+  /// exactly when [orchardState] is owned.
+  final AddressOrchardKeys orchardKeys;
   final AddressComponentState saplingState;
   final AddressComponentState transparentState;
   final int unsupportedMask;
@@ -78,13 +87,13 @@ class AddressVerification {
         value.length != 3 ||
         !value.keys.every(const {'version', 'id', 'verification'}.contains) ||
         value['version'] is! int ||
-        value['version'] != 2 ||
+        value['version'] != 3 ||
         value['id'] != id) {
       throw const NativeFailure('invalid_address_result');
     }
     final result = value['verification'];
     if (result is! Map ||
-        result.length != 13 ||
+        result.length != 14 ||
         !result.keys.every(
           const {
             'handle',
@@ -95,6 +104,7 @@ class AddressVerification {
             'detectedNetwork',
             'receiverMask',
             'orchardState',
+            'orchardKeys',
             'saplingState',
             'transparentState',
             'unsupportedMask',
@@ -118,6 +128,7 @@ class AddressVerification {
       AddressComponentState.values,
       result['orchardState'],
     );
+    final keys = _enumValue(AddressOrchardKeys.values, result['orchardKeys']);
     final sapling = _enumValue(
       AddressComponentState.values,
       result['saplingState'],
@@ -135,21 +146,52 @@ class AddressVerification {
         active == null ||
         detected == null ||
         orchard == null ||
+        keys == null ||
+        (keys != AddressOrchardKeys.absent) !=
+            (orchard == AddressComponentState.ownedReceive ||
+                orchard == AddressComponentState.ownedChange) ||
         sapling == null ||
         transparent == null ||
         receivers is! int ||
         receivers < 1 ||
-        receivers > _pqReceive ||
+        (receivers > _pqReceive && receivers != _hybrid) ||
         unsupported is! int ||
         limit is! int ||
         address is! String ||
         address.isEmpty ||
-        address.length > 512 ||
+        (receivers != _hybrid && address.length > 512) ||
         !address.codeUnits.every((byte) => byte >= 0x21 && byte <= 0x7e) ||
         active.name != kSignerNetwork) {
       // Rust derives the verdict and component states, and native checks the
       // kind and receiver mask, before this display-only result arrives.
       throw const NativeFailure('invalid_address_result');
+    }
+    if (receivers == _hybrid) {
+      final validVerdict = active != detected
+          ? verdict == AddressVerdict.wrongNetwork &&
+                orchard == AddressComponentState.notChecked
+          : switch (verdict) {
+              AddressVerdict.ownedReceive =>
+                orchard == AddressComponentState.ownedReceive,
+              AddressVerdict.ownedChange =>
+                orchard == AddressComponentState.ownedChange,
+              AddressVerdict.inconclusive =>
+                orchard == AddressComponentState.notFoundInWindow,
+              AddressVerdict.foreign =>
+                orchard == AddressComponentState.foreign,
+              _ => false,
+            };
+      if (!validVerdict ||
+          // Only the switched key can own a hybrid receiver.
+          keys == AddressOrchardKeys.legacy ||
+          kind != AddressKind.ua ||
+          !isHybridAddress(address, detected.name) ||
+          unsupported != 0 ||
+          limit != 0 ||
+          sapling != AddressComponentState.absent ||
+          transparent != AddressComponentState.absent) {
+        throw const NativeFailure('invalid_address_result');
+      }
     }
     return AddressVerification._(
       handle: handle,
@@ -159,6 +201,7 @@ class AddressVerification {
       detectedNetwork: detected,
       receiverMask: receivers,
       orchardState: orchard,
+      orchardKeys: keys,
       saplingState: sapling,
       transparentState: transparent,
       unsupportedMask: unsupported,

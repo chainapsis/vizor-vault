@@ -383,12 +383,16 @@ void main() {
         await _tap(tester, VaultSemanticIds.homeConnectWallet);
         await _until(tester, _control(VaultSemanticIds.accountExportApprove));
         await _capture(tester, 'connect');
-        await _tap(
-          tester,
-          keys
-              ? VaultSemanticIds.accountExportPostQuantum
-              : VaultSemanticIds.accountExportShieldedOnly,
-        );
+        // One switch chooses the optional keys; it is off by default.
+        final chosen = tester
+            .widget<Semantics>(
+              _control(VaultSemanticIds.accountExportPostQuantum),
+            )
+            .properties
+            .toggled;
+        if (chosen != keys) {
+          await _tap(tester, VaultSemanticIds.accountExportPostQuantum);
+        }
         await _tap(tester, VaultSemanticIds.accountExportApprove);
         await _pin(tester);
         await _until(tester, find.byType(AccountScreen));

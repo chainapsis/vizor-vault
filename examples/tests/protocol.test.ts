@@ -130,6 +130,9 @@ describe('Account binary frame fixture decode, ZIP-316 UFVK & PQ binding enforce
     const validAccountBytes = hexToBytes(postQuantumFixture.account);
     const validAccount = decodeAccountExportProtobuf(validAccountBytes);
     expect(validAccount.pqKeys?.bindingVerified).toBe(true);
+    const badShielded = validAccountBytes.slice();
+    badShielded[badShielded.length - 1] ^= 1;
+    expect(() => decodeAccountExportProtobuf(badShielded)).toThrow(/shielded PQ/);
     expect(hasVerifiedPqKeys(validAccount)).toBe(true);
 
     const enc = new TextEncoder();

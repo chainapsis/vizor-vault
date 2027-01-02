@@ -1151,6 +1151,13 @@ internal object QuizOutcome {
     const val COMPLETE = 4
 }
 
+internal object VaultAddressConstants {
+    const val MAINNET_HYBRID_ADDRESS_BYTES = 2621
+    const val TESTNET_HYBRID_ADDRESS_BYTES = 2625
+    const val ADDRESS_RECEIVER_PQ_TRANSPARENT = 32
+    const val ADDRESS_RECEIVER_PQ_HYBRID_IRONWOOD = 64
+}
+
 internal object VaultLimits {
     const val PROTECTED_ACTION_MS = 300000L
     const val CLEANUP_MS = 120000L

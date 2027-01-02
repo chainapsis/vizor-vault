@@ -595,71 +595,65 @@ void main() {
     );
   }
 
-  testWidgets(
-    'Connect keeps the selected QR option when the active pane moves',
-    (tester) async {
-      tester.view
-        ..devicePixelRatio = 1
-        ..physicalSize = const Size(864, 800);
-      addTearDown(tester.view.reset);
-      final postQuantum = vaultControl(
-        VaultSemanticIds.accountExportPostQuantum,
-      );
-      final shielded = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
-      final show = vaultControl(VaultSemanticIds.accountExportApprove);
-      void expectChecked(Finder option) => expect(
-        tester
-            .getSemantics(option)
-            .getSemanticsData()
-            .flagsCollection
-            .isChecked,
-        ui.CheckedState.isTrue,
-      );
+  testWidgets('Connect keeps the chosen QR option when the active pane moves', (
+    tester,
+  ) async {
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(864, 800);
+    addTearDown(tester.view.reset);
+    final postQuantum = vaultControl(VaultSemanticIds.accountExportPostQuantum);
+    final show = vaultControl(VaultSemanticIds.accountExportApprove);
+    void expectToggled(bool value) => expect(
+      tester
+          .getSemantics(postQuantum)
+          .getSemanticsData()
+          .flagsCollection
+          .isToggled,
+      value ? ui.Tristate.isTrue : ui.Tristate.isFalse,
+    );
 
-      for (final (x, left, right) in [
-        (420.0, 0.0, 420.0),
-        (360.0, 384.0, 864.0),
+    for (final (x, left, right) in [
+      (420.0, 0.0, 420.0),
+      (360.0, 384.0, 864.0),
+    ]) {
+      tester.view.displayFeatures = [
+        ui.DisplayFeature(
+          bounds: Rect.fromLTWH(x, 0, 24, 800),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureHalfOpened,
+        ),
+      ];
+      if (left == 0) await tester.pumpWidget(_host(rig));
+      await tester.pumpAndSettle();
+      for (final target in [
+        find.byType(BackChevron),
+        find.text('Connect Vizor Wallet'),
+        find.text('Scan the QR.'),
+        find.text(_connectWarning),
+        postQuantum,
+        show,
       ]) {
-        tester.view.displayFeatures = [
-          ui.DisplayFeature(
-            bounds: Rect.fromLTWH(x, 0, 24, 800),
-            type: ui.DisplayFeatureType.hinge,
-            state: ui.DisplayFeatureState.postureHalfOpened,
-          ),
-        ];
-        if (left == 0) await tester.pumpWidget(_host(rig));
-        await tester.pumpAndSettle();
-        for (final target in [
-          find.byType(BackChevron),
-          find.text('Connect Vizor Wallet'),
-          find.text('Scan the QR.'),
-          find.text(_connectWarning),
-          postQuantum,
-          shielded,
-          show,
-        ]) {
-          final rect = tester.getRect(target);
-          expect(rect.left, greaterThanOrEqualTo(left));
-          expect(rect.right, lessThanOrEqualTo(right));
-        }
-        expect(tester.getRect(show).width, right - left - 48);
-        expect(show.hitTestable(), findsOneWidget);
-        if (left == 0) {
-          expectChecked(postQuantum);
-          await tester.ensureVisible(shielded);
-          await tester.pumpAndSettle();
-          await tester.tap(shielded);
-          await tester.pumpAndSettle();
-        }
-        expectChecked(shielded);
-        expect(rig.account.reveals, isEmpty);
+        final rect = tester.getRect(target);
+        expect(rect.left, greaterThanOrEqualTo(left));
+        expect(rect.right, lessThanOrEqualTo(right));
       }
-      await tester.tap(show);
-      await _pump(tester);
-      expect(rig.account.reveals, hasLength(1));
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
+      expect(tester.getRect(show).width, right - left - 48);
+      expect(show.hitTestable(), findsOneWidget);
+      if (left == 0) {
+        // Off by default on either network.
+        expectToggled(false);
+        await setAccountQrPostQuantumKeys(tester, true);
+      }
+      expectToggled(true);
+      expect(rig.account.reveals, isEmpty);
+    }
+    await setAccountQrPostQuantumKeys(tester, false);
+    await tester.tap(show);
+    await _pump(tester);
+    expect(rig.account.reveals, hasLength(1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('account QR and playback stay together across a hinge resize', (
     tester,
@@ -745,7 +739,7 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         await tester.pumpWidget(_host(rig));
         await tester.pumpAndSettle();
-        final button = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
+        final button = vaultControl(VaultSemanticIds.accountExportPostQuantum);
         if (scale <= 1.05) {
           final warning = tester.getRect(find.text(_connectWarning));
           expect(warning.top, greaterThanOrEqualTo(47 + 74));
@@ -764,8 +758,7 @@ void main() {
         await tester.ensureVisible(button);
         await tester.pumpAndSettle();
         expect(button.hitTestable(), findsOneWidget);
-        await tester.tap(button);
-        await tester.pumpAndSettle();
+        await setAccountQrPostQuantumKeys(tester, false);
         expect(rig.account.reveals, isEmpty);
         await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
         await tester.pumpAndSettle();
@@ -798,7 +791,7 @@ void main() {
     );
   }
 
-  testWidgets('Connect offers a labelled shielded-only disclosure action', (
+  testWidgets('Connect offers one labelled switch for the optional keys', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -806,12 +799,14 @@ void main() {
       await tester.pumpWidget(_host(rig));
       await tester.pumpAndSettle();
       final node = tester.getSemantics(
-        find.bySemanticsIdentifier(VaultSemanticIds.accountExportShieldedOnly),
+        find.bySemanticsIdentifier(VaultSemanticIds.accountExportPostQuantum),
       );
       final data = node.getSemanticsData();
-      expect(data.identifier, VaultSemanticIds.accountExportShieldedOnly);
-      expect(data.label, 'Shielded only. You can add post-quantum keys later.');
-      expect(data.flagsCollection.isInMutuallyExclusiveGroup, isTrue);
+      expect(data.identifier, VaultSemanticIds.accountExportPostQuantum);
+      expect(data.label, 'Post-quantum transparent');
+      expect(data.hint, 'Turn on only if you need a transparent address.');
+      // Off by default on either network.
+      expect(data.flagsCollection.isToggled, ui.Tristate.isFalse);
       expect(data.hasAction(SemanticsAction.tap), isTrue);
       expect(rig.account.reveals, isEmpty);
       tester.binding.renderViews.single.owner!.semanticsOwner!.performAction(
@@ -819,6 +814,14 @@ void main() {
         SemanticsAction.tap,
       );
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<Semantics>(vaultControl(data.identifier))
+            .properties
+            .toggled,
+        isTrue,
+      );
+      await setAccountQrPostQuantumKeys(tester, false);
       expect(rig.account.reveals, isEmpty);
       await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await _pump(tester);
@@ -841,7 +844,7 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.bySemanticsIdentifier(VaultSemanticIds.accountExportShieldedOnly),
+        find.bySemanticsIdentifier(VaultSemanticIds.accountExportPostQuantum),
         findsOneWidget,
       );
       expect(
@@ -894,8 +897,8 @@ void main() {
     );
     await tester.ensureVisible(step);
     expect(step.hitTestable(), findsOneWidget);
-    await tester.ensureVisible(find.text('Shielded only'));
-    expect(find.text('Shielded only').hitTestable(), findsOneWidget);
+    await tester.ensureVisible(find.text('Post-quantum transparent'));
+    expect(find.text('Post-quantum transparent').hitTestable(), findsOneWidget);
     expect(rig.account.reveals, isEmpty);
   });
 
@@ -924,8 +927,8 @@ void main() {
           }
           await tester.pumpWidget(_host(rig));
           await tester.pumpAndSettle();
-          final show = find.text('Shielded only');
-          expect(show.hitTestable(), findsOneWidget);
+          final keys = find.text('Post-quantum transparent');
+          expect(keys.hitTestable(), findsOneWidget);
           expect(find.text(_connectWarning), findsOneWidget);
           expect(
             find.text('Go to Import account › Connect Vizor Vault.'),
@@ -941,8 +944,7 @@ void main() {
           final authenticatedReads = rig.vault.authenticatedInspections;
           expect(rig.account.reveals, isEmpty);
           expect(rig.presentation.begins, isEmpty);
-          await tester.tap(show);
-          await tester.pumpAndSettle();
+          await setAccountQrPostQuantumKeys(tester, false);
           expect(rig.account.reveals, isEmpty);
           await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
           await _pump(tester);
@@ -1062,10 +1064,7 @@ void main() {
       expect(find.text(_connectWarning), findsOneWidget);
       expect(rig.app.accountDisplayId, isNull);
       expect(rig.presentation.begins, isEmpty);
-      tester.semantics.tap(
-        vaultSemanticsControl(VaultSemanticIds.accountExportShieldedOnly),
-      );
-      await tester.pumpAndSettle();
+      await setAccountQrPostQuantumKeys(tester, false);
       expect(rig.account.reveals, isEmpty);
       await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await _pump(tester);

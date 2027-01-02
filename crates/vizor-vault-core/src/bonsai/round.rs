@@ -241,17 +241,13 @@ fn sign_member(
         return Err(PqError::Unsupported);
     }
     let ctx = member.account_context();
-    let account = PqAccount {
-        network: ctx.network(),
-        account_index: ctx.account_index(),
-        commitment: ctx.account_commitment(),
-        transparent_account: ctx.transparent_account_pubkey(),
-        orchard_viewing_key: ctx.orchard_fvk_bytes(),
-        seed_fingerprint: member
+    let account = PqAccount::from_context(
+        ctx,
+        member
             .transparent_context()
             .ok_or(PqError::WrongAccount)?
             .seed_fingerprint(),
-    };
+    );
     let params = account.params();
     let crate::spend::RevalidatedTransaction::V7(mut pczt) = member
         .take_revalidated_transaction()

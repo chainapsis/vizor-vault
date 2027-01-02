@@ -48,7 +48,7 @@ use zcash_address::{
     unified::{PqReceiver, PqScheme, pq_lookup},
 };
 use zcash_primitives::transaction::{
-    fees::{FeeRule as _, transparent::InputSize, zip317::FeeRule},
+    fees::{FeeRule as _, IronwoodFeeInputs, transparent::InputSize, zip317::FeeRule},
     pq::{
         pczt::{KeyOrigin, Output as PqOutput, ParseError},
         pq_input_size, single_key_script_sig_len,
@@ -93,7 +93,7 @@ pub enum PqError {
     Amounts,
     #[error("the expiry height is out of range")]
     ExpiryOutOfRange,
-    #[error("the transaction expires before NU8 can be active")]
+    #[error("the transaction expires before its branch can be active")]
     ExpiresBeforeActivation,
     #[error("the request differs from the approved review")]
     ReviewChanged,
@@ -112,9 +112,23 @@ pub struct PqAccount {
     pub transparent_account: [u8; 65],
     /// The raw Orchard full viewing key, which also views Ironwood.
     pub orchard_viewing_key: [u8; 96],
+    /// Verified field 25 binding, used only to recognize shielded outputs.
+    pub switched_viewing_key: Option<[u8; 96]>,
 }
 
 impl PqAccount {
+    pub fn from_context(ctx: &crate::AccountContext, seed_fingerprint: [u8; 32]) -> Self {
+        Self {
+            network: ctx.network(),
+            account_index: ctx.account_index(),
+            commitment: ctx.account_commitment(),
+            transparent_account: ctx.transparent_account_pubkey(),
+            orchard_viewing_key: ctx.orchard_fvk_bytes(),
+            switched_viewing_key: ctx.switched_fvk.as_ref().map(|fvk| fvk.to_bytes()),
+            seed_fingerprint,
+        }
+    }
+
     fn params(&self) -> Network {
         network_parameters(self.network)
     }
@@ -288,16 +302,18 @@ fn verify_signature_result(message: &SigningMessage, signature: &[u8]) -> Result
     }
 }
 
-/// V7 requires NU8 rules. Build effects with the exact ID carried by the PCZT.
+/// Build effects with the exact ID carried by the PCZT.
 pub(crate) fn v7_signing_id(pczt: &Pczt) -> Result<BranchId, PqError> {
     let branch = crate::TransactionBranch::try_from(pczt.global().consensus_branch_id())
         .map_err(|_| PqError::Unsupported)?;
-    if branch.rules() != crate::SupportedConsensusBranch::Nu8 {
+    if !branch.rules().supports_v7() {
         return Err(PqError::Unsupported);
     }
     branch.signing_id().map_err(|_| PqError::Unsupported)
 }
 
+// SeedPqSigner checks only ZIP 333 key availability, which starts at NU8.
+// The PCZT and its digests use the separately validated transaction branch.
 fn nu8_target(params: Network) -> Result<BlockHeight, PqError> {
     params
         .activation_height(NetworkUpgrade::Nu8)
@@ -341,20 +357,11 @@ struct Spent {
     signing: Signing,
 }
 
-/// The pinned NU8 fee rule for an ordinary round payment's verified shapes.
+/// Apply ZIP 317 to the verified shapes. The bounded v3 parser admits only
+/// ordinary Ironwood actions, without opaque payloads.
 pub(crate) fn conventional_round_fee(
     pczt: &Pczt,
-    params: &Network,
-    target: BlockHeight,
-    ironwood_actions: usize,
-) -> Result<u64, PqError> {
-    conventional_fee(pczt, *params, target, ironwood_actions)
-}
-
-/// Applies the pinned NU8 fee rule to the same verified input and output shapes.
-fn conventional_fee(
-    pczt: &Pczt,
-    params: Network,
+    params: &impl Parameters,
     target: BlockHeight,
     ironwood_actions: usize,
 ) -> Result<u64, PqError> {
@@ -376,7 +383,7 @@ fn conventional_fee(
         .transparent()
         .inputs()
         .iter()
-        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(&params, target));
+        .map(|_| InputSize::STANDARD_P2PKH.for_legacy_spend_at(params, target));
     let outputs = pczt
         .transparent()
         .outputs()
@@ -388,7 +395,7 @@ fn conventional_fee(
         ));
     FeeRule::standard()
         .fee_required_with_pq(
-            &params,
+            params,
             target,
             legacy_sizes,
             pq_sizes,
@@ -396,7 +403,7 @@ fn conventional_fee(
             0,
             0,
             0,
-            ironwood_actions,
+            IronwoodFeeInputs::without_payloads(ironwood_actions),
         )
         .map(|fee| fee.into_u64())
         .map_err(|_| PqError::Amounts)
@@ -656,32 +663,6 @@ fn outputs(
     for output in pczt.transparent().outputs() {
         let receiver = TransparentAddress::from_script_pubkey(output.script_pubkey())
             .ok_or(PqError::Unsupported)?;
-        let address = match output.user_address() {
-            Some(entered) => {
-                use zcash_keys::address::Address;
-                crate::validate_review_address_input(entered).map_err(|_| PqError::Unsupported)?;
-                let parsed =
-                    ZcashAddress::try_from_encoded(entered).map_err(|_| PqError::Unsupported)?;
-                if parsed.encode() != *entered {
-                    return Err(PqError::Unsupported);
-                }
-                match Address::decode(&account.params(), entered) {
-                    Some(Address::Transparent(t)) if t == receiver => (),
-                    Some(Address::Unified(ua)) if ua.transparent() == Some(&receiver) => (),
-                    _ => return Err(PqError::Unsupported),
-                }
-                entered.clone()
-            }
-            None => match receiver {
-                TransparentAddress::PublicKeyHash(hash) => {
-                    ZcashAddress::from_transparent_p2pkh(network, hash)
-                }
-                TransparentAddress::ScriptHash(hash) => {
-                    ZcashAddress::from_transparent_p2sh(network, hash)
-                }
-            }
-            .encode(),
-        };
         // Without a path it is a recipient. With one, the account's key must prove it.
         let own_key = if output.bip32_derivation().is_empty() {
             None
@@ -692,6 +673,32 @@ fn outputs(
                 output.bip32_derivation(),
                 &script,
             )?)
+        };
+        if let Some(entered) = output.user_address() {
+            use zcash_keys::address::Address;
+            crate::validate_review_address_input(entered).map_err(|_| PqError::Unsupported)?;
+            let parsed =
+                ZcashAddress::try_from_encoded(entered).map_err(|_| PqError::Unsupported)?;
+            if parsed.encode() != *entered {
+                return Err(PqError::Unsupported);
+            }
+            match Address::decode(&account.params(), entered) {
+                Some(Address::Transparent(t)) if t == receiver => (),
+                Some(Address::Unified(ua)) if ua.transparent() == Some(&receiver) => (),
+                _ => return Err(PqError::Unsupported),
+            }
+        }
+        let address = match output.user_address() {
+            Some(entered) if own_key.is_none() => entered.clone(),
+            _ => match receiver {
+                TransparentAddress::PublicKeyHash(hash) => {
+                    ZcashAddress::from_transparent_p2pkh(network, hash)
+                }
+                TransparentAddress::ScriptHash(hash) => {
+                    ZcashAddress::from_transparent_p2sh(network, hash)
+                }
+            }
+            .encode(),
         };
         reviewed.push(CoinOutput {
             kind: match own_key {
@@ -770,6 +777,56 @@ fn signing_messages(pczt: &mut Pczt) -> Result<Vec<SigningMessage>, PqError> {
     })
     .map_err(|_| PqError::Malformed)?;
     Ok(messages)
+}
+
+#[test]
+fn own_transparent_change_displays_only_the_proven_script() {
+    use vizor_vault_test_host::pq_wallet::{PqWallet, Receiver};
+    use zcash_address::unified::{Address, Encoding, Receiver as Item, Revision, Uitem};
+    let wallet = PqWallet::public("").unwrap();
+    let export =
+        vizor_vault_test_host::round_fixture::account_from_seed(NetworkId::Testnet, wallet.seed())
+            .unwrap();
+    let context =
+        crate::signing_account::SigningAccountContext::from_account_export(&export).unwrap();
+    let account = PqAccount::from_context(
+        context.account_context(),
+        *export.seed_fingerprint.as_bytes(),
+    );
+    let params = account.params();
+    let network = params.network_type();
+    let mut payment = wallet.move_out(1, 7).unwrap();
+    let Receiver::PublicKeyHash(hash) = payment.outputs[0].to else {
+        panic!()
+    };
+    let composite = Address::try_from_items(
+        Revision::R0,
+        vec![
+            Uitem::Data(Item::P2pkh(hash)),
+            Uitem::Data(Item::Orchard([7; 43])),
+        ],
+    )
+    .unwrap()
+    .encode(&network);
+    for own in [true, false] {
+        if !own {
+            payment.paths.clear();
+        }
+        let request = wallet
+            .build_with_transparent_address(&payment, composite.clone())
+            .unwrap();
+        let parsed = Pczt::parse(&request.pczt, &params, nu8_target(params).unwrap()).unwrap();
+        let (review, _) = outputs(&parsed, &account, PqKeyIndex::ZERO).unwrap();
+        if own {
+            assert_eq!(review[0].kind, PqOutputKind::TransparentChange);
+            assert_eq!(
+                review[0].address,
+                ZcashAddress::from_transparent_p2pkh(network, hash).encode()
+            );
+        } else {
+            assert_eq!(review[0].address, composite);
+        }
+    }
 }
 
 #[cfg(test)]

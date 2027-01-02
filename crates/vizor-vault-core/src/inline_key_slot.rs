@@ -1,5 +1,5 @@
-//! Erasing storage shared by the Sapling proof key and the Bonsai account key.
-//! Both are inline values without references, allocations or nested destructors.
+//! Erasing storage for inline keys and ZIP 32 nodes.
+//! These values have no references, allocations or nested destructors.
 //! Re-audit their layouts whenever a pinned dependency changes.
 
 use core::mem::{MaybeUninit, needs_drop};
@@ -10,21 +10,54 @@ use zeroize::Zeroize;
 // destructors, so a dependency adding one must fail compilation.
 const _: () = assert!(!needs_drop::<sapling::ProofGenerationKey>());
 const _: () = assert!(!needs_drop::<AccountPrivKey>());
+const _: () = assert!(!needs_drop::<sapling::zip32::ExtendedSpendingKey>());
+
+// As in the store's derivation slot, the pinned ZIP 32 extended key and all
+// its expanded key material are inline. Only the viewing key escapes.
+impl InlineKeySlot<sapling::zip32::ExtendedSpendingKey> {
+    pub(crate) fn derive_viewing_key(
+        seed: &[u8],
+        coin_type: u32,
+        account: zip32::AccountId,
+    ) -> sapling::zip32::DiversifiableFullViewingKey {
+        let mut slot = Self {
+            key: MaybeUninit::uninit(),
+        };
+        slot.key
+            .write(zcash_keys::keys::sapling::spending_key(
+                seed, coin_type, account,
+            ))
+            .to_diversifiable_full_viewing_key()
+    }
+}
 
 pub(crate) struct InlineKeySlot<T> {
     key: MaybeUninit<T>,
 }
 
-/// A transparent account key may fail to derive. Borrow only the result of
-/// writing it in place, and erase the slot even if it was never initialized.
-impl InlineKeySlot<AccountPrivKey> {
+// Orchard's Copy spending key is 32 inline bytes. The ZIP 32 node adds
+// an inline chain code.
+pub(crate) type OrchardNode = zip32::hardened_only::HardenedOnlyKey<crate::OrchardZip32>;
+const _: () = assert!(!needs_drop::<OrchardNode>());
+const _: () = assert!(!needs_drop::<orchard::keys::SpendingKey>());
+
+mod sealed {
+    pub trait WritableKey {}
+    impl WritableKey for super::AccountPrivKey {}
+    impl WritableKey for orchard::keys::SpendingKey {}
+    impl WritableKey for super::OrchardNode {}
+}
+
+/// Borrow only the result of writing a key in place. Erase the slot even
+/// if derivation failed before the first write.
+impl<T: sealed::WritableKey> InlineKeySlot<T> {
     pub(crate) fn empty() -> Self {
         Self {
             key: MaybeUninit::uninit(),
         }
     }
 
-    pub(crate) fn write(&mut self, key: AccountPrivKey) -> &AccountPrivKey {
+    pub(crate) fn write(&mut self, key: T) -> &T {
         self.key.write(key)
     }
 }
@@ -37,7 +70,7 @@ impl<T> Drop for InlineKeySlot<T> {
     }
 }
 
-/// Only the Sapling slot supports a later read. Its constructor always
+/// Only the proof key slot supports a later read. Its constructor always
 /// initializes the key, and it has no empty constructor or write method.
 pub(crate) type SaplingKeySlot = InlineKeySlot<sapling::ProofGenerationKey>;
 
@@ -106,6 +139,28 @@ pub(crate) mod tests {
         let (result, observed) = observe(run);
         assert!(observed.iter().all(|kind| *kind == type_name::<T>()));
         (result, observed.len())
+    }
+
+    #[test]
+    fn hwks_erases_each_zip32_node_and_spending_key() {
+        use crate::shielded_pq::{Account, Network};
+        let ((), observed) =
+            observe(|| drop(Account::derive(Network::Testnet, 0, &[0x51; 64]).unwrap()));
+        assert_eq!(observed.len(), 8);
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|&&name| name == type_name::<OrchardNode>())
+                .count(),
+            4
+        );
+        assert_eq!(
+            observed
+                .iter()
+                .filter(|&&name| name == type_name::<orchard::keys::SpendingKey>())
+                .count(),
+            4
+        );
     }
 
     fn check_drop(key: sapling::ProofGenerationKey) {

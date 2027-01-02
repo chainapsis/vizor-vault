@@ -17,9 +17,10 @@ private fun ByteArray.hex() = joinToString("") { "%02x".format(it) }
 class SigningRoundAdapterTest {
     @Test fun onlyReviewedRequestRefusalsKeepTheirNativeStatus() {
         // Independent of the generated set. New codes require a policy decision.
-        val expected = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 35)
+        val expected = setOf(1, 3, 8, 11, 13, 19, 20, 21, 22, 23, 26, 27, 28, 29, 30, 31, 33, 35, 37)
         assertEquals("vault_unreviewable_memo", androidVaultChannelCode(VaultFailureCode.UNREVIEWABLE_MEMO))
-        for (status in (0..36) + listOf(Int.MAX_VALUE, -1)) {
+        assertEquals("vault_hybrid_not_supported", androidVaultChannelCode(VaultFailureCode.HYBRID_NOT_SUPPORTED))
+        for (status in (0..39) + listOf(Int.MAX_VALUE, -1)) {
             val event = nativeStatusFailure(status).signingRefusal("test")
             if (status in expected) {
                 assertEquals("status $status", mapOf("nativeStatus" to status.toLong()), event?.get("result"))

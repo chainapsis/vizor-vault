@@ -1,0 +1,1373 @@
+use super::*;
+
+#[test]
+fn quiz_random_sample_clears_bytes_on_success() {
+    let probe = crate::zeroize_probe::Probe::begin(false);
+    assert_eq!(VaultDraft::quiz_random_sample(), Ok(0x1234));
+    probe
+        .finish()
+        .assert_cleared(crate::zeroize_probe::Kind::Quiz, 1);
+}
+
+#[test]
+fn quiz_random_sample_clears_bytes_on_entropy_error() {
+    let probe = crate::zeroize_probe::Probe::begin(true);
+    assert_eq!(
+        VaultDraft::quiz_random_sample(),
+        Err(VaultError::EntropyUnavailable)
+    );
+    probe
+        .finish()
+        .assert_cleared(crate::zeroize_probe::Kind::Quiz, 1);
+}
+
+fn verify_fixture_response(
+    export: &AccountExport,
+    request: &vizor_vault_protocol::SigningRequest,
+    validated: &vizor_vault_core::spend::ValidatedSpend,
+    response: &vizor_vault_protocol::SigningResponse,
+    proof_keys: &[vizor_vault_protocol::ScopedSaplingProofKey],
+) -> Result<(), vizor_vault_core::signing_round_verification::SigningRoundVerificationError> {
+    use vizor_vault_core::signing_round_verification::{SigningRoundLimits, prepare_request};
+    use vizor_vault_protocol::{
+        ReviewHash,
+        logical_manifest::LogicalOperationId,
+        signing_round::{
+            SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
+            SigningRoundResponseItem,
+        },
+    };
+    assert_eq!(&response.request_id, validated.request_id());
+    assert_eq!(
+        response.account_commitment,
+        validated.account_context().account_commitment()
+    );
+    assert_eq!(&response.request_digest, validated.request_digest());
+    assert_eq!(&response.review_hash, validated.review_hash());
+    let round = SigningRoundRequest::new(
+        LogicalOperationId::new([0x96; 32]),
+        request.network,
+        request.account_commitment,
+        vec![SigningRoundRequestChild::new(0, request.clone())],
+    )
+    .unwrap();
+    let context = SigningAccountContext::from_account_export(export).unwrap();
+    let prepared = prepare_request(
+        &context,
+        vizor_vault_core::spend::SpendPolicy::provisional(request.network),
+        round.clone(),
+        SigningRoundLimits::new(64, 4096, 96, 8 * 1024 * 1024, 64).unwrap(),
+    )
+    .unwrap();
+    let response = SigningRoundResponse::new_with_sapling_proof_keys(
+        &round,
+        ReviewHash::new(*prepared.review().binding().as_bytes()),
+        vec![SigningRoundResponseItem::new(response.signatures.clone())],
+        proof_keys
+            .iter()
+            .map(|key| {
+                vizor_vault_protocol::ScopedSaplingProofKey::from_bytes(
+                    key.scope(),
+                    key.key_bytes(),
+                )
+                .unwrap()
+            })
+            .collect(),
+    )
+    .unwrap()
+    .encode_sensitive()
+    .unwrap();
+    prepared.verify_response(&response).map(|_| ())
+}
+
+#[test]
+fn prepared_operation_signs_owned_sapling_without_inserting_proof_keys() {
+    use crate::spend;
+    use vizor_vault_core::spend::{ReviewPool, SpendPolicy, SpendScope};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/sapling-owned-migration");
+    for (network, label) in [
+        (NetworkId::Mainnet, "mainnet"),
+        (NetworkId::Testnet, "testnet"),
+    ] {
+        for scope in ["external", "internal"] {
+            let material = confirmed_for_network(&synthetic_words(), network);
+            let export = material.account_export().unwrap();
+            let account = crate::AccountContext::from_account_export(&export).unwrap();
+            let bytes = std::fs::read(root.join(format!("{label}-{scope}/signer.pczt"))).unwrap();
+            let original = pczt::Pczt::parse(&bytes).unwrap();
+            pczt::roles::verifier::Verifier::new(original)
+                .with_sapling::<(), _>(|bundle| {
+                    assert!(bundle.spends()[0].proof_generation_key().is_none());
+                    Ok(())
+                })
+                .unwrap();
+            let request = vizor_vault_protocol::SigningRequest::new(
+                vizor_vault_protocol::RequestId::new([0x7a; 32]),
+                network,
+                export.account_commitment,
+                bytes,
+            )
+            .unwrap();
+            let validated = spend::validate_fixture_member(
+                SpendPolicy::provisional(network),
+                &request,
+                &account,
+                SpendScope::Single,
+            )
+            .unwrap();
+            assert_eq!(validated.required_signatures().len(), 1);
+            assert_eq!(validated.required_signatures()[0].pool, ReviewPool::Sapling);
+            let mut context = FreshVaultSigningContext::from_material(material, None).unwrap();
+            let member = spend::revalidate_bundle_member_with_context(validated, &context).unwrap();
+            let scopes: BTreeSet<_> = member
+                .validated()
+                .sapling_scopes()
+                .unwrap()
+                .into_iter()
+                .map(SaplingKeyScope::from)
+                .collect();
+            assert_eq!(
+                scopes,
+                BTreeSet::from([if scope == "external" {
+                    SaplingKeyScope::External
+                } else {
+                    SaplingKeyScope::Internal
+                }])
+            );
+            let keys = context
+                .prepare_signing_keys(BTreeSet::new(), scopes.clone())
+                .unwrap();
+            assert!(context.seed.is_none());
+            assert_eq!(
+                keys.sapling.keys().copied().collect::<BTreeSet<_>>(),
+                scopes
+            );
+            assert!(
+                context
+                    .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
+                    .is_err()
+            );
+            let signed = spend::sign_revalidated_bundle_member_with_keys(member, &keys).unwrap();
+            assert_eq!(signed.signatures.len(), 1);
+            assert_eq!(
+                signed.signatures[0].pool,
+                vizor_vault_protocol::PoolId::Sapling
+            );
+            let validated = spend::validate_fixture_member(
+                SpendPolicy::provisional(network),
+                &request,
+                &account,
+                SpendScope::Single,
+            )
+            .unwrap();
+            let response = vizor_vault_protocol::SigningResponse::new(
+                signed.request_id,
+                signed.account_commitment,
+                signed.request_digest,
+                signed.review_hash,
+                signed.signatures,
+            )
+            .unwrap();
+            let proof_keys = keys.into_sapling_proof_keys(&account).unwrap();
+            verify_fixture_response(&export, &request, &validated, &response, &proof_keys).unwrap();
+            let mut wrong = response.clone();
+            wrong.signatures[0].signature[0] ^= 1;
+            assert!(
+                verify_fixture_response(&export, &request, &validated, &wrong, &proof_keys)
+                    .is_err()
+            );
+            // The single/flat signer stays closed even after native round
+            // members gain Sapling signatures.
+            let test_seed = confirmed_for_network(&synthetic_words(), network)
+                .seed()
+                .unwrap();
+            assert_eq!(
+                spend::sign_fixture_member(validated, test_seed.as_slice()).unwrap_err(),
+                vizor_vault_core::spend::SpendError::WrongRequestProfile
+            );
+        }
+    }
+}
+
+#[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+#[test]
+fn secret_source_slot_is_clear_after_preparing_signing_keys() {
+    let mut context = Box::new(
+        FreshVaultSigningContext::from_material(confirmed(&synthetic_words()), None).unwrap(),
+    );
+    let seed = Zeroizing::new(context.seed.as_ref().unwrap().as_slice().to_vec());
+    let orchard = Zeroizing::new(context.orchard_sk.as_ref().unwrap().as_slice().to_vec());
+    let address = std::ptr::from_ref(&*context).cast::<u8>();
+    let length = std::mem::size_of_val(&*context);
+    std::hint::black_box(&mut *context);
+    let keys = context
+        .prepare_signing_keys(BTreeSet::new(), BTreeSet::new())
+        .unwrap();
+    let expected = crate::derive_spending_key(
+        context.identity.binding.network,
+        context.identity.binding.account_index,
+        seed.as_slice(),
+    )
+    .unwrap();
+    let expected_ask = crate::inline_key_slot::InlineKeySlot::new(
+        orchard::keys::SpendAuthorizingKey::from(expected.as_ref()),
+    );
+    assert_eq!(
+        orchard::keys::SpendValidatingKey::from(keys.authorizing_key()),
+        orchard::keys::SpendValidatingKey::from(expected_ask.as_ref())
+    );
+    // SAFETY: The boxed context stays allocated and exclusively owned even
+    // though its optional payloads were moved. Observe bytes through asm.
+    let bytes = unsafe { crate::secret_memory::snapshot(address, length) };
+    assert!(
+        !bytes
+            .windows(seed.len())
+            .any(|value| value == seed.as_slice()),
+        "the original context still contains the moved seed"
+    );
+    assert!(
+        !bytes
+            .windows(orchard.len())
+            .any(|value| value == orchard.as_slice()),
+        "the original context still contains the moved spending key"
+    );
+}
+
+fn native_passphrase(value: &str) -> crate::passphrase::NativePassphrase {
+    crate::passphrase::NativePassphrase::from_utf8(Zeroizing::new(value.as_bytes().to_vec()))
+        .unwrap()
+}
+
+fn decode_hex_64(value: &str) -> [u8; 64] {
+    assert_eq!(value.len(), 128);
+    let mut decoded = [0; 64];
+    for (index, target) in decoded.iter_mut().enumerate() {
+        *target = u8::from_str_radix(&value[index * 2..index * 2 + 2], 16).unwrap();
+    }
+    decoded
+}
+
+#[test]
+fn passphrase_seed_matches_the_published_bip39_vector() {
+    let vault = confirmed(&synthetic_words());
+    let passphrase = native_passphrase("TREZOR");
+    let seed = vault.seed_with_passphrase(&passphrase).unwrap();
+    assert_eq!(
+        **seed,
+        decode_hex_64(concat!(
+            "bda85446c68413707090a52022edd26a1c9462295029f2e60cd7c4f2bbd30971",
+            "70af7a4d73245cafa9c3cca8d561a7c3de6f5d4a10be8ed2a5e608d68f92fcc8"
+        ))
+    );
+}
+
+#[test]
+fn prepared_pq_address_uses_the_existing_seed_once_for_base_and_hidden() {
+    use transparent::pq::{ParameterSet, single_key};
+    use zcash_address::unified::{PqScheme, pq_lookup};
+
+    let hidden = native_passphrase("TREZOR");
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let material = || confirmed_for_network(&synthetic_words(), network);
+        for passphrase in [None, Some(&hidden)] {
+            let raw = match passphrase {
+                None => material().process_viewing_identity(),
+                Some(value) => material().process_viewing_identity_with_passphrase(value),
+            }
+            .unwrap();
+            assert!(raw.prepared_pq_receive_address().is_none());
+            let before = seed_derivations_on_this_thread();
+            let prepared = match passphrase {
+                None => material().into_process_viewing_identity(),
+                Some(value) => material().into_process_viewing_identity_with_passphrase(value),
+            }
+            .unwrap();
+            assert!(prepared.matches(&raw));
+            let export = prepared.account_export().unwrap();
+            assert_eq!(export.network, network);
+            assert!(export.shielded_pq_keys.is_some());
+            assert!(export.pq_keys.is_none());
+            let encode = |identity: &VaultProcessViewingIdentity| {
+                vizor_vault_protocol::Message::AccountExport(identity.account_export().unwrap())
+                    .encode_sensitive()
+                    .unwrap()
+            };
+            assert!(encode(&prepared) == encode(&raw));
+            let address = prepared
+                .prepared_pq_receive_address()
+                .expect("key 0 prepared");
+            let expected = crate::network_params(network).network_type();
+            let parsed = pq_lookup::parse(address, expected).unwrap();
+            assert_eq!(parsed.scheme(), PqScheme::Bonsai);
+            assert!(parsed.canonical() == address);
+            assert!(prepared.prepared_pq_receive_address() == Some(address));
+            assert_eq!(seed_derivations_on_this_thread(), before + 1);
+
+            let keys = material().pq_account_keys(passphrase, &prepared).unwrap();
+            assert_eq!(
+                (keys.start_index(), keys.public_keys().len()),
+                (
+                    0,
+                    usize::from(vizor_vault_protocol::pq_keys::ACCOUNT_QR_PQ_KEYS)
+                )
+            );
+            let commitment =
+                single_key::commitment(ParameterSet::Bonsai, &keys.public_keys()[0]).unwrap();
+            assert!(parsed.commitment() == &commitment);
+            assert_eq!(seed_derivations_on_this_thread(), before + 2);
+            let explicit = Zeroizing::new(
+                material()
+                    .pq_receive_address(passphrase, &prepared)
+                    .unwrap(),
+            );
+            assert!(explicit.as_str() == address);
+            assert_eq!(seed_derivations_on_this_thread(), before + 3);
+        }
+    }
+}
+
+thread_local! {
+    static BINDING_DROPS: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+// Observe initialized fields after erasure, before the owner is freed.
+pub(super) fn observe_binding_drop(binding: &VaultViewingIdentityBinding) {
+    let cleared = binding.account_commitment.as_bytes() == &[0; 32]
+        && binding.orchard_fvk == [0; 96]
+        && binding.bonsai_public_key.is_none()
+        && binding.sapling_dfvk == [0; 128]
+        && binding.seed_fingerprint == [0; 32]
+        && binding.transparent_account_pubkey == [0; 65];
+    BINDING_DROPS.with(|counts| {
+        let (drops, failures) = counts.get();
+        counts.set((drops + 1, failures + usize::from(!cleared)));
+    });
+}
+
+#[test]
+fn viewing_binding_redacts_diagnostics_and_erases_each_owner() {
+    let identity = confirmed_for_network(&synthetic_words(), NetworkId::Testnet)
+        .into_process_viewing_identity()
+        .unwrap();
+    let binding = identity.binding();
+    assert!(binding.sapling_dfvk != [0; 128]);
+    assert_eq!(format!("{binding:?}"), "VaultViewingIdentityBinding { .. }");
+    assert_eq!(
+        format!("{binding:#?}")
+            .split_whitespace()
+            .collect::<String>(),
+        "VaultViewingIdentityBinding{..}"
+    );
+    BINDING_DROPS.with(|counts| {
+        counts.set((0, 0));
+        let snapshot = identity.binding().clone();
+        assert_eq!(&snapshot, identity.binding());
+        assert_eq!(counts.get(), (0, 0));
+        drop(snapshot);
+        assert_eq!(counts.get(), (1, 0));
+        assert!(identity.binding().sapling_dfvk != [0; 128]);
+        drop(identity);
+        assert_eq!(counts.get(), (2, 0));
+    });
+}
+
+#[test]
+fn prepared_pq_addresses_follow_their_identity_and_clear_on_retirement() {
+    use crate::zeroize_probe::{self, Kind, Probe};
+
+    let record = confirmed_for_network(&synthetic_words(), NetworkId::Mainnet)
+        .protected_payload()
+        .unwrap();
+    let select = |network| {
+        VerifiedVaultCustody::from_protected_payload(record.as_slice())
+            .unwrap()
+            .derive_network_material(network)
+    };
+    let hidden = native_passphrase("TREZOR");
+    let [main, test] = [NetworkId::Mainnet, NetworkId::Testnet].map(|network| {
+        let base = select(network).into_process_viewing_identity().unwrap();
+        let other = select(network)
+            .into_process_viewing_identity_with_passphrase(&hidden)
+            .unwrap();
+        assert!(!base.matches(&other));
+        assert!(base.prepared_pq_receive_address() != other.prepared_pq_receive_address());
+        (base, other)
+    });
+    let before = seed_derivations_on_this_thread();
+    let probe = Probe::begin(false);
+    for identity in [&main.0, &main.1, &test.0, &test.1] {
+        let address = identity.prepared_pq_receive_address().unwrap();
+        zeroize_probe::watch(Kind::PreparedPqAddress, address.as_bytes());
+    }
+    assert!(!main.0.matches(&test.0) && !main.1.matches(&test.1));
+    assert!(main.0.prepared_pq_receive_address() != test.0.prepared_pq_receive_address());
+    assert!(main.1.prepared_pq_receive_address() != test.1.prepared_pq_receive_address());
+    drop(main.1);
+    drop(test);
+    assert!(
+        main.0
+            .prepared_pq_receive_address()
+            .unwrap()
+            .starts_with("tu1")
+    );
+    drop(main.0);
+    probe.finish().assert_cleared(Kind::PreparedPqAddress, 4);
+    assert_eq!(seed_derivations_on_this_thread(), before);
+}
+
+#[test]
+fn temporary_ufvks_clear_without_changing_payload_or_viewing_identity() {
+    let words = synthetic_words();
+    let material = confirmed(&words);
+    let expected_public = material.account_export().unwrap();
+    let expected_custody = material.custody_record_export().unwrap();
+
+    reset_temporary_ufvk_cleanup();
+    let payload = material.protected_payload().unwrap();
+    assert_eq!(
+        &payload[48..],
+        expected_custody.account_commitment.as_bytes()
+    );
+    assert_ne!(
+        expected_public.account_commitment,
+        expected_custody.account_commitment
+    );
+
+    let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
+    let identity = restored.process_viewing_identity().unwrap();
+    assert_eq!(
+        identity
+            .signing_account()
+            .account_context()
+            .account_commitment(),
+        expected_public.account_commitment
+    );
+    assert!(
+        identity
+            .account_export()
+            .unwrap()
+            .same_account_and_fingerprint(&expected_public)
+    );
+
+    let (drops, bad) = temporary_ufvk_cleanup();
+    assert!(drops >= 3, "custody and public temporary UFVKs clear");
+    assert_eq!(bad, 0);
+}
+
+#[test]
+fn temporary_ufvk_clears_when_payload_commitment_revalidation_fails() {
+    let mut payload = confirmed(&synthetic_words()).protected_payload().unwrap();
+    payload[PAYLOAD_BYTES - 1] ^= 1;
+
+    reset_temporary_ufvk_cleanup();
+    assert!(matches!(
+        VaultMaterial::from_protected_payload(payload.as_slice()),
+        Err(VaultError::InvalidPayload)
+    ));
+    assert_eq!(temporary_ufvk_cleanup(), (1, 0));
+}
+
+#[test]
+fn session_and_record_bind_the_same_checked_index() {
+    let material = confirmed(&synthetic_words());
+    let view = material.process_viewing_identity().unwrap();
+    let account = view.signing_account();
+    assert_eq!(
+        view.binding.account_index,
+        account.account_context().account_index()
+    );
+    assert_eq!(
+        view.binding.account_index,
+        account.transparent_context().account_index()
+    );
+    let mut bytes = material.protected_payload().unwrap();
+    assert_eq!(&bytes[11..15], &[0; 4]);
+    bytes[14] = 1;
+    assert!(matches!(
+        VaultMaterial::from_protected_payload(bytes.as_slice()),
+        Err(VaultError::InvalidPayload)
+    ));
+    assert!(matches!(
+        VerifiedVaultCustody::from_protected_payload(bytes.as_slice()),
+        Err(VaultError::InvalidPayload)
+    ));
+}
+
+#[test]
+fn account_export_context_rejects_substituted_semantic_identity() {
+    let material = confirmed(&synthetic_words());
+    let export = material.account_export().unwrap();
+    assert!(SigningAccountContext::from_account_export(&export).is_ok());
+    let mut wrong = export.clone();
+    wrong.account_commitment.0[0] ^= 1;
+    assert!(SigningAccountContext::from_account_export(&wrong).is_err());
+    wrong = export;
+    wrong.account_index = 1;
+    assert!(SigningAccountContext::from_account_export(&wrong).is_err());
+}
+
+#[test]
+fn account_export_information_metadata_never_changes_signing_authority() {
+    let material = confirmed(&synthetic_words());
+    let export = material.account_export().unwrap();
+    let annotated = export
+        .clone()
+        .with_display_name(Some("Vault test build".to_owned()))
+        .unwrap();
+    let context = SigningAccountContext::from_account_export(&annotated).unwrap();
+    assert_eq!(
+        context.account_context().account_commitment(),
+        export.account_commitment
+    );
+    assert_eq!(
+        context.transparent_context().seed_fingerprint(),
+        *export.seed_fingerprint.as_bytes()
+    );
+    let fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
+    assert!(fresh.verify_signing_account(&context));
+}
+
+#[test]
+fn semantic_equality_cannot_replace_fresh_derivation_checks() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let material = confirmed_for_network(&synthetic_words(), network);
+        let export = material.account_export().unwrap();
+        let mut changed = export.clone();
+        changed.seed_fingerprint.0[0] ^= 1;
+        assert_eq!(export, changed);
+        let original = SigningAccountContext::from_account_export(&export).unwrap();
+        assert!(SigningAccountContext::from_account_export(&changed).is_err());
+        // An export without field 25 still needs the independent fresh-origin check.
+        changed.shielded_pq_keys = None;
+        let altered = SigningAccountContext::from_account_export(&changed).unwrap();
+        let fresh = FreshVaultSigningContext::from_material(material, None).unwrap();
+        assert!(fresh.verify_signing_account(&original));
+        assert!(!fresh.verify_signing_account(&altered));
+    }
+}
+
+#[test]
+fn empty_passphrase_preserves_the_base_identity_on_both_networks() {
+    let empty = native_passphrase("");
+    assert!(std::mem::needs_drop::<crate::passphrase::NativePassphrase>());
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        assert!(
+            vault
+                .account_export_with_passphrase(&empty)
+                .unwrap()
+                .same_account_and_fingerprint(&vault.account_export().unwrap())
+        );
+        let base = vault.process_viewing_identity().unwrap();
+        let selected = vault
+            .process_viewing_identity_with_passphrase(&empty)
+            .unwrap();
+        assert!(base.matches(&selected));
+    }
+}
+
+#[test]
+fn nfkd_equivalence_and_exact_text_select_distinct_coherent_identities() {
+    let composed = native_passphrase("Café");
+    let decomposed = native_passphrase("Cafe\u{301}");
+    let spaced = native_passphrase(" Café ");
+    let typo = native_passphrase("Cafe");
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        let before = vault.protected_payload().unwrap();
+        let composed_view = vault
+            .process_viewing_identity_with_passphrase(&composed)
+            .unwrap();
+        let decomposed_view = vault
+            .process_viewing_identity_with_passphrase(&decomposed)
+            .unwrap();
+        let spaced_view = vault
+            .process_viewing_identity_with_passphrase(&spaced)
+            .unwrap();
+        let typo_view = vault
+            .process_viewing_identity_with_passphrase(&typo)
+            .unwrap();
+        assert!(composed_view.matches(&decomposed_view));
+        assert!(!composed_view.matches(&spaced_view));
+        assert!(!composed_view.matches(&typo_view));
+        assert_eq!(
+            composed_view.signing_account().account_context().network(),
+            network
+        );
+        assert_eq!(*before, *vault.protected_payload().unwrap());
+    }
+}
+
+#[test]
+fn passphrase_account_export_is_bound_to_the_derived_account() {
+    let passphrase = native_passphrase("context only");
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        let export = vault.account_export_with_passphrase(&passphrase).unwrap();
+        let view = vault
+            .process_viewing_identity_with_passphrase(&passphrase)
+            .unwrap();
+        assert_eq!(export.network, network);
+        assert_eq!(
+            export.account_commitment,
+            view.signing_account()
+                .account_context()
+                .account_commitment()
+        );
+    }
+}
+
+#[test]
+fn viewing_only_exports_match_seed_exports_after_custody_is_dropped() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        for text in [None, Some(""), Some("hidden"), Some("é")] {
+            let vault = confirmed_for_network(&synthetic_words(), network);
+            let passphrase = text.map(native_passphrase);
+            let (export, view) = match passphrase.as_ref() {
+                Some(secret) => (
+                    vault.account_export_with_passphrase(secret).unwrap(),
+                    vault
+                        .into_process_viewing_identity_with_passphrase(secret)
+                        .unwrap(),
+                ),
+                None => (
+                    vault.account_export().unwrap(),
+                    vault.into_process_viewing_identity().unwrap(),
+                ),
+            };
+            drop(passphrase);
+            assert!(
+                view.account_export()
+                    .unwrap()
+                    .same_account_and_fingerprint(&export)
+            );
+            assert!(
+                view.signing_account()
+                    .account_export()
+                    .same_account_and_fingerprint(&export)
+            );
+        }
+    }
+}
+
+#[test]
+fn viewing_export_rechecks_the_bound_commitment_before_disclosure() {
+    let mut view = confirmed(&synthetic_words())
+        .into_process_viewing_identity()
+        .unwrap();
+    view.binding.account_commitment.0[0] ^= 1;
+    assert!(view.account_export().is_err());
+}
+
+#[test]
+fn fresh_context_rebuilds_binding_from_custody_even_with_authorized_tables() {
+    let words = synthetic_words();
+    let passphrase = native_passphrase("caf\u{e9}");
+    let normalized = native_passphrase("cafe\u{301}");
+    let mut view = confirmed(&words)
+        .process_viewing_identity_with_passphrase(&passphrase)
+        .unwrap();
+    let fresh = |view: &VaultProcessViewingIdentity, pass| {
+        FreshVaultSigningContext::derive(confirmed(&words), pass, Some(view)).unwrap()
+    };
+    reset_temporary_ufvk_cleanup();
+    assert!(view.matches(fresh(&view, Some(&normalized)).identity()));
+    assert_eq!(temporary_ufvk_cleanup(), (1, 0));
+    assert!(!view.matches(fresh(&view, None).identity()));
+    view.binding.seed_fingerprint[0] ^= 1;
+    assert!(!view.matches(fresh(&view, Some(&passphrase)).identity()));
+    view.binding.seed_fingerprint[0] ^= 1;
+    view.binding.transparent_account_pubkey[1] ^= 1;
+    assert!(!view.matches(fresh(&view, Some(&passphrase)).identity()));
+}
+
+#[test]
+fn fresh_context_does_not_reuse_an_account_without_the_derived_bonsai_key() {
+    let words = synthetic_words();
+    let mut view = confirmed(&words).into_process_viewing_identity().unwrap();
+    let mut export = view.account_export().unwrap();
+    export.shielded_pq_keys = None;
+    view.signing_account = SigningAccountContext::from_account_export(&export).unwrap();
+    view.binding.bonsai_public_key = None;
+    let fresh = FreshVaultSigningContext::derive(confirmed(&words), None, Some(&view)).unwrap();
+    assert!(!view.matches(fresh.identity()));
+    assert!(!fresh.verify_signing_account(&view.signing_account));
+    assert!(
+        fresh
+            .identity()
+            .signing_account()
+            .account_export()
+            .shielded_pq_keys
+            .is_some()
+    );
+}
+
+#[test]
+fn process_viewing_identity_binds_every_view_beyond_account_commitment() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let first = confirmed_for_network(&synthetic_words(), network)
+            .into_process_viewing_identity()
+            .unwrap();
+        let mut substituted = confirmed_for_network(&synthetic_words(), network)
+            .into_process_viewing_identity()
+            .unwrap();
+        assert!(first.matches(&substituted));
+        assert_eq!(
+            first
+                .signing_account()
+                .account_context()
+                .account_commitment(),
+            substituted
+                .signing_account()
+                .account_context()
+                .account_commitment()
+        );
+        substituted.binding.transparent_account_pubkey[1] ^= 1;
+        assert!(!first.matches(&substituted));
+        substituted.binding.transparent_account_pubkey[1] ^= 1;
+        substituted.binding.seed_fingerprint[0] ^= 1;
+        assert!(!first.matches(&substituted));
+    }
+}
+
+#[test]
+fn current_export_reproduces_the_exact_selected_identity() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        let view = vault.process_viewing_identity().unwrap();
+        let export = view.account_export().unwrap();
+        assert!(export.same_account_and_fingerprint(&vault.account_export().unwrap()));
+        assert_eq!(export.network, network);
+        assert_eq!(export.account_index, 0);
+        let restored = vault.process_viewing_identity().unwrap();
+        assert!(view.matches(&restored));
+        assert_eq!(
+            export.account_commitment,
+            restored.account_export().unwrap().account_commitment
+        );
+    }
+}
+
+#[test]
+fn signing_account_context_is_complete_on_both_networks() {
+    use zcash_keys::{address::Address, keys::UnifiedAddressRequest};
+
+    let words = synthetic_words();
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&words, network);
+        let export = vault.account_export().unwrap();
+        assert_eq!(export.network, network);
+        assert_eq!(export.account_index, 0);
+        let parsed = crate::AccountContext::from_account_export(&export).unwrap();
+        assert_ne!(parsed.transparent_account_pubkey(), [0; 65]);
+        let params = crate::network_params(network);
+        let decoded =
+            zcash_keys::keys::UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk)
+                .unwrap();
+        let (all_receivers, _) = decoded
+            .default_address(UnifiedAddressRequest::AllAvailableKeys)
+            .unwrap();
+        assert_eq!(
+            vizor_vault_core::address_check::verify_address(
+                &parsed,
+                &Address::Unified(Box::new(all_receivers)).encode(&params),
+                |_| true
+            )
+            .unwrap()
+            .verdict(),
+            vizor_vault_core::address_check::AddressVerdict::OwnedReceive
+        );
+        let orchard_only = parsed.orchard_receive_address([0; 11]);
+        assert_eq!(
+            vizor_vault_core::address_check::verify_address(&parsed, &orchard_only, |_| true)
+                .unwrap()
+                .verdict(),
+            vizor_vault_core::address_check::AddressVerdict::OwnedReceive
+        );
+        let restored = confirmed_for_network(&words, network)
+            .into_signing_account_context()
+            .unwrap();
+        assert!(
+            restored
+                .account_export()
+                .same_account_and_fingerprint(&export)
+        );
+    }
+}
+
+#[test]
+fn account_context_requires_exact_orchard_sapling_and_p2pkh_profile() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        let export = vault.account_export().unwrap();
+        let params = crate::network_params(network);
+        let decoded =
+            zcash_keys::keys::UnifiedFullViewingKey::decode(&params, &export.canonical_ufvk)
+                .unwrap();
+        let orchard = Fvk::Orchard(decoded.orchard().unwrap().to_bytes());
+        let sapling = Fvk::Sapling(decoded.sapling().unwrap().to_bytes());
+        let transparent = Fvk::P2pkh(decoded.p2pkh().unwrap().serialize().try_into().unwrap());
+        assert!(crate::AccountContext::from_account_export(&export).is_ok());
+        for items in [
+            vec![orchard.clone(), transparent.clone()],
+            vec![orchard.clone(), sapling.clone()],
+            vec![sapling.clone(), transparent.clone()],
+            vec![orchard.clone(), sapling.clone(), Fvk::P2pkh([0; 65])],
+            vec![
+                orchard,
+                sapling,
+                transparent,
+                Fvk::Unknown {
+                    typecode: 0xffff,
+                    data: vec![1, 2, 3],
+                },
+            ],
+        ] {
+            let canonical =
+                Ufvk::try_from_items(Revision::R0, items.into_iter().map(Uitem::Data).collect())
+                    .unwrap()
+                    .encode(&params.network_type());
+            let invalid =
+                AccountExport::new(network, 0, export.seed_fingerprint, canonical).unwrap();
+            assert!(crate::AccountContext::from_account_export(&invalid).is_err());
+            assert!(SigningAccountContext::from_account_export(&invalid).is_err());
+        }
+    }
+}
+
+#[test]
+fn sapling_viewing_identity_uses_zip32_account_zero_and_binds_all_dfvk_bytes() {
+    let mut derived = Vec::new();
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        let seed = vault.seed().unwrap();
+        let expected = zcash_keys::keys::sapling::spending_key(
+            seed.as_slice(),
+            crate::coin_type(network),
+            zip32::AccountId::ZERO,
+        )
+        .to_diversifiable_full_viewing_key();
+        let view = vault.process_viewing_identity().unwrap();
+        let label = match network {
+            NetworkId::Mainnet => "mainnet",
+            NetworkId::Testnet => "testnet",
+        };
+        crate::wire_binding_vectors::assert_vector(
+            &format!("{label}-sapling-dfvk"),
+            &expected.to_bytes(),
+        );
+        crate::wire_binding_vectors::assert_vector(
+            &format!("{label}-account-ufvk"),
+            view.account_export().unwrap().canonical_ufvk.as_bytes(),
+        );
+        assert_eq!(view.binding.sapling_dfvk, expected.to_bytes());
+        assert_eq!(
+            view.signing_account().account_context().sapling_dfvk(),
+            &expected
+        );
+        let context = view.signing_account().account_context().clone();
+        let fresh = FreshVaultSigningContext::from_material(
+            confirmed_for_network(&synthetic_words(), network),
+            None,
+        )
+        .unwrap();
+        assert!(fresh.verify_account(&context));
+        for index in [0, 32, 64, 96, 127] {
+            let mut changed = expected.to_bytes();
+            changed[index] ^= 1;
+            let mut changed_view = vault.process_viewing_identity().unwrap();
+            changed_view.binding.sapling_dfvk = changed;
+            assert!(!view.matches(&changed_view));
+        }
+        // A different valid diversifier key leaves ak/nk/ovk unchanged.
+        // Fresh identity comparison must still reject that substitution.
+        let mut changed = expected.to_bytes();
+        changed[96] ^= 1;
+        let changed_ufvk = Ufvk::try_from_items(
+            zcash_address::unified::Revision::R0,
+            vec![
+                Fvk::Orchard(context.orchard_fvk_bytes()),
+                Fvk::Sapling(changed),
+                Fvk::P2pkh(context.transparent_account_pubkey()),
+            ]
+            .into_iter()
+            .map(zcash_address::unified::Uitem::Data)
+            .collect(),
+        )
+        .unwrap()
+        .encode(&crate::network_params(network).network_type());
+        let commitment =
+            vizor_vault_protocol::compute_account_commitment(network, 0, &changed_ufvk).unwrap();
+        let changed_context =
+            crate::AccountContext::from_ufvk(network, &changed_ufvk, commitment).unwrap();
+        assert!(!fresh.verify_account(&changed_context));
+        derived.push(expected.to_bytes());
+    }
+    assert_ne!(derived[0], derived[1]);
+}
+
+#[test]
+fn viewing_address_checks_preserve_rotation_foreign_and_malformed_results() {
+    use vizor_vault_core::{
+        address_check::AddressCheckError, address_check::AddressVerdict,
+        address_check::verify_address,
+    };
+    let vault = confirmed(&synthetic_words());
+    let account = vault.into_review_context().unwrap();
+    let vectors: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/native-vault/receive-addresses.json"
+    ))
+    .unwrap();
+    for case in vectors["cases"].as_array().unwrap() {
+        let result = verify_address(&account, case["address"].as_str().unwrap(), |_| true).unwrap();
+        let expected = match case["ownership"].as_str().unwrap() {
+            "external" => AddressVerdict::OwnedReceive,
+            "internal" => AddressVerdict::OwnedChange,
+            "not_owned" => AddressVerdict::Foreign,
+            _ => panic!("ownership fixture"),
+        };
+        assert_eq!(result.verdict(), expected);
+    }
+    assert!(matches!(
+        verify_address(&account, "not an address", |_| true),
+        Err(AddressCheckError::NotAdmitted)
+    ));
+}
+
+fn synthetic_words() -> [u16; WORD_COUNT] {
+    // Published BIP39 entropy-zero vector: 23 times abandon, then art.
+    let mut words = [0; WORD_COUNT];
+    words[23] = 102;
+    words
+}
+
+fn confirmed(words: &[u16]) -> VaultMaterial {
+    confirmed_for_network(words, NetworkId::Testnet)
+}
+
+fn confirmed_for_network(words: &[u16], network: NetworkId) -> VaultMaterial {
+    let draft = VaultDraft::restore_for_network(words, network).unwrap();
+    draft.complete_restore().unwrap()
+}
+
+#[test]
+fn known_entropy_vector_round_trips_without_a_phrase_string() {
+    let words = synthetic_words();
+    let vault = confirmed(&words);
+    assert_eq!(**vault.entropy, [0; 32]);
+    assert_eq!(*vault.word_indices().unwrap(), words);
+    assert_eq!(english_word(0), Some("abandon"));
+    assert_eq!(english_word(102), Some("art"));
+    assert_eq!(english_word(2048), None);
+    let seed = vault.seed().unwrap();
+    // Independently fixed PBKDF2-HMAC-SHA512 vector with an empty passphrase.
+    let expected: [u8; 64] = [
+        0x40, 0x8b, 0x28, 0x5c, 0x12, 0x38, 0x36, 0x00, 0x4f, 0x4b, 0x88, 0x42, 0xc8, 0x93, 0x24,
+        0xc1, 0xf0, 0x13, 0x82, 0x45, 0x0c, 0x0d, 0x43, 0x9a, 0xf3, 0x45, 0xba, 0x7f, 0xc4, 0x9a,
+        0xcf, 0x70, 0x54, 0x89, 0xc6, 0xfc, 0x77, 0xdb, 0xd4, 0xe3, 0xdc, 0x1d, 0xd8, 0xcc, 0x6b,
+        0xc9, 0xf0, 0x43, 0xdb, 0x8a, 0xda, 0x1e, 0x24, 0x3c, 0x4a, 0x0e, 0xaf, 0xb2, 0x90, 0xd3,
+        0x99, 0x48, 0x08, 0x40,
+    ];
+    assert_eq!(**seed, expected);
+}
+
+#[test]
+fn restore_rejects_length_range_and_checksum() {
+    let mut words = synthetic_words();
+    assert!(matches!(
+        VaultDraft::restore(&words[..12]),
+        Err(VaultError::InvalidWords)
+    ));
+    words[0] = 2048;
+    assert!(matches!(
+        VaultDraft::restore(&words),
+        Err(VaultError::InvalidWords)
+    ));
+    words[0] = 0;
+    words[23] ^= 1;
+    assert!(matches!(
+        VaultDraft::restore(&words),
+        Err(VaultError::InvalidWords)
+    ));
+}
+
+#[test]
+fn restore_completion_is_bound_to_checksum_validated_restore_provenance() {
+    let restored = VaultDraft::restore(&synthetic_words()).unwrap();
+    assert!(restored.complete_restore().is_ok());
+
+    let generated = VaultDraft::generate().unwrap();
+    assert!(matches!(
+        generated.complete_restore(),
+        Err(VaultError::InvalidDraftProvenance)
+    ));
+    let entropy_draft =
+        VaultDraft::from_entropy_for_network(Zeroizing::new([7; 32]), NetworkId::Testnet).unwrap();
+    assert!(matches!(
+        entropy_draft.complete_restore(),
+        Err(VaultError::InvalidDraftProvenance)
+    ));
+}
+
+fn complete_quiz_for_test(draft: &mut VaultDraft) {
+    let words = draft.word_indices().unwrap();
+    let mut state = draft.begin_backup_quiz().unwrap();
+    for index in 0..WORD_COUNT {
+        assert_eq!(state.index as usize, index);
+        assert!(draft.prepare_quiz_confirmed_storage().is_err());
+        let position = state
+            .options
+            .iter()
+            .position(|word| *word == words[index])
+            .unwrap() as u8;
+        state = draft
+            .choose_backup_word(state.generation, position)
+            .unwrap();
+    }
+    assert_eq!(state.outcome, BackupQuizOutcome::Complete);
+}
+
+#[test]
+fn prepared_quiz_storage_requires_every_answer_and_keeps_the_draft() {
+    let words = synthetic_words();
+    let mut created =
+        VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet).unwrap();
+    assert!(created.prepare_quiz_confirmed_storage().is_err());
+    assert!(created.prepare_restored_storage().is_err());
+    complete_quiz_for_test(&mut created);
+    let snapshot = created.prepare_quiz_confirmed_storage().unwrap();
+    assert_eq!(*created.word_indices().unwrap(), words);
+    let completed = created.complete_backup_quiz().unwrap();
+    let restored = VaultDraft::restore(&words).unwrap();
+    assert!(restored.prepare_quiz_confirmed_storage().is_err());
+    let restore_snapshot = restored.prepare_restored_storage().unwrap();
+    assert_eq!(
+        *snapshot.protected_payload().unwrap(),
+        *restore_snapshot.protected_payload().unwrap()
+    );
+    assert_eq!(
+        *snapshot.protected_payload().unwrap(),
+        *completed.protected_payload().unwrap()
+    );
+    assert_eq!(
+        *restore_snapshot.protected_payload().unwrap(),
+        *restored
+            .complete_restore()
+            .unwrap()
+            .protected_payload()
+            .unwrap()
+    );
+}
+
+#[test]
+fn exhausted_quiz_cannot_prepare_storage_without_explicit_restart_and_all_answers() {
+    let mut draft =
+        VaultDraft::from_entropy_for_network(Zeroizing::new([0; 32]), NetworkId::Mainnet).unwrap();
+    let words = draft.word_indices().unwrap();
+    let mut state = draft.begin_backup_quiz().unwrap();
+    let initial_generation = state.generation;
+    for remaining in (0..MAX_CONFIRMATION_ATTEMPTS).rev() {
+        let wrong = state
+            .options
+            .iter()
+            .position(|word| *word != words[state.index as usize])
+            .unwrap() as u8;
+        state = draft.choose_backup_word(state.generation, wrong).unwrap();
+        assert_eq!(state.remaining, remaining);
+        assert!(draft.prepare_quiz_confirmed_storage().is_err());
+    }
+    assert_eq!(state.outcome, BackupQuizOutcome::Exhausted);
+    assert!(draft.choose_backup_word(initial_generation, 0).is_err());
+    assert!(draft.begin_backup_quiz().is_err());
+    draft.return_to_backup_words().unwrap();
+    complete_quiz_for_test(&mut draft);
+    assert!(draft.prepare_quiz_confirmed_storage().is_ok());
+}
+
+#[test]
+fn one_verified_custody_record_derives_both_networks_without_changing_mainnet() {
+    let words = synthetic_words();
+    let mainnet = confirmed_for_network(&words, NetworkId::Mainnet);
+    let original = mainnet.protected_payload().unwrap();
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let expected = confirmed_for_network(&words, network)
+            .account_export()
+            .unwrap();
+        let custody = VerifiedVaultCustody::from_protected_payload(original.as_slice()).unwrap();
+        let derived = custody.derive_network_material(network);
+        assert!(
+            derived
+                .account_export()
+                .unwrap()
+                .same_account_and_fingerprint(&expected)
+        );
+        assert_eq!(
+            mainnet.protected_payload().unwrap().as_slice(),
+            original.as_slice()
+        );
+    }
+    assert_ne!(
+        mainnet.account_export().unwrap().canonical_ufvk,
+        VerifiedVaultCustody::from_protected_payload(original.as_slice())
+            .unwrap()
+            .derive_network_material(NetworkId::Testnet)
+            .account_export()
+            .unwrap()
+            .canonical_ufvk,
+    );
+}
+
+#[test]
+fn custody_record_validation_has_one_fixed_domain_before_network_derivation() {
+    let words = synthetic_words();
+    let foreign = confirmed_for_network(&words, NetworkId::Testnet)
+        .protected_payload()
+        .unwrap();
+    assert!(matches!(
+        VerifiedVaultCustody::from_protected_payload(foreign.as_slice()),
+        Err(VaultError::InvalidPayload)
+    ));
+    let original = confirmed_for_network(&words, NetworkId::Mainnet)
+        .protected_payload()
+        .unwrap();
+    for index in 0..PAYLOAD_BYTES {
+        let mut corrupt = Zeroizing::new(*original);
+        corrupt[index] ^= 1;
+        assert!(
+            VerifiedVaultCustody::from_protected_payload(corrupt.as_slice()).is_err(),
+            "byte {index}"
+        );
+    }
+}
+
+#[test]
+fn payload_binds_every_header_entropy_and_account_byte() {
+    let vault = confirmed(&synthetic_words());
+    let payload = vault.protected_payload().unwrap();
+    let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
+    assert!(
+        restored
+            .account_export()
+            .unwrap()
+            .same_account_and_fingerprint(&vault.account_export().unwrap())
+    );
+    assert!(VaultMaterial::from_protected_payload(&payload[..79]).is_err());
+    let mut extended = Zeroizing::new(payload.to_vec());
+    extended.push(0);
+    assert!(VaultMaterial::from_protected_payload(&extended).is_err());
+    for index in 0..PAYLOAD_BYTES {
+        let mut corrupt = Zeroizing::new(*payload);
+        corrupt[index] ^= 1;
+        assert!(
+            VaultMaterial::from_protected_payload(corrupt.as_slice()).is_err(),
+            "byte {index}"
+        );
+    }
+}
+
+#[test]
+fn payload_round_trips_and_validates_its_encoded_network() {
+    let words = synthetic_words();
+    let testnet = confirmed_for_network(&words, NetworkId::Testnet);
+    let mainnet = confirmed_for_network(&words, NetworkId::Mainnet);
+    let testnet_export = testnet.account_export().unwrap();
+    let mainnet_export = mainnet.account_export().unwrap();
+
+    assert_eq!(testnet.network(), NetworkId::Testnet);
+    assert_eq!(mainnet.network(), NetworkId::Mainnet);
+    assert_ne!(
+        testnet_export.account_commitment,
+        mainnet_export.account_commitment
+    );
+    assert_ne!(testnet_export.canonical_ufvk, mainnet_export.canonical_ufvk);
+
+    for vault in [testnet, mainnet] {
+        let payload = vault.protected_payload().unwrap();
+        let restored = VaultMaterial::from_protected_payload(payload.as_slice()).unwrap();
+        assert_eq!(restored.network(), vault.network());
+        assert!(
+            restored
+                .account_export()
+                .unwrap()
+                .same_account_and_fingerprint(&vault.account_export().unwrap())
+        );
+    }
+}
+
+#[test]
+fn selected_network_accepts_only_its_own_valid_records() {
+    let words = synthetic_words();
+    for (encoded, other) in [
+        (NetworkId::Testnet, NetworkId::Mainnet),
+        (NetworkId::Mainnet, NetworkId::Testnet),
+    ] {
+        let payload = confirmed_for_network(&words, encoded)
+            .protected_payload()
+            .unwrap();
+        let accepted =
+            VaultMaterial::from_protected_payload_for_network(payload.as_slice(), encoded).unwrap();
+        assert_eq!(accepted.network(), encoded);
+        assert_eq!(
+            VaultMaterial::from_protected_payload_for_network(payload.as_slice(), other).err(),
+            Some(VaultError::NetworkMismatch)
+        );
+        // Integrity failures stay corrupt for either requested network.
+        for index in 0..PAYLOAD_BYTES {
+            let mut corrupt = Zeroizing::new(*payload);
+            corrupt[index] ^= 1;
+            for network in [encoded, other] {
+                assert_eq!(
+                    VaultMaterial::from_protected_payload_for_network(corrupt.as_slice(), network)
+                        .err(),
+                    Some(VaultError::InvalidPayload),
+                    "byte {index}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn payload_rejects_cross_network_commitment_relabelling() {
+    let words = synthetic_words();
+    let testnet = confirmed_for_network(&words, NetworkId::Testnet);
+    let mainnet = confirmed_for_network(&words, NetworkId::Mainnet);
+    let mut relabelled = testnet.protected_payload().unwrap();
+    relabelled[10] = NetworkId::Mainnet as u8;
+    assert!(matches!(
+        VaultMaterial::from_protected_payload(relabelled.as_slice()),
+        Err(VaultError::InvalidPayload)
+    ));
+
+    let mainnet_account = mainnet.into_review_context().unwrap();
+    let testnet_account = testnet.into_review_context().unwrap();
+    let mainnet_address = mainnet_account.orchard_receive_address([0; 11]);
+    assert_eq!(
+        vizor_vault_core::address_check::verify_address(&mainnet_account, &mainnet_address, |_| {
+            true
+        })
+        .unwrap()
+        .verdict(),
+        vizor_vault_core::address_check::AddressVerdict::OwnedReceive
+    );
+    assert_eq!(
+        vizor_vault_core::address_check::verify_address(&testnet_account, &mainnet_address, |_| {
+            true
+        })
+        .unwrap()
+        .verdict(),
+        vizor_vault_core::address_check::AddressVerdict::WrongNetwork
+    );
+}
+
+#[test]
+fn generated_entropy_and_recovery_produce_the_same_account() {
+    let mut draft = VaultDraft::generate().unwrap();
+    let words = draft.word_indices().unwrap();
+    complete_quiz_for_test(&mut draft);
+    let created = draft.complete_backup_quiz().unwrap();
+    let recovered = VaultDraft::restore(words.as_slice())
+        .unwrap()
+        .complete_restore()
+        .unwrap();
+    assert!(
+        created
+            .account_export()
+            .unwrap()
+            .same_account_and_fingerprint(&recovered.account_export().unwrap())
+    );
+    assert_ne!(**created.entropy, [0; 32]);
+    let export = created.account_export().unwrap();
+    // New custody is always created in the canonical Mainnet record.
+    assert_eq!(export.network, NetworkId::Mainnet);
+    assert_eq!(export.account_index, 0);
+}
+
+#[test]
+fn export_is_the_fixed_orchard_sapling_and_transparent_account() {
+    let vault = confirmed(&synthetic_words());
+    let export = vault.account_export().unwrap();
+    let context = SigningAccountContext::from_account_export(&export).unwrap();
+    assert!(
+        context
+            .account_export()
+            .same_account_and_fingerprint(&export)
+    );
+    assert_ne!(
+        context.transparent_context().serialized_account_pubkey(),
+        [0; 65]
+    );
+}
+
+#[test]
+fn tex_context_hash_uses_the_export_derived_transparent_key() {
+    let words = synthetic_words();
+    let vault = confirmed(&words);
+    let export = vault.account_export().unwrap();
+    let context = confirmed(&words).into_signing_account_context().unwrap();
+    let hash = vizor_vault_core::signing_account::compute_tex_context_commitment(
+        export.network,
+        export.account_index,
+        export.account_commitment,
+        &context.transparent_context().serialized_account_pubkey(),
+    )
+    .unwrap();
+    assert_eq!(
+        hash,
+        [
+            0x58, 0xd6, 0x6e, 0x0a, 0x56, 0x87, 0xa7, 0xe4, 0x75, 0x60, 0x50, 0x1d, 0x64, 0x28,
+            0xff, 0xa4, 0x1a, 0x09, 0x79, 0x8f, 0x69, 0xd8, 0xa5, 0xd0, 0x5b, 0xe9, 0x8b, 0x83,
+            0x50, 0x69, 0xf6, 0xb2,
+        ]
+    );
+}
+
+#[test]
+fn tex_context_hash_does_not_change_the_account_export() {
+    let vault = confirmed(&synthetic_words());
+    let before = vault.account_export().unwrap();
+    let context = vault.process_viewing_identity().unwrap();
+    let _ = vizor_vault_core::signing_account::compute_tex_context_commitment(
+        before.network,
+        before.account_index,
+        before.account_commitment,
+        &context
+            .signing_account()
+            .transparent_context()
+            .serialized_account_pubkey(),
+    )
+    .unwrap();
+    let after = vault.account_export().unwrap();
+    assert_eq!(after, before);
+}
+
+#[test]
+fn signing_account_context_uses_the_protected_records_exact_network() {
+    let words = synthetic_words();
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&words, network);
+        let export = vault.account_export().unwrap();
+        let context = confirmed_for_network(&words, network)
+            .into_signing_account_context()
+            .unwrap();
+        assert_eq!(context.account_context().network(), network);
+        assert_eq!(
+            context.account_context().account_commitment(),
+            export.account_commitment
+        );
+    }
+}
+
+#[test]
+fn public_account_export_preserves_the_historical_protected_record() {
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let vault = confirmed_for_network(&synthetic_words(), network);
+        let payload_before = vault.protected_payload().unwrap();
+        let export = vault.account_export().unwrap();
+        let context = SigningAccountContext::from_account_export(&export).unwrap();
+        assert_eq!(context.account_context().network(), network);
+        assert_eq!(*vault.protected_payload().unwrap(), *payload_before);
+        assert_eq!(payload_before.len(), PAYLOAD_BYTES);
+    }
+}

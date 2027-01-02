@@ -50,6 +50,12 @@ use zcash_protocol::{
     value::Zatoshis,
 };
 
+mod nu9;
+pub use nu9::{
+    BuiltHwksOutput, build_key_upgrade_request, build_nu9_payment_request, derive_hybrid_address,
+    verify_hwks_response,
+};
+
 const SYNTHETIC_RECIPIENT_SEED: [u8; 32] = [0x61; 32];
 const SYNTHETIC_PQ_RECIPIENT_KEY: [u8; 40] = [0x73; 40];
 
@@ -87,9 +93,9 @@ pub fn derive_unified_address_from_account(input: &[u8]) -> Result<String, Strin
 }
 
 fn verify_account_pq_binding(account: &AccountExport) -> Result<(), String> {
-    let Some(keys) = account.pq_keys.as_ref() else {
+    if account.pq_keys.is_none() && account.shielded_pq_keys.is_none() {
         return Ok(());
-    };
+    }
     let params = schedule(account.network);
     let ufvk = UnifiedFullViewingKey::decode(&params, &account.canonical_ufvk)
         .map_err(|e| format!("Invalid UFVK for Quantum-Safe PQ binding: {e}"))?;
@@ -101,6 +107,17 @@ fn verify_account_pq_binding(account: &AccountExport) -> Result<(), String> {
         .map_err(|_| {
             "Failed to derive transparent external child 0/0 pubkey for PQ binding".to_string()
         })?;
+    if let Some(shielded) = &account.shielded_pq_keys {
+        let digest =
+            shielded.binding_digest(&account.account_commitment, &account.seed_fingerprint);
+        let signature = secp256k1::ecdsa::Signature::from_compact(&shielded.binding_signature)
+            .map_err(|_| "Invalid shielded PQ signature encoding".to_string())?;
+        secp256k1::ecdsa::verify(&signature, secp256k1::Message::from_digest(digest), &pubkey)
+            .map_err(|_| "Invalid shielded PQ key binding".to_string())?;
+    }
+    let Some(keys) = account.pq_keys.as_ref() else {
+        return Ok(());
+    };
     let sig_bytes = keys
         .binding_signature()
         .ok_or_else(|| "Missing Quantum-Safe PQ binding signature".to_string())?;
@@ -652,9 +669,17 @@ pub fn verify_round_response(
 ) -> Result<CryptoVerifyOutput, String> {
     let req = SigningRoundRequest::decode(request_protobuf)
         .map_err(|e| format!("Invalid vv-round-request Protobuf: {e:?}"))?;
-    let resp = SigningRoundResponse::decode_for_pending(response_protobuf, false)
-        .or_else(|_| SigningRoundResponse::decode_for_pending(response_protobuf, true))
-        .map_err(|e| format!("Invalid vv-round-response Protobuf: {e:?}"))?;
+    // An HWKS authorization is a single opaque member, never a set of
+    // PCZT action signatures. Only the full wallet has the original v7
+    // transaction and switched account needed for cryptographic verification.
+    if req.format() != vizor_vault_protocol::RequestFormat::Pczt {
+        SigningRoundResponse::decode_for_request(response_protobuf, &req, false)
+            .map_err(|e| format!("Invalid HWKS authorization: {e:?}"))?;
+        return Err("HWKS verification requires the original wallet transaction".into());
+    }
+    let resp =
+        SigningRoundResponse::decode_for_pending(response_protobuf, expected_pq_pubkey.is_some())
+            .map_err(|e| format!("Invalid vv-round-response Protobuf: {e:?}"))?;
 
     let mut sig_hasher = Sha256::new();
     let mut total_sigs = 0usize;
@@ -1009,6 +1034,53 @@ mod tests {
     use zcash_keys::keys::UnifiedSpendingKey;
 
     #[test]
+    fn hwks_never_passes_as_a_verified_pczt() {
+        use vizor_vault_protocol::{AccountCommitment, BONSAI_LITE_SIGNATURE_BYTES, RequestFormat};
+        for (format, kind, item) in [
+            (
+                RequestFormat::HwksKeySwitch,
+                1,
+                SigningRoundResponseItem::key_switch(vec![1; 56_278]).unwrap(),
+            ),
+            (
+                RequestFormat::HwksPqShielded,
+                3,
+                SigningRoundResponseItem::pq_shielded(vec![2; BONSAI_LITE_SIGNATURE_BYTES])
+                    .unwrap(),
+            ),
+        ] {
+            let account = AccountCommitment::new([3; 32]);
+            let network = NetworkId::Testnet;
+            let body = [b"HWKS\x10".as_slice(), &[kind]].concat();
+            let child = SigningRequest::with_format(
+                RequestId::new([4; 32]),
+                network,
+                account,
+                format,
+                body,
+            )
+            .unwrap();
+            let request = SigningRoundRequest::new(
+                LogicalOperationId::new([5; 32]),
+                network,
+                account,
+                vec![SigningRoundRequestChild::new(0, child)],
+            )
+            .unwrap();
+            let response =
+                SigningRoundResponse::new(&request, ReviewHash::new([6; 32]), vec![item]).unwrap();
+            let error = verify_round_response(
+                &request.encode().unwrap(),
+                &response.encode().unwrap(),
+                None,
+            )
+            .err()
+            .expect("must not verify an opaque authorization");
+            assert!(error.contains("original wallet transaction"));
+        }
+    }
+
+    #[test]
     fn vault_networks_and_exports() {
         use vizor_vault_core::{
             address_check::{AddressVerdict, verify_address},
@@ -1043,7 +1115,11 @@ mod tests {
                 let keys = quantum.then(|| restore().pq_account_keys(None, &identity).unwrap());
                 let pk = keys.as_ref().map(|k| k.public_keys()[0]);
                 let export = identity.account_export().unwrap().with_pq_keys(keys);
-                let input = Message::AccountExport(export).encode().unwrap();
+                assert!(export.shielded_pq_keys.is_some());
+                let input = Message::AccountExport(export).encode_zeroizing().unwrap();
+                let mut tampered = input.clone();
+                *tampered.last_mut().unwrap() ^= 1;
+                assert!(decode_account(&tampered).is_err());
                 let address = derive_unified_address_from_account(&input).unwrap();
                 assert_eq!(
                     address,
@@ -1685,7 +1761,7 @@ mod tests {
             let identity = restore().process_viewing_identity().unwrap();
             let keys = quantum.then(|| restore().pq_account_keys(None, &identity).unwrap());
             let export = identity.account_export().unwrap().with_pq_keys(keys);
-            let account_pb = Message::AccountExport(export).encode().unwrap();
+            let account_pb = Message::AccountExport(export).encode_zeroizing().unwrap();
             let addr = derive_unified_address_from_account(&account_pb).unwrap();
 
             let built = if quantum {

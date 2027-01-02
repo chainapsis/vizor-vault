@@ -220,7 +220,7 @@ struct CapturedRoundReview {
     /// Presented values projected from the typed review, not from `parsed`.
     display: serde_json::Value,
     proof: serde_json::Value,
-    account: Vec<u8>,
+    account: Zeroizing<Vec<u8>>,
     request: Vec<u8>,
 }
 
@@ -307,7 +307,9 @@ fn capture_live_payment(
         let ActiveRoundPhase::Reviewing(reviewing) = &active.phase else {
             panic!("reviewing round")
         };
-        let prepared = &reviewing.prepared.0;
+        let RoundPrepared::Pczt(prepared) = &reviewing.prepared else {
+            panic!("expected PCZT")
+        };
         assert_eq!(reviewing.generation, selected.generation);
         assert!(Arc::ptr_eq(
             review.data.as_ref().unwrap(),
@@ -416,7 +418,7 @@ fn capture_live_payment(
         display,
         proof,
         account: vizor_vault_protocol::Message::AccountExport(account)
-            .encode()
+            .encode_zeroizing()
             .unwrap(),
         request: request.encode().unwrap(),
     }

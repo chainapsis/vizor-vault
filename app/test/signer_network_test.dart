@@ -112,7 +112,7 @@ void main() {
     () {
       final prefix = kSignerNetwork == 'mainnet' ? 'u1' : 'utest1';
       final envelope = <String, dynamic>{
-        'version': 2,
+        'version': 3,
         'id': 'a' * 64,
         'verification': {
           'handle': 'b' * 64,
@@ -123,6 +123,7 @@ void main() {
           'detectedNetwork': kSignerNetwork,
           'receiverMask': 1,
           'orchardState': 'ownedReceive',
+          'orchardKeys': 'legacy',
           'saplingState': 'absent',
           'transparentState': 'absent',
           'unsupportedMask': 0,

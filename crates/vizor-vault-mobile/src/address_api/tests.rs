@@ -103,6 +103,181 @@ fn actual_protected_vault_distinguishes_rotation_internal_and_other_account() {
     }
 }
 
+#[test]
+fn switched_receivers_follow_the_selected_vault() {
+    let _process_owner = crate::global_c_abi_test_guard();
+    // Public BIP39 entropy-zero vector, switched FVK index 9, external then internal.
+    let receivers = match selected_network() {
+        NetworkId::Mainnet => [
+            "u1mr24cphn20ulfmke5hygg64yxe2qpps7fnuggms20gh5lmdnqvrpgv3zvk7a2yf3dvzwq95phe830uduxw55thk8n8fcrtkdwqacntyj",
+            "u1ydq76k7wdzj402cuury0tg9j8uuxau25mugfq8sy9r2jevqnpgp7au6sxjed3m9ks274kkg7ha4k22y6m7unddtpkrndmpxy5chtxzq2",
+        ],
+        NetworkId::Testnet => [
+            "utest1euv2vcfcsrk0lpv0c2kep0qf2hg0js484q9t6q5nzzrzskepjqpwtvwn06deqn79k99w6g9qm95y3y2vkxvaz5v7uglmvvyacyz6v4lm",
+            "utest1kq5mu5ak3uaqpljcncf9hrn04k4ywwm4sf9cf0fzsfdsjmjueqnes2u56w8f0g8qelqkfxmd7rs6as89tv6cgs34t2rjtt28cvafurn6",
+        ],
+    };
+    let identity = vault_api::selected_material(payload().as_slice())
+        .unwrap()
+        .into_process_viewing_identity()
+        .unwrap();
+    for (address, verdict) in receivers.into_iter().zip([1, 2]) {
+        candidate(address.as_bytes()).unwrap();
+        let result = compute(&identity, address, |_| true).unwrap();
+        assert_eq!(result.status, VaultNativeStatus::Ok);
+        assert_eq!(result.verdict, verdict);
+    }
+}
+
+fn scan_hybrid_address(address: &str) -> VaultAddressVerificationResult {
+    use crate::viewing_api::{address_flow::*, camera};
+
+    let ticket = vault_work_begin(VAULT_WORK_ADDRESS_SCAN);
+    assert_ne!(ticket, 0);
+    let send = |event| {
+        vault_lifecycle_event(
+            event,
+            1,
+            VAULT_FACT_DEVICE_SAFE | VAULT_FACT_FOREGROUND,
+            ticket,
+        )
+    };
+    assert_eq!(send(LIFECYCLE_SCAN_START).status, VaultNativeStatus::Ok);
+    assert_ne!(
+        camera::test_start_flow_camera(ticket, camera::VAULT_CAMERA_PURPOSE_RECEIVE_ADDRESS),
+        0
+    );
+    // SAFETY: The borrowed address remains readable throughout the call.
+    let accepted = unsafe { vault_flow_fragment(ticket, address.as_ptr(), address.len()) };
+    assert_eq!(accepted.scan_commands(), LIFECYCLE_EFFECT_CAMERA_CLOSE);
+    camera::test_finish_flow_camera(ticket);
+    assert_eq!(send(LIFECYCLE_CAMERA_CLOSED).status, VaultNativeStatus::Ok);
+    assert_eq!(
+        send(LIFECYCLE_ADDRESS_VERIFY).scan_commands(),
+        LIFECYCLE_EFFECT_ADDRESS_VERIFY
+    );
+    let result = vault_address_verify(ticket);
+    assert_eq!(result.status, VaultNativeStatus::Ok);
+    send(LIFECYCLE_WORK_DONE);
+    assert_eq!(vault_flow_snapshot(ticket).phase, FLOW_PRESENTING);
+    send(LIFECYCLE_SCAN_CANCEL);
+    send(LIFECYCLE_EFFECTS_DONE);
+    send(LIFECYCLE_HIDDEN);
+    assert_eq!(vault_work_end(ticket), VaultNativeStatus::Ok);
+    result
+}
+
+#[test]
+fn pir_prefixes_are_refused_independently_of_the_inline_address_lengths() {
+    for prefix in ["zd1", "zdtest1"] {
+        for len in [
+            MAINNET_HYBRID_ADDRESS_BYTES,
+            TESTNET_HYBRID_ADDRESS_BYTES,
+            TESTNET_HYBRID_ADDRESS_BYTES + 2,
+        ] {
+            let mut bytes = prefix.as_bytes().to_vec();
+            bytes.resize(len, b'q');
+            assert_eq!(
+                candidate(&bytes),
+                Err(VaultNativeStatus::HybridNotSupported)
+            );
+            assert_eq!(
+                classify_bytes(&bytes),
+                VaultAddressClassificationResult::failure(VaultNativeStatus::HybridNotSupported)
+            );
+        }
+    }
+}
+
+#[test]
+fn hybrid_addresses_preserve_ownership_and_bytes_through_c_and_android() {
+    use vizor_vault_core::address_check::PQ_HYBRID_IRONWOOD;
+    use vizor_vault_test_host::receive_fixture::hybrid_receive_address;
+
+    let _guard = crate::global_c_abi_test_guard();
+    let payload = payload();
+    crate::install_viewing_for_test(payload.as_slice());
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/native-vault/hybrid-receive-addresses.json"
+    ))
+    .unwrap();
+    for (network, name, length, fixture) in [
+        (
+            NetworkId::Mainnet,
+            "mainnet",
+            2621,
+            include_str!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json"),
+        ),
+        (
+            NetworkId::Testnet,
+            "testnet",
+            2625,
+            include_str!("../../../../fixtures/app/nu9/hybrid_payment.json"),
+        ),
+    ] {
+        if network == NetworkId::Testnet {
+            let switch =
+                viewing_api::network::begin_with_verified_fixture(network as u32, &[1; 32]);
+            assert_eq!(switch.status, VaultNativeStatus::Ok);
+            // SAFETY: The public test record remains readable for this call.
+            let status = unsafe {
+                vault_network_switch_prepare(switch.token.clone(), payload.as_ptr(), payload.len())
+            };
+            assert_eq!(status, VaultNativeStatus::Ok);
+            assert_eq!(
+                vault_network_switch_commit(switch.token),
+                VaultNativeStatus::Ok
+            );
+        }
+        assert_eq!(selected_network(), network);
+        let owned =
+            hybrid_receive_address(viewing_api::snapshot().unwrap().identity.signing_account())
+                .unwrap();
+        assert_eq!(owned, vectors[name].as_str().unwrap());
+        let payment: serde_json::Value = serde_json::from_str(fixture).unwrap();
+        let foreign = payment["content"]["payment"]["address"].as_str().unwrap();
+        // The ABI encodes owned receive with switched keys, or foreign with no key.
+        for (address, verdict, state, keys) in [(owned.as_str(), 1, 1, 2), (foreign, 4, 3, 0)] {
+            assert_eq!(address.len(), length);
+            let result = scan_hybrid_address(address);
+            assert_eq!(result.active_network, network as u32);
+            assert_eq!(result.detected_network, network as u32);
+            assert_eq!(result.verdict, verdict);
+            assert_eq!(result.receiver_mask, PQ_HYBRID_IRONWOOD);
+            assert_eq!(result.orchard_state, state);
+            assert_eq!(result.orchard_keys, keys);
+            assert_eq!(result.address_len as usize, length);
+            assert_eq!(&result.original_address[..length], address.as_bytes());
+            assert!(
+                result.original_address[length..]
+                    .iter()
+                    .all(|byte| *byte == 0)
+            );
+            let delivered = deliver_address_result(
+                result,
+                (),
+                |status, bytes| {
+                    assert_eq!(status, VaultNativeStatus::Ok);
+                    assert_eq!(bytes.len(), 2676);
+                    let word = |index: usize| {
+                        u32::from_be_bytes(bytes[index * 4..][..4].try_into().unwrap())
+                    };
+                    assert_eq!(word(0), verdict);
+                    assert_eq!(word(4), PQ_HYBRID_IRONWOOD);
+                    assert_eq!(word(5), state);
+                    assert_eq!(word(10), keys);
+                    assert_eq!(word(11) as usize, length);
+                    assert_eq!(&bytes[48..48 + length], address.as_bytes());
+                    assert!(bytes[48 + length..].iter().all(|byte| *byte == 0));
+                    Ok(())
+                },
+                |_| VaultNativeStatus::Internal,
+            );
+            assert_eq!(delivered, Ok(()));
+        }
+    }
+}
+
 fn network_payload(network: NetworkId) -> Zeroizing<[u8; PAYLOAD_BYTES]> {
     let mut words = Zeroizing::new([0u16; WORD_COUNT]);
     words[23] = 102;
@@ -283,11 +458,11 @@ fn corrupted_protected_payload_is_terminal_and_failure_shape_is_zero() {
     assert_eq!(result.verdict, 0);
     assert_eq!(result.address_len, 0);
     assert!(result.original_address.iter().all(|byte| *byte == 0));
-    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 560);
+    assert_eq!(std::mem::size_of::<VaultAddressVerificationResult>(), 2680);
     assert_eq!(std::mem::align_of::<VaultAddressVerificationResult>(), 4);
     assert_eq!(
         std::mem::offset_of!(VaultAddressVerificationResult, original_address),
-        48
+        52
     );
 }
 
@@ -317,7 +492,7 @@ fn failed_result_packaging_cancels_only_a_successfully_completed_address() {
             result,
             handle.clone(),
             |_, bytes| {
-                assert_eq!(bytes.len(), 556);
+                assert_eq!(bytes.len(), 2676);
                 Err(VaultNativeStatus::Internal)
             },
             |exact| {

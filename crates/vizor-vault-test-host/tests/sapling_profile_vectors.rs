@@ -119,7 +119,7 @@ fn candidate_identity_vectors_cover_both_networks_and_scope_order() {
 fn size_probe(export: AccountExport) -> usize {
     let replacement = profile(&export);
     let message = Message::AccountExport(export);
-    let mut body = message.encode().unwrap();
+    let mut body = message.encode_zeroizing().unwrap();
     assert!(Message::decode_for_kind(message.message_type(), &body).is_ok());
     let mut d = protobuf::Reader::new(&body);
     d.number(2).unwrap();
@@ -147,7 +147,8 @@ fn candidate_size_with_maximum_name_and_optional_pq_keys() {
         assert!(identity_input(&plain) == identity_input(&pq));
         let plain = plain.with_display_name(Some("a".repeat(64))).unwrap();
         let sizes = [size_probe(plain), size_probe(pq)];
-        assert_eq!(sizes, [505, 619]);
+        // Field 25 adds 144 bytes in either mode, independent of the UFVK projection.
+        assert_eq!(sizes, [505 + 144, 619 + 144]);
     }
 }
 

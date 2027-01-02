@@ -22,6 +22,7 @@ import 'signing_intent_review.dart'
 
 enum SpecialRequestKind {
   vote,
+  selfUpgrade,
   shielding,
   migration,
   saplingToIronwood,
@@ -29,6 +30,7 @@ enum SpecialRequestKind {
 
   String get title => switch (this) {
     vote => 'Sign vote',
+    selfUpgrade => 'Upgrade shielded keys',
     shielding => 'Shield funds',
     migration || saplingToIronwood => 'Move to Ironwood',
     saplingConsolidation => 'Move Sapling funds',
@@ -40,6 +42,7 @@ enum SpecialRequestKind {
   static SpecialRequestKind? fromRound(NativeSigningRoundReview? round) {
     if (round == null) return null;
     if (round.voting != null) return vote;
+    if (round.shielded?.selfUpgrade == true) return selfUpgrade;
     if (!round.isPayment) return null;
     if (round.members.length == 1 && round.allMembersShielding) {
       return shielding;
@@ -174,22 +177,27 @@ class SpecialRequestReview extends StatelessWidget {
     }
 
     final shielding = kind == SpecialRequestKind.shielding;
+    final upgrade = round.shielded;
     final notes = shielding
         ? null
-        : round.members.single.review.review.inputs
-              .where(
-                (input) =>
-                    input.authorization == SpendInputAuthorization.required,
-              )
-              .length;
+        : upgrade?.fundedNotes ??
+              round.members.single.review.review.inputs
+                  .where(
+                    (input) =>
+                        input.authorization == SpendInputAuthorization.required,
+                  )
+                  .length;
     final caption = switch (notes) {
       null => null,
       1 => '1 note in one transaction',
       _ => '$notes notes in one transaction',
     };
-    final amount = round.presentation.headlineZat;
-    final spends = round.members.map((m) => m.review.review).toList();
-    final compact = reviewProvesOwnedDestinations(spends);
+    final amount = upgrade?.returnedZat ?? round.presentation.headlineZat;
+    final spends = [
+      if (upgrade == null)
+        for (final member in round.members) member.review.review,
+    ];
+    final compact = upgrade != null || reviewProvesOwnedDestinations(spends);
     final stays = DetailRow(
       label: 'Stays in',
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -198,6 +206,11 @@ class SpecialRequestReview extends StatelessWidget {
         fallbackName: walletName,
       ),
     );
+    final exposure = upgrade == null
+        ? reviewExposure(spends, round: round)
+        : upgrade.orchardReleasedZat > 0
+        ? ScreenCopy.crossPoolDisclosure
+        : null;
     final facts = <Widget>[
       ReviewFactWithWarning(
         fact: DetailRow(
@@ -205,9 +218,11 @@ class SpecialRequestReview extends StatelessWidget {
           mergeSemantics: false,
           spacing: 8,
           crossAxisAlignment: WrapCrossAlignment.center,
-          valueContent: ReviewPoolFlow(reviews: spends),
+          valueContent: upgrade == null
+              ? ReviewPoolFlow(reviews: spends)
+              : ReviewPoolFlow.shielded(upgrade),
         ),
-        warning: round.changeIndexUnusual
+        warning: upgrade == null && round.changeIndexUnusual
             ? const ChangeIndexUnusualWarning()
             : null,
       ),
@@ -223,7 +238,7 @@ class SpecialRequestReview extends StatelessWidget {
           label: 'Tx fee',
           value: round.network.amount(round.feeZat),
         ),
-        warning: round.feeAboveStandard ? const NetworkFeeWarning() : null,
+        warning: NetworkFeeWarning.forRound(round),
       ),
       if (!compact) stays,
       if (reviewExpiryWarning(spends) case final expiry?)
@@ -260,17 +275,32 @@ class SpecialRequestReview extends StatelessWidget {
       ),
       warnings: [
         ?connectionWarning,
-        if (connectionWarning == null)
+        if (upgrade != null) ...[
+          const Note(
+            'Only the network fee leaves this vault',
+            tone: NoteTone.ok,
+          ),
+          const SizedBox(height: 16),
+        ] else if (connectionWarning == null)
           SizedBox(
             height: kind == SpecialRequestKind.saplingToIronwood ? 8 : 24,
           ),
-        if (reviewExposure(spends, round: round) case final message?) ...[
-          Note(message, tone: NoteTone.warn),
+        if (exposure != null) ...[
+          Note(exposure, tone: NoteTone.warn),
           const SizedBox(height: 16),
         ],
       ],
       keyRows: [Section(children: facts)],
-      details: ReviewDetailsEntry.transaction(onPressed: openDetails),
+      details: upgrade == null
+          ? ReviewDetailsEntry.transaction(onPressed: openDetails)
+          : ReviewDetailsEntry(
+              child: DetailsLink(
+                label: ScreenCopy.transactionDetails,
+                subtitle: 'Vault is offline and can’t check your full balance.',
+                identifier: VaultSemanticIds.reviewTransactionDetails,
+                onPressed: openDetails,
+              ),
+            ),
     );
   }
 }

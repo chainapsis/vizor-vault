@@ -17,6 +17,7 @@ import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/app_messages.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/theme/theme.dart';
+import '../../../core/design/theme/tokens.dart' show VaultShadows;
 import '../../../core/design/theme/design_tokens.dart';
 import '../../../core/design/haptics.dart';
 import '../../../core/design/widgets/pool_badge.dart';
@@ -59,7 +60,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   static final _platformPresentation = PlatformQrPresentationClient();
   // The 16/16pt scroll padding and the 8pt + 48pt Rotate row. At larger text
   // the plate retains its existing compact 200pt limit. The address switch
-  // adds its 48pt row and 12pt gap. The post-quantum page has no Rotate row
+  // adds its 48pt row and 12pt gap. The transparent page has no Rotate row
   // but keeps its space. Both plates fit around the taller address.
   static const _scrollPadding = EdgeInsets.fromLTRB(24, 16, 24, 16);
   static const _switchGap = 12.0;
@@ -74,7 +75,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
   double? _concealedTextHeight;
   static const _pageCurve = VaultMotion.drawer;
 
-  /// 0 is the shielded page and 1 the post-quantum one, also under a finger.
+  /// 0 is the shielded page and 1 the transparent one, also under a finger.
   late final _page = AnimationController(
     vsync: this,
     duration: VaultMotion.addressPage,
@@ -389,14 +390,7 @@ class _ReceiveAddressScreenState extends State<ReceiveAddressScreen>
     Widget owner(bool postQuantum) => Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        if (postQuantum)
-          VaultIcon(
-            VaultGlyph.poolPostQuantum,
-            size: 18,
-            color: context.colors.inkSecondary,
-          )
-        else
-          const PoolIcon(shielded: true),
+        PoolIcon(shielded: !postQuantum),
         const SizedBox(width: 6),
         Flexible(
           child: Text(

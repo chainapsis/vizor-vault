@@ -12,7 +12,10 @@ pub(super) fn replay_cases(root: &Path) -> Result<()> {
             bail!("fixture pairing kind");
         };
         ensure!(
-            Message::AccountExport(pairing.clone()).encode()? == pairing_bytes,
+            Message::AccountExport(pairing.clone())
+                .encode_zeroizing()?
+                .as_slice()
+                == pairing_bytes,
             "pairing canonical replay"
         );
         let material = public_material(case.network)?;

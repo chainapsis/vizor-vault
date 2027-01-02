@@ -4,6 +4,7 @@ import '../../../app/app_controller.dart';
 import '../../../core/copy/app_copy.dart';
 import '../../../core/copy/screen_copy.dart';
 import '../../../core/design/accessibility/vault_semantic_ids.dart';
+import '../../../core/design/haptics.dart';
 import '../../../core/design/motion/reveal.dart';
 import '../../../core/design/theme/design_tokens.dart' show VaultMotion;
 import '../../../core/design/theme/theme.dart';
@@ -12,8 +13,8 @@ import '../../../core/design/theme/vault_icons.dart';
 import '../../../core/design/widgets/badge_note.dart';
 import '../../../core/design/widgets/balanced_text.dart';
 import '../../../core/design/widgets/grouped.dart';
-import '../../../core/design/widgets/pressable.dart';
 import '../../../core/design/widgets/scroll_affordance.dart';
+import '../../../core/design/widgets/settings_toggle.dart';
 import '../../../core/design/widgets/step_scaffold.dart';
 import '../../../core/design/widgets/vault_button.dart';
 import '../../../core/design/widgets/vault_toast_notice.dart';
@@ -28,7 +29,9 @@ class ConnectWalletPage extends StatefulWidget {
 }
 
 class _ConnectWalletPageState extends State<ConnectWalletPage> {
-  bool _includeKeys = true;
+  // The shielded and standard transparent keys always travel. The
+  // post-quantum transparent keys are optional and off until asked for.
+  bool _includeKeys = false;
 
   @override
   Widget build(BuildContext context) {
@@ -51,22 +54,11 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
 
     final choices = GroupCard(
       elevated: false,
-      dividerIndent: compact ? 48 : 52,
       children: [
-        _QrChoice(
-          identifier: VaultSemanticIds.accountExportPostQuantum,
-          title: ScreenCopy.postQuantumKeys,
-          detail: ScreenCopy.postQuantumPublic,
-          checked: _includeKeys,
-          onPressed: enabled ? () => setState(() => _includeKeys = true) : null,
-        ),
-        _QrChoice(
-          identifier: VaultSemanticIds.accountExportShieldedOnly,
-          title: ScreenCopy.shieldedOnly,
-          detail: ScreenCopy.addKeysLater,
-          checked: !_includeKeys,
-          onPressed: enabled
-              ? () => setState(() => _includeKeys = false)
+        _PostQuantumKeysSwitch(
+          value: _includeKeys,
+          onChanged: enabled
+              ? (value) => setState(() => _includeKeys = value)
               : null,
         ),
       ],
@@ -177,79 +169,78 @@ class _ConnectWalletPageState extends State<ConnectWalletPage> {
   }
 }
 
-class _QrChoice extends StatelessWidget {
-  const _QrChoice({
-    required this.identifier,
-    required this.title,
-    required this.detail,
-    required this.checked,
-    required this.onPressed,
-  });
-  final String identifier, title, detail;
-  final bool checked;
-  final VoidCallback? onPressed;
+/// The one optional part of the account QR. The whole row flips the switch.
+class _PostQuantumKeysSwitch extends StatelessWidget {
+  const _PostQuantumKeysSwitch({required this.value, required this.onChanged});
+  final bool value;
+  final ValueChanged<bool>? onChanged;
 
   @override
   Widget build(BuildContext context) {
     final c = context.colors;
     final compact = MediaQuery.sizeOf(context).height < 764;
-    return MergeSemantics(
-      child: Semantics(
-        inMutuallyExclusiveGroup: true,
-        child: Pressable(
-          identifier: identifier,
-          semanticLabel: '$title. $detail',
-          checked: checked,
-          onPressed: onPressed,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: compact ? 12 : 16,
-              vertical: compact ? 8 : 16,
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 24,
-                  height: 24,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: checked ? c.accent : c.inkTertiary,
-                      width: 2,
-                    ),
-                  ),
-                  padding: const EdgeInsets.all(4),
-                  child: checked
-                      ? DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: c.accent,
-                          ),
-                        )
-                      : null,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        style: context.type.headline.copyWith(color: c.ink),
-                      ),
-                      SizedBox(height: compact ? 2 : 4),
-                      BalancedText(
-                        detail,
-                        style: context.type.callout.copyWith(
-                          color: c.inkSecondary,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
+    final changed = onChanged;
+    final flip = changed == null
+        ? null
+        : (bool next) {
+            Haptics.toggle();
+            changed(next);
+          };
+    final words = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          ScreenCopy.postQuantumTransparent,
+          style: context.type.headline.copyWith(color: c.ink),
+        ),
+        SizedBox(height: compact ? 2 : 4),
+        BalancedText(
+          ScreenCopy.postQuantumTransparentDetail,
+          style: context.type.callout.copyWith(color: c.inkSecondary),
+        ),
+      ],
+    );
+    final control = VaultSettingsToggle(
+      value: value,
+      available: true,
+      onChanged: flip,
+    );
+    return Semantics(
+      identifier: VaultSemanticIds.accountExportPostQuantum,
+      label: ScreenCopy.postQuantumTransparent,
+      hint: ScreenCopy.postQuantumTransparentDetail,
+      toggled: value,
+      enabled: flip != null,
+      onTap: flip == null ? null : () => flip(!value),
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: flip == null ? null : () => flip(!value),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 12 : 16,
+            vertical: compact ? 8 : 16,
           ),
+          // At large text the switch moves under the words it belongs to.
+          child: MediaQuery.textScalerOf(context).scale(1) > 1.5
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    words,
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: control,
+                    ),
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: words),
+                    const SizedBox(width: 12),
+                    control,
+                  ],
+                ),
         ),
       ),
     );

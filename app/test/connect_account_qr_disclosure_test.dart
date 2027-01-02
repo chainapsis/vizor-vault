@@ -219,13 +219,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final show = vaultControl(VaultSemanticIds.accountExportShieldedOnly);
       final button = vaultControlAncestor<VaultButton>(
         VaultSemanticIds.accountExportApprove,
       );
-      await tester.ensureVisible(show);
-      await tester.tap(show);
-      await tester.pumpAndSettle();
+      await setAccountQrPostQuantumKeys(tester, false);
       expect(rig.account.reveals, isEmpty);
       await tester.tap(vaultControl(VaultSemanticIds.accountExportApprove));
       await tester.pump();

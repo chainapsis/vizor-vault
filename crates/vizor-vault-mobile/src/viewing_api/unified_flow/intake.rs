@@ -382,9 +382,6 @@ pub(crate) fn adopt_address(ticket: u64) -> Result<(), VaultNativeStatus> {
                 .take()
                 .ok_or(VaultNativeStatus::InvalidHandle)?
         };
-        if candidate.len() > MAX_SCANNED_ADDRESS_BYTES {
-            return Err(VaultNativeStatus::ResourceLimit);
-        }
         address_api::candidate(&candidate)?;
         if !address_flow::admits(&owner, ticket, VAULT_WORK_UNIFIED_SCAN) {
             return Err(VaultNativeStatus::Pending);

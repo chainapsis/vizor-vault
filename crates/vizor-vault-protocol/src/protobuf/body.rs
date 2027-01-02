@@ -3,16 +3,17 @@
 use super::{INVALID, Reader, Result, Writer};
 use crate::{
     AccountCommitment, AccountExport, ActionSignature, Error, Message, MessageKind, NetworkId,
-    PoolId, RequestId, ReviewHash, SaplingProofKeyScope, ScopedSaplingProofKey, SeedFingerprint,
-    SigningRequest,
+    PoolId, RequestFormat, RequestId, ReviewHash, SaplingProofKeyScope, ScopedSaplingProofKey,
+    SeedFingerprint, SigningRequest,
     logical_manifest::LogicalOperationId,
     pq_keys::{
         AccountPqKeys, MAX_PQ_KEYS, PQ_PROFILE_REGULAR, PQ_PUBLIC_KEY_BYTES, PQ_SCHEME_BONSAI,
+        SHIELDED_PQ_SCHEME, ShieldedPqKeys,
     },
     signing_limits,
     signing_round::{
-        SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild, SigningRoundResponse,
-        SigningRoundResponseItem,
+        ShieldedAuthorization, SigningRoundDigest, SigningRoundRequest, SigningRoundRequestChild,
+        SigningRoundResponse, SigningRoundResponseItem,
     },
 };
 use zeroize::{Zeroize, Zeroizing};
@@ -40,6 +41,14 @@ pub(crate) fn account(w: &mut Writer<'_>, a: &AccountExport) -> Result<()> {
         w.nested(23, |w| pq_keys(w, keys))?;
         w.bytes(24, keys.binding_signature().ok_or(INVALID)?)?;
     }
+    if let Some(keys) = &a.shielded_pq_keys {
+        w.nested(25, |w| {
+            w.number(1, SHIELDED_PQ_SCHEME.into())?;
+            w.bytes(2, &keys.public_key)?;
+            w.bytes(3, &keys.trapdoor_secret[..])?;
+            w.bytes(4, &keys.binding_signature)
+        })?;
+    }
     Ok(())
 }
 
@@ -51,8 +60,9 @@ pub(crate) fn request(w: &mut Writer<'_>, r: &SigningRoundRequest) -> Result<()>
         w.nested(9, |w| {
             w.number(1, child.ordinal)?;
             w.bytes(2, child.request.request_id.as_bytes())?;
-            w.bytes(3, child.request.pczt())?;
-            w.bytes(4, child.request.request_digest.as_bytes())
+            w.bytes(3, child.request.body())?;
+            w.bytes(4, child.request.request_digest.as_bytes())?;
+            w.number(5, child.request.format() as u32)
         })?;
     }
     Ok(())
@@ -66,6 +76,11 @@ pub(crate) fn response(w: &mut Writer<'_>, r: &SigningRoundResponse) -> Result<(
     w.bytes(8, r.aggregate_review_hash.as_bytes())?;
     for member in &r.children {
         w.nested(10, |w| {
+            match member.authorization() {
+                Some(ShieldedAuthorization::PqShielded(bytes)) => return w.bytes(4, bytes),
+                Some(ShieldedAuthorization::KeySwitch(bytes)) => return w.bytes(5, bytes),
+                None => {}
+            }
             let sigs = member.signatures();
             w.nested(1, |w| sigs.iter().try_for_each(|s| w.varint(s.pool as u64)))?;
             w.nested(2, |w| {
@@ -130,6 +145,18 @@ fn read_account(mut r: Reader<'_>) -> Result<AccountExport> {
             a.pq_keys =
                 Some(read_pq(Reader::new(r.bytes(23)?))?.with_binding_signature(r.fixed(24)?));
         }
+        if r.has_bytes(25)? {
+            let mut keys = Reader::new(r.bytes(25)?);
+            if keys.number(1)? != u32::from(SHIELDED_PQ_SCHEME) {
+                return Err(INVALID);
+            }
+            a.shielded_pq_keys = Some(Box::new(ShieldedPqKeys {
+                public_key: keys.fixed(2)?,
+                trapdoor_secret: Zeroizing::new(keys.fixed(3)?),
+                binding_signature: keys.fixed(4)?,
+            }));
+            keys.finish()?;
+        }
         r.finish()
     })();
     if let Err(err) = checked {
@@ -174,13 +201,9 @@ fn read_signatures(mut r: Reader<'_>, total: &mut usize) -> Result<Vec<ActionSig
     Ok(result)
 }
 
-/// Pending Bonsai state is local and never accepted from the sender.
-pub(crate) fn decode_pending(
-    kind: MessageKind,
-    body: &[u8],
-    pending_bonsai: bool,
-) -> Result<Message> {
-    decode(kind, Input::Borrowed(body), pending_bonsai)
+/// Pending PQ state is local and never accepted from the sender.
+pub(crate) fn decode_pending(kind: MessageKind, body: &[u8], pending_pq: bool) -> Result<Message> {
+    decode(kind, Input::Borrowed(body), pending_pq)
 }
 
 pub(crate) fn decode_frame(kind: MessageKind, bytes: Zeroizing<Vec<u8>>) -> Result<Message> {
@@ -192,7 +215,7 @@ enum Input<'a> {
     Frame(Zeroizing<Vec<u8>>),
 }
 
-fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<Message> {
+fn decode(kind: MessageKind, input: Input<'_>, pending_pq: bool) -> Result<Message> {
     let body = match &input {
         Input::Borrowed(bytes) => *bytes,
         Input::Frame(bytes) => bytes.as_slice(),
@@ -200,7 +223,7 @@ fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<M
     if kind == MessageKind::Unknown {
         return Err(Error::UnsupportedRequest);
     }
-    let limits = if pending_bonsai {
+    let limits = if pending_pq {
         kind.codec_limits()
     } else {
         kind.admission()
@@ -229,7 +252,7 @@ fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<M
         }
         r.finish()?;
         // An assembled body is uniquely owned. Keep its allocation for the
-        // largest child instead of also allocating that child's PCZT. Public
+        // largest child instead of also allocating that child's body. Public
         // borrowed decoders continue copying every payload.
         let mut children = Vec::new();
         children
@@ -246,38 +269,41 @@ fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<M
             let mut c = Reader::new(item);
             let ordinal = c.number(1)?;
             let id = RequestId::new(c.fixed(2)?);
-            let pczt = c.bytes(3)?;
-            crate::validate_pczt(pczt)?;
-            total += pczt.len();
+            let payload = c.bytes(3)?;
+            let payload_end = end - c.0.len();
+            let claimed = c.fixed::<32>(4)?;
+            let format = RequestFormat::try_from(c.number(5)?)?;
+            c.finish()?;
+            format.validate(payload)?;
+            total += payload.len();
             if total > crate::MAX_SIGNING_TOTAL_PCZT_BYTES {
                 return Err(Error::ResourceLimit);
             }
             if matches!(&input, Input::Frame(_)) && Some(index) == largest {
-                let pczt_end = end - c.0.len();
-                let range = pczt_end - pczt.len()..pczt_end;
-                let digest = crate::compute_request_digest(id, network, account_commitment, pczt)?;
-                if &c.fixed(4)? != digest.as_bytes() {
+                let range = payload_end - payload.len()..payload_end;
+                let digest =
+                    crate::compute_body_digest(id, network, account_commitment, format, payload)?;
+                if &claimed != digest.as_bytes() {
                     return Err(Error::RequestDigestMismatch);
                 }
-                c.finish()?;
-                transfer = Some((index, range, ordinal, id, digest));
+                transfer = Some((index, range, ordinal, id, digest, format));
                 continue;
             }
-            let request = SigningRequest::new(
+            let request = SigningRequest::with_format(
                 id,
                 network,
                 account_commitment,
-                crate::sensitive::copy_bytes(pczt)?,
+                format,
+                crate::sensitive::copy_bytes(payload)?,
             )?;
-            if &c.fixed(4)? != request.request_digest.as_bytes() {
+            if &claimed != request.request_digest.as_bytes() {
                 return Err(Error::RequestDigestMismatch);
             }
-            c.finish()?;
             children.push(SigningRoundRequestChild::new(ordinal, request));
         }
         if let (
             Input::Frame(mut bytes),
-            Some((index, range, ordinal, request_id, request_digest)),
+            Some((index, range, ordinal, request_id, request_digest, format)),
         ) = (input, transfer)
         {
             let len = range.len();
@@ -290,7 +316,8 @@ fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<M
                 request_id,
                 network,
                 account_commitment,
-                pczt: std::mem::take(&mut *bytes),
+                format,
+                body: std::mem::take(&mut *bytes),
                 request_digest,
             };
             children.insert(index, SigningRoundRequestChild::new(ordinal, request));
@@ -308,10 +335,19 @@ fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<M
         .try_reserve_exact(items.len())
         .map_err(|_| Error::ResourceLimit)?;
     for item in items {
-        children.push(SigningRoundResponseItem::new(read_signatures(
-            Reader::new(item),
-            &mut total,
-        )?));
+        let mut member = Reader::new(item);
+        let child = if member.has_bytes(4)? {
+            let signature = member.bytes(4)?;
+            member.finish()?;
+            SigningRoundResponseItem::pq_shielded(crate::sensitive::copy_bytes(signature)?)?
+        } else if member.has_bytes(5)? {
+            let proof = member.bytes(5)?;
+            member.finish()?;
+            SigningRoundResponseItem::key_switch(crate::sensitive::copy_bytes(proof)?)?
+        } else {
+            SigningRoundResponseItem::new(read_signatures(member, &mut total)?)
+        };
+        children.push(child);
     }
     let mut sapling_proof_keys = Vec::new();
     for item in r.repeated(11, 2)? {
@@ -322,7 +358,7 @@ fn decode(kind: MessageKind, input: Input<'_>, pending_bonsai: bool) -> Result<M
     }
     r.finish()?;
     let response = SigningRoundResponse {
-        pending_bonsai,
+        pending_pq,
         operation_id,
         network,
         account_commitment,

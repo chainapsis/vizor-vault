@@ -1,7 +1,7 @@
 //! The native address result uses the discriminants of vizor-vault-core, not list indices.
 use super::{HEADER, lower_first};
 use vizor_vault_core::address_check::{
-    AddressKind, AddressNetwork, AddressVerdict, ComponentState,
+    AddressKind, AddressNetwork, AddressVerdict, ComponentState, OrchardKeys,
 };
 
 struct Labels {
@@ -26,7 +26,7 @@ macro_rules! labels {
     (@wire $dart:ident, $label:literal) => { $label.to_owned() };
 }
 
-fn tables() -> [Labels; 4] {
+fn tables() -> [Labels; 5] {
     [
         labels!(
             AddressVerdict,
@@ -55,6 +55,7 @@ fn tables() -> [Labels; 4] {
             NotFoundInWindow,
             NotChecked
         ),
+        labels!(OrchardKeys, "AddressOrchardKeys", Absent, Legacy, Switched),
     ]
 }
 

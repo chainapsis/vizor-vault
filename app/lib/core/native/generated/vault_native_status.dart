@@ -78,7 +78,12 @@ enum VaultNativeStatus {
     VaultNativeStatusCategory.refusal,
     'pq_transparent_not_owned',
   ),
-  unreviewableMemo(35, VaultNativeStatusCategory.refusal, 'unreviewable_memo');
+  unreviewableMemo(35, VaultNativeStatusCategory.refusal, 'unreviewable_memo'),
+  hybridNotSupported(
+    37,
+    VaultNativeStatusCategory.refusal,
+    'hybrid_not_supported',
+  );
 
   const VaultNativeStatus(this.wireValue, this.category, this.refusalName);
 
@@ -119,6 +124,7 @@ const vaultUnifiedScanRefusalNames = <String>{
   'mixed_purpose',
   'expiry_out_of_range',
   'unreviewable_memo',
+  'hybrid_not_supported',
 };
 
 /// Refusal codes the credential admission boundary decodes, as channels spell them.
@@ -142,4 +148,10 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
   'vault_sapling_new_funds',
   'vault_expiry_out_of_range',
   'vault_unreviewable_memo',
+  'vault_hybrid_not_supported',
 };
+
+const mainnetHybridAddressBytes = 2621;
+const testnetHybridAddressBytes = 2625;
+const addressReceiverPqTransparent = 32;
+const addressReceiverPqHybridIronwood = 64;

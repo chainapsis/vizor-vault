@@ -1723,24 +1723,30 @@ final class CameraHostDeviceTests: XCTestCase {
                          selectedHandle: selectedHandle, address: address)
   }
 
-  private func directAddressFlow(_ f: CameraHostFixture, id: String) throws {
+  @discardableResult
+  private func directAddressFlow(_ f: CameraHostFixture, id: String,
+                                 candidate: String? = nil) throws -> [String: Any] {
     let started = accountMap(f, "startVaultAddressScan", ["version": 1, "id": id])
     let handle = try XCTUnwrap(started["handle"] as? String)
     let h = try reserveHost(f, handle: handle)
     startHost(f, h)
-    let address = try addressFixture()
+    let address = try candidate ?? addressFixture()
     inject(h, Array(address.utf8))
     let accepted = waitForCameraResult(f, h)
     XCTAssertEqual(accepted["ok"] as? Bool, true, "\(accepted)")
     XCTAssertEqual(accepted["status"] as? String, "addressAccepted", "\(accepted)")
     let verified = accountMap(f, "verifyVaultAddress", ["version": 1, "id": id])
-    let verification = verified["verification"] as? [String: Any]
-    XCTAssertEqual(verification?["address"] as? String, address)
+    XCTAssertEqual(verified["version"] as? Int, 3)
+    XCTAssertEqual(verified["id"] as? String, id)
+    let verification = try XCTUnwrap(verified["verification"] as? [String: Any])
+    XCTAssertEqual(verification.count, 14)
+    XCTAssertEqual(verification["address"] as? String, address)
     let cancelled = accountMap(f, "cancelVaultAddressScan", ["version": 1, "id": id])
     XCTAssertTrue(["revoked", "absent"].contains(cancelled["status"] as? String ?? ""), "\(cancelled)")
     let hidden = accountMap(f, "acknowledgeVaultAddressScanHidden", ["version": 1, "id": id])
     XCTAssertTrue(["closed", "absent"].contains(hidden["status"] as? String ?? ""), "\(hidden)")
     waitCameraReleased(f)
+    return verification
   }
 
   private func directSigningFlow(_ f: CameraHostFixture, id: String) throws {
@@ -1783,6 +1789,59 @@ final class CameraHostDeviceTests: XCTestCase {
     let f = try CameraHostFixture()
     defer { f.cleanup() }
     try directAddressFlow(f, id: randomId())
+    assertClean(f)
+  }
+
+  private func hybridFixture(_ path: String) throws -> [String: Any] {
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .appendingPathComponent("../../../fixtures/\(path)")
+    return try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+  }
+
+  func testHybridAddressResultPreservesFullTestnetAddressAndKeyEvidence() throws {
+    XCTAssertEqual(MemoryLayout<VaultAddressVerificationResult>.size, 2680)
+    let owned = try XCTUnwrap(hybridFixture("native-vault/hybrid-receive-addresses.json")["testnet"] as? String)
+    let content = try XCTUnwrap(hybridFixture("app/nu9/hybrid_payment.json")["content"] as? [String: Any])
+    let payment = try XCTUnwrap(content["payment"] as? [String: Any])
+    let foreign = try XCTUnwrap(payment["address"] as? String)
+
+    func check(_ address: String, verdict: UInt32, state: UInt32, keys: UInt32,
+               expectedVerdict: String, expectedKeys: String) throws {
+      XCTAssertEqual(address.utf8.count, 2625)
+      var result = VaultAddressVerificationResult()
+      result.verdict = verdict
+      result.address_kind = 1
+      result.active_network = 2
+      result.detected_network = 2
+      result.receiver_mask = 0x40
+      result.orchard_state = state
+      result.orchard_keys = keys
+      result.address_len = UInt32(address.utf8.count)
+      withUnsafeMutableBytes(of: &result.original_address) { $0.copyBytes(from: address.utf8) }
+      let accepted = try IOSAddressVerificationResult.accept(&result).get()
+      defer { accepted.close() }
+      result = VaultAddressVerificationResult()
+      let fields = try XCTUnwrap(accepted.presentation(handle: randomId()))
+      XCTAssertEqual(fields["address"] as? String, address)
+      XCTAssertEqual(fields["receiverMask"] as? Int, 0x40)
+      XCTAssertEqual(fields["verdict"] as? String, expectedVerdict)
+      XCTAssertEqual(fields["orchardState"] as? String, expectedVerdict)
+      XCTAssertEqual(fields["orchardKeys"] as? String, expectedKeys)
+    }
+    try check(owned, verdict: 1, state: 1, keys: 2, expectedVerdict: "ownedReceive", expectedKeys: "switched")
+    try check(foreign, verdict: 4, state: 3, keys: 0, expectedVerdict: "foreign", expectedKeys: "absent")
+  }
+
+  func testCameraDirectHybridAddressCheck() throws {
+    let f = try CameraHostFixture()
+    defer { f.cleanup() }
+    let network = IOSVaultNetwork.selected == .mainnet ? "mainnet" : "testnet"
+    let address = try XCTUnwrap(hybridFixture("native-vault/hybrid-receive-addresses.json")[network] as? String)
+    let fields = try directAddressFlow(f, id: randomId(), candidate: address)
+    XCTAssertEqual(fields["verdict"] as? String, "ownedReceive")
+    XCTAssertEqual(fields["receiverMask"] as? Int, 0x40)
+    XCTAssertEqual(fields["orchardState"] as? String, "ownedReceive")
+    XCTAssertEqual(fields["orchardKeys"] as? String, "switched")
     assertClean(f)
   }
 

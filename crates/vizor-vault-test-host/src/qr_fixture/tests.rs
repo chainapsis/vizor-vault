@@ -337,7 +337,7 @@ fn native_immediate_request_fixtures_bind_all_four_effects_and_full_reviews() {
         );
         assert_eq!(
             fs::read(destination.join("account-export.pb")).unwrap(),
-            case.account_export_bytes().unwrap()
+            case.account_export_bytes().unwrap().as_slice()
         );
         verify_native_immediate_account_frames(&destination.join("account-qr/frames.json"), case)
             .unwrap();
@@ -616,9 +616,11 @@ fn account_frames_require_exact_context_and_complete_transport() {
     )
     .unwrap();
     verify_account_export_frames(&path, &original).unwrap();
-    assert_eq!(original.as_slice(), CURRENT_ACCOUNT);
-    verify_account_export_frames(&path, CURRENT_ACCOUNT).unwrap();
-    assert_eq!(original.as_slice(), ACCOUNT);
+    assert_eq!(original.as_slice(), SHIELDED_ACCOUNT);
+    verify_account_export_frames(&path, SHIELDED_ACCOUNT).unwrap();
+    assert!(verify_account_export_frames(&path, CURRENT_ACCOUNT).is_err());
+    assert_eq!(CURRENT_ACCOUNT, ACCOUNT);
+    assert_eq!(&original[..original.len() - 144], ACCOUNT);
     assert!(
         verify_account_export_frames(&path, &foreign_synthetic_vault_account_context().unwrap())
             .is_err()
@@ -680,9 +682,11 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
     assert_eq!(manifest["cadenceMs"], 500);
     verify_vault_account_context_frames(&path, &expected).unwrap();
 
-    assert_eq!(expected.as_slice(), CURRENT_ACCOUNT);
-    verify_vault_account_context_frames(&path, CURRENT_ACCOUNT).unwrap();
-    assert_eq!(expected.as_slice(), ACCOUNT);
+    assert_eq!(expected.as_slice(), SHIELDED_ACCOUNT);
+    verify_vault_account_context_frames(&path, SHIELDED_ACCOUNT).unwrap();
+    assert!(verify_vault_account_context_frames(&path, CURRENT_ACCOUNT).is_err());
+    assert_eq!(CURRENT_ACCOUNT, ACCOUNT);
+    assert_eq!(&expected[..expected.len() - 144], ACCOUNT);
     let Message::AccountExport(expected_account) =
         Message::decode_for_kind(MessageKind::Account, &expected).unwrap()
     else {
@@ -690,7 +694,7 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
     };
 
     let foreign = foreign_synthetic_vault_account_context().unwrap();
-    assert_ne!(foreign, expected);
+    assert_ne!(foreign.as_slice(), expected);
     let Message::AccountExport(foreign_account) =
         Message::decode_for_kind(MessageKind::Account, &foreign).unwrap()
     else {
@@ -728,11 +732,14 @@ fn protected_vault_account_fixture_rejects_every_other_expected_identity() {
 #[test]
 fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
     let (_, compiled, bytes) = synthetic_vault_compiled_account().unwrap();
-    assert_eq!(bytes.as_slice(), CURRENT_ACCOUNT);
-    assert_eq!(bytes.as_slice(), ACCOUNT);
+    assert_eq!(bytes.as_slice(), SHIELDED_ACCOUNT);
+    assert_eq!(CURRENT_ACCOUNT, ACCOUNT);
+    assert_eq!(&bytes[..bytes.len() - 144], ACCOUNT);
     assert_eq!(
         bytes,
-        Message::AccountExport(compiled.clone()).encode().unwrap()
+        Message::AccountExport(compiled.clone())
+            .encode_zeroizing()
+            .unwrap()
     );
     let Message::AccountExport(pairing) = Message::decode_for_kind(
         MessageKind::Account,
@@ -748,6 +755,9 @@ fn account_export_uses_canonical_orchard_sapling_and_transparent_components() {
     write_vault_compiled_account_fixture(directory.path()).unwrap();
     assert_eq!(
         fs::read(directory.path().join("compiled-account-export.pb")).unwrap(),
-        Message::AccountExport(compiled).encode().unwrap()
+        Message::AccountExport(compiled)
+            .encode_zeroizing()
+            .unwrap()
+            .as_slice()
     );
 }

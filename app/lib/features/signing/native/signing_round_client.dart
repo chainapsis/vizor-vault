@@ -133,17 +133,33 @@ final class SharedSpendResponse {
   const SharedSpendResponse._({
     required this.id,
     required this.displayId,
+    required this.canonicalBytes,
     required this.frameCount,
     required this.coarserFrameCounts,
     required this.repairFrameCount,
   });
   final String id;
   final String displayId;
+  final int canonicalBytes;
   final int frameCount;
 
   /// Rust indexes originals and parity contiguously at each density.
   final List<int> coarserFrameCounts;
   final int repairFrameCount;
+
+  bool matchesProjection(NativeSigningRoundReview review) {
+    if (review.purpose == NativeSigningRoundPurpose.keySwitch) {
+      final packedFrames =
+          1 + (canonicalBytes - 1) ~/ ResponseLimits.responseFragmentBytes;
+      return canonicalBytes <= review.projectedResponseBytes &&
+          frameCount <= review.projectedResponseFragments &&
+          frameCount == packedFrames &&
+          coarserFrameCounts.isEmpty;
+    }
+    return frameCount == review.projectedResponseFragments &&
+        coarserFrameCounts.isNotEmpty ==
+            (frameCount * 2 <= ResponseLimits.maximumCycleFrames);
+  }
 
   int get primarySlots => frameCount + repairFrameCount;
 
@@ -517,6 +533,7 @@ final class PlatformSigningRoundClient implements SigningRoundClient {
           'phase',
           'ownerId',
           'displayId',
+          'canonicalBytes',
           'frameCount',
           'coarserFrameCounts',
           'repairFrameCount',
@@ -831,17 +848,19 @@ SharedSpendRevoked _revoked(String id, Object? value) {
 }
 
 SharedSpendResponse _response(String id, Object? value) {
-  // This receipt has no purpose/byte projection. The controller must match it
+  // This receipt has no purpose. The controller must match it
   // to the immutable family-bounded review before publishing any frame source.
   final reply = _exactMap(value, const {
     'version',
     'id',
     'phase',
     'displayId',
+    'canonicalBytes',
     'frameCount',
     'coarserFrameCounts',
     'repairFrameCount',
   });
+  final canonicalBytes = reply['canonicalBytes'];
   final frameCount = reply['frameCount'];
   final rawCoarser = reply['coarserFrameCounts'];
   final repair = reply['repairFrameCount'];
@@ -849,6 +868,9 @@ SharedSpendResponse _response(String id, Object? value) {
       reply['version'] != 1 ||
       reply['id'] != id ||
       reply['phase'] != 'response' ||
+      canonicalBytes is! int ||
+      canonicalBytes < 1 ||
+      canonicalBytes > ResponseLimits.maximumResponseBytes ||
       frameCount is! int ||
       frameCount < 1 ||
       frameCount > ResponseLimits.maximumFrames) {
@@ -857,20 +879,24 @@ SharedSpendResponse _response(String id, Object? value) {
   // One coarser frame carries one shard instead of two. Both cycles
   // include matching parity slots except a one-frame primary.
   final coarse = frameCount * 2;
-  final hasCoarse = coarse <= ResponseLimits.maximumCycleFrames;
+  // Key Switch can omit the coarser cycle even when it would fit. Match
+  // that exception to the frozen purpose before exposing the frame source.
   if (rawCoarser is! List ||
-      rawCoarser.length != (hasCoarse ? 1 : 0) ||
-      (hasCoarse &&
-          (rawCoarser.single is! int || rawCoarser.single != coarse)) ||
+      rawCoarser.length > 1 ||
+      (rawCoarser.isNotEmpty &&
+          (coarse > ResponseLimits.maximumCycleFrames ||
+              rawCoarser.single is! int ||
+              rawCoarser.single != coarse)) ||
       repair is! int ||
       repair != (frameCount == 1 ? 0 : frameCount) ||
-      frameCount + repair + (hasCoarse ? 2 * coarse : 0) >
+      frameCount + repair + (rawCoarser.isNotEmpty ? 2 * coarse : 0) >
           ResponseLimits.maximumResponseSlots) {
     throw const FormatException();
   }
   return SharedSpendResponse._(
     id: id,
     displayId: _hex64(reply['displayId']),
+    canonicalBytes: canonicalBytes,
     frameCount: frameCount,
     coarserFrameCounts: List<int>.unmodifiable(rawCoarser),
     repairFrameCount: repair,

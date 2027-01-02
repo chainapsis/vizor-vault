@@ -367,6 +367,7 @@ void main() {
             'id': _id,
             'phase': 'response',
             'displayId': _display,
+            'canonicalBytes': shape['canonicalBytes'],
             'frameCount': shape['frameCount'],
             'coarserFrameCounts': shape['coarserFrameCounts'],
             'repairFrameCount': shape['repairFrameCount'],
@@ -409,6 +410,7 @@ void main() {
       'id': _id,
       'phase': 'response',
       'displayId': _display,
+      'canonicalBytes': 10000,
       'frameCount': 12,
       'coarserFrameCounts': [24],
       'repairFrameCount': 12,
@@ -416,6 +418,8 @@ void main() {
     mockCredentialMethods(messenger, channel, (_) async => limit);
     expect((await service.finish(_id, binding)).repairFrameCount, 12);
     for (final (key, bad) in <(String, Object?)>[
+      ('canonicalBytes', 0),
+      ('canonicalBytes', 131073),
       ('coarserFrameCounts', [12]),
       ('coarserFrameCounts', [40, 20]),
       ('coarserFrameCounts', [20, 129]),
@@ -463,7 +467,11 @@ void main() {
         reason: '$coarser',
       );
     }
-    for (final key in ['coarserFrameCounts', 'repairFrameCount']) {
+    for (final key in [
+      'canonicalBytes',
+      'coarserFrameCounts',
+      'repairFrameCount',
+    ]) {
       mockCredentialMethods(
         messenger,
         channel,

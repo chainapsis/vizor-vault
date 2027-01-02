@@ -119,6 +119,8 @@ String? _verdictBody(AddressVerification result, String account) =>
         AddressVerdict.ownedChange => ScreenCopy.useReceivingAddressInstead,
         AddressVerdict.ownedMixed => ScreenCopy.addressOwnedMixedBody,
         AddressVerdict.foreign => ScreenCopy.doNotReceiveAtForeignAddress,
+        AddressVerdict.inconclusive when result.isHybrid =>
+          ScreenCopy.addressHybridInconclusiveBody,
         AddressVerdict.inconclusive when result.unsupportedMask != 0 =>
           ScreenCopy.addressInconclusiveWithUnsupportedBody,
         AddressVerdict.inconclusive => ScreenCopy.addressInconclusiveBody,
@@ -165,14 +167,33 @@ bool _shieldedOwnershipUnconfirmed(AddressVerification result) =>
     result.receiverMask == 1 &&
     result.orchardState == AddressComponentState.foreign;
 
+/// Rust names the keys that own a shielded receiver. Only the switched key is
+/// new; the canonical key and every Sapling key are the old ones. An address
+/// Rust could not match has no keys to name and stays unmarked.
+String _shieldedKind(AddressVerification result) {
+  final owned = const {
+    AddressComponentState.ownedReceive,
+    AddressComponentState.ownedChange,
+  };
+  final oldKeys = switch (result.orchardKeys) {
+    AddressOrchardKeys.legacy => true,
+    AddressOrchardKeys.switched => false,
+    AddressOrchardKeys.absent => owned.contains(result.saplingState),
+  };
+  return oldKeys
+      ? ScreenCopy.shieldedOldKeysKind
+      : ScreenCopy.shieldedAddressKind;
+}
+
 String _addressKindLabel(AddressVerification result) => switch (result.kind) {
-  AddressKind.ua when result.isPostQuantum => ScreenCopy.postQuantumAddress,
-  AddressKind.ua when result.receiverMask & ~0x05 == 0 =>
-    ScreenCopy.addressResultShielded,
+  AddressKind.ua when result.isHybrid => ScreenCopy.shieldedHybridKind,
+  AddressKind.ua when result.isPqTransparent =>
+    ScreenCopy.postQuantumAddressKind,
+  AddressKind.ua when result.receiverMask & ~0x05 == 0 => _shieldedKind(result),
   AddressKind.ua => ScreenCopy.unifiedAddress,
-  AddressKind.p2pkh || AddressKind.p2sh => ScreenCopy.transparentAddress,
+  AddressKind.p2pkh || AddressKind.p2sh => ScreenCopy.transparent,
   AddressKind.tex => ScreenCopy.texAddress,
-  AddressKind.sapling => ScreenCopy.addressResultShielded,
+  AddressKind.sapling => _shieldedKind(result),
   AddressKind.sprout => ScreenCopy.shieldedAddress,
 };
 
@@ -180,19 +201,19 @@ class _AddressWell extends StatelessWidget {
   const _AddressWell({
     required this.address,
     required this.kind,
-    this.postQuantum = false,
     this.wallet,
     this.shielded,
   });
   final String address;
   final String kind;
-  final bool postQuantum;
   final String? wallet;
+
+  /// False for every transparent kind, which shares one sign and warning ink.
   final bool? shielded;
 
   @override
   Widget build(BuildContext context) {
-    final text = AddressBlock(address);
+    final text = FoldableAddress(address);
     if (wallet case final owner?) {
       return GroupCard(
         key: const ValueKey('address-verified-facts'),
@@ -203,11 +224,10 @@ class _AddressWell extends StatelessWidget {
             label: ScreenCopy.addressResultType,
             textStyle: context.type.callout,
             value: kind,
-            valueLeading: postQuantum
-                ? const PostQuantumPoolIcon()
-                : shielded == null
+            valueLeading: shielded == null
                 ? null
                 : PoolIcon(shielded: shielded!),
+            valueColor: shielded == false ? context.colors.warnInk : null,
           ),
           DetailRow(
             label: ScreenCopy.addressResultWallet,

@@ -167,6 +167,9 @@ android {
             it.forkEvery = 40
             // Verification must execute tests, not adopt stale XML from a hit.
             it.outputs.upToDateWhen { false }
+            val nu9Reviews = rootProject.file("../../fixtures/app/nu9")
+            it.inputs.dir(nu9Reviews)
+            it.systemProperty("vault.nu9Reviews", nu9Reviews.absolutePath)
             val contracts = rootProject.file("../../fixtures/hash-domains-v1/adapter-contracts")
             it.inputs.dir(contracts)
             it.systemProperty("vault.independentAdapterContracts", contracts.absolutePath)

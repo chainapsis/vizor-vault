@@ -162,9 +162,9 @@ fn decoded(bytes: &[u8]) -> AccountExport {
 
 /// The canonical account QR bytes that `shown` displays: the shielded export with
 /// `keys` as key 23. The whole display must be exactly theirs.
-fn shown_bytes(shown: &[u8], shielded: &[u8], keys: AccountPqKeys) -> Vec<u8> {
+fn shown_bytes(shown: &[u8], shielded: &[u8], keys: AccountPqKeys) -> Zeroizing<Vec<u8>> {
     let bytes = Message::AccountExport(decoded(shielded).with_pq_keys(Some(keys)))
-        .encode()
+        .encode_zeroizing()
         .unwrap();
     let expected = crate::display::account_bytes_display(&bytes).unwrap();
     assert!(shown == expected);
@@ -183,7 +183,7 @@ fn other_vault() -> Zeroizing<Vec<u8>> {
 }
 
 #[test]
-fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
+fn both_account_modes_share_the_signed_shielded_extension() {
     let _guard = crate::lock_process_owner_for_test();
     let selection = install_testnet();
     let shown = account_qr(&selection.payload).unwrap();
@@ -199,12 +199,24 @@ fn the_account_qr_carries_keys_0_and_1_and_nothing_is_kept() {
     let shielded = shielded_export();
     let bytes = shown_bytes(&shown, &shielded, derived(None));
     let account = decoded(&bytes);
-    // The same account as the account QR without keys, which keeps its bytes.
+    assert!(account.shielded_pq_keys.is_some());
+    assert!(decoded(&shielded).shielded_pq_keys.is_some());
+    for (body, body_len, frame_len) in [(&shielded[..], 748, 772), (&bytes[..], 862, 886)] {
+        let message = Message::AccountExport(decoded(body));
+        let mut encoder = vizor_vault_protocol::QrFrameEncoder::for_account(&message).unwrap();
+        assert_eq!(encoder.fragment_count(), 1);
+        assert!(body.len() <= vizor_vault_protocol::MAX_ACCOUNT_BODY_BYTES);
+        assert!(body.len() <= vizor_vault_protocol::MAX_FRAGMENT_DATA_BYTES);
+        assert_eq!(body.len(), body_len);
+        assert_eq!(encoder.next_frame().unwrap().len(), frame_len);
+    }
+    // Removing only ZIP 333 preserves the complete shielded disclosure.
     assert!(account.same_account_and_fingerprint(&decoded(&shielded)));
     assert_eq!(
         Message::AccountExport(account.clone().with_pq_keys(None))
-            .encode()
-            .unwrap(),
+            .encode_zeroizing()
+            .unwrap()
+            .as_slice(),
         shielded
     );
     // Field 23 carries the scheme and one key, field 24 the binding signature.
@@ -237,9 +249,9 @@ fn the_account_qr_without_keys_keeps_its_verification_only_route() {
             .with_display_name(Some("Public fixture".to_owned()))
             .unwrap(),
     )
-    .encode()
+    .encode_zeroizing()
     .unwrap();
-    assert_eq!(shielded, expected);
+    assert_eq!(shielded, expected.as_slice());
     assert!(decoded(&shielded).pq_keys.is_none());
     let (display, _) =
         crate::display::split_display(&crate::display::account_bytes_display(&shielded).unwrap());
@@ -301,6 +313,7 @@ fn selected_account_exports_keys_zero_and_one_on_both_networks() {
             let plain = shielded_export();
             let account = decoded(&plain);
             assert!(account.pq_keys.is_none());
+            assert!(account.shielded_pq_keys.is_some());
             assert!(account.same_account_and_fingerprint(&identity.account_export().unwrap()));
             assert_eq!(account.network, network);
             assert_eq!(

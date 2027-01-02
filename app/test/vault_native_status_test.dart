@@ -11,6 +11,10 @@ void main() {
       'unsupported_address',
     );
     expect(VaultNativeStatus.pqTransparentNotOwned.wireValue, 33);
+    expect(
+      VaultNativeStatus.fromWire(37),
+      VaultNativeStatus.hybridNotSupported,
+    );
     expect(VaultNativeStatus.ok.refusalName, isNull);
   });
 
@@ -27,6 +31,8 @@ void main() {
     18,
     32,
     36,
+    38,
+    39,
     0x100000000,
   ]) {
     test('native status rejects ${value.runtimeType}: $value', () {

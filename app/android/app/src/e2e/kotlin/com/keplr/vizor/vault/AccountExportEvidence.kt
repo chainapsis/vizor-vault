@@ -38,6 +38,16 @@ internal object AccountExportEvidence {
             while (key.hasRemaining()) check(key.get() >= 0)
         }
 
+        fun hasName(): Boolean = offset < bytes.size && bytes[offset] == 0xaa.toByte()
+
+        fun shieldedKeys() {
+            check(varint() == ((25 shl 3) or 2) && varint() == 140)
+            check(varint() == (1 shl 3) && varint() == 1)
+            fixedBytes(2, 36)
+            fixedBytes(3, 32)
+            fixedBytes(4, 64)
+        }
+
         fun text(number: Int, maximum: Int): String = try {
             Charsets.UTF_8.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPORT)
@@ -58,10 +68,13 @@ internal object AccountExportEvidence {
         reader.fixedBytes(4, 32)
         reader.viewingKey()
         reader.fixedBytes(6, 32)
-        val end = reader.offset
-        val name = if (end < bytes.size) reader.text(21, 64) else null
+        // Remove only the selected name. The unnamed fixture binds all of tag 25.
+        val nameStart = reader.offset
+        val name = if (reader.hasName()) reader.text(21, 64) else null
+        val nameEnd = reader.offset
+        if (reader.offset < bytes.size) reader.shieldedKeys()
         check(reader.offset == bytes.size)
-        return Parsed(bytes.copyOf(end), name)
+        return Parsed(bytes.copyOf(nameStart) + bytes.copyOfRange(nameEnd, bytes.size), name)
     }
 
     fun verify(actual: ByteArray, identityFixture: ByteArray, expectedName: String) {

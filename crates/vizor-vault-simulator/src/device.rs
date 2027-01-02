@@ -182,6 +182,7 @@ fn scan_first(bytes: &[u8], facts: u32, kind: u32) -> Result<(Work, u64)> {
             ViewingStale,
             ViewingUnavailable,
             NetworkMismatch,
+            HybridNotSupported,
         ]
         .into_iter()
         .find(|status| *status as u32 == snapshot.refusal)
@@ -244,7 +245,7 @@ fn verify_address(payload: String, network: Network) -> Result<Value> {
         "address_kind":result.address_kind,"receiver_mask":result.receiver_mask,
         "orchard_state":result.orchard_state,"sapling_state":result.sapling_state,
         "transparent_state":result.transparent_state,"unsupported_mask":result.unsupported_mask,
-        "search_limit":result.search_limit}),
+        "search_limit":result.search_limit,"orchard_keys":result.orchard_keys}),
     )
 }
 
@@ -278,7 +279,10 @@ impl Round {
         }
         let header: Header = serde_json::from_str(raw).map_err(|_| VaultNativeStatus::Internal)?;
         supported(
-            matches!(header.purpose, "payment" | "voting_delegation"),
+            matches!(
+                header.purpose,
+                "payment" | "voting_delegation" | "key_switch" | "pq_shielded"
+            ),
             stage,
         )?;
         Ok(
@@ -403,6 +407,15 @@ impl Device {
         match account {
             Some(pq) => self.wallet.display(pq, pin),
             None => self.wallet.receive(),
+        }
+    }
+
+    // Keep the v2 stdio and HTTP schemas unchanged. Only the private GUI
+    // packet needs the measured byte count for the shared display decoder.
+    pub fn desktop_response_bytes(&self) -> Result<usize> {
+        match &self.state {
+            State::Response(_, player) => Ok(player.canonical_bytes()),
+            _ => Err(VaultNativeStatus::InvalidHandle),
         }
     }
 

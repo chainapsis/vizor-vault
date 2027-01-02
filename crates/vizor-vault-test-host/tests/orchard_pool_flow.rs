@@ -26,8 +26,7 @@ use vizor_vault_protocol::{
 };
 use vizor_vault_store::native_vault::VaultDraft;
 use vizor_vault_test_host::fixture::{
-    SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_nu6_3_target_height,
-    synthetic_nu7_target_height, synthetic_nu8_target_height,
+    SYNTHETIC_VAULT_SEED, signer_view_bytes, synthetic_target_height,
 };
 use zcash_keys::{
     address::{Address, UnifiedAddress},
@@ -64,6 +63,7 @@ enum Destination {
     ExternalOrchard,
     Ironwood,
     ExternalIronwood,
+    Receive(orchard::Address),
     Transparent,
 }
 
@@ -168,12 +168,7 @@ fn produce_with_expiry(
     expiry: Option<u32>,
 ) -> Pczt {
     let params = vizor_vault_test_host::fixture::synthetic_schedule(network);
-    let target = match branch {
-        SupportedConsensusBranch::Nu6_3 => synthetic_nu6_3_target_height(network),
-        SupportedConsensusBranch::Nu7 => synthetic_nu7_target_height(network),
-        SupportedConsensusBranch::Nu8 => synthetic_nu8_target_height(network),
-    }
-    .unwrap();
+    let target = synthetic_target_height(network, branch).unwrap();
     produce_at_height(params, target, funding, destination, version, expiry)
 }
 
@@ -204,7 +199,10 @@ fn produce_at_height(
     let has_ironwood = ironwood.is_some()
         || matches!(
             destination,
-            Destination::Ironwood | Destination::ExternalIronwood | Destination::ExternalOrchard
+            Destination::Ironwood
+                | Destination::ExternalIronwood
+                | Destination::Receive(_)
+                | Destination::ExternalOrchard
         );
     let sapling = matches!(funding, Funding::SaplingOrchard).then(|| {
         let key = zcash_keys::keys::sapling::spending_key(
@@ -338,15 +336,15 @@ fn produce_at_height(
                     .unwrap();
             }
         }
-        Destination::Ironwood | Destination::ExternalIronwood => {
+        Destination::Ironwood | Destination::ExternalIronwood | Destination::Receive(_) => {
             for i in 0..2u32 {
                 builder
                     .add_ironwood_output::<Infallible>(
                         None,
-                        if i == 0 && matches!(destination, Destination::ExternalIronwood) {
-                            external
-                        } else {
-                            fvk.address_at(i, Scope::Internal)
+                        match (i, destination) {
+                            (0, Destination::ExternalIronwood) => external,
+                            (0, Destination::Receive(address)) => address,
+                            _ => fvk.address_at(i, Scope::Internal),
                         },
                         Zatoshis::from_u64(if i == 0 { remaining } else { 0 }).unwrap(),
                         MemoBytes::empty(),
@@ -467,6 +465,68 @@ fn round(
         vec![SigningRoundRequestChild::new(0, child)],
     )
     .unwrap()
+}
+
+#[test]
+fn transparent_and_pq_coins_shield_to_the_displayed_receive_address() {
+    use vizor_vault_core::spend::OutputRole;
+    use vizor_vault_test_host::pq_wallet::{PqWallet, Receiver};
+    for network in [NetworkId::Mainnet, NetworkId::Testnet] {
+        let mut words = [0; 24];
+        words[23] = 102;
+        let identity = VaultDraft::restore_for_network(&words, network)
+            .unwrap()
+            .complete_restore()
+            .unwrap()
+            .process_viewing_identity()
+            .unwrap();
+        let signing = identity.signing_account();
+        let account = signing.account_context();
+        let shown = account.shielded_receive_address([0x37; 11]).unwrap();
+        let params = vizor_vault_core::consensus_parameters::network_parameters(network);
+        let Address::Unified(ua) = Address::decode(&params, &shown).unwrap() else {
+            panic!("expected a unified receive address");
+        };
+        let receiver = *ua.orchard().unwrap();
+        let branch = SupportedConsensusBranch::Nu8;
+        let transparent = produce_version(
+            network,
+            branch,
+            Funding::Transparent,
+            Destination::Receive(receiver),
+            Some(TxVersion::V6),
+        );
+        let request = round(network, account.account_commitment(), &transparent);
+        let wallet = PqWallet::public_on(network, "").unwrap();
+        let mut shield = wallet.shield().unwrap();
+        shield.outputs[0].to = Receiver::IronwoodAddress(receiver.to_raw_address_bytes());
+        let pq = SigningRequest::new(
+            RequestId::new([1; 32]),
+            network,
+            account.account_commitment(),
+            wallet.build(&shield).unwrap().pczt,
+        )
+        .unwrap();
+        for child in [request.children()[0].request(), &pq] {
+            let member = signing
+                .validate_member(
+                    SpendPolicy::provisional_exact(network, branch),
+                    child,
+                    SpendScope::Single,
+                )
+                .unwrap();
+            let outputs: Vec<_> = member
+                .review()
+                .outputs
+                .iter()
+                .filter(|o| o.amount_zat != 0)
+                .collect();
+            assert_eq!(outputs.len(), 1);
+            assert_eq!(outputs[0].address, shown);
+            assert_eq!(outputs[0].role, OutputRole::OwnedExternalPayment);
+            assert!(!outputs[0].role.leaves_account());
+        }
+    }
 }
 
 fn check_inflow(funding: Funding) {

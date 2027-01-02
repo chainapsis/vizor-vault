@@ -25,6 +25,41 @@ class SigningRoundReviewProjectionTest {
 
     private fun valid(value: Map<String, Any?>) = signingRoundReviewFacts(value) != null
 
+    @Test fun projectsNativeNu9Reviews() {
+        val root = checkNotNull(System.getProperty("vault.nu9Reviews"))
+        for (name in listOf("self_upgrade", "pay_and_upgrade", "pay_and_upgrade_max", "pq_shielded")) {
+            val raw = java.io.File(root, "$name.json").readText()
+            val review = IndependentNativeReviews.fields(org.json.JSONObject(raw))
+            val facts = checkNotNull(signingRoundReviewFacts(review))
+            val switching = name != "pq_shielded"
+            assertEquals("testnet", review["network"])
+            assertEquals(if (switching) "key_switch" else name, review["purpose"])
+            assertEquals(switching, facts.keySwitch)
+            assertEquals(1, facts.memberCount)
+            assertEquals(review["operation_id"], facts.operationId)
+            assertEquals(review["request_digest"], facts.requestDigest)
+            assertEquals(if (switching) 131072 else 9098, facts.canonicalBytes)
+            assertEquals(if (switching) 149 else 11, facts.fragmentCount)
+        }
+    }
+
+    @Test fun onlyKeySwitchAllowsShorterPrimaryOnlyResponses() {
+        val root = mapOf("operation_id" to "op", "request_digest" to "digest", "member_count" to 1,
+            "projected_response_geometry" to mapOf("canonical_bytes" to 131072, "fragment_count" to 149),
+            "content" to mapOf("response_size_is_upper_bound" to true))
+        val facts = checkNotNull(signingRoundReviewFacts(root + ("purpose" to "key_switch")))
+        val proof = RoundResponseMetadata("digest", "hash", 1, 55000, 63, emptyList<Int>(), 63)
+        assertTrue(facts.matches(proof))
+        assertTrue(facts.matches(proof.copy(canonicalBytes = 63 * 882)))
+        assertFalse(facts.matches(proof.copy(canonicalBytes = 63 * 882 + 1)))
+        assertFalse(facts.matches(proof.copy(frameCount = 64)))
+        assertFalse(facts.matches(proof.copy(canonicalBytes = 131073)))
+        assertFalse(facts.matches(proof.copy(frameCount = 150)))
+        assertFalse(facts.matches(proof.copy(coarserFrameCounts = listOf(126))))
+        assertFalse(facts.matches(proof.copy(requestDigest = "other")))
+        assertFalse(checkNotNull(signingRoundReviewFacts(root + ("purpose" to "pq_shielded"))).matches(proof))
+    }
+
     @Test fun coinRoundForwardsBothTexMembers() {
         val root = checkNotNull(System.getProperty("vault.independentAdapterContracts"))
         val raw = java.io.File(root, "coin-linked_tex.json").readText()

@@ -8,7 +8,7 @@
 use super::VaultNativeStatus::{self, *};
 use std::{collections::BTreeSet, path::Path};
 
-pub(super) const ALL: [VaultNativeStatus; 31] = [
+pub(super) const ALL: [VaultNativeStatus; 32] = [
     Ok,
     InvalidInput,
     InvalidHandle,
@@ -40,6 +40,7 @@ pub(super) const ALL: [VaultNativeStatus; 31] = [
     ExpiryOutOfRange,
     PqTransparentNotOwned,
     UnreviewableMemo,
+    HybridNotSupported,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,6 +111,7 @@ fn canonical(status: VaultNativeStatus) -> (Category, Option<&'static str>) {
         | SaplingNewFunds
         | MixedPurpose
         | UnreviewableMemo
+        | HybridNotSupported
         | ExpiryOutOfRange
         | PqTransparentNotOwned => unreachable!("refusal_name names every request refusal"),
     }
@@ -180,6 +182,7 @@ fn credential_admission(status: VaultNativeStatus) -> Admission {
         | OrchardInflow
         | SaplingNewFunds
         | UnreviewableMemo
+        | HybridNotSupported
         | ExpiryOutOfRange => Admission::Prefixed,
         OneTimeAddressVerificationDisabled | UnsupportedRequest | UnsupportedVersion => {
             Admission::PrefixedAndBare
@@ -559,7 +562,11 @@ const vaultCredentialAdmissionRefusalCodes = <String>{
             }
         }
     }
-    out.push_str("};\n");
+    out.push_str("};\n\n");
+    for (name, value) in constants::ADDRESS {
+        let key = camel(&name.to_ascii_lowercase());
+        out.push_str(&format!("const {key} = {value};\n"));
+    }
     out
 }
 
@@ -787,7 +794,7 @@ fn all_lists_each_rust_status_in_declaration_order() {
         .map(|status| (name(*status), *status as u32))
         .collect();
     assert_eq!(listed, declared);
-    for reserved in [12, 17, 18, 32, 34] {
+    for reserved in [12, 17, 18, 32, 34, 36] {
         assert!(
             listed.iter().all(|(_, number)| *number != reserved),
             "reserved ABI status {reserved} was reused"

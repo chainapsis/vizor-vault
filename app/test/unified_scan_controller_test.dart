@@ -1523,6 +1523,10 @@ void main() {
     'typed local refusals retain support codes and the appropriate next action',
     () async {
       for (final (code, expected) in [
+        (
+          'hybrid_not_supported',
+          const ControllerMessage(ControllerMessageCode.hybridNotSupported),
+        ),
         ('unreviewable_memo', SharedRequestController.unreviewableMemoMessage),
         ('invalid_input', SharedRequestController.invalidInputMessage),
         (
