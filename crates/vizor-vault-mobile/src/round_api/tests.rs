@@ -5826,6 +5826,10 @@ fn an_incomplete_or_invalid_transaction_is_not_reported_as_another_account() {
             VaultNativeStatus::UnsupportedRequest,
         ),
         (
+            SpendError::UnsupportedShape("version 7 payment"),
+            VaultNativeStatus::UnsupportedRequest,
+        ),
+        (
             SpendError::TransparentInput(String::new()),
             VaultNativeStatus::UnsupportedRequest,
         ),
