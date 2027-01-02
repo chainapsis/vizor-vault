@@ -20,7 +20,7 @@ class DocClaims(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
         for path in (C.ARCH, C.SECURITY, C.PROTOCOL, C.FIXTURES, C.PARITY, C.BODY, C.PQ, C.PROTOCOL_LIB, C.FRAME, C.EXPORT,
-                     C.REVEAL, C.STORE, C.SPEND, C.ANDROID, C.IOS, C.ADMISSION,
+                     C.REVEAL, C.STORE, C.SPEND, C.SPEND_POOLS, C.ANDROID, C.IOS, C.ADMISSION,
                      C.REFUSALS, C.ROUND, C.REVIEW):
             target = self.root / path
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -74,6 +74,7 @@ class DocClaims(unittest.TestCase):
         self.drift(C.FIXTURES, "SpendError::OrchardInflow", "SpendError::SaplingOrchardInflow")
         self.drift(C.SPEND, "if output_zat > input_zat", "if output_zat >= input_zat")
         self.drift(C.SPEND, "Err(SpendError::OrchardInflow)", "Ok(())")
+        self.drift(C.SPEND_POOLS, "validate_pool_balance(pool, input_zat, output_zat, declared)?;", "")
 
     def test_admission_table_matches_both_sources(self):
         self.drift(C.ARCH, "`vault_native_status`, ", "")
