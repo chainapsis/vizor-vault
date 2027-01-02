@@ -79,7 +79,6 @@ IconData? _symbol(VaultGlyph glyph) => switch (glyph) {
   VaultGlyph.check => VaultIcons.check,
   VaultGlyph.close => VaultIcons.close,
   VaultGlyph.flask => VaultIcons.experimental,
-  VaultGlyph.globe => VaultIcons.network,
   VaultGlyph.info => VaultIcons.info,
   VaultGlyph.lock => VaultIcons.lock,
   VaultGlyph.qr => VaultIcons.qrCode,
