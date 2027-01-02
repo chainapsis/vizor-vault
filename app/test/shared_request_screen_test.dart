@@ -2344,7 +2344,7 @@ void main() {
         }
         // The control shows the whole address in place and folds it again.
         final address = card().address;
-        expect(address.length, mainnet ? 2622 : 2626);
+        expect(address.length, mainnet ? 2621 : 2625);
         await tester.tap(find.text(ScreenCopy.showFullAddress));
         await tester.pumpAndSettle();
         expect(find.text(address), findsOneWidget);

@@ -24,8 +24,8 @@ use crate::{AccountContext, MAX_REVIEW_ADDRESS_BYTES, NetworkId};
 pub const MAX_ADDRESS_RECOGNITION_BYTES: usize = 4096;
 pub const MAX_SCANNED_ADDRESS_BYTES: usize = MAX_REVIEW_ADDRESS_BYTES;
 /// Exact ASCII lengths of standalone inline Revision 2 hybrid receivers.
-pub const MAINNET_HYBRID_ADDRESS_BYTES: usize = 2622;
-pub const TESTNET_HYBRID_ADDRESS_BYTES: usize = 2626;
+pub const MAINNET_HYBRID_ADDRESS_BYTES: usize = 2621;
+pub const TESTNET_HYBRID_ADDRESS_BYTES: usize = 2625;
 /// Bounded parsing also supports diagnosing a different network prefix.
 pub const MAX_HYBRID_ADDRESS_BYTES: usize = 3072;
 /// Provisional, pending host measurement and Root's candidate-default review.
@@ -130,6 +130,8 @@ pub enum AddressCheckError {
     InvalidInput,
     #[error("address-check input exceeds its resource bound")]
     ResourceLimit,
+    #[error("PIR discovery addresses are not supported")]
+    HybridNotSupported,
     #[error("address cannot be retained for verification")]
     NotAdmitted,
     #[error("paired public address context is unavailable")]
@@ -425,15 +427,14 @@ impl TryFromAddress for ParsedAddress {
                 }
                 unified::Uitem::Data(unified::Receiver::P2sh(_)) => parsed.mask |= P2SH,
                 unified::Uitem::Data(unified::Receiver::PQHybridIronwood(receiver)) => {
-                    use unified::hybrid::{FLAGS_OFFSET, HybridScheme, PIR_DISCOVERY};
+                    use unified::hybrid::HybridScheme;
                     // Unknown schemes remain opaque. Validate known receivers before
                     // applying the ordinary address length limit.
-                    if receiver.as_bytes()[FLAGS_OFFSET] & !PIR_DISCOVERY != 0
-                        || (receiver.scheme() == HybridScheme::InlineMlKem1024
-                            && receiver
-                                .inline_bytes()
-                                .and_then(zcash_keys::hybrid::PQHybridIronwood::from_bytes)
-                                .is_none())
+                    if receiver.scheme() == HybridScheme::InlineMlKem1024
+                        && receiver
+                            .inline_bytes()
+                            .and_then(zcash_keys::hybrid::PQHybridIronwood::from_bytes)
+                            .is_none()
                     {
                         return Err(ConversionError::User("invalid receiver"));
                     }
@@ -526,12 +527,17 @@ fn parse(encoded: &str) -> Result<ParsedAddress, RecognitionCategory> {
     }
 }
 
+/// PIR discovery is a separate address family with no supported length yet.
+pub fn is_pir_address(input: &[u8]) -> bool {
+    input.starts_with(b"zpir1") || input.starts_with(b"zpirtest1")
+}
+
 pub(crate) fn hybrid_receiver(
     encoded: &str,
 ) -> Option<(NetworkType, zcash_keys::hybrid::PQHybridIronwood)> {
     let network = match encoded.len() {
-        MAINNET_HYBRID_ADDRESS_BYTES => NetworkType::Main,
-        TESTNET_HYBRID_ADDRESS_BYTES => NetworkType::Test,
+        MAINNET_HYBRID_ADDRESS_BYTES if encoded.starts_with("zu1") => NetworkType::Main,
+        TESTNET_HYBRID_ADDRESS_BYTES if encoded.starts_with("zutest1") => NetworkType::Test,
         _ if encoded.starts_with("zuregtest1") && encoded.len() <= MAX_HYBRID_ADDRESS_BYTES => {
             NetworkType::Regtest
         }
@@ -547,6 +553,9 @@ pub fn recognize_address(encoded: &str) -> Result<AddressRecognition, AddressChe
     }
     if encoded.is_empty() || !encoded.is_ascii() {
         return Err(AddressCheckError::InvalidInput);
+    }
+    if is_pir_address(encoded.as_bytes()) {
+        return Err(AddressCheckError::HybridNotSupported);
     }
     if let Some((network, _)) = hybrid_receiver(encoded)
         && network != NetworkType::Regtest
@@ -691,6 +700,9 @@ pub fn verify_hybrid_address(
     }
     if encoded.is_empty() || !encoded.is_ascii() || encoded.trim() != encoded {
         return Err(AddressCheckError::InvalidInput);
+    }
+    if is_pir_address(encoded.as_bytes()) {
+        return Err(AddressCheckError::HybridNotSupported);
     }
     let switched = account
         .switched_fvk

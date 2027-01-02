@@ -4,7 +4,7 @@ use super::*;
 use vizor_vault_core::address_check::{
     AddressCheckError, AddressRecognition, AddressVerification, MAINNET_HYBRID_ADDRESS_BYTES,
     MAX_ADDRESS_RECOGNITION_BYTES, MAX_SCANNED_ADDRESS_BYTES, TESTNET_HYBRID_ADDRESS_BYTES,
-    recognize_address, verify_address_with_prepared_pq, verify_hybrid_address,
+    is_pir_address, recognize_address, verify_address_with_prepared_pq, verify_hybrid_address,
 };
 
 pub(super) const MAX_CANDIDATE_BYTES: usize = TESTNET_HYBRID_ADDRESS_BYTES;
@@ -346,6 +346,9 @@ impl SessionOwner {
 }
 
 pub(super) fn candidate(input: &[u8]) -> Result<&str, VaultNativeStatus> {
+    if input.len() <= MAX_ADDRESS_RECOGNITION_BYTES && is_pir_address(input) {
+        return Err(VaultNativeStatus::HybridNotSupported);
+    }
     if input.len() > MAX_SCANNED_ADDRESS_BYTES
         && !matches!(
             input.len(),
@@ -388,6 +391,7 @@ fn map_check_error(error: AddressCheckError) -> VaultNativeStatus {
         AddressCheckError::InvalidInput | AddressCheckError::NotAdmitted => {
             VaultNativeStatus::InvalidInput
         }
+        AddressCheckError::HybridNotSupported => VaultNativeStatus::HybridNotSupported,
         AddressCheckError::ResourceLimit => VaultNativeStatus::ResourceLimit,
         AddressCheckError::Unavailable => VaultNativeStatus::Unavailable,
         AddressCheckError::Cancelled => VaultNativeStatus::ViewingStale,

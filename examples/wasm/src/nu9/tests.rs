@@ -107,7 +107,7 @@ fn tampered(built: &BuiltHwksOutput, response: &SigningRoundResponse) -> Signing
 
 #[test]
 fn vault_reviews_and_signs_nu9_payments() {
-    for (network, hybrid_len) in [(NetworkId::Mainnet, 2622), (NetworkId::Testnet, 2626)] {
+    for (network, hybrid_len) in [(NetworkId::Mainnet, 2621), (NetworkId::Testnet, 2625)] {
         let (identity, qr) = scanned_account(network);
         let (_, other_qr) = scanned_account(match network {
             NetworkId::Mainnet => NetworkId::Testnet,
@@ -248,8 +248,8 @@ fn vault_reviews_and_proves_key_upgrades() {
 fn vault_owns_the_hybrid_receive_address() {
     let mut addresses = vec![];
     for (network, prefix, len) in [
-        (NetworkId::Mainnet, "zu1", 2622),
-        (NetworkId::Testnet, "zutest1", 2626),
+        (NetworkId::Mainnet, "zu1", 2621),
+        (NetworkId::Testnet, "zutest1", 2625),
     ] {
         let (identity, qr) = scanned_account(network);
         let address = derive_hybrid_address(&qr).unwrap();

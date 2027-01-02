@@ -914,7 +914,7 @@ internal fun addressVerificationFailure(status: Int): VaultFailureCode = when (s
     31 -> VaultFailureCode.STORAGE // ExpiryOutOfRange
     33 -> VaultFailureCode.STORAGE // PqTransparentNotOwned
     35 -> VaultFailureCode.STORAGE // UnreviewableMemo
-    37 -> VaultFailureCode.STORAGE // HybridNotSupported
+    37 -> VaultFailureCode.HYBRID_NOT_SUPPORTED // HybridNotSupported
     else -> VaultFailureCode.STORAGE
 }
 
@@ -951,7 +951,7 @@ internal fun addressCandidateFailure(status: Int): VaultFailureCode? = when (sta
     31 -> VaultFailureCode.NATIVE // ExpiryOutOfRange
     33 -> VaultFailureCode.NATIVE // PqTransparentNotOwned
     35 -> VaultFailureCode.NATIVE // UnreviewableMemo
-    37 -> VaultFailureCode.NATIVE // HybridNotSupported
+    37 -> VaultFailureCode.HYBRID_NOT_SUPPORTED // HybridNotSupported
     else -> VaultFailureCode.NATIVE
 }
 

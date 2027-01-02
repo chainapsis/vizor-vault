@@ -538,7 +538,7 @@ void main() {
             .widget<FoldableAddress>(find.byType(FoldableAddress))
             .address;
         if (name == 'shielded-hybrid') {
-          expect(address.length, network == 2 ? 2626 : 2622);
+          expect(address.length, network == 2 ? 2625 : 2621);
           await _expectFolded(tester, address, [
             label,
             ScreenCopy.addressResultWallet,
@@ -605,7 +605,7 @@ void main() {
         expect(card.transparent, isFalse);
         expect(find.textContaining('Hybrid PQ shielded'), findsNothing);
         final address = _hybridAddress();
-        expect(address.length, network == 2 ? 2626 : 2622);
+        expect(address.length, network == 2 ? 2625 : 2621);
         expect(find.byType(AmountHero).hitTestable(), findsOneWidget);
         // Folded, the card is as tall as a standard shielded address, so the
         // amount and the fee stay on the first screen. Testnet's Network row

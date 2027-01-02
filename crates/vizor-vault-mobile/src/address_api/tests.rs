@@ -168,6 +168,28 @@ fn scan_hybrid_address(address: &str) -> VaultAddressVerificationResult {
 }
 
 #[test]
+fn pir_prefixes_are_refused_independently_of_the_inline_address_lengths() {
+    for prefix in ["zpir1", "zpirtest1"] {
+        for len in [
+            MAINNET_HYBRID_ADDRESS_BYTES,
+            TESTNET_HYBRID_ADDRESS_BYTES,
+            TESTNET_HYBRID_ADDRESS_BYTES + 2,
+        ] {
+            let mut bytes = prefix.as_bytes().to_vec();
+            bytes.resize(len, b'q');
+            assert_eq!(
+                candidate(&bytes),
+                Err(VaultNativeStatus::HybridNotSupported)
+            );
+            assert_eq!(
+                classify_bytes(&bytes),
+                VaultAddressClassificationResult::failure(VaultNativeStatus::HybridNotSupported)
+            );
+        }
+    }
+}
+
+#[test]
 fn hybrid_addresses_preserve_ownership_and_bytes_through_c_and_android() {
     use vizor_vault_core::address_check::PQ_HYBRID_IRONWOOD;
     use vizor_vault_test_host::receive_fixture::hybrid_receive_address;
@@ -183,13 +205,13 @@ fn hybrid_addresses_preserve_ownership_and_bytes_through_c_and_android() {
         (
             NetworkId::Mainnet,
             "mainnet",
-            2622,
+            2621,
             include_str!("../../../../fixtures/app/nu9/mainnet_hybrid_payment.json"),
         ),
         (
             NetworkId::Testnet,
             "testnet",
-            2626,
+            2625,
             include_str!("../../../../fixtures/app/nu9/hybrid_payment.json"),
         ),
     ] {

@@ -445,6 +445,26 @@ fn each_missing_receipt_keeps_the_flow_open_for_lock() {
 }
 
 #[test]
+fn pir_scans_close_with_a_typed_refusal_without_a_work_fault() {
+    let _guard = crate::global_c_abi_test_guard();
+    install_viewing();
+    for prefix in ["zpir1", "zpirtest1"] {
+        let ticket = begun();
+        let mut bytes = prefix.as_bytes().to_vec();
+        bytes.resize(address_api::MAX_CANDIDATE_BYTES + 1, b'q');
+        fragment(ticket, &bytes);
+        assert_eq!(phase(ticket), FLOW_CLOSING);
+        assert_eq!(
+            refusal(ticket),
+            VaultNativeStatus::HybridNotSupported as u32
+        );
+        assert!(session_idle());
+        assert_eq!(vault_work_faults(), 0);
+        finish(ticket);
+    }
+}
+
+#[test]
 fn an_internal_classification_fault_retires_before_camera_completion() {
     let _guard = crate::global_c_abi_test_guard();
     install_viewing();

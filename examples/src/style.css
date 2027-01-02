@@ -851,7 +851,7 @@ body {
   shape-rendering: crispEdges;
 }
 
-/* Verify Hybrid: a 2,626-character address is one version 38 QR, which needs
+/* Verify Hybrid: a 2,625-character address is one version 38 QR, which needs
    more room than a request frame to stay scannable. */
 .qr-plate.is-dense {
   max-width: 520px;

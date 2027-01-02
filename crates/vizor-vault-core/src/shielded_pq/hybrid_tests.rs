@@ -81,9 +81,7 @@ fn payment_with_kinds<const N: usize>(a: &Account, firmware: bool, kinds: [u8; 2
         raw.resize(zcash_address::unified::hybrid::RECEIVER_LEN, 0);
         PQHybridIronwood::from_bytes(raw.as_slice().try_into().unwrap()).unwrap()
     } else {
-        HybridViewingKey::new(other.clone())
-            .receiver_at(0u32, Scope::External)
-            .with_pir_discovery(N == 5)
+        HybridViewingKey::new(other.clone()).receiver_at(0u32, Scope::External)
     };
     let change = HybridViewingKey::new(a.switched.clone()).receiver_at(0u32, Scope::Internal);
     let mut wire = vec![1, N as u8, N as u8];
@@ -177,7 +175,7 @@ fn payment_with_kinds<const N: usize>(a: &Account, firmware: bool, kinds: [u8; 2
     request(3, header, fee as i64, Some(effects.sighash()), &wire)
 }
 
-// Fixed BLAKE2b-256 and SigHash from wallet-libraries 00184698,
+// Fixed BLAKE2b-256 and SigHash from wallet-libraries 9bd2a41c,
 // pq_shielded/keystone.rs::hybrid_addresses_match_the_firmware.
 #[test]
 fn hybrid_addresses_match_the_firmware() {
@@ -186,7 +184,7 @@ fn hybrid_addresses_match_the_firmware() {
     let digest = blake2b_simd::Params::new().hash_length(32).hash(&bytes);
     assert_eq!(
         digest.to_hex().as_str(),
-        "85c631769ccd572cdd1b597c6f60d68c6d43af3bfafeb13a8a261a01341f865e"
+        "f1fc297ea2c0e012c82b4828d7f8a1d23b50bb9ec6b3108a9cad202b5fb5f6fd"
     );
     let review = a.review_pq_shielded(&bytes, 999).unwrap();
     assert_eq!(
@@ -203,8 +201,8 @@ fn hybrid_addresses_match_the_firmware() {
 #[test]
 fn hybrid_upstream_payments_review_and_sign() {
     for (network, name, len) in [
-        (Network::Testnet, "hybrid-payment", 2626),
-        (Network::Mainnet, "mainnet-hybrid-payment", 2622),
+        (Network::Testnet, "hybrid-payment", 2625),
+        (Network::Mainnet, "mainnet-hybrid-payment", 2621),
     ] {
         let a = account(network);
         let two = payment::<2>(&a, false);
@@ -306,7 +304,7 @@ fn hybrid_payment_requires_a_single_canonical_payable_receiver() {
     let receiver = PQHybridIronwood::parse(NetworkType::Test, &ua).unwrap();
     let mut raw = receiver.to_bytes();
     raw[hybrid::DATA_OFFSET..].fill(0xff);
-    let invalid = hybrid::encode(NetworkType::Test, &raw).unwrap();
+    let invalid = hybrid::encode(NetworkType::Test, &raw, false).unwrap();
     let orchard = Receiver::Orchard(receiver.ironwood().to_raw_address_bytes());
     assert!(
         unified::Address::try_from_items(
@@ -330,6 +328,20 @@ fn hybrid_payment_requires_a_single_canonical_payable_receiver() {
     .unwrap()
     .encode(&NetworkType::Test);
     for (address, expected) in [
+        (
+            receiver
+                .clone()
+                .with_pir_discovery(true)
+                .encode(NetworkType::Main),
+            Error::HybridNotSupported,
+        ),
+        (
+            receiver
+                .clone()
+                .with_pir_discovery(true)
+                .encode(NetworkType::Test),
+            Error::HybridNotSupported,
+        ),
         (invalid, Error::HybridNotSupported),
         (mixed, Error::HybridNotSupported),
         (ua.to_uppercase(), Error::HybridNotSupported),

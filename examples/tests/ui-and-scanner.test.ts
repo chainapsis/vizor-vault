@@ -1009,7 +1009,7 @@ describe('NU9 key upgrade, shielded, hybrid send and hybrid address scenarios in
   });
 
   it('shows the hybrid receive address as one byte-mode QR with its text and length', () => {
-    for (const [fixture, length] of [['mainnet-key-upgrade', 2622], ['testnet-hybrid-send', 2626]] as const) {
+    for (const [fixture, length] of [['mainnet-key-upgrade', 2621], ['testnet-hybrid-send', 2625]] as const) {
       const vector = load(fixture);
       const { app, rendered, get } = mount();
       app.connectCallbacks.onFrame(accountFrame(hexToBytes(vector.account)));

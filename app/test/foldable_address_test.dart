@@ -98,8 +98,8 @@ void main() {
   }
 
   for (final (network, fixture, length) in [
-    ('testnet', 'hybrid_payment.json', 2626),
-    ('mainnet', 'mainnet_hybrid_payment.json', 2622),
+    ('testnet', 'hybrid_payment.json', 2625),
+    ('mainnet', 'mainnet_hybrid_payment.json', 2621),
   ]) {
     testWidgets('a $network hybrid address opens as its two ends and shows '
         'all $length characters on demand', (tester) async {

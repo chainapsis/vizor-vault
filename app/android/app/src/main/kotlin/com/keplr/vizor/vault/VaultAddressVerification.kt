@@ -55,8 +55,8 @@ internal class VaultAddressVerification private constructor(
             val sapling = values[6]; val transparent = values[7]; val unsupported = values[8]
             val limit = values[9]; val keys = values[10]; val count = values[11]
             if (receivers == 0x40) {
-                if (active !in 1..2 || !((detected == 1 && count == 2622) ||
-                        (detected == 2 && count == 2626))) failClosed()
+                if (active !in 1..2 || !((detected == 1 && count == 2621) ||
+                        (detected == 2 && count == 2625))) failClosed()
             } else if (count !in 1..512) failClosed()
             return VaultAddressVerification(verdict, kind, active, detected, receivers, orchard,
                 sapling, transparent, unsupported, limit, keys, packet.copyOfRange(HEADER_BYTES, HEADER_BYTES + count))
