@@ -146,6 +146,7 @@ sealed class UnifiedScanEvent {
         UnifiedScanGuidanceCode.addressTooLongWrongNetwork,
       'address_too_long_unavailable_network' =>
         UnifiedScanGuidanceCode.addressTooLongUnavailableNetwork,
+      'address_pir_discovery' => UnifiedScanGuidanceCode.addressPirDiscovery,
       _ => throw const FormatException(),
     };
     final detected = switch (result['detectedNetwork']) {
@@ -158,7 +159,8 @@ sealed class UnifiedScanEvent {
     final valid = switch (code) {
       UnifiedScanGuidanceCode.unsupportedQr ||
       UnifiedScanGuidanceCode.paymentLink ||
-      UnifiedScanGuidanceCode.addressMalformed => detected == null,
+      UnifiedScanGuidanceCode.addressMalformed ||
+      UnifiedScanGuidanceCode.addressPirDiscovery => detected == null,
       UnifiedScanGuidanceCode.addressTooLong =>
         detected == UnifiedScanDetectedNetwork.mainnet ||
             detected == UnifiedScanDetectedNetwork.testnet,
@@ -217,6 +219,7 @@ enum UnifiedScanGuidanceCode {
   addressTooLong,
   addressTooLongWrongNetwork,
   addressTooLongUnavailableNetwork,
+  addressPirDiscovery,
 }
 
 enum UnifiedScanDetectedNetwork { mainnet, testnet, regtest }

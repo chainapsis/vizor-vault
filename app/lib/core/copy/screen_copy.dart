@@ -325,6 +325,8 @@ abstract final class ScreenCopy {
       "This address is for Regtest, which Vault can't check. Show an address for the current network in Vizor Wallet.";
   static String addressMixedMismatchBody(String account) =>
       "Part of this address isn't from $account. Check the account in Vizor Wallet before using it.";
+  static const addressPirDiscoveryBody =
+      'Vault can’t check PIR discovery addresses offline. Show a standard or hybrid receiving address in Vizor Wallet.';
   static const wrongAddressNetworkBody =
       'This address uses a different network. Use a receiving address for this vault’s network.';
   static const matchesThisAccount = 'Matches this account';
